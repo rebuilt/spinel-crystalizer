@@ -21604,3 +21604,43 @@ program and stays a BUILDFAIL: after this widening its `eff` stops on the UNION
 member-list gap), and `listed` needs the ARRAY element widen through a
 hash-literal element (`{list: [1, 2]}` with `r << "s"`). Both are recorded in
 the experiment note.
+
+## Phase: the two-argument `update` on a union receiver dispatches by kind
+
+A method that answers either a program object or a Hash (`def pick(i) = i > 0 ?
+Store.new : { "a" => 1 }`) is emitted by Crystal as a union of the class and the
+hash, and a call the union's members disagree about cannot resolve: `p
+pick(1).update("k", 2)` failed to build with `'Hash(String, Int64)#update' is
+expected to be invoked with a block, but no block was given`, because only
+`Store` answers a two-argument `update` in this program. Ruby answers the
+receiver's own method, and its `Hash#update("k", 2)` raises the TypeError
+`no implicit conversion of String into Hash` (probed: a non-Hash argument names
+its class; zero arguments answer the receiver itself).
+
+The poly/union dispatch arm in `cr_emit_call_special` gains a two-argument `update`
+case routing to a new gated `sp_update_any(x, k, v)`: a `case x; when Hash` arm
+raises Ruby's TypeError naming the first non-Hash argument (the second when the
+first is a Hash), and the else arm calls the receiver's own `update(k, v)` — the
+`case` narrows the emitted union, so the program class reaches its method. The
+helper is gated on a shape whose receiver Crystal really spells as such a union:
+a zero-argument BARE call whose callee body constructs a program class
+(`cr_call_may_answer_object` / `cr_subtree_news_program_class`, depth-limited).
+That gate is what keeps the well-tuned `update`→`merge!` widening path for a
+Hash receiver (a parameter or an ivar) intact — an earlier version claimed every
+`TY_POLY` receiver and broke the baselined PASS
+`test/update_typed_and_boxed_param_sources` with a `(null)(...)` emission.
+
+`test/poly_user_void_arm_nil` is BUILDFAIL→PASS, byte-identical to its
+`.expected`; the manifest delta is exactly that one program (all 67 programs
+mentioning `.update` re-run: the only transitions are that gain and the stale
+baseline row of the sibling above, which the frozen baseline predates). No new
+DIFF, the 33-row inventory is unchanged, and the gate is green (manifest PASS at
+9,159 programs / 2,068 emitted, inventory PASS, ledger agree=109 refuse=18
+diverge=2).
+
+The item this iteration supersedes — a zero-argument `fetch_values` on a poly
+receiver — was measured and PARKED: that program needs ten dispatches at once
+(`fetch_values`, `concat`, `deconstruct`, `difference`, `intersection`, `to_ary`,
+`union`, `next`, `flatten(n)`, `max(n)`/`min(n)`/`insert(n)`) and its `next` arm
+mints a Symbol at run time (`:ab.next` is `:ac`), which Crystal cannot do. The
+measurement is in `experiments/2026-11-13-fetch-values-poly-receiver.md`.

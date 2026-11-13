@@ -736,6 +736,9 @@ typedef struct {
   int uses_delete_any;  /* `delete` on a poly/union receiver went through
                            sp_delete_any (one arm per kind, else
                            NoMethodError). */
+  int uses_update_any;  /* the two-argument `update` on a poly/union receiver
+                           went through sp_update_any (Hash arm raises Ruby's
+                           TypeError, otherwise the receiver's own method). */
   int uses_aref_any;    /* an index read on a poly/union receiver went through
                            sp_aref_any (Hash arm answers Ruby's nil-or-value
                            read, else NoMethodError). */
@@ -20924,6 +20927,45 @@ static int cr_subtree_has_kind(CrGen *g, int id, NodeKind k) {
   return 0;
 }
 
+/* True when the subtree constructs a PROGRAM class (`Store.new(...)`), so the
+   value it answers may be that object beside anything else. Used to claim a
+   dispatch on a receiver Crystal spells as a union of the object and another
+   kind: only the object member answers the Ruby method. */
+static int cr_subtree_news_program_class(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 24) return 0;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    int r = nt_ref(g->nt, id, "receiver");
+    if (nm && sp_streq(nm, "new") && r >= 0 &&
+        nt_kind(g->nt, r) == NK_ConstantReadNode) {
+      const char *cn = nt_str(g->nt, r, "name");
+      if (cn && comp_class_index(g->c, cn) >= 0) return 1;
+    }
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_subtree_news_program_class(g, nt_ref_at(g->nt, id, i), depth + 1)) return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_subtree_news_program_class(g, a[j], depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* A zero-argument bare call whose callee's body constructs a program class:
+   its answer may be that object or another kind (`def pick(i) = i > 0 ?
+   Store.new : {...}`), which Crystal spells as a union, so a method only the
+   class answers needs the kind dispatch. */
+static int cr_call_may_answer_object(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "receiver") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || sp_streq(nm, "new")) return 0;
+  Scope *sc = cr_callee_scope(g, nm, TY_UNKNOWN, 1);
+  if (!sc || sc->body < 0) return 0;
+  return cr_subtree_news_program_class(g, sc->body, 0);
+}
+
 /* True when the subtree contains a zero-argument `next` call. Ruby's
    `Enumerator#next` raises StopIteration at the end of the sequence; Crystal's
    iterator answers a Stop value instead, so any shape that relies on the raise
@@ -24338,6 +24380,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     else if (argc == 1 && sp_streq(name, "assoc")) h = "sp_assoc_any";
     else if (argc == 1 && sp_streq(name, "rassoc")) h = "sp_rassoc_any";
     else if (argc == 1 && sp_streq(name, "delete")) h = "sp_delete_any";
+    else if (argc == 2 && sp_streq(name, "update") &&
+             cr_call_may_answer_object(g, recv)) h = "sp_update_any";
     if (h && sp_streq(name, "delete")) {
       if (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
           sp_streq(nt_str(g->nt, recv, "name"), "ENV"))
@@ -24370,6 +24414,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         g->uses_hash_assoc = 1;
       /* The kind dispatch answers Ruby's NoMethodError/TypeError texts. */
       if (sp_streq(name, "delete")) { g->uses_delete_any = 1; g->uses_named_error = 1; }
+      /* Ruby's Hash#update(k, v) rejects a non-Hash argument with its
+         TypeError text; the receiver's own `update` answers in every other
+         arm (a boxed receiver keeps its old path, and so does a receiver
+         whose non-Hash members do not answer `update`). */
+      if (sp_streq(name, "update")) {
+        g->uses_update_any = 1;
+        g->uses_named_error = 1;
+      }
       /* The slice helper may record the backref for a String arm. */
       if (sp_streq(name, "slice"))
         buf_printf(b, "(begin SpLM.at(%d); ", cr_sp_sid(g, id));
@@ -42000,6 +42052,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_delete_any(x, a)\n"
     "  raise SpNamedError.new(\"NoMethodError\", \"undefined method 'delete' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n\n");
+
+  /* The two-argument `update` on a POLY/union receiver (a method answering a
+     program object or a Hash): Ruby's Hash#update takes Hash arguments and
+     answers the receiver, so `h.update("k", 2)` raises its TypeError naming
+     the first non-Hash argument, while a program class's own `update(k, v)` is
+     the receiver's method and answers whatever it answers. The `case` narrows
+     the union so the else arm reaches the program class; a receiver whose
+     other members do not answer `update` keeps its build error. Appended only
+     when used. */
+  if (g.uses_update_any) buf_puts(&b,
+    "def sp_update_any(x, k, v)\n"
+    "  case x\n"
+    "  when Hash\n"
+    "    raise SpNamedError.new(\"TypeError\", \"no implicit conversion of #{sp_ruby_class_name(k.is_a?(Hash) ? v : k)} into Hash\")\n"
+    "  else\n"
+    "    x.update(k, v)\n"
+    "  end\n"
     "end\n\n");
 
   /* An index read on a POLY/union receiver the analyzer left unmodelled: a

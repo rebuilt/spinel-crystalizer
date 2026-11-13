@@ -1,6 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 23 of the resumed loop: a String/Integer KEY
+Last updated: 2026-11-13 (iteration 24 of the resumed loop: the two-argument
+`update` on a UNION receiver dispatches by kind. A method answering either a
+program object or a Hash (`def pick(i) = i > 0 ? Store.new : { "a" => 1 }`) is
+emitted by Crystal as `Store | Hash(String, Int64)`, and a call the members
+disagree about cannot resolve — `pick(1).update("k", 2)` failed with `'Hash(String,
+Int64)#update' is expected to be invoked with a block, but no block was given`,
+because only `Store` answers a two-argument `update`. The poly/union dispatch arm
+in `cr_emit_call_special` gains a two-argument `update` case routing to a new gated
+`sp_update_any(x, k, v)`: `case x; when Hash` raises Ruby's measured TypeError
+(`no implicit conversion of <first non-Hash argument> into Hash`), the else arm
+calls the receiver's own `update(k, v)`, and the `case` narrows the union so the
+program class reaches its method. The gate is a receiver Crystal really spells as
+such a union — a zero-argument BARE call whose callee body constructs a program
+class (`cr_call_may_answer_object`/`cr_subtree_news_program_class`) — which keeps
+the well-tuned `update`→`merge!` widening path for a Hash receiver intact (a
+first version claimed every `TY_POLY` receiver and broke the baselined PASS
+`test_update_typed_and_boxed_param_sources` with a `(null)(...)` emission, caught
+by the manifest check before the gate). Hand-patched byte-identical to CRuby
+first. `test/poly_user_void_arm_nil` BUILDFAIL→**PASS**; the manifest delta is
+exactly that one program, and all 67 programs mentioning `.update` were re-run
+with no other status change. No new DIFF, inventory untouched (33 rows, 0
+fixable). Gate green (manifest PASS at 9,159 programs / 2,068 emitted, inventory
+PASS, ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,931 / DIFF
+32 / BUILDFAIL 103 / REFUSED 7,091**, for the driver's next full run to confirm.
+Recorded in `docs/internals/crystal-backend.md`. The item this iteration was
+ASSIGNED (a zero-argument `fetch_values` on a poly receiver) was measured and
+PARKED — it is a ten-name compound whose `next` arm needs run-time Symbol
+creation — see `experiments/2026-11-13-fetch-values-poly-receiver.md` and
+BLOCKERS. The adoption notes below still stand: the next ADOPTION must confirm
+the driver's run counts and reconcile the three stale inventory rows
+(`test_dir_entries_children`, `test_ivar_recv_before_boxed_index_user_brackets`,
+`test_dir_full_surface`).
+
+Previous entry: 2026-11-13 (iteration 23 of the resumed loop: a String/Integer KEY
 stored into a Symbol-keyed hash literal WIDENS that literal. Ruby hashes take
 any key, so `h[:attrs]["y"] = "2"` turns `{x: "1"}` into a mixed-key hash; the
 analyzer had already routed the store through `sp_hash_store_any`, but the
@@ -31,7 +64,7 @@ below still stand: the next ADOPTION must confirm the driver's run counts and
 reconcile the three stale inventory rows (`test_dir_entries_children`,
 `test_ivar_recv_before_boxed_index_user_brackets`, `test_dir_full_surface`).
 
-Previous entry: 2026-11-13 (iteration 22 of the resumed loop: an empty-array
+Earlier entry: 2026-11-13 (iteration 22 of the resumed loop: an empty-array
 local YIELDED to a block is widened by a FOREIGN push through the block
 parameter. `test/inlined_return_under_ensure`'s `with_cleanup` binds
 `log = []` and yields it, while the caller's block does
@@ -1541,21 +1574,42 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **a zero-argument `fetch_values` on a POLY receiver** — the singleton
-BUILDFAIL `undefined method 'fetch_values' for Array(Int64)` in the survey over
-run `.agent-loop/corpus/20261113-063513`
-(`test_yield_receiver_builtin_array_hash_string_more_shared`; 1 program, so 1
-PASS is the upper bound). The program's `def t_fetch_values = yield.fetch_values`
-is called with an Array site, a String site and a Hash site, so the receiver is
-a union; the call is zero-argument `fetch_values` (Ruby's `Hash#fetch_values()`
-answers `[]`, and an Array/String receiver raises Ruby's NoMethodError). Route
-it through the existing poly dispatch family (`sp_*_any`: an arm per kind, the
-catch-all raising Ruby's `undefined method 'fetch_values' for an instance of
-<Class>`), the shape `sp_delete_any`/`sp_count0` already use. FIRST check
-whether the dispatch closes the program as its LAST seam: its siblings
-`entries`/`compact`/`to_a` are separate dispatches in the same method, so if a
-sibling is the next error, note it and take the arm that clears the most (do not
-land a partial over a two-seam program — record the measurement instead).
+Next: **`test/poly_readbyte_nilable_int_io_arm`** — a two-piece singleton, both
+pieces measured this iteration by hand-patching the emitted `.cr` (1 program,
+so 1 PASS is the upper bound). (1) Its `class Bytes` collides with Crystal's
+`Bytes` alias (`Slice(UInt8)`, "Bytes is not a class, it's a generic struct");
+adding `"Bytes"` to `cr_sp_renamed_leaf` (`src/codegen_crystal.c`, the list at
+~line 11394: `"Value", "Box", "Channel", "Flags"`) emits it as `Sp_Bytes` in
+every type position — the same rung as iterations 291/505. (2) With only that
+rename the build reaches `io.readbyte()` on the union
+`IO::FileDescriptor | Sp_Bytes` (`undefined method 'readbyte' ... Did you mean
+'read_byte'?`): the receiver is a block parameter over `[Bytes.new(1), r, r]`,
+so a `case x; when IO then x.read_byte; else x.readbyte; end` helper (or a
+`cr_recv_may_io_mixed`-gated `readbyte`→`read_byte` spelling) is needed. With
+BOTH hand-patched the program is byte-identical to CRuby (verified). Mind
+Ruby's rule when writing the IO arm: `IO#readbyte` RAISES EOFError at EOF while
+Crystal's `read_byte` answers nil — this program never reads past its two
+bytes, so gate the arm on "the answer is not used nil-unsafely" or refuse the
+EOF shape by name rather than diverging. Re-run every `readbyte`/`read_byte`
+program (~8) for 0 PASS regressions.
+
+Superseded item (measured and PARKED this iteration — do not re-measure): a
+zero-argument `fetch_values` on a poly receiver
+(`test_yield_receiver_builtin_array_hash_string_more_shared`) is a TEN-NAME
+compound (`fetch_values`, `concat`, `deconstruct`, `difference`, `intersection`,
+`to_ary`, `union`, `next`, `flatten(n)`, `max(n)`/`min(n)`/`insert(n)`) whose
+`next` arm must MINT a Symbol at run time (`:ab.next` is `:ac`), which Crystal
+cannot do. See `experiments/2026-11-13-fetch-values-poly-receiver.md` and
+BLOCKERS 2026-11-13.
+
+Measured this iteration (do not re-measure):
+
+- `test_update_typed_and_boxed_param_sources` is a baselined PASS whose `obj`/
+  `@h` receivers are Hash parameters the analyzer leaves `TY_POLY`: any
+  `update` arm gated only on `TY_POLY` hijacks their `update`→`merge!` widening
+  path and emits `(null)(...)`. The gate that works is a zero-argument bare
+  CALL whose callee body constructs a program class.
+
 
 Measured this iteration (do not re-measure):
 
@@ -1609,7 +1663,7 @@ Measured residuals of earlier iterations (do not re-measure):
   stays a build error because a boxed value never holds an Array and its own
   class may define the reader — the same `cr_user_method_ok`-on-a-poly-receiver
   gap that keeps `test_poly_attr_reader_shadows_builtin` a BUILDFAIL.
-- The inventory is untouched by iterations 20-23 of the resumed loop (33 rows, 0
+- The inventory is untouched by iterations 20-24 of the resumed loop (33 rows, 0
   fixable).
 
 Unchanged parked frontier (largest sole-obstacle buckets, all with a written
