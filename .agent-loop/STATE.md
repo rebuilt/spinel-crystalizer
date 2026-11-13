@@ -1,6 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 969: `&:sym` over a two-value chain
+Last updated: 2026-11-13 (iteration 970: an optional parameter whose default is
+literally `nil` is emitted NILABLE. Crystal rejects
+`def initialize(p : String, h : String = nil)` with "can't restrict Nil to
+String" as soon as any instantiation omits the argument, and the analyzer types
+the parameter from what the body does with it — a body that only STORES it is a
+String when every VISIBLE call site passes one, while an omitting call site
+through a class VALUE is invisible to every call-site scan. The new
+`cr_scan_nil_default_params` marks every `= nil` optional parameter nilable
+unless the body uses it as a non-nil-safe method receiver without nil-testing
+it (`cr_body_uses_local_recv`/`cr_body_tests_local`, the pair iteration 885
+already uses); the ivar it is stored into follows through
+`cr_param_is_nilable`, and the old `opt_nil_omit` refusal is skipped for a
+widened parameter. That is **+3 PASS**
+(`test_nil_default_param_widens_to_poly`, `test_nil_value_class_union`,
+`test_unless_return_path_hash` REFUSED→PASS) with 0 PASS regressions, 3
+REFUSED→BUILDFAIL exposures at their real next seam (`SpStr#[]?`, an
+`sp_store_any` Symbol argument, `Int64#[]`) and no new DIFF; the manifest delta
+is exactly those nine programs, all re-run through the corpus harness. The
+item's stated target `test_class_value_new_optional_param` keeps its BUILDFAIL:
+measured, its NEXT seam is `k.new(u)` on a Class value whose union includes a
+zero-argument constructor (`wrong number of arguments for 'NoArgs.new'`), i.e.
+the parked class-object model — hand-patching the parameter and deleting the
+`NoArgs` probe makes the rest print CRuby's answers. Parked in BLOCKERS. Gate
+green (manifest PASS at 9,159 programs / 2,068 emitted, inventory PASS at 33
+rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,926 /
+DIFF 32 / BUILDFAIL 108 / REFUSED 7,091** (2,068 emitted), for the driver's
+next full run to confirm. Recorded in
+`experiments/2026-11-13-nil-default-optional-param.md`. The adoption notes below
+still stand: the next ADOPTION must confirm the driver's run counts and
+reconcile the three stale inventory rows (`test_dir_entries_children`,
+`test_ivar_recv_before_boxed_index_user_brackets`, `test_dir_full_surface`).
+
+Previous entry: 2026-11-13 (iteration 969: `&:sym` over a two-value chain
 narrows the packed pair's count instead of casting it. `e.map(&:first)` over an
 `each_with_index` chain is desugared to
 `x = __spa[0]; __spa.size > 1 ? x.first(__spa[1]) : x.first`, and the
@@ -1399,28 +1431,43 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **an optional parameter whose default is `nil` is emitted NILABLE** —
-`test_class_value_new_optional_param` (BUILDFAIL at HEAD) emits
-`def initialize(p : String, h : String = nil)`, which Crystal rejects
-(`can't restrict Nil to String`): Ruby's `h = nil` default makes the parameter
-accept nil, so the emitted annotation must be `String?`. The fix belongs where a
-def's parameter types are spelled (the same seam `cr_scan_nilable_params` uses
-to widen a parameter whose body nil-tests it, iteration 885): a default that is
-literally `nil` makes the parameter nilable, including a Struct's synthesized
-constructor. Measure over every program whose emitted `.cr` contains
-` = nil)` in a def signature (the manifest delta is the complete changed set)
-and re-run the whole delta before landing. Expected 1 BUILDFAIL→PASS; the same
-family may cover `test_if_ivar_generated_writer`, which passes `nil` to a
-definite `Int64` parameter of a generated `initialize` (`Point.new(nil)`) —
-check whether that is the same rule or the call-site nil boundary of iteration
-885.
+Next: **a two-argument String slice on a maybe-mutable-String receiver is
+emitted as an `SpStr#[]?` call that does not exist** —
+`test_byref_optional_param` (EXPOSED this iteration: it moved REFUSED→BUILDFAIL
+when the `= nil` optional parameter rule landed) builds
+`def fill_reads(io : String | SpStr, n : Int64 = io.size())` and then fails at
+`puts("#{label} #{s.size()} #{s[0_i64, 3_i64]?.inspect()}")` with
+`undefined method '[]?' for SpStr`. The REASON: the mut-slice arm in the `[]`
+case (`argc == 2 && g->nil_ok && (rt == TY_STRBUF || cr_value_is_spstr(g,
+recv))`, which emits `sp_mut_slice(...)` and whose helper
+`cr_emit_helper_block` already appends when `uses_mut_slice`) does not answer
+for this receiver's analyzer type, so a later String arm appends `?` to a plain
+`[]` — and `SpStr` has neither `[]?` nor a two-argument `[]`. Measure the
+receiver's `rt`/`cr_value_is_spstr` answer for this local first, then either
+widen the arm's gate (and if the emitter needs a NON-nil two-argument `[]` for
+an SpStr, add that helper deliberately, with Ruby's IndexError text) — the
+manifest delta is the complete changed set, and the whole delta must be re-run.
+Expected 1 BUILDFAIL→PASS.
 
-Adoption notes (the frozen baseline is from iteration 917, so it lags ~50
+Adoption notes (the frozen baseline is from iteration 917, so it lags ~55
 iterations of gains): the next ADOPTION must confirm the driver's run counts and
 reconcile three stale inventory rows — `test_dir_entries_children` (PASS,
 error-message-text), `test_ivar_recv_before_boxed_index_user_brackets` (PASS;
 iteration 936's item was void) and `test_dir_full_surface` (BUILDFAIL→PASS) —
 dropping their inventory and baseline rows.
+
+The other two exposures iteration 970 leaves (measured next seams, both single
+programs, do not re-measure the first error):
+- `test_inlined_return_under_ensure`: `expected argument #2 to 'sp_store_any' to
+  be Symbol, not (String | Symbol | Nil)` — a boxed-array store whose boxed
+  value kind disagrees with the `sp_store_any` overload set.
+- `test_masgn_param_target_widens`: `undefined method '[]' for Int64` — a
+  multiple assignment whose PARAMETER target keeps the analyzer's scalar type.
+The item's stated target `test_class_value_new_optional_param` is now one seam
+past the nilable declaration: `k.new(u)` on a Class value whose union includes a
+zero-argument constructor (the parked class-object model, BLOCKERS 2026-11-13).
+`test_if_ivar_generated_writer` was checked and is a different shape (it assigns
+`@w = nil` in `initialize`; it has no `= nil` optional parameter).
 
 Measured residuals of the last iterations (do not re-measure):
 
@@ -1432,8 +1479,8 @@ Measured residuals of the last iterations (do not re-measure):
   A COMPUTED range bound keeps its refusal on purpose:
   `test_range_wide_ends_and_int_bit_range` is refused only because it also
   overflows in `(a..b).min` on a huge Integer Range, which the bit arm's
-  removal exposed as a wrong answer; that Range-arithmetic overflow is a rung of
-  its own. A Bignum receiver keeps the refusal (`test_integer_bit_read_never_nil`
+  removal exposed as a wrong answer; that Range-arithmetic overflow is a rung
+  of its own. A Bignum receiver keeps the refusal (`test_integer_bit_read_never_nil`
   reaches `an integer that overflows 64 bits` behind it,
   `test_issue_3156` likewise).
 - `sp_first_any`'s generic UNION arm is gated on `uses_first_any_union` (a poly
@@ -1441,8 +1488,7 @@ Measured residuals of the last iterations (do not re-measure):
   stays a build error because a boxed value never holds an Array and its own
   class may define the reader — the same `cr_user_method_ok`-on-a-poly-receiver
   gap that keeps `test_poly_attr_reader_shadows_builtin` a BUILDFAIL.
-- The inventory is untouched by iteration 969 (33 rows, 0 fixable); the three
-  stale rows an adoption must reconcile are listed above.
+- The inventory is untouched by iteration 970 (33 rows, 0 fixable).
 
 Unchanged parked frontier (largest sole-obstacle buckets, all with a written
 reason in BLOCKERS.md): poly/unknown ivars 153 (the boxed-container model), the

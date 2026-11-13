@@ -21454,3 +21454,32 @@ corpus harness and no other status changed. Gate green (manifest PASS at 9,159
 programs / 2,062 emitted, inventory PASS at 33 rows, ledger agree=109
 refuse=18 diverge=2). Counts at HEAD: **PASS 1,923 / DIFF 32 / BUILDFAIL 105 /
 REFUSED 7,097** (2,062 emitted), for the driver's next full run to confirm.
+
+## Phase: an optional parameter with a `nil` default is emitted nilable
+
+Crystal rejects `def initialize(p : String, h : String = nil)` with "can't
+restrict Nil to String" as soon as any instantiation omits the argument. The
+analyzer types the parameter from what the body does with it, so a body that
+merely stores it (`@h = h`) is a String when every visible call site passes one
+— and an omitting call site through a class VALUE is invisible to every
+call-site scan. Ruby's type for such a parameter is `String?` whatever the call
+sites look like, so `cr_scan_nil_default_params` marks every optional parameter
+whose default is literally `nil` nilable, unless the body uses it as a
+non-nil-safe method receiver without nil-testing it (`cr_body_uses_local_recv`
+/ `cr_body_tests_local`, the pair iteration 885 already uses). The ivar it is
+stored into follows through `cr_param_is_nilable`, and the old
+`opt_nil_omit` refusal is skipped for a widened parameter, whose `T?` default
+is legal now. A body that would really use nil as a receiver keeps that
+refusal (Ruby raises NoMethodError there; Crystal cannot narrow it).
+
+Three REFUSED programs reach PASS (`test_nil_default_param_widens_to_poly`,
+`test_nil_value_class_union`, `test_unless_return_path_hash`), two baselined
+PASSes hold, and three programs move REFUSED→BUILDFAIL at their real next seam
+(`SpStr#[]?`, an `sp_store_any` Symbol argument, `Int64#[]`); no DIFF is
+created and no inventory row changes. The manifest delta is exactly those nine
+programs. `test_class_value_new_optional_param`, the item's stated target,
+keeps its BUILDFAIL: with the declaration fixed its next seam is
+`k.new(u)` on a Class value whose union includes a zero-argument constructor —
+the parked class-object model, recorded in BLOCKERS. Gate green (manifest PASS
+at 9,159 programs / 2,068 emitted, inventory PASS at 33 rows, ledger
+agree=109 refuse=18 diverge=2).

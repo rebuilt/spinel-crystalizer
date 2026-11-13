@@ -1221,6 +1221,9 @@ static void cr_scan_spstr_params(CrGen *g);
 static int cr_iter_returns_self(const char *n);
 static int cr_call_may_nil(CrGen *g, int call);
 static void cr_scan_nilable_params(CrGen *g);
+static void cr_scan_nil_default_params(CrGen *g);
+static int cr_body_uses_local_recv(CrGen *g, int id, const char *name, int depth);
+static Scope *cr_scope_for_def(Compiler *c, int def_id);
 static void cr_scan_yield_ivar_types(CrGen *g);
 static void cr_scan_str_iter_block_risk(CrGen *g);
 static const char *cr_type_decl_leaf(const char *nm);
@@ -4324,6 +4327,43 @@ static void cr_scan_nilable_params(CrGen *g) {
       if (!lit_nil && !cr_body_tests_local(g, callee->body, cpn, 0)) continue;
       char ck[192];
       cr_pin_scope_key(ck, sizeof ck, callee, cpn);
+      cr_ns_add_key(&g->nilable_params, ck, NULL);
+    }
+  }
+}
+
+/* A Ruby optional parameter whose DEFAULT is literally `nil` accepts nil:
+   `def initialize(path, header = nil)` called with one argument binds header
+   to nil, and `h = nil` inside the body sees nil. The analyzer types the
+   parameter by what its body does with it (a String when every VISIBLE call
+   site passes a String), and Crystal then rejects the declaration itself with
+   "can't restrict Nil to String" as soon as any instantiation omits the
+   argument -- including the instantiation through a class VALUE
+   (`k.new(x)` for `k` a Class), which no call-site scan can see. Mark such a
+   parameter nilable (spelled `T?`) so the declaration and its nil default
+   agree; the ivar it is stored into widens through cr_param_is_nilable, and a
+   nil TEST narrows it. A body that uses the parameter as a real receiver
+   without testing it keeps the existing refusal (Ruby raises NoMethodError on
+   the nil, and Crystal cannot narrow it), which cr_emit_method names. */
+static void cr_scan_nil_default_params(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_DefNode) continue;
+    int params = nt_ref(nt, id, "parameters");
+    if (params < 0 || !sp_streq(nt_type(nt, params), "ParametersNode")) continue;
+    int opn = 0; const int *opts = nt_arr(nt, params, "optionals", &opn);
+    if (!opts || opn <= 0) continue;
+    Scope *s = cr_scope_for_def(g->c, id);
+    if (!s || s->body < 0) continue;
+    for (int i = 0; i < opn; i++) {
+      int dflt = nt_ref(nt, opts[i], "value");
+      if (dflt < 0 || nt_kind(nt, dflt) != NK_NilNode) continue;
+      const char *pn = nt_str(nt, opts[i], "name");
+      if (!pn || !pn[0]) continue;
+      if (cr_body_uses_local_recv(g, s->body, pn, 0) &&
+          !cr_body_tests_local(g, s->body, pn, 0)) continue;
+      char ck[192];
+      cr_pin_scope_key(ck, sizeof ck, s, pn);
       cr_ns_add_key(&g->nilable_params, ck, NULL);
     }
   }
@@ -36092,14 +36132,17 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
   int uniform_yrd = !s->yields || cr_scope_yield_arity_uniform(g, s);
   int poly_ok = !s->yields || !cr_has_unverified_poly_call(g);
   int pair = bgreads && blkparam0 < 0 && uniform_yrd && poly_ok;
-  /* The optional-nil-default check marks once; the loop below only reads. */
+  /* The optional-nil-default check marks once; the loop below only reads. A
+     parameter cr_scan_nil_default_params widened is `T?` and needs no refusal. */
   int opt_nil_omit = -1;
   {
     for (int i = 0; i < opn && opt_nil_omit < 0; i++) {
       int dflt = nt_ref(g->nt, opts[i], "value");
       if (dflt >= 0 && nt_kind(g->nt, dflt) == NK_NilNode &&
           cr_param_omitted_anywhere(g, s, reqn + i)) {
-        LocalVar *lv = scope_local(s, nt_str(g->nt, opts[i], "name"));
+        const char *onm = nt_str(g->nt, opts[i], "name");
+        if (onm && cr_param_is_nilable(g, s, onm)) continue;
+        LocalVar *lv = scope_local(s, onm);
         TyKind pt = lv ? lv->type : TY_UNKNOWN;
         Buf probe; memset(&probe, 0, sizeof probe);
         int concrete = cr_map_type(g, pt, &probe);
@@ -39115,6 +39158,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   }
   cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
+  cr_scan_nil_default_params(&g);
   cr_scan_str_iter_block_risk(&g);
   cr_scan_scan_blocks(&g);
   cr_scan_spstr_array_params(&g);
