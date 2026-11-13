@@ -86,6 +86,8 @@ typedef struct {
   int in_cbody_stmt;  /* emitting a detached class-body statement: a grafted
                          class_eval text's local is spelled as a class variable
                          (a constant initializer cannot name a local). */
+  int in_type_body;   /* emitting inside a class/module body: a `self` there is
+                         the type, not Ruby's top-level main object. */
   NameSet graft_gvars;/* those class variables, once their type is annotated */
   NameSet poly_arrays;/* locals declared Array(SpValue) (a widened empty `[]`):
                          a push to one boxes, but a push to a concrete array --
@@ -536,6 +538,8 @@ typedef struct {
   NameSet ivar_set_names; /* ivar names (with @) set by instance_variable_set. */
   int uses_object_new;  /* `Object.new` was emitted as SpObject.new (Crystal's
                            Object is abstract and cannot be instantiated). */
+  int uses_main_object; /* the program's top-level `self` exists: the main
+                           object (SpMain/SP_MAIN) is emitted for it. */
   int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
                            the emitted per-class name table. */
   int uses_const_get;   /* a dynamic `const_get(sym)` was emitted as the
@@ -13134,6 +13138,19 @@ static int cr_program_object_method(CrGen *g, const char *name) {
   return 0;
 }
 
+/* True when the program reopens the core Object with `name` as a PRIVATE
+   instance method (`class Object; private :helper; def helper; end; end`,
+   which is also what a `module Kernel` + `module_function` desugars to).
+   Ruby allows such a method only through a receiverless call or literal
+   `self.`; an explicit receiver is a NoMethodError. Crystal has no
+   visibility at all, so the call site has to spell the raise. */
+static int cr_object_method_private(CrGen *g, const char *name) {
+  if (!name) return 0;
+  int oci = comp_core_class(g->c, CORE_OBJECT);
+  if (oci < 0) return 0;
+  return comp_method_vis_declared(g->c, oci, name, NULL) == SP_VIS_PRIVATE;
+}
+
 /* True when the program reopens the builtin class `cname` with an instance
    method `name`. Ruby's ancestry puts such a method ahead of Object's for that
    class's instances, and the emitter does not model a reopened builtin's
@@ -14691,7 +14708,17 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       /* Crystal's self has the same instance/class meaning as Ruby's inside a
          method body. Inside an instance_eval/instance_exec block Ruby rebinds
          self to the receiver, so the receiver's temp is spelled instead. */
-      buf_puts(b, g->self_subst ? g->self_subst : "self");
+      if (g->self_subst) { buf_puts(b, g->self_subst); return; }
+      /* Ruby's top-level `self` is the `main` object: a program that reopens
+         `class Object` reaches its methods there with a receiverless call,
+         which is what the analyzer resolved to a `self` receiver, and a
+         top-level `def`'s body sees main too (its only callers are bare
+         calls). Crystal's top level has no self at all, so main is emitted as
+         a synthesized object (the SpMain emission in codegen_program_crystal).
+         A CLASS BODY's `self` is the type, not main, hence the in_type_body
+         guard. */
+      if (g->cur_class < 0 && !g->in_type_body) { buf_puts(b, "SP_MAIN"); return; }
+      buf_puts(b, "self");
       return;
     case NK_ArrayNode: {
       int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
@@ -32497,6 +32524,35 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
        Object-method handling and must keep it. */
     int obj_meth = !bare && cr_program_object_method(g, name) &&
                    !cr_reopened_builtin_method(g, name);
+    /* Ruby's visibility, the explicit-receiver half: a PRIVATE method of the
+       program's own Object reopening is reachable only by a receiverless call
+       (or literal `self.`) -- `5.helper` is a NoMethodError. Crystal has no
+       visibility on a reopened Object, so the call would otherwise succeed.
+       The receiver is evaluated first (Ruby evaluates it) and named by its
+       runtime class, as CRuby's message does. Narrow on purpose: a receiver
+       whose own class answers the name keeps its method, a literal `self.`
+       receiver is a legal private call, and a poly/unknown receiver (where
+       some class might answer it) keeps the old spelling. */
+    if (obj_meth && recv >= 0 && nt_kind(g->nt, recv) != NK_SelfNode &&
+        name[0] && name[strlen(name) - 1] != '=' &&
+        rt != TY_POLY && rt != TY_UNKNOWN && cr_object_method_private(g, name)) {
+      int dci = -1;
+      int rci = ty_is_object(rt) ? ty_object_class(rt) : -1;
+      int oci = comp_core_class(g->c, CORE_OBJECT);
+      if (!(rci >= 0 && comp_method_in_chain(g->c, rci, name, &dci) >= 0 &&
+            dci != oci)) {
+        char vtmp[32];
+        snprintf(vtmp, sizeof vtmp, "__spvr%d", g->tmp_seq++);
+        g->uses_no_method_error = 1;
+        buf_puts(b, "(begin\n");
+        buf_printf(b, "%s = ", vtmp);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, "\nraise NoMethodError.new(\"private method '%s' called "
+                      "for an instance of #{sp_ruby_class_name(%s)}\")\nend)",
+                   name, vtmp);
+        return;
+      }
+    }
     /* The callee's scope, so an argument at a widened parameter position can be
        boxed to match its SpValue parameter type. */
     if (user_meth) callee = cr_callee_scope(g, name, rt, bare);
@@ -36460,6 +36516,8 @@ static int cr_emit_gap_ivar_decl(CrGen *g, ClassInfo *ci, const char *name,
 
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node) {
+  int saved_type_body = g->in_type_body;
+  g->in_type_body = 1;
   g->nclasses++;
   /* Ruby has no class-name length limit; the emitted spelling does, because
      every site that names the type writes into a fixed buffer. Refuse a name
@@ -37589,6 +37647,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
   }
 
   buf_puts(b, "end\n");
+  g->in_type_body = saved_type_body;
 }
 
 /* A top-level `Name = Struct.new(...)` / `Data.define(...)` definition. The
@@ -37802,6 +37861,29 @@ static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
    needs the same spellings (`k__main1`) for its one flat namespace. */
 void mc_number_versions(Compiler *c);
 
+/* True when the TOP-LEVEL scope mentions `self`. Ruby's top-level self is the
+   `main` object, which Crystal has no spelling for ("there's no self in this
+   scope"), so a program that has one needs the synthesized main object (see
+   the SpMain emission in codegen_program_crystal). A CLASS or MODULE body is
+   skipped: its `self` is the type. A top-level `def`'s body counts -- its only
+   callers are bare calls, so its self is always main too. */
+static int cr_top_mentions_self(const NodeTable *nt, int id, int depth) {
+  if (id < 0 || depth > 200) return 0;
+  NodeKind k = nt_kind(nt, id);
+  if (k == NK_SelfNode) return 1;
+  if (k == NK_ClassNode || k == NK_ModuleNode) return 0;
+  int nr = nt_num_refs(nt, id);
+  for (int i = 0; i < nr; i++)
+    if (cr_top_mentions_self(nt, nt_ref_at(nt, id, i), depth + 1)) return 1;
+  int na = nt_num_arrs(nt, id);
+  for (int i = 0; i < na; i++) {
+    int n = 0; const int *a = nt_arr_at(nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_top_mentions_self(nt, a[j], depth + 1)) return 1;
+  }
+  return 0;
+}
+
 char *codegen_program_crystal(const NodeTable *nt) {
   Compiler *c = comp_new(nt);
   analyze_program(c);
@@ -37817,6 +37899,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
      around each rescue clause are emitted only when it is actually mentioned. */
   g.uses_last_error = cr_mentions_last_error(&g, c->scopes[0].body);
   g.uses_exc_cause = cr_mentions_cause(&g, c->scopes[0].body);
+  /* Ruby's top-level `self` is the `main` object; see cr_top_mentions_self. */
+  g.uses_main_object = cr_top_mentions_self(nt, c->scopes[0].body, 0);
   cr_scan_globals(&g, c->scopes[0].body);
   cr_scan_named_errors(&g, c->scopes[0].body);
   g.uses_std_filter = cr_program_non_std_exc(&g);
@@ -38569,6 +38653,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
   }
 
+  /* The `main` object: Ruby's top-level `self` (see cr_top_mentions_self), the
+     receiver a receiverless call to a program's reopened `class Object`/`module
+     Kernel` method resolves to. A Reference subclass instance IS an Object --
+     it inherits every method the program added to class Object -- while
+     Crystal's own top level has no self at all. `self.name` makes
+     sp_ruby_class_name (and so `.class`) answer Ruby's `Object`, and the
+     inspect/to_s pair render Ruby's `main`. */
+  if (g.uses_main_object) buf_puts(&b,
+    "class SpMain\n"
+    "  def self.name : String\n"
+    "    \"Object\"\n"
+    "  end\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << \"main\"\n"
+    "  end\n"
+    "  def to_s(io : IO) : Nil\n"
+    "    io << \"main\"\n"
+    "  end\n"
+    "end\n"
+    "SP_MAIN = SpMain.new\n\n");
+
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
      available to the executable statements that follow -- matching Ruby, where a
      def/class/module is visible throughout regardless of its position. */
@@ -38714,7 +38819,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
           for (int j8 = 0; j8 < g.ncb; j8++)
             if (g.cb_cls[j8] == ci8 && g.cb_def[j8] == tstmts[k]) {
               g.in_cbody_stmt = cbs_vars;
+              /* The statement runs INSIDE the reopened type, so a `self` here
+                 is the type, not Ruby's top-level main object. */
+              int sav_tb = g.in_type_body;
+              g.in_type_body = 1;
               cr_emit_stmt(&g, g.cb_node[j8], &b, 1);
+              g.in_type_body = sav_tb;
               g.in_cbody_stmt = 0;
             }
           buf_puts(&b, "end\n");
@@ -40148,6 +40258,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
      when a call exists. */
   if (g.uses_object_new) buf_puts(&b,
     "class SpRbObject < Reference\n"
+    "  def self.name : String\n"
+    "    \"Object\"\n"
+    "  end\n"
     "end\n\n");
 
   /* A compound arithmetic assignment on a NILABLE Integer ivar: Ruby raises

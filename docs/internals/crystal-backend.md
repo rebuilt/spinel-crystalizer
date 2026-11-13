@@ -21140,3 +21140,34 @@ re-ran with no other transition and 0 PASS regressions. Counts at HEAD read
 **PASS 1,896 / DIFF 32 / BUILDFAIL 108 / REFUSED 7,121**. Residual (reached by
 no corpus program): an aliased value (`y.push(x)` after `x = y`) is deliberately
 not a self-hold, because copying it would break Ruby's aliasing.
+
+Iteration 962 (M3): the top-level-self model. Ruby's top-level `self` is the
+`main` object: a receiverless call to a method the program's `class Object`
+reopening defines reaches it there, and a top-level `def`'s body sees it too
+(its only callers are bare calls). Crystal's top level has no self at all
+(`there's no self in this scope`) and a bare top-level call cannot reach a
+reopened Object method either (`undefined local variable or method 'plain_helper'
+for top-level`) — both probed — so iteration 956's two BUILDFAIL exposures
+needed a synthesized main object, not a dropped receiver.
+`cr_top_mentions_self` scans the top level (skipping class/module bodies, where
+`self` is the type) and the emitter then writes `class SpMain` +
+`SP_MAIN = SpMain.new`: a plain instance IS an Object (it inherits every method
+the program added to `class Object`), `def self.name` makes
+`sp_ruby_class_name` — and so `.class` — answer Ruby's `Object`, and
+inspect/to_s render Ruby's `main`. A `self` in the top-level scope or in a
+top-level def body is spelled `SP_MAIN`; the new `in_type_body` flag (set by
+`cr_emit_class` and by the Pass-2 class-body replay) keeps a class body's
+`self` the type. Two further seams the two targets exposed: `SpRbObject` also
+names itself `Object` (a program's `Object.new` instance rendered "SpRbObject"),
+and a PRIVATE method of the program's own Object reopening reached with an
+explicit receiver — exactly what `module Kernel` + `module_function` desugars to
+— now raises Ruby's `private method '<n>' called for an instance of <class>`,
+because Crystal has no visibility at all and `5.helper` used to call it.
+`test/object_reopen_implicit_self` and `test/kernel_reopen_public_receiver`
+BUILDFAIL→PASS, byte-identical to CRuby; the manifest delta is exactly the 15
+programs whose top-level scope mentions `self`, and all 15 re-ran with no other
+transition and 0 PASS regressions (the 97-program `class Object`/`module Kernel`
+reopen subset moved only those two). Counts at HEAD read **PASS 1,898 / DIFF 32
+/ BUILDFAIL 106 / REFUSED 7,121**. Residual (reached by no corpus program): a
+poly/unknown receiver keeps the old private-call spelling, and a protected
+Object method is not modelled.

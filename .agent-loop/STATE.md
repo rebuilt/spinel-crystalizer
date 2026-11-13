@@ -1,6 +1,31 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 961: the self-holding local's pin kind — residual
+Last updated: 2026-11-13 (iteration 962: the top-level-self model — iteration 956's
+two BUILDFAIL exposures. Ruby's top-level `self` is the `main` object, and Crystal's
+top level has neither a `self` nor a way to reach a reopened Object method with a
+bare call (both probed), so the emitter now synthesizes one: `cr_top_mentions_self`
+scans the top level (skipping class/module bodies, whose `self` is the type) and
+`class SpMain` + `SP_MAIN = SpMain.new` is emitted for such a program. A plain
+instance IS an Object (it inherits the program's reopened Object methods),
+`def self.name` makes `.class` answer `Object`, and inspect/to_s render Ruby's
+`main`; a `self` in the top-level scope or a top-level def body is spelled
+`SP_MAIN`, with the new `in_type_body` flag keeping a class body's `self` the
+type. Two seams the targets exposed: `SpRbObject` now names itself `Object`
+(`Object.new.me.class` rendered "SpRbObject"), and a PRIVATE method of the
+program's Object reopening reached with an explicit receiver — what `module
+Kernel` + `module_function` desugars to — now raises Ruby's `private method
+'<n>' called for an instance of <class>` (Crystal has no visibility, so
+`5.helper` used to call it). `test/object_reopen_implicit_self` and
+`test/kernel_reopen_public_receiver` BUILDFAIL→PASS, byte-identical to CRuby;
+manifest delta exactly the 15 programs whose top-level scope mentions `self`,
+all re-ran with 0 other transitions and 0 PASS regressions (the 97-program
+`class Object`/`module Kernel` reopen subset moved only those two). Gate green
+(manifest PASS at 9,159 programs / 2,038 emitted, inventory PASS at 33 rows,
+ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,898 / DIFF 32 /
+BUILDFAIL 106 / REFUSED 7,121**. See
+`experiments/2026-11-13-top-level-self.md`.)
+
+Previous entry: 2026-11-12 (iteration 961: the self-holding local's pin kind — residual
 of 957. `cr_scan_self_hold_arrays` (954) registers a local stored into itself
 (`a.concat(a, a)`) and the binding emits `sp_boxed_arr(...)`, so the local holds
 an `Array(SpValue)` even when the analyzer kept a concrete element type, but
@@ -1177,25 +1202,26 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **the top-level-self model** — the two BUILDFAIL exposures of iteration 956,
-`test/kernel_reopen_public_receiver` and `test/object_reopen_implicit_self`
-(both REFUSED at the 1,882 baseline, so neither is a regression; both build now
-and stop on Crystal's `there's no self in this scope`). Measured at 961: the
-object_reopen program's failure is line `p(self.plain_helper())` — a RECEIVERLESS
-call in the TOP-LEVEL scope to a method the program's `class Object` reopening
-defines is emitted `self.plain_helper()`, and Crystal's top level has no `self`.
-The cheapest first slice is therefore to emit a receiverless call BARE when
-`comp_scope_of` says the call sits in the top-level scope (and, for the
-kernel_reopen program, the same for a call the reopened `module Kernel` supplies,
-plus whatever `p me.class` needs once the first error is gone — measure it with
-`crystal build` after the first fix, not by reading the whole program). If a bare
-top-level call then fails to resolve (Crystal's `main` cannot reach a method
-defined on a reopened core type), the fuller model is a synthesized top-level
-`main` object emitted as `SpRbObject` with the reopened Object/Kernel methods on
-it; only take that if the cheap slice cannot carry the two programs. Expect
-+2 PASS and the 94-program `class Object`/`module Kernel` reopen corpus as the
-wider frontier; run that subset (grep `reopen .*Object|module Kernel`) before
-landing.
+Next: **the boxed-ivar `concat`** — the one BUILDFAIL left in the 97-program
+`class Object`/`module Kernel` reopen subset, `test/object_method_ivar_append_handle`
+(the exposure iteration 956 opened, and the residual recorded at 917–918).
+Measured at 962: inside a `class Object` method the receiver's ivar is read
+through `sp_ivar_get_dyn((self), :"@x")`, which answers a BOXED `SpValue` (the
+Object class does not know the concrete class's slot type), so
+`def addx(s) = @x.concat(s, "!")` emits `sp_concat_n(SpValue, s, "!")` and the
+helper's generic body `d.each { |x| r.concat(x) }` fails with
+`undefined method 'concat' for SpValue`. The `<<` sibling in the same program
+already works: iteration 9xx's gated `sp_ivar_get_shovel(v : SpValue, x)` spells
+the box's arms (SpStr → in-place append through `sp_str_append_any`, a plain
+String → Ruby's `FrozenError`, Integer → `Integer#<<`, else NoMethodError). The
+cheapest experiment is the multi-argument twin: a gated
+`sp_ivar_get_concat(v : SpValue, *args)` with the same kind arms plus the Array
+arm (elements boxed into an `Array(SpValue)` raw), emitted at the call site when
+the receiver is a boxed ivar read and the name is `concat` with 1+ arguments —
+hand-patch the emitted `.cr` first (the program also prints the answer of
+`b.appx("Q")`, `b.x` after `b.addx`, and a stale alias `y`, so the in-place
+identity must be right before it lands). Expect +1 PASS and no other transition
+over the 97-program reopen subset.
 
 Then (unchanged): residual of iteration 958 (reached by no corpus program): a
 `super` inside a module stays refused even when the program defines the Object
