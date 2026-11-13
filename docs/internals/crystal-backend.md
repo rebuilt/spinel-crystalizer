@@ -21245,3 +21245,45 @@ Eight programs go REFUSED→PASS with 0 new DIFF (`exception_real_objects`,
 emitted programs re-emit (the whole-corpus manifest delta of a prelude
 addition). Counts at HEAD: **PASS 1,907 / DIFF 32 / BUILDFAIL 105 / REFUSED
 7,113** (the eight gains), for the driver's next full run to confirm.
+
+### Iteration 14 (2026-11-13): `Integer#[]` bit reads
+
+The refuse survey over run `20261113-000517` (9,159 programs; 2,180
+sole-obstacle) put the leading buckets at poly/unknown ivars 153, the immutable
+String `<<` 95, `rescue NoMethodError` 87 (parked at iteration 964), the
+lambda/proc kind 84, pattern matching 72, class-body statements 60 and 64-bit
+integer overflow 58; the smaller named buckets are `Hash#key?` on a boxed value
+11 (measured and reverted the same turn: the arm works, but 8 of the 11 then hit
+`Index out of bounds` on an array read past its end — the parked nil-extension
+element read — so it would have traded 8 named refusals for 1 PASS) and `proc` 40
+/ `method` 39 / `Rational` 31 in the method-name long tail. The one rung taken
+is `Integer#[]` (10 sole-obstacle programs, one arm, and the C backend's
+already-probed spec).
+
+The arm now claims a 64-bit receiver with integer index arguments only, and the
+gated prelude ports the C helpers (`sp_int_bit`, `sp_int_bit_range`,
+`sp_range_bit_width`'s width rule as `sp_int_bit_slice`): `n[i]` is
+`(n >> i) & 1` in the infinite two's-complement view (a negative index is 0, an
+index at/above the word is the sign bit), `n[start, len]` shifts left for a
+negative start and masks `len` bits (`len <= 0` is Ruby's all-ones field), and
+`n[range]` is the same field `last - start + 1` bits wide, with an exclusive
+empty range answering 0 and a beginless one raising Ruby's
+`ArgumentError: The beginless range for Integer#[] results in infinity`. A
+computed range bound keeps the refusal (every corpus program with one hides an
+unrelated emitter gap behind it, and a Float/String bound has other Ruby
+semantics); a Bignum receiver keeps the refusal, and because the arm no longer
+swallows the receiver, `(2**70)[70]` now refuses by name ("an integer that
+overflows 64 bits") instead of silently building an overflowing `2_i64 ** 70`.
+`numeric_tower_remainder` and `int_word_end_ranges` were hand-verified
+byte-identical to CRuby first; the exclusive-empty-range width was the one bug
+that measurement caught (the first version subtracted the exclusive end before
+the emptiness test and answered 2 for `5[1...1]`).
+
+Five programs go REFUSED→PASS (`int_bit_beginless_raises`,
+`int_bracket_skip_sym_idx`, `integer_bit_index_clamped`, `int_word_end_ranges`,
+`numeric_tower_remainder`) and one REFUSED→BUILDFAIL exposure moves to its next
+seam (`symbol_proc_pair_block_locals`, an unrelated `first(n)` desugar on a
+Tuple). The manifest delta is exactly those six programs, the 11-program subset
+reads 5 PASS / 5 REFUSED / 1 BUILDFAIL, and the gate is green with the inventory
+unchanged at 33 rows. Counts at HEAD: **PASS 1,912 / DIFF 32 / BUILDFAIL 106 /
+REFUSED 7,107** (2,052 emitted), for the driver's next full run to confirm.

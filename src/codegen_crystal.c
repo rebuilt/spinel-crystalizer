@@ -636,6 +636,8 @@ typedef struct {
                             default-aware helper is appended. */
   int uses_hash_dig_any; /* Hash#dig with such a key; Ruby's nil-for-a-miss
                             helper is appended. */
+  int uses_int_bit;     /* Integer#[] bit read / bit field was emitted; the
+                           clamped shift helpers are appended. */
   int uses_flt_mod;     /* a Float `%`/`modulo` was emitted; CRuby's flodivmod
                            (signed-zero) helper is appended. */
   int uses_object_id_boxed; /* object_id on a boxed value; the unwrapper is
@@ -1254,6 +1256,7 @@ static int cr_call_body_literal_array(CrGen *g, int call);
 static int cr_call_widen_boxed(CrGen *g, int call);
 static int cr_in_block_of_widen_boxed(CrGen *g, int id);
 static int cr_node_is_spvalue(CrGen *g, int id);
+static int cr_int_bit_range_ok(CrGen *g, int id);
 static int cr_recv_boxed_global(CrGen *g, int id);
 static int cr_getter_answers_boxed_ivar(CrGen *g, int recv);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
@@ -21547,8 +21550,38 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     TyKind rt = comp_ntype(g->c, recv);
     /* Ruby's Integer#[] is a bit read; Crystal's Int has no []. (`[]` is
        special-cased before the missing-method table, so it needs its own guard.)
-       A Symbol#[] slice is likewise rejected below by the plain emission. */
+       A Symbol#[] slice is likewise rejected below by the plain emission.
+       Claimed only for a 64-bit receiver with integer index arguments (the C
+       backend's own rule): a non-integer index (a Symbol/String subscript on an
+       int-typed unpinned param) and a Bignum receiver stay refused. Leaving the
+       receiver unemitted here also keeps `(2**70)[70]` honest -- the TY_BIGINT
+       node behind it is then refused by name instead of building an overflowing
+       `2_i64 ** 70`. */
     if (rt == TY_INT || rt == TY_BIGINT) {
+      int shape = 0;
+      if (rt == TY_INT && block < 0) {
+        if (argc == 1) {
+          if (comp_ntype(g->c, argv[0]) == TY_INT) shape = 1;
+          else if (cr_int_bit_range_ok(g, argv[0])) shape = 2;
+        } else if (argc == 2 && comp_ntype(g->c, argv[0]) == TY_INT &&
+                   comp_ntype(g->c, argv[1]) == TY_INT) {
+          shape = 3;
+        }
+      }
+      if (shape) {
+        g->uses_int_bit = 1;
+        buf_puts(b, shape == 1 ? "sp_int_bit(" :
+                        shape == 2 ? "sp_int_bit_slice(" : "sp_int_bit_range(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        if (shape == 3) {
+          buf_puts(b, ", ");
+          cr_emit_expr(g, argv[1], b);
+        }
+        buf_puts(b, ")");
+        return 1;
+      }
       cr_mark_unsupported(g, id, "Ruby's Integer#[] bit read has no Crystal form");
       buf_puts(b, "nil");
       return 1;
@@ -23476,6 +23509,20 @@ static int cr_top_self_class(CrGen *g, int recv) {
   call_args(g->nt, recv, &argc);
   if (argc != 0 || nt_ref(g->nt, recv, "block") >= 0) return 0;
   return cr_top_self(g, nt_ref(g->nt, recv, "receiver"));
+}
+
+/* A Range usable as an Integer#[] bit field: every present bound is an integer
+   LITERAL. A computed bound has the same semantics, but every corpus program
+   with one also hides an unrelated emitter gap behind this refusal (the
+   `range_wide_ends_and_int_bit_range` range-arithmetic overflow), so claiming it
+   would trade a named refusal for a wrong answer; a Float or String bound has
+   different Ruby semantics and is out either way. */
+static int cr_int_bit_range_ok(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_RangeNode) return 0;
+  int l = nt_ref(g->nt, id, "left"), r = nt_ref(g->nt, id, "right");
+  if (l >= 0 && nt_kind(g->nt, l) != NK_IntegerNode) return 0;
+  if (r >= 0 && nt_kind(g->nt, r) != NK_IntegerNode) return 0;
+  return 1;
 }
 
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
@@ -41809,6 +41856,43 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  m = x % y\n"
     "  m == 0.0 ? ((1.0 / x) < 0 ? -0.0 : 0.0) : m\n"
+    "end\n\n");
+  if (g.uses_int_bit) buf_puts(&b,
+    "def sp_int_bit(n : Int64, i) : Int64\n"
+    "  idx = i.to_i64\n"
+    "  return 0_i64 if idx < 0\n"
+    "  return (n < 0 ? 1_i64 : 0_i64) if idx >= 64\n"
+    "  (n >> idx) & 1_i64\n"
+    "end\n"
+    "def sp_int_bit_range(n : Int64, start, len) : Int64\n"
+    "  s = start.to_i64\n"
+    "  l = len.to_i64\n"
+    "  shifted = if s >= 0\n"
+    "              s >= 64 ? (n < 0 ? -1_i64 : 0_i64) : (n >> s)\n"
+    "            else\n"
+    "              sh = -(s.to_i128)\n"
+    "              sh >= 64 ? 0_i64 : (n.to_u64! << sh.to_i64).to_i64!\n"
+    "            end\n"
+    "  mask = if l <= 0\n"
+    "           l == 0 ? 0_u64 : UInt64::MAX\n"
+    "         elsif l >= 64\n"
+    "           UInt64::MAX\n"
+    "         else\n"
+    "           (1_u64 << l) - 1_u64\n"
+    "         end\n"
+    "  (shifted.to_u64! & mask).to_i64!\n"
+    "end\n"
+    "def sp_int_bit_slice(n : Int64, r) : Int64\n"
+    "  lo = r.begin\n"
+    "  raise ArgumentError.new(\"The beginless range for Integer#[] results in infinity\") if lo.nil?\n"
+    "  lo64 = lo.to_i64\n"
+    "  hi = r.end\n"
+    "  return sp_int_bit_range(n, lo64, -1_i64) if hi.nil?\n"
+    "  excl = r.excludes_end?\n"
+    "  d = hi.to_i128 - lo64.to_i128\n"
+    "  return sp_int_bit_range(n, lo64, -1_i64) if d < 0\n"
+    "  return sp_int_bit_range(n, lo64, 64_i64) if d >= 64\n"
+    "  sp_int_bit_range(n, lo64, d.to_i64 + (excl ? 0_i64 : 1_i64))\n"
     "end\n\n");
   if (g.uses_flt_nd) buf_puts(&b,
     "def sp_flt_nd_round(x : Float64, n : Int64) : Float64 | Int64\n"

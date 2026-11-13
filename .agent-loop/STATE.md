@@ -1,6 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 964: the emitter's own exception classes
+Last updated: 2026-11-13 (iteration 965: `Integer#[]` bit reads. The refuse
+survey over the newest full run (`20261113-000517`, 9,159 programs; 2,180
+sole-obstacle) puts the leading buckets at poly/unknown ivars 153, the immutable
+String `<<` 95, `rescue NoMethodError` 87 (parked at 964), the lambda/proc kind
+84, pattern matching 72, class-body statements 60 and 64-bit overflow 58; the
+named buckets are `proc` 40, `method` 39, `Rational` 31, `class` 22,
+`respond_to?` 21, `freeze` 18, `frozen?` 15. `Hash#key? on a boxed value` (11)
+was measured and REVERTED: the arm works and one program passes, but 8 of the 11
+then hit `Index out of bounds` on an array read past its end (the parked
+nil-extension element read), so it would trade 8 named refusals for 8 wrong
+answers; recorded in BLOCKERS. The rung taken is `Integer#[]`: the arm now
+claims a 64-bit receiver with integer index arguments, and the gated prelude
+ports the C helpers (`sp_int_bit`, `sp_int_bit_range`, and `sp_range_bit_width`'s
+rule as `sp_int_bit_slice`) — `n[i]` is `(n>>i)&1` in the infinite
+two's-complement view, `n[start,len]` shifts left for a negative start and
+masks `len` bits, `n[range]` is that field `last-start+1` bits wide (an exclusive
+empty range is 0, a beginless one raises Ruby's ArgumentError text), a computed
+range bound and a Bignum receiver keep the refusal, and `(2**70)[70]` now
+refuses by name instead of building an overflowing `2_i64 ** 70`. Five
+REFUSED→PASS (`int_bit_beginless_raises`, `int_bracket_skip_sym_idx`,
+`integer_bit_index_clamped`, `int_word_end_ranges`, `numeric_tower_remainder`)
+and one REFUSED→BUILDFAIL exposure (`symbol_proc_pair_block_locals`, an unrelated
+`first(n)` Tuple desugar); the manifest delta is exactly those six programs and
+the 11-program subset reads 5 PASS / 5 REFUSED / 1 BUILDFAIL. Gate green
+(manifest PASS at 9,159 / 2,052 emitted, inventory PASS at 33 rows, ledger
+agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,912 / DIFF 32 /
+BUILDFAIL 106 / REFUSED 7,107**.)
+
+Previous entry: 2026-11-13 (iteration 964: the emitter's own exception classes
 now carry Ruby's names ON THE RAISE SIDE. `cr_exception_name` refused
 NoMethodError, TypeError, NameError and RangeError although the emitter DECLARES
 them for its own raise sites, so 201 corpus programs whose ONLY refusal was that
@@ -1257,424 +1285,56 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **re-survey the refusal/obstacle frontier from the newest full corpus run**
-(`scripts/crystal_obstacle_survey.sh`, and `scripts/crystal_buildfail_survey.sh`
-over the newest run dir), then take the largest bucket whose fix is a RUNG (one
-change that moves a family), not a singleton. The exception-class lever this
-iteration measured is now closed as far as it can go: 193 of the 201
-sole-obstacle programs are `rescue <Ruby-named class>` clauses, and claiming
-those is blocked on RAISE-SITE faithfulness, not on the mapping (measured: 42 of
-the 201 become wrong answers for 17 gains — see
-`experiments/2026-11-13-ruby-exception-classes-mapped.md`, whose measurements
-are the reason BLOCKERS records this rung as parked). The recorded sub-causes of
-those 42 are 11 `Index out of bounds` (the parked nil-extension element read),
-2 nil-assert receiver sites, and a tail of one-each (`beginless range`,
-`strftime`, `squeeze!` on a mutable String, `Money` coercion, ...).
+Next: **the `frozen?` half of the frozen rung** — 15 sole-obstacle programs
+(`method 'frozen?' is not available on this receiver (Crystal's Object has no
+such method)`) and the natural continuation of iterations 916 (the `SpFrz`
+identity registry + the user-object write-site checks) and 917 (the statically
+frozen String receiver, `concat`/`<<` raising Ruby's FrozenError). Take it as
+ONE item and measure first: classify the 15 receivers (a String literal/local
+written `.freeze`, a mutable `SpStr` handle, a boxed `SpValue`, an Array/Hash, an
+Immutable immediate) and hand-patch ONE program byte-identical to CRuby before
+emitting anything. Strings are the bulk: a plain Crystal String is a Reference
+whose freeze the `SpFrz` registry can already answer by `object_id`, and the
+`SpStr` handle needs its own flag (its mutators already funnel through
+`sp_mut_*`/`sp_str_shovel*`, so a `@frozen` check lands in one place). Do NOT
+extend it to Array/Hash mutation in the same step — the 18 `freeze` programs are
+a second rung whose mutator sites (`<<`, `push`, `[]=`, `delete`, `clear`,
+`map!`, `fill`, `sort!`, `concat`) each need a check.
 
-Residual of iteration 964 (measured; do NOT re-measure the wholesale mapping):
-`rescue NoMethodError`/`TypeError`/`NameError`/`RangeError` refuses by name, and
-`cr_exc_declared_class` is the gate. `cr_exception_name` answers all four, so a
-program that only RAISES one, subclasses one, or reads `.class` on one
-translates. The remaining Ruby exception names (`SystemCallError`,
-`FloatDomainError`, `IOError`, `LocalJumpError`, `SystemStackError`,
-`SocketError`, `UncaughtThrowError`, `LoadError`, `SystemExit`) stay refused:
-each needs its own runtime class and its raise sites audited.
+Measured residuals of iteration 965 (do not re-measure):
 
-Then (unchanged): residual of iteration 962's sibling note: the boxed Array
-`concat` — a `concat` through a boxed `SpBox(Array(T))` raw keeps the
-`NoMethodError` arm (Ruby's `Array#concat` widens in place; the `<<` shovel has
-the same recorded gap), needing the boxed-container model.
+- `Hash#key?` on a boxed hash (11 programs) is PARKED in BLOCKERS: the
+  `sp_hash_key_p_any` arm works and gives 1 PASS, but 8 of the 11 then hit
+  `Index out of bounds` on `[5, 6][ARGV.size + 7]` — the nil-extension element
+  read — so it would trade refusals for wrong answers.
+- `Integer#[]` is landed for integer indices and LITERAL integer range bounds.
+  A COMPUTED range bound keeps its refusal on purpose:
+  `test_range_wide_ends_and_int_bit_range` is refused only because it also
+  overflows in `(a..b).min` on a huge Integer Range, which the bit arm's
+  removal exposed as a wrong answer; that Range-arithmetic overflow is a rung of
+  its own. A Bignum receiver keeps the refusal (`test_integer_bit_read_never_nil`
+  reaches `an integer that overflows 64 bits` behind it,
+  `test_issue_3156` likewise).
+- `test_symbol_proc_pair_block_locals` is a REFUSED→BUILDFAIL exposure:
+  `def run(e) = e.map(&:first)` emits `first(n)` on the `each_with_index` pair
+  Tuple. That desugar is the next seam of the `&:sym` pair family.
+- The inventory is untouched by this step (33 rows, 0 fixable). At the next
+  ADOPTION the full run should confirm **PASS 1,912 / DIFF 32 / BUILDFAIL 106 /
+  REFUSED 7,107** (2,052 emitted), and the stale
+  `test_ivar_recv_before_boxed_index_user_brackets` inventory row AND its
+  baseline row must be dropped then (the program is PASS at HEAD; the
+  iteration-936 item was void).
 
-Exposures of iteration 956 (each was REFUSED at the 1,882 baseline, so none is a
-regression): `test_kernel_reopen_public_receiver` and
-`test_object_reopen_implicit_self` are now BUILDFAIL on Crystal's
-`there's no self in this scope` — a top-level `self.m(...)` / a top-level `me`
-answering self needs the top-level-self model, NOT this rung; and
-`test_object_method_ivar_append_handle` is BUILDFAIL inside `sp_concat_n`'s
-generic body (`undefined method 'concat' for SpValue`, the residual recorded at
-iterations 917–918). The 94 corpus programs that reopen `class Object`/`module
-Kernel` are the frontier this rung opened: the `object_method_ivar_*` cluster is
-parked on bigger representation items (a BasicObject subclass, class-method and
-top-level ivars, poly ivars) and the `kernel_reopen_*` cluster on
-keyword/rest parameters and `&block`.
-
-Residual of iteration 955 (reached by no corpus program): a callee parameter
-whose hash holds SpValues (`Hash(String, SpValue)` and friends) still receives
-the boxed `Hash(SpValue, SpValue)` literal while its own annotation says
-otherwise; routing it needs the boxed-container model.
-
-Residual of iteration 954 (no corpus program): `sp_cmp_any`'s Array arm uses
-OBJECT identity (`x.same?(y)`), where Ruby's guard is per recursion PAIR — two
-DISTINCT arrays holding themselves still recurse without bound. A self-holding
-local bound to an ARRAY LITERAL (`r = [1, 2]; r.push(r)`) keeps the existing
-widened-literal path (not measured against the new arm), and an aliased value
-(`r = other; r.push(r)`) is deliberately left alone because `sp_boxed_arr`
-copies.
-
-Residual of iteration 953 (no corpus program): a NILABLE Bool receiver
-(`Bool?`, Ruby's `NilClass#&` answers false and `NilClass#|`/`#^` answer from
-the operand's truthiness) keeps its build error — `cr_bool_bitop_truthy` requires
-a statically definite `TY_BOOL`, and Crystal's `Nil` has none of the three
-operators. The `@x |= v` ivar form is still refused by name for a non-arithmetic
-operator (the ivar arm's own rule).
-
-PARKED at 952 (measured, do NOT re-measure): `test/dup_untyped_index_write_shape`
-is the boxed-CONTAINER model, not the `Integer#[]` bit protocol the previous
-note proposed. With the `dup`-to-SpStr misdetection hand-patched to
-`copy = node.dup`, the first call site fails at
-`expected argument #2 to 'Array(SpValue)#[]=' to be SpValue, not (Int64 | SpValue)`
-(before any `[]`-for-Int64 error), because Ruby's `copy[0] = v` widens the
-container in place and Crystal's typed containers cannot; `copy` must be a
-dynamic boxed Array/Hash carrier. Its `cr_local_mutated_string` `[]=` evidence
-on a POLY `dup` receiver is a real but corpus-neutral misdetection (narrowing it
-alone buys no PASS).
-
-Residual of iteration 952 (no corpus program): a `dig` argument that is a
-program-defined method named `dig` on the receiver keeps its own path
-(`cr_user_method_ok`), and a BOXED-key Hash receiver (`cr_recv_pin_kind == 2`)
-keeps its native path although its `Hash#dig` miss is the same KeyError.
-
-
-Residual of iteration 951 (no corpus program): `cr_empty_literal_sibling_elem`
-only claims a LOCAL READ as the other arm; an empty literal beside a CALL or a
-non-empty literal keeps the boxed fallback (the analyzer's own type for the
-literal is what the arm before it consults). Its sibling question is the same
-push evidence the local's declaration uses, so a local pushed a foreign kind
-after the conditional keeps the boxed carrier.
-
-Residual of iteration 950 (no corpus program): the two new helpers cover a
-program class's own `[]` but a poly receiver holding a HASH with an Integer key
-still misses (a Hash member with `i` answers nil-or-value in Ruby; `sp_poly_at`
-raises NoMethodError there), and a Symbol/Regexp index on the integer arm is
-untouched. The multi-line-control wrap is applied at element/operand and hash
-KEY positions only; an `if` in a `range` endpoint or a block parameter default
-is not exercised by any corpus program.
-
-Residual of iteration 949 (no corpus program): the yield-ivar scan only claims a
-slot whose every write is a `yield`/nil AND whose call sites agree on one
-concrete ARRAY kind; a disagreeing or mixed slot keeps the `SpValue?`
-declaration and its build error (the boxed-container model).
-
-Measured at 949 and NOT taken as one rung (each is a UNION-member/boxed
-dispatch seam, the parked family): `test_call_arg_int_to_obj_cast` (`undefined
-method 'name' for (Holder | Wrapper)`), `test_hash_chunk_pair_params`
-(`even?` on `(Int64 | Symbol)`), `test_anon_superclass_user_reflection_method`
-(`ancestors` on `(Mod | String | Nil)`), `test_poly_string_method_vs_class_method`
-(`reverse` on `(Foo.class | String)`), `test_srange_step_enum_roots` (Crystal's
-`Range#step` compares with `>`; the range holds SpStr).
-Measured at 949 and CLOSED at 951: `test_poly_each_receiver_gc_root`'s
-`sp_store_any(Array(Sp_Box), Box(T))` was a WRONG carrier — the unbox spelled the
-class's Ruby name `Box`, not its emitted `Sp_Box`. Fixing the spelling exposed
-the second half (the empty conditional arm), which is what the 951 note above
-records.
-
-Residual of iteration 948 (measured; no corpus program): a boxed `message` on a
-non-exception value raises `ArgumentError` where Ruby raises `NoMethodError`,
-and `instance_of?` on a boxed value still compares the static SpValue type.
-PARKED at 944 by name (measured, three seams — do NOT re-measure):
-`test/bundle_classd_19` needs (1) a boxed `|`/`&`/`^` arm (CRuby's protocol was
-probed and is recorded in the experiment note and BLOCKERS), (2) an `when Int64`
-bit-extraction arm in `SpValue#[]` (Ruby's `Integer#[]`), and (3) an integer
-division for `arr[1][2] / 3`, which emits `/` on a narrowed cast read whose
-analyzer type is poly while its Crystal expression is `Int64`.
-Measured at 943 and NOT to be taken as a single rung:
-`test/cmethod_bare_new_beside_yielding_instance_new` — dropping the block from
-`P.fresh`'s bare `new` (Ruby passes it to an `initialize` that never yields)
-compiles, but the program then stops on `p P.new.new.size`, where the emitter
-routes `.size` on a `P` receiver through the generic `sp_len_any` fallback
-instead of the class's own `size` method (a poly-receiver dispatch seam), so it
-is at least two rungs.
-
-Residual measured at 942 (same family, do NOT take before the arm above): the
-sibling `test/ivar_write_tail_nullable_number` also needs its `@data` written a
-nil-branch `if` from a LATER method, and then stops on `Memory#peek`'s
-`@cells[addr]` reading a typed array past its end — CRuby answers nil where
-Crystal raises `Index out of bounds` (the parked nil-extension element read), so
-that program is the nil-extension rung, not an ivar-declaration one.
-
-Residual of iteration 947 (no corpus program): a merge whose RECEIVER is a
-parameter and whose argument is a hash LITERAL in the body
-(`def f(obj) = obj.update({a: 1})`) is not a family, and a family parameter read
-as anything other than a merge operand keeps its concrete annotation (so that
-method stays a build error). The two extra manifest rows of that rung are the
-same `@x = {}` / `@x = []` double box, still BUILDFAIL at their next seam (a poly
-dispatch taking `Hash(SpValue, SpValue)` as an `SpValue`; `@ended = seed` on an
-`Array(SpValue)` slot).
-
-Residual of the destination arm (measured at 941, no corpus program): a definite
-String receiver with `SpStr`/`SpValue` at run time is covered, but a `ljust` on
-a RECEIVER whose static type is `TY_STRBUF` keeps the build error — routing it
-through the helper would need the mutable-String answer rule (Ruby's `ljust`
-answers a plain String, which the shared-handle model does not spell yet).
-
-Residual of the raise side (measured at 939, no corpus program): an Array
-receiver's nil ARGUMENT still fails to build (`Array(T)#+` rejects the narrowed
-member; it needs `sp_arr_plus_nil` at the binop level), and `@v += z` on a
-CONCRETE non-nilable ivar emits the native compound form with no assert at all
-(so a nilable `z` is a build error).
-
-The assigned iteration-936 item was VOID: `test_ivar_recv_before_boxed_index_user_brackets`
-is PASS at HEAD (and in run `20261112-052140`), so its
-`test/crystal_diff_inventory.tsv` row and its
-`test/crystal_corpus_baseline.txt` row must BOTH be dropped at the next
-adoption.
-
-Then (bookkeeping at the next ADOPTION, not before): `test/comparator_block_arity`
-is a DIFF (iteration 921) whose inventory row (family `sort-order`, structural)
-is OWED when the baseline is re-baselined; its remaining line is the
-one-parameter `sort { |x| x.length }`, an INCONSISTENT comparator whose CRuby
-answer is qsort-algorithm-defined.
-
-Residual from iterations 917–918 (no corpus program): `sp_concat_n`'s generic
-body `d.each { |x| r.concat(x) }` still cannot take a plain String receiver
-(Crystal 1.21 removed `String#concat`); `freeze` on a mutable `SpStr`, and an
-`instance_variable_set` into a boxed HASH carrier (`Hash(SpValue, SpValue)`,
-needing an `sp_boxed_hash` helper or the boxed container model), stay refused
-by name.
-
-Residual from iteration 934 (no corpus program): `Dir.glob(pattern,
-File::FNM_DOTMATCH)` models only the shape whose every wildcard sits in the
-pattern's LAST segment (`cr_glob_dot_ok`); a wildcard ABOVE the last segment
-keeps its old path, because CRuby's per-level dot rule there is not the naive
-one (measured: `d/*/*` answers `["./s1", "./y.txt", "s1/x.txt"]` with no
-`s1/.`, while `d/*/.*` does answer `s1/.`). Parked in BLOCKERS.md with its
-unblock.
-
-
-Unchanged frontier note (measured 2026-11-11 over run `20261111-060621`, 146
-BUILDFAIL rows): the >= 2 clusters are all parked — `[] for Int64`
-(`test_dup_untyped_index_write_shape`, the boxed-local/union-member model), the
-boxed-hash `[]=` key/value kinds (`test_string_hash_alias_block_param_store`,
-`test_hash_store_via_local_from_param_element`, the boxed-container model), the
-`Pointer#copy_from` `Array#concat` pair, and `Array(Int64)#<<` with a foreign
-kind (`test_value_leaves_logic`, the parameter is emitted UNANNOTATED).
-`test_ivar_recv_before_boxed_index_user_brackets` was a DIFF (a BUILDFAIL→DIFF
-step of iteration 913) but is PASS at HEAD since iteration 925's `SpBox#[]`
-Symbol overload (re-measured at iteration 936) — its two stale rows drop at the
-next adoption.
-
-Planned residual from iteration 915 (no corpus program): an
-`instance_variable_set` into a boxed HASH carrier (`Hash(SpValue, SpValue)`)
-still refuses by name — it needs an `sp_boxed_hash` helper (or the boxed
-container model).
-
-> Measured and landed at iteration 933: `test/flock_nonblock_held` -- the
-> `File::LOCK_SH/EX/NB/UN` remap to Ruby's probed integers (1/2/4/8), a `flock`
-> call arm on the TY_IO / IO-constant / `cr_recv_may_io_mixed` receiver shape
-> emitting the gated `sp_flock`, and a helper on the raw
-> `LibC.flock(f.fd, LibC::FlockOp.new(op.to_i32))` surface (0 / false, Ruby's
-> `SystemCallError` for any other errno, `NoMethodError` for a non-File). The
-> boxed `[a, 0][0]` receiver was the existing mixed-IO-literal shape, so no
-> second rung was needed. Manifest delta exactly one program; the five
-> `File::LOCK_` programs re-ran, the other four still REFUSED, 0 regressions --
-> see `experiments/2026-11-12-file-flock.md`.
-> Measured and landed at iteration 932: `test/float_coerce_typeerror` and
-> `test/integer_shift_float_and_coerce` -- the arithmetic fold
-> (`cr_is_arith_op` + `cr_num_foreign_name`, gated on `cr_num_pure` so a
-> printing operand is never swallowed), the `&`/`|`/`^` VALUE-rendered arm, the
-> Float shift count through `sp_int_shl`/`sp_int_shr` (`>>` returns 0 from
-> `cr_emit_binop_call` for that shape so `cr_emit_call_special` claims it), and
-> `class TypeError` under `uses_num_coerce_fold`. Manifest delta exactly those
-> two programs, both re-run PASS, 0 regressions -- see
-> `experiments/2026-11-12-numeric-operand-coercion-landed.md`.
-> Measured and landed at iteration 931: `test/bundle_file_a` --
-> `File.binwrite(path, s)` answers Ruby's byte count through the gated
-> `sp_file_binwrite` (the `perm:` form and a non-String argument keep the
-> old path), and a File read/write failure's CLASS NAME is rewritten from
-> the exception message (Errno::EISDIR/ENOENT/EACCES/ENOTDIR) inside
-> `sp_class_of_exc`, gated by `cr_scan_file_errno`; the arm asserts
-> `x.responds_to?(:message)` because that helper also serves non-exception
-> receivers (unguarded, it broke `test_io_handle_value_surface` on Int64 and
-> `test_dir_handle_objects` on Dir). Manifest delta exactly 11 programs, all
-> re-run: 9 baselined PASSes held, `test_dir_full_surface` still BUILDFAIL at
-> its `sp_glob` seam, the target the only transition -- see
-> `experiments/2026-11-12-file-binwrite-eisdir.md`.
-> Measured and landed at iteration 929: `test_str_match_position` —
-> `String#match(re, pos)` / `Regexp#match(str, pos)` through the gated
-> `sp_match_at` (Ruby's CHARACTER offset: negative counts from the end, `-1`
-> the last character, past-the-end nil; the Int64 position narrows to Crystal's
-> Int32) with the `Regexp.last_match` recording still wrapped around it — see
-> `experiments/2026-11-12-match-with-position.md`. Manifest delta exactly that
-> program; a 24-program `match(..., pos)` subset re-ran with the target the only
-> transition, no regression, no new DIFF. Residual (no corpus program):
-> `sp_match_p`'s negative offset still converts with `bytesize`, not `size`.
-> Measured and landed at iteration 928: `test/boxed_count_value` — the gated
-> `sp_count_x_any`, one arm per kind (Array/Range/Iterator count equal elements,
-> the Hash-each Iterator's Tuple rebuilds Ruby's `[key, value]` pair Array, a
-> String a character set, a Hash pairs, the scalar kinds Ruby's NoMethodError
-> and a user class its own `count`), claimed on `sp_count0`'s union receiver
-> predicate plus `!cr_any_method_named(g, "count")` (two baselined PASSes define
-> their own `count` on a poly receiver) — see
-> `experiments/2026-11-12-boxed-count-value.md`. Manifest delta exactly that
-> program, all 315 `.count`/`count`-named programs re-run, 0 regressions.
-> Measured and landed at iteration 927: a member read on a call whose every
-> return path is a boxed element or a bare nil (a new
-> `cr_scan_returns_boxed_nil` plus a `cr_value_boxed_pre` pre-pass predicate,
-> because `cr_returns_spvalue` is an emission-time question that claimed a
-> poly-array PARAMETER read and broke four baselined PASSes until narrowed) —
-> see `experiments/2026-11-12-member-read-boxed-nil-call.md`. Manifest delta
-> exactly 6 programs, all re-run: 5 PASS held (five of them now emit the new
-> arm), the target BUILDFAIL→PASS, no regression.
-> Measured and landed at iteration 925: a boxed user class's `[]` reached
-> through a poly slot (the gated TYPED `SpBox#[]`/`#[]=` Symbol overload
-> forwarding to the per-class seam, the Symbol arm's
-> `args[0].raw.as(Symbol)` unbox because Crystal 1.21 has no `String#to_sym`,
-> and the boxed index read's `.to_i` on an Array — see
-> `experiments/2026-11-11-boxed-user-aref.md`). Manifest delta exactly 26
-> programs, all re-run: 19 PASS, 7 BUILDFAIL, the only status change the target
-> DIFF→PASS, no regression.
-> Measured and landed at iteration 924: `test/poly_user_relop_object_result`
-> (a POLY LOCAL joins the `sp_rel_any` gate, and a class arm whose operators all
-> have an untyped parameter drops its receiver-class operand guard, so a user
-> operator's OBJECT answer survives -- see
-> `experiments/2026-11-11-poly-local-relop-object-answer.md`). Manifest delta 5
-> programs, all re-run (one BUILDFAIL→PASS, no regression, no new DIFF).
-> Measured and landed at iteration 923: `test/call_plan_poly_operator_override`
-> (a POLY block parameter joins the `sp_rel_any` gate via
-> `cr_is_poly_block_param`, that helper gains a Comparable-only arm through
-> `sp_cmp_int`, and `===` on a POLY/union receiver dispatches per runtime class
-> through `cr_emit_eqq_poly` — see
-> `experiments/2026-11-11-block-param-relop-eqq.md`). Manifest delta 26
-> programs, all re-run (one BUILDFAIL→PASS, no regression, no new DIFF).
-> Measured and landed at iteration 922: `test/poly_user_relop_no_coerce` (the
-> gated `sp_rel_any` ordered-comparison dispatch plus the
-> `select { |v| v.is_a?(C) }` narrowing — see
-> `experiments/2026-11-11-poly-user-relop-no-coerce.md`). Two BUILDFAIL→PASS
-> (`test/time_cmp_nilable_operand` alongside), manifest delta exactly seven
-> programs, all re-run (five PASSes held, no new DIFF).
-> Measured and landed at iteration 920: `test/gc_ivar_set_receiver_root` —
-> `count` on a blockless pair Enumerator: the gated `class Enumerator(T)` reopen
-> (`count(x)` and `count(&block : T ->)`), the passthrough's `.size` for the
-> no-argument form, and the auto-splat row for a 2+ parameter block over the
-> pair Array — see `experiments/2026-11-11-enum-count.md`. Manifest delta exactly
-> that program; the 40 `each_with_index` and 30 `.count` programs re-ran with no
-> PASS transition.
-> Measured and landed at iteration 919: `test/sort_block_nil_answer` — the
-> comparator fold (`sp_cmp_fail` + the nilable `sp_min_cmp`/`sp_max_cmp` and the
-> new `sp_sort_cmp`/`sp_sort_bang_cmp`) — see
-> `experiments/2026-11-11-comparator-block-nil-answer.md`. Manifest delta exactly
-> the 7 emitted comparator programs, 4 PASS held, 3 BUILDFAILs held, 0 new DIFF.
-> Measured and landed at iteration 918: `test/iter_elem_handed_to_appender` —
-> the mutable-String block-parameter rung in its three measured pieces
-> (`cr_value_is_spstr_array_lit`/`cr_read_is_spstr_elem_param` for the block
-> parameter, `nil_ok` cleared for a mutating receiver in both `sp_mut_slice`
-> arms, and the frozen bit through a container element via `SpFrz.freeze` plus
-> the gated `sp_str_shovel_frz`) — see
-> `experiments/2026-11-11-mutstr-block-param-frozen-element.md`. Manifest delta
-> exactly 14 freeze-shaped programs; 0 regressions over the 361-program
-> `.freeze`/slice subset plus a 4-program run of the changed programs outside
-> it.
-> Measured and landed at iteration 914: the container-typed `sp_ivar_set` arm
-> (`cr_ivar_slot_type` + a concrete-container `sp_unbox_as` store, the poly
-> `SpValue` store, the Symbol `raw.as(Symbol)` store, and a named refusal for
-> the boxed carrier), which turns `test_array_push_stmt_ivar_set_by_name`
-> DIFF→PASS — see `experiments/2026-11-11-ivar-set-container-arm.md`. The
-> manifest delta is exactly that one program and all 69
-> `instance_variable_set` corpus programs were re-run.
-> Measured and landed at iteration 913:
-> `test_issue229_uncalled_cls_method`,
-> `test_inherited_factory_poly_param_narrow_attr`,
-> `test_value_class_self_call_in_initialize`,
-> `test_super_initialize_begin_else` and `test_super_initialize_tail_rescue_mod`
-> (the inherited-initializer nilability rule, the bare self-call inside
-> `initialize`, and the `uninitialized(T)` seed for a self-mentioning value —
-> see `experiments/2026-11-11-initialize-explicit-ivar.md`). Two BUILDFAIL→DIFF
-> rows are OWED at the next adoption (the `sp_ivar_set` Array arm and the boxed
-> `SpValue#[]` user-class arm).
-> Measured and landed at iteration 912: `test/nil_answer_user_object` (four
-> nil-answering calls on a `Box | Nil` slot: `sp_eql_opt`, a nil-tolerant
-> receiver read in the `sp_nil_pred` arm, `hash` in the nil-tolerant name list,
-> and `sp_frozen_opt` — see
-> `experiments/2026-11-11-boxed-transform-parked-nil-answers.md`).
-> Measured and PARKED at iteration 912: `test/boxed_transform_poly_answer` (the
-> assigned item). It is NOT a union-dispatch rung: its seven String transforms
-> must each answer a FRESH MUTABLE `SpStr` (the program mutates every answer
-> with `e << "."`), three of them are unimplemented methods today (`b`,
-> `center` with a String pad, `tr_s` with Ruby's `tr` expansion and
-> translate-only squeeze), and the existing union arms answer `String`. The
-> full decomposition is proven byte-identical by hand patch and recorded with
-> its helper bodies in the experiment note and in BLOCKERS.md.
-> Measured and landed at iteration 911: `test/poly_writer_builtin_default` (a
-> CALL-receiver setter, the argument-answer rule, a `Hash` arm for `default=`
-> and the gated Hash default runtime — see
-> `experiments/2026-11-11-poly-writer-builtin-default.md`).
-
-> Measured and PARKED at iteration 910: `test/local_read_before_widen` (read,
-> not landed). Its `b3`/`b11` families read a local BEFORE the statement that
-> widens its type, so Crystal's flow analysis gives the read the narrow type it
-> has at that point (`undefined method '[]' for Int64`); making it translate
-> needs a runtime kind dispatch over the emitted union for `[]` (Ruby's
-> `Integer#[]` is bit access), `.size`, `.to_s`, `.first` and `.itself`, i.e. the
-> parked union-member / boxed-local model. `test_dup_untyped_index_write_shape`
-> (the survey's other `[] for Int64` row) is the same family. Recorded with its
-> unblock in BLOCKERS.md.
-
-> Measured and landed at iteration 910: `test/iter_bound_evaluated_once` (a
-> rebinding to a bare `[]` asks the same push-evidence question the declaration
-> asked, so the local keeps ONE array carrier — see
-> `experiments/2026-11-11-iter-bound-empty-literal-rebind.md`).
-
-> Measured and landed at iteration 909: `test/ivar_set_shared_string_slot` (a
-> computed `instance_variable_set` write of a mutable String widens the slot to
-> `String | SpStr` and keeps the handle — see
-> `experiments/2026-11-11-ivar-set-shared-string-slot.md`).
-
-> Measured and landed at iteration 908: `test/poly_arithmetic_invalid_raises`
-> (`sp_binop_knows`/`sp_binop_bad` and a `uses_sub_any` arm — see
-> `experiments/2026-11-11-poly-arithmetic-invalid-raises.md`).
-
-> Measured and landed at iteration 907: `test/issue_3120` (the begin/rescue
-> VALUE union: the exception surface through `sp_*_any`, `KeyError#receiver`,
-> and a stored Enumerator's `next` through `sp_iter_next` — see
-> `experiments/2026-11-11-issue-3120-exc-union.md`).
-
-> Measured and landed at iteration 906: `test/return_unify_int_vs_pointer` (the
-> gated `sp_aref_any` poly index read — see
-> `experiments/2026-11-11-aref-poly-union.md`).
-
-> Measured and landed at iteration 905: `test/poly_delete_dispatch` (the gated
-> `sp_delete_any` kind dispatch, gated off the `ENV` constant and any program
-> that defines its own `delete` — see
-> `experiments/2026-11-11-poly-delete-dispatch.md`).
-
-> Measured and landed at iteration 904: `test/regexp_unicode_escape` (Ruby's
-> `\uHHHH`/`\u{...}` codepoint escapes: compile-time for a regexp literal and
-> through the gated `sp_regexp_new_any` for a computed pattern — see
-> `experiments/2026-11-11-regexp-unicode-escape.md`). Residual, reached by no
-> corpus program: `\F`, `\L`, `\l`, `\U` and `\N{name}` stay untranslated.
-
-> Measured and landed at iteration 903: `test/io_sync_assign_value` (three
-> seams — the value answer, the tap wrapper's raw setter spelling, and the
-> union receiver — see `experiments/2026-11-11-io-sync-assign-value.md`).
-> Judged multi-seam and NOT to be taken before 903's target (read, not
-> measured): `test_hash_store_via_local_from_param_element` (four shapes, its
-> first error the boxed-hash key-kind store of the parked container family) and
-> `test/yield_receiver_builtin_array_hash_string_more_shared` (six sub-tests).
-
-> Measured and PARKED at iteration 900: `test_float_range_index_boxed` needs
-> the emitted-union member / boxed-container model for its `c[x] = [9]` line
-> (an `Int | Range` index into `Array(Int64)`); the read half alone buys
-> nothing — see BLOCKERS.md and
-> `experiments/2026-11-11-float-range-index-parked.md`.
-> Measured and PARKED at iteration 899: `test_int_step_blockless_enumerator`
-> needs an `SpIntEnum` value model (a Crystal `Iterator` is single-use and
-> unlabelled, so `next`/`peek`/`size`/`to_a`/the `#<Enumerator: …>` label all
-> diverge once the five build seams are hand-patched) — see BLOCKERS.md.
-
-Fresh frontier measurement (2026-11-11, iteration 900, over the 158 BUILDFAIL
-rows of the adopted baseline): the sub-4 clusters are the `sp_box` kind
-overload (4: `class_object_dispatch_order`, `issue_3187`, `regexp_hash_flags`,
-`time_cmp_nilable_operand` — Time/class-value boxing, all parked on the
-class-value / `SpValue` Raw union rungs), `Array(Int64)#<<` with a foreign kind
-(2, `value_leaves_logic` — parked: the parameter is emitted UNANNOTATED),
-`Hash#[]=` key/value kinds (5, the parked boxed-container family),
-`Pointer#copy_from` (2, the `Array#concat` boxing family). The rest are
-singletons. Already measured, do NOT re-measure (parked):
-- `test_float_range_index_boxed`, `test_nilclass_bool_ops_conversions`,
-  `test_embedded_nul_promoted_handle` (`Packed` + mutable-String model),
-  `test_int_step_blockless_enumerator` (`SpIntEnum`).
-- `test_boxed_dir_io_names`, `test_string_hash_alias_block_param_store`,
-  `value_leaves_logic`, `Pointer#copy_from`, the boxed-hash `[]=` key/value
-  kinds and `test_dup_untyped_index_write_shape` are the parked >= 2 clusters
-  (union-member list / boxed-container model / nil-extension).
-- `test_ruby_version_value` is oracle drift (`RUBY_VERSION` patch level).
+Unchanged parked frontier (largest sole-obstacle buckets, all with a written
+reason in BLOCKERS.md): poly/unknown ivars 153 (the boxed-container model), the
+immutable String `<<` 95 and `[]=` (the mutable-String shared-handle model), a
+`rescue` clause naming the emitter's own exception classes 193/201 (raise-site
+faithfulness, iteration 964), the lambda/proc kind 84 + `proc` 40 + `method` 39
+(a Proc/Method value model), pattern matching 72, class-body statements 60,
+64-bit integer overflow 58, keyword/rest parameters 34 (measured and reverted at
+480: 2 PASS vs 11 exposures over 157 programs), `Rational` 31 + `Complex` 18 (a
+numeric value model), `method 'class'` 22 (the deliberate class-value
+pass-through), `respond_to?` 21 (needs a per-class builtin name table; a wrong
+`false` is worse than the refusal), `define_method` 10 (needs an analyzer-side
+synthesized scope, measured at iteration 669), `lazy` 6, `instance_exec` 6
+(extends iteration 872's rung) and the `slice!`/`setbyte`/`b` tails.
