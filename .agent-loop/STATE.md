@@ -1,6 +1,27 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 956: `test/ivar_reflection_object_wide_super`
+Last updated: 2026-11-12 (iteration 957 is a BASELINE RESTORE, not new work: the
+driver's full run `20261112-215256` reported exactly one regression,
+`test_concat_self_alias_snapshot` PASS→BUILDFAIL, and the manifest history puts
+the emission change at iteration 954 (not 955/956, whose hashes are identical):
+`cr_scan_self_hold_arrays` pins a local stored into itself (`a.concat(a, a)`) and
+the binding emits `sp_boxed_arr(...)`, so the local really is `Array(SpValue)`,
+but `cr_recv_pin_kind` — which the multi-argument `concat` arm reads to pick its
+helper — does not consult that set, so `b.concat(b, [3], b)` and
+`x.concat(y, x, y)` took `sp_concat_n`, whose `r.concat(x)` met
+`Pointer(SpValue)#copy_from(Pointer(Int64) | Pointer(SpValue))`. The new
+`cr_recv_is_self_hold_boxed` (a local in `self_hold_arrays` whose single write
+passes `cr_self_hold_value_ok`, i.e. the binding really boxed it) is OR-ed into
+that arm's `pinned` decision, so those sites take the existing
+`sp_concat_n_any(r : Array(SpValue), *args)`, which snapshots every argument and
+appends each element boxed IN PLACE (the receiver must still see the growth:
+`p x` prints the mutated array). A hand patch was byte-identical to CRuby first;
+the manifest delta is exactly that one program; the 180 corpus programs whose
+source mentions `.concat(` re-ran with 0 PASS regressions. Gate green. Counts at
+HEAD: **PASS 1,890 / DIFF 32 / BUILDFAIL 109 / REFUSED 7,126**. See
+`experiments/2026-11-12-concat-self-alias-restore.md`.)
+
+Previous entry: 2026-11-12 (iteration 956: `test/ivar_reflection_object_wide_super`
 is BUILDFAIL→PASS, and the boxed `<<` the handoff sized was only the LAST of four
 seams. The program reopens `class Object` with
 `def instance_variable_get(x) = (super(x) || :none)`, and three things were wrong
@@ -1067,7 +1088,9 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/super_to_object_method`** — measured at 956, the natural sibling of
+Next (unchanged: iteration 957 was the baseline restore above, so this feature
+item is still pending): **`test/super_to_object_method`** — measured at 956, the
+natural sibling of
 the rung just landed: it is REFUSED on `a `super` in a class whose superclass has
 no superclass` plus `a `super` with a block argument` (`cr_super_ok`), and both
 resolve in Crystal once the program reopens `class Object`, because a program
@@ -1100,6 +1123,14 @@ plain parameter block the emitter already spells (the probe used `|v|` over the
 parent's `yield`). Verify with a hand-patched emitted program before landing,
 and keep the acceptance gated on the program really defining the Object method
 (`cr_program_object_method`) so no other program's emission moves.
+
+Residual of iteration 957 (reached by no corpus program): only the
+multi-argument `concat` arm asks `cr_recv_is_self_hold_boxed`; the other
+`cr_recv_pin_kind` consumers (element reads and stores, the push/insert family)
+still treat a self-holding local as an ordinary array, so an element read of
+such a local after its self-store keeps the old spelling. Making
+`cr_recv_pin_kind` answer for `self_hold_arrays` fixes that class at once but
+moves every one of its consumers.
 
 Exposures of iteration 956 (each was REFUSED at the 1,882 baseline, so none is a
 regression): `test_kernel_reopen_public_receiver` and

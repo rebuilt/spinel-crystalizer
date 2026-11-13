@@ -18865,6 +18865,21 @@ static int cr_self_hold_value_ok(CrGen *g, int val) {
   return body >= 0 && nt_kind(g->nt, body) == NK_LocalVariableReadNode;
 }
 
+/* The local is bound through sp_boxed_arr by the self-holding scan (see
+   cr_scan_self_hold_arrays), so its EMITTED value is the boxed carrier even
+   though no poly_arrays pin names it: a helper that must box a concrete
+   argument's elements has to know that. Measured at iteration 957:
+   `b.concat(b, [3], b)` on a self-holding `b` emitted sp_concat_n, whose
+   `r.concat(x)` then met `Pointer(SpValue)#copy_from(Pointer(Int64) |
+   Pointer(SpValue))`. */
+static int cr_recv_is_self_hold_boxed(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  if (!rn || !cr_pin_has(g, &g->self_hold_arrays, recv, rn)) return 0;
+  int wv = cr_local_single_write_value(g, recv);
+  return wv >= 0 && cr_self_hold_value_ok(g, wv);
+}
+
 /* Does this fresh-array receiver take the boxed widening for `argc` stored
    elements? True when the receiver's element token is known and some argument
    holds a DIFFERENT token (a foreign kind, nil, or a mixed literal). An
@@ -26340,7 +26355,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
        append the grown receiver (8). sp_concat_n dups every argument first.
        A PINNED (boxed) array receiver needs the boxing overload: its declared
        element is SpValue, so a concrete argument's elements must be boxed. */
-    int pinned = cr_recv_pin_kind(g, recv) == 1;
+    int pinned = cr_recv_pin_kind(g, recv) == 1 ||
+                 cr_recv_is_self_hold_boxed(g, recv);
     if (pinned) g->uses_concat_n_any = 1;
     else g->uses_concat_n = 1;
     buf_puts(b, pinned ? "sp_concat_n_any(" : "sp_concat_n(");

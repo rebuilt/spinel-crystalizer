@@ -21028,3 +21028,28 @@ generic body). Counts at HEAD read **PASS 1,890 / DIFF 32 / BUILDFAIL 109 /
 REFUSED 7,126**. Residual (reached by no corpus program): a BARE call of a
 program's Object method keeps its old path, and a boxed Array held in an `SpBox`
 still raises where Ruby appends (the parked boxed-container model).
+
+Iteration 957 (M3, baseline restore): `test_concat_self_alias_snapshot` goes
+BUILDFAIL→PASS again. The driver's full run `20261112-215256` reported it as the
+only regression (PASS→BUILDFAIL); the manifest history puts the emission change
+at iteration 954, whose `cr_scan_self_hold_arrays` pins a local stored into
+itself (`a.concat(a, a)`) and has the binding emit `sp_boxed_arr(...)` — so the
+local really is `Array(SpValue)` — while `cr_recv_pin_kind`, which the
+multi-argument `concat` arm reads to pick its helper, does not consult that set.
+The arm then chose `sp_concat_n`, whose `r.concat(x)` met
+`Pointer(SpValue)#copy_from(Pointer(Int64) | Pointer(SpValue))` for the mixed
+sites (`b.concat(b, [3], b)`, `x.concat(y, x, y)`). The new
+`cr_recv_is_self_hold_boxed` (a local in `self_hold_arrays` whose single write
+passes `cr_self_hold_value_ok`, i.e. the binding really boxed it) is OR-ed into
+the arm's `pinned` decision, so those sites take the existing
+`sp_concat_n_any(r : Array(SpValue), *args)`, which snapshots every argument and
+appends each element boxed IN PLACE (the receiver must still see the growth:
+`p x` prints the mutated array). A hand patch was byte-identical to CRuby
+first. The manifest delta is exactly that one program; the 180 corpus programs
+whose source mentions `.concat(` re-ran with 0 PASS regressions. Gate green.
+Counts at HEAD read **PASS 1,890 / DIFF 32 / BUILDFAIL 109 / REFUSED 7,126**
+(the pre-regression expectation, now real). Residual (reached by no corpus
+program): only the multi-argument `concat` arm asks
+`cr_recv_is_self_hold_boxed`; the other `cr_recv_pin_kind` consumers (element
+reads and stores, the push/insert family) still treat a self-holding local as an
+ordinary array.
