@@ -1,6 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 959: the general block-`super` rung.
+Last updated: 2026-11-12 (iteration 960: the captured-block `super` wrapper, the
+last shape iteration 959 left refused. Crystal cannot resolve a `super` at all
+inside a method the emitter spells `def m(a, &)` when the method it reaches takes
+a block, so the captured block is now forwarded EXPLICITLY:
+`super(a, b) { |*__sp_super| yield(*__sp_super) }`. The new `cr_super_fwd_ok`
+requires the enclosing method's parameter list to be spellable — required and
+optional parameters with names, no rest / keyword / post / block parameter (each
+of those keeps a named refusal) — `cr_super_ok` answers 2 instead of refusing for
+the bare-`super`-from-a-capturing-method shape, and `NK_ForwardingSuperNode`
+emits `cr_emit_super_fwd_args` plus the forwarding block for that answer (every
+other accepted shape keeps the verbatim `super`, and a parent that takes no
+block keeps it too). `cr_super_object_parent` gained the same two rules, closing
+a latent BUILD error there: a bare `super` into the program's Object method from
+a capturing method emitted `v = super` inside `def twice(&)` and Crystal answered
+"'Object#twice' is expected to be invoked with a block, but no block was given"
+(probed; the wrapper now emits `super() { |*__sp_super| yield(*__sp_super) }` and
+answers CRuby's `[:a, 6]`). Measured: `test/super_into_returning_yield`
+REFUSED→PASS, byte-identical to CRuby; the manifest delta is exactly that one
+program, and the 579 corpus programs whose source mentions `super` re-ran with
+the target the only transition (0 PASS regressions, 0 new DIFF). Gate green (manifest
+PASS, inventory PASS at 33 rows, ledger agree=109 refuse=18 diverge=2). Counts at
+HEAD: **PASS 1,895 / DIFF 32 / BUILDFAIL 109 / REFUSED 7,121**. See
+`experiments/2026-11-12-captured-block-super-wrapper.md`.)
+
+Previous entry: 2026-11-12 (iteration 959: the general block-`super` rung.
 `cr_super_ok` refused every `super` carrying a block up front; a LITERAL block
 (`super { ... }`, `super(args) { ... }`) is exactly the block the parent's
 `yield` runs, so it is accepted when the resolved parent (or the program's
@@ -1129,44 +1153,36 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **the captured-block `super` wrapper** — the named refusal this iteration
-added ("a bare `super` forwarding a captured block to a yielding superclass
-method") is the ONLY remaining obstacle in `test/super_into_returning_yield`
-(measured with `SPINEL_CRYSTAL_WHYS=1`: `unsupported=1`). Crystal cannot
-resolve `super` at all inside a method emitted `def m(a, &)` when the parent
-takes a block, but `super(<forwarded params>) { |*__sp_super| yield(*__sp_super) }`
-works, probed with one and two yielded values. The pieces: (a) `cr_super_ok`
-accepts this shape when the enclosing method's parameter list can be spelled
-from its def node — required and optional parameter NAMES, no rest/keyword/
-block parameter (each of those keeps the refusal); (b) the
-`NK_ForwardingSuperNode` arm emits that explicit argument list plus the
-wrapper block when the parent yields and the method captures a block, and a
-verbatim bare `super` otherwise; (c) a parent that takes no block keeps the
-verbatim spelling. The sibling programs with the same refusal
-(`test_super_block_yields_on`, `test_super_into_yielding_parent`) also need
-block parameters / explicit-arg supers and keyword+rest parameters, so this
-rung buys exactly the one PASS. Verify with a hand patch first.
+Next: **the self-holding local's element read** — residual of iteration 957, the
+`cr_recv_pin_kind` consumer gap. `cr_scan_self_hold_arrays` (iteration 954) pins a
+local stored into itself and the binding emits `sp_boxed_arr(...)`, so the local
+really IS `Array(SpValue)`; iteration 957 taught only the multi-argument `concat`
+arm that fact, through `cr_recv_is_self_hold_boxed`. Every other
+`cr_recv_pin_kind` consumer still answers "ordinary array" for such a local: an
+ELEMENT READ (`b[0]`) and an element STORE, the push/`<<`/`unshift`/`insert`
+family. Teaching `cr_recv_pin_kind` itself to answer the boxed carrier for
+`self_hold_arrays` fixes the whole class at once but MOVES EVERY ONE OF ITS
+CONSUMERS, so it is not a one-line change: measure the manifest delta first, and
+gate the new answer behind the same `cr_self_hold_value_ok` proof iteration 957
+used (the single write really boxed the value) so an ordinary array stays
+ordinary. No corpus program reaches the remaining shapes today (957's target was
+the only one), so the rung is expected to be CORPUS-NEUTRAL: landing it is only
+worth it if the targeted subset shows no regression and the manifest delta is
+explained. If the delta is large and gains nothing, record the measurement in an
+experiment note and park the item rather than moving 30 programs for no PASS.
 
-Then (unchanged): residual of iteration 957 (reached by no corpus program): only
-the multi-argument `concat` arm asks `cr_recv_is_self_hold_boxed`; the other
-`cr_recv_pin_kind` consumers (element reads and stores, the push/insert family)
-still treat a self-holding local as an ordinary array, so an element read of
-such a local after its self-store keeps the old spelling. Making
-`cr_recv_pin_kind` answer for `self_hold_arrays` fixes that class at once but
-moves every one of its consumers.
-
-Residual of iteration 958 (reached by no corpus program): a `super` inside a
-module stays refused even when the program defines the Object method, because
-the includer's ancestor between the module and Object cannot be proven
-statically; and a block on a `super` whose parent is a BUILTIN Ruby class
+Then (unchanged): residual of iteration 958 (reached by no corpus program): a
+`super` inside a module stays refused even when the program defines the Object
+method, because the includer's ancestor between the module and Object cannot be
+proven statically; and a block on a `super` whose parent is a BUILTIN Ruby class
 (`class S < String`) keeps the old refusal, since the Object fallback is
 withheld there (`self->parent >= 0`). The block-over-an-EMITTED-parent half is
-closed at 959.
+closed at 959 and the captured-block half at 960.
 
 Residual of iteration 959 (reached by no corpus program): an explicit-arg
 `super(args) { ... }` whose parent ALSO has an optional parameter Ruby would
 fill is accepted on the argument count alone (the parent's own optional fill is
-Crystal's too); and the wrapper spelling of the NEXT item needs the enclosing
+Crystal's too); and the wrapper spelling of iteration 960 needs the enclosing
 method's whole parameter list, so a rest/keyword/block parameter there keeps
 the refusal.
 

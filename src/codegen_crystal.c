@@ -13553,6 +13553,62 @@ static void cr_def_shape(CrGen *g, Scope *s, int *reqn, int *opn, int *odd) {
     *odd = 1;
 }
 
+/* Can the enclosing method's parameter list be spelled as an EXPLICIT
+   `super(a, b)` argument list? Required and optional parameters have a direct
+   positional spelling; a rest, keyword, post or BLOCK parameter does not, so the
+   captured-block `super` wrapper (see `cr_super_ok`) keeps its named refusal
+   there. A destructured required (`def f((a, b))`) has no name to forward
+   either. */
+static int cr_super_fwd_ok(CrGen *g, Scope *s, int id) {
+  int rq = 0, op = 0, odd = 0;
+  cr_def_shape(g, s, &rq, &op, &odd);
+  (void)rq; (void)op;
+  int params = (s && s->def_node >= 0) ? nt_ref(g->nt, s->def_node, "parameters") : -1;
+  int named_blk = params >= 0 ? nt_ref(g->nt, params, "block") : -1;
+  int unnamed = 0;
+  if (params >= 0) {
+    int rn = 0, on = 0;
+    const int *rqv = nt_arr(g->nt, params, "requireds", &rn);
+    for (int i = 0; i < rn && !unnamed; i++) {
+      const char *pn = nt_str(g->nt, rqv[i], "name");
+      if (!pn || !pn[0]) unnamed = 1;
+    }
+    const int *opv = nt_arr(g->nt, params, "optionals", &on);
+    for (int i = 0; i < on && !unnamed; i++) {
+      const char *pn = nt_str(g->nt, opv[i], "name");
+      if (!pn || !pn[0]) unnamed = 1;
+    }
+  }
+  if (odd || named_blk >= 0 || unnamed) {
+    cr_mark_unsupported(g, id,
+      "a bare `super` forwarding a captured block from a method with a "
+      "rest/keyword/block parameter");
+    return 0;
+  }
+  return 1;
+}
+
+/* The enclosing method's parameters as an explicit `super(...)` argument list --
+   the shape the captured-block wrapper `super(a, b) { |*__sp_super| yield(*__sp_super) }`
+   needs. Only ever called after `cr_super_fwd_ok` vouched for the shape. */
+static void cr_emit_super_fwd_args(CrGen *g, Buf *b) {
+  Scope *s = g->cur_meth;
+  int params = (s && s->def_node >= 0) ? nt_ref(g->nt, s->def_node, "parameters") : -1;
+  if (params < 0) return;
+  int rq = 0, on = 0;
+  const int *rqv = nt_arr(g->nt, params, "requireds", &rq);
+  const int *opv = nt_arr(g->nt, params, "optionals", &on);
+  int first = 1;
+  for (int i = 0; i < rq + on; i++) {
+    const char *pn = i < rq ? nt_str(g->nt, rqv[i], "name")
+                            : nt_str(g->nt, opv[i - rq], "name");
+    if (!pn || !pn[0]) continue;
+    if (!first) buf_puts(b, ", ");
+    first = 0;
+    buf_puts(b, cr_local(pn));
+  }
+}
+
 /* Does Crystal's *implicit* parent (Reference) define `name` with this arity, so
    that a `super` in a class with no explicit superclass resolves? Probed against
    Crystal 1.21: `initialize`/`to_s`/`inspect`/`hash` take no argument, `==`/`!=`/
@@ -13582,8 +13638,8 @@ static int cr_super_builtin_parent(const char *name, int fwd) {
    Answers 1 (accept), 0 (the program defines no such Object method, so the
    caller keeps its other paths and its own refusal reason) or -1 (refused, and
    the reason is recorded here). */
-static int cr_super_object_parent(CrGen *g, Scope *me, int fwd, int plain_block,
-                                  int id) {
+static int cr_super_object_parent(CrGen *g, Scope *me, int fwd, int bare,
+                                  int plain_block, int id) {
   int oci = comp_core_class(g->c, CORE_OBJECT);
   if (oci < 0 || oci >= g->c->nclasses || !me || !me->name) return 0;
   /* A class method's `super` walks the superclass's SINGLETON chain, which never
@@ -13616,6 +13672,21 @@ static int cr_super_object_parent(CrGen *g, Scope *me, int fwd, int plain_block,
     cr_mark_unsupported(g, id,
         "a `super` with a block to a method that takes no block");
     return -1;
+  }
+  /* Crystal cannot resolve a bare `super` inside a method that CAPTURES its
+     block (`def m(&)`) when the method it reaches takes a block -- probed:
+     "'Object#twice' is expected to be invoked with a block, but no block was
+     given". The emitter spells that shape as an explicit argument list plus a
+     forwarding block, so answer 2 for it; the ancestor loop in cr_super_ok
+     applies the same two rules. */
+  if (os->yields && me->yields && !plain_block) {
+    if (!bare) {
+      cr_mark_unsupported(g, id,
+          "a `super` with explicit arguments to a yielding superclass method");
+      return -1;
+    }
+    if (!cr_super_fwd_ok(g, me, id)) return -1;
+    return 2;
   }
   return 1;
 }
@@ -13654,8 +13725,8 @@ static int cr_super_ok(CrGen *g, int id, int argc) {
   if (par < 0 && self->parent < 0 &&
       g->cur_class != comp_core_class(g->c, CORE_OBJECT) &&
       !comp_class_is_module(g->c, self)) {
-    int r = cr_super_object_parent(g, me, fwd, plain_block, id);
-    if (r > 0) return 1;
+    int r = cr_super_object_parent(g, me, fwd, argc < 0, plain_block, id);
+    if (r > 0) return r;
     if (r < 0) return 0;
   }
   if (blk >= 0 && !plain_block) {
@@ -13787,11 +13858,11 @@ static int cr_super_ok(CrGen *g, int id, int argc) {
          cannot resolve a `super` inside a method that declares a block
          parameter when the parent takes a block at all ("undefined method ...
          for Object"), and only an explicit `super(args) { |*a| yield(*a) }`
-         would forward it. That spelling needs the enclosing method's whole
-         parameter list, so it stays a named refusal for now. */
-      cr_mark_unsupported(g, id,
-          "a bare `super` forwarding a captured block to a yielding superclass method");
-      return 0;
+         forwards it -- probed with one and with two yielded values. That
+         spelling needs the enclosing method's whole parameter list, so a rest /
+         keyword / block parameter there keeps the named refusal. */
+      if (!cr_super_fwd_ok(g, me, id)) return 0;
+      return 2;   /* the emitter spells the wrapper (see NK_ForwardingSuperNode) */
     }
     if (argc < 0 && me->yields && !ps->yields) {
       cr_mark_unsupported(g, id, "a bare `super` forwarding a block to a method that takes none");
@@ -15435,8 +15506,20 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          call's block); Crystal's bare `super` does the same, so it drops in
          verbatim once cr_super_ok vouches for the name, arity and block. An
          EXPLICIT block (`super { |v| ... }`) is a block of its own, which
-         Crystal spells the same way. */
-      if (!cr_super_ok(g, id, -1)) { buf_puts(b, "nil"); return; }
+         Crystal spells the same way.
+         The one shape Crystal cannot resolve at all is a bare `super` inside a
+         method that CAPTURES its block (`def m(a, &)`) reaching a parent that
+         takes a block ("undefined method 'm' for Object"), so cr_super_ok
+         answers 2 there and the call is spelled as an explicit argument list
+         plus a forwarding block. */
+      int ok = cr_super_ok(g, id, -1);
+      if (!ok) { buf_puts(b, "nil"); return; }
+      if (ok == 2) {
+        buf_puts(b, "super(");
+        cr_emit_super_fwd_args(g, b);
+        buf_puts(b, ") { |*__sp_super| yield(*__sp_super) }");
+        return;
+      }
       buf_puts(b, "super");
       int sblk = nt_ref(g->nt, id, "block");
       if (sblk >= 0)

@@ -21099,3 +21099,23 @@ regressions. Counts at HEAD read **PASS 1,894 / DIFF 32 / BUILDFAIL 109 /
 REFUSED 7,122**. Residual (reached by no corpus program): the wrapper-block
 spelling for a captured block, `&`-arguments, a `super` inside an included
 module, and a block on a super whose parent is a builtin Ruby class.
+
+Iteration 960 (M3): the captured-block `super` wrapper. Crystal cannot resolve a
+`super` at all inside a method it emits `def m(a, &)` when the method it reaches
+takes a block (`undefined method 'm' for Object`), so iteration 959's last
+block-`super` shape was a named refusal. It is now spelled explicitly:
+`super(a, b) { |*__sp_super| yield(*__sp_super) }`. The new `cr_super_fwd_ok`
+requires the enclosing method's parameter list to be spellable — required and
+optional parameters with names, no rest / keyword / post / block parameter — and
+`cr_super_ok` answers 2 (rather than refusing) for the bare `super` in a method
+that CAPTURES its block reaching a yielding parent; the
+`NK_ForwardingSuperNode` arm emits `cr_emit_super_fwd_args` plus the forwarding
+block for that answer and the verbatim spelling for every other accepted shape.
+`cr_super_object_parent` gained the same pair of rules, closing a latent build
+error there (a bare `super` into the program's Object method from a capturing
+method). `test/super_into_returning_yield` REFUSED→PASS, byte-identical to CRuby;
+the manifest delta is exactly that one program and the 579 corpus programs whose
+source mentions `super` re-ran with no other transition and 0 PASS regressions.
+Counts at HEAD read **PASS 1,895 / DIFF 32 / BUILDFAIL 109 / REFUSED 7,121**.
+Residual (reached by no corpus program): a forwarding method with a rest /
+keyword / block parameter keeps the named refusal.

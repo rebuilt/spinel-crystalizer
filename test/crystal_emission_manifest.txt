@@ -8457,7 +8457,7 @@ dc53dbb0a1bf84c1824a7c7beda5f709aeabc2ddce4b31ec48f1936b9f36a5f7	test_sum_non_nu
 -	test_super_into_boxed_reopen
 -	test_super_into_core_callbacks
 -	test_super_into_included_module
--	test_super_into_returning_yield
+87523079b2a567393d879c166a52ddb61a9682e429da247aa649e97a886d59e5	test_super_into_returning_yield
 -	test_super_into_yielding_parent
 -	test_super_is_a_builtin
 -	test_super_kernel_inspect_to_s
