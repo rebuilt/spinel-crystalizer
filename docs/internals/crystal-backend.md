@@ -20957,3 +20957,33 @@ Counts at HEAD read **PASS 1,881 / DIFF 32 / BUILDFAIL 108 / REFUSED 7,136**.
 Residuals: two DISTINCT arrays holding themselves still recurse unbounded
 (Ruby's guard is per PAIR, not per object), and a self-holding local bound to an
 array LITERAL keeps the existing widened-literal path.
+
+Iteration 955 (M3): `test/empty_hash_arg_param_widen` turns BUILDFAIL→PASS. Two
+decisions disagreed about an empty `{}` handed to a callee: the ARGUMENT was
+emitted from the literal's own analyzer type (poly => `Hash(SpValue,
+SpValue).new`), while the callee's own body stores had already narrowed the
+parameter to a concrete hash, so the emitted signature said
+`Hash(String, String)` and the call did not compile; and the flow pre-pass
+(`cr_scan_pin_flow`) pinned that parameter into `poly_hashes` because its
+argument is a bare empty literal, which is what made the BODY box its stores
+(`receiver[sp_box("k")] = sp_box("v")`) against that same concrete annotation.
+Both halves are one rule now, the hash mirror of the empty-ARRAY literal's
+`Array(Int64).new` arm: `cr_arg_param_var` is the single resolver for "which
+callee parameter is this direct argument bound to" (`cr_arg_param_type` is a
+read of it), and `cr_arg_param_hash_ty` answers that parameter's kind when its
+Crystal spelling is COMPLETELY concrete (`Hash(String, String)`,
+`Hash(Int64, Int64)` and the two mixed scalar forms), declining for a
+merge-family pin, for a hash holding SpValues and for a kind with no Crystal
+spelling — those keep the boxed carrier, whose stores already go through the
+generic `sp_hash_store_any` dispatcher. Measured before the change over the
+program's three call sites: `store_str` is `TY_STR_STR_HASH` (annotation
+`Hash(String, String)`), while `store_sym_int` (Symbol->Int has no `hash_tbl`
+kind) and `store_mixed` (`detect_poly_params` folds String+Int to `TY_POLY`)
+carry no annotation and must keep the boxed argument — so exactly one call site
+moved. The manifest delta is exactly that one program, which confirms no other
+corpus program passes an empty `{}` to a concrete-hash parameter, and its output
+is byte-identical to CRuby. Gate green, no new DIFF. Counts at HEAD read
+**PASS 1,882 / DIFF 32 / BUILDFAIL 107 / REFUSED 7,136**. Residual (reached by
+no corpus program): a parameter whose hash holds SpValues (`Hash(String,
+SpValue)` and friends) still receives the boxed literal and still disagrees
+with its own annotation; routing it needs the boxed-container model.

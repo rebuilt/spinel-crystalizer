@@ -4003,6 +4003,41 @@ static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name) {
   return nameset_has(&g->poly_array_params, key);
 }
 
+/* The callee parameter a DIRECT positional argument node is bound to (its
+   LocalVar), or NULL when `id` is not one of a resolvable call. *out_callee
+   receives the declaring scope and *out_pn the parameter's name; either may be
+   NULL. One resolver for every "what does the callee's signature say about this
+   argument" question, so the empty-literal spellings cannot disagree. */
+static LocalVar *cr_arg_param_var(CrGen *g, int id, Scope **out_callee,
+                                  const char **out_pn) {
+  if (out_callee) *out_callee = NULL;
+  if (out_pn) *out_pn = NULL;
+  if (id < 0 || !g->parent) return NULL;
+  int par = g->parent[id];
+  if (par < 0 || !nt_type(g->nt, par) ||
+      !sp_streq(nt_type(g->nt, par), "ArgumentsNode")) return NULL;
+  int call = g->parent[par];
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return NULL;
+  int argc = 0; const int *argv = call_args(g->nt, call, &argc);
+  int ai = -1;
+  for (int i = 0; i < argc; i++) if (argv[i] == id) { ai = i; break; }
+  if (ai < 0) return NULL;
+  const char *nm = nt_str(g->nt, call, "name");
+  int recv = nt_ref(g->nt, call, "receiver");
+  if (!nm) return NULL;
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+  if (!callee) callee = cr_constructor_scope(g, nm, recv);
+  if (!callee || !callee->pnames || ai >= callee->nparams) return NULL;
+  const char *pn = callee->pnames[ai];
+  if (!pn) return NULL;
+  LocalVar *lv = scope_local(callee, pn);
+  if (!lv) return NULL;
+  if (out_callee) *out_callee = callee;
+  if (out_pn) *out_pn = pn;
+  return lv;
+}
+
 /* The analyzer type of the callee's parameter for the direct argument `id`, or
    TY_UNKNOWN when `id` is not a plain argument of a resolvable call. Used to
    spell an EMPTY array literal the way the callee's signature will read it:
@@ -4011,25 +4046,31 @@ static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name) {
    `Array(Int64).new` and not the boxed carrier (which does not match the
    signature). */
 static TyKind cr_arg_param_type(CrGen *g, int id) {
-  if (id < 0 || !g->parent) return TY_UNKNOWN;
-  int par = g->parent[id];
-  if (par < 0 || !nt_type(g->nt, par) ||
-      !sp_streq(nt_type(g->nt, par), "ArgumentsNode")) return TY_UNKNOWN;
-  int call = g->parent[par];
-  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return TY_UNKNOWN;
-  int argc = 0; const int *argv = call_args(g->nt, call, &argc);
-  int ai = -1;
-  for (int i = 0; i < argc; i++) if (argv[i] == id) { ai = i; break; }
-  if (ai < 0) return TY_UNKNOWN;
-  const char *nm = nt_str(g->nt, call, "name");
-  int recv = nt_ref(g->nt, call, "receiver");
-  if (!nm) return TY_UNKNOWN;
-  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
-  Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
-  if (!callee) callee = cr_constructor_scope(g, nm, recv);
-  if (!callee || !callee->pnames || ai >= callee->nparams) return TY_UNKNOWN;
-  LocalVar *lv = scope_local(callee, callee->pnames[ai]);
+  LocalVar *lv = cr_arg_param_var(g, id, NULL, NULL);
   return lv ? lv->type : TY_UNKNOWN;
+}
+
+/* The hash sibling of the rule above: the kind of a callee parameter emitted
+   with a COMPLETELY CONCRETE Crystal hash type, or TY_UNKNOWN. The analyzer
+   narrows a parameter from the callee's own body stores (`h[k] = v` makes it a
+   StrStr/IntInt/StrInt/IntStr hash), so an empty `{}` handed to it is that same
+   hash and MUST be spelled that way -- the caller's boxed
+   Hash(SpValue, SpValue) does not match the concrete annotation. Three shapes
+   answer TY_UNKNOWN and keep the boxed literal: a parameter the merge family
+   pinned boxed (cr_param_is_poly_hash), a hash holding SpValues
+   (Hash(String, SpValue) and friends, whose stores are already the generic
+   dispatcher's), and a kind with no Crystal spelling (a Symbol-valued hash). */
+static TyKind cr_arg_param_hash_ty(CrGen *g, int id) {
+  Scope *callee = NULL;
+  const char *pn = NULL;
+  LocalVar *lv = cr_arg_param_var(g, id, &callee, &pn);
+  if (!lv) return TY_UNKNOWN;
+  TyKind pt = lv->type;
+  if (!ty_is_hash(pt)) return TY_UNKNOWN;
+  if (pt == TY_POLY_POLY_HASH || pt == TY_STR_POLY_HASH ||
+      pt == TY_SYM_POLY_HASH) return TY_UNKNOWN;
+  if (cr_param_is_poly_hash(g, callee, pn)) return TY_UNKNOWN;
+  return pt;
 }
 
 /* True when `s`'s parameter `name` belongs to a merge family (see
@@ -6677,6 +6718,14 @@ static void cr_scan_pin_flow(CrGen *g) {
       if (!kind) continue;
       const char *pn = callee->pnames[a];
       if (!pn) continue;
+      /* ... unless the callee's own signature already carries the hash kind: an
+         empty `{}` at that argument is emitted in the parameter's own spelling
+         (cr_arg_param_hash_ty), so pinning the parameter boxed would make the
+         body's stores box against a concrete annotation and fail to build. */
+      if (kind == 2 && argv[a] >= 0 &&
+          nt_kind(g->nt, argv[a]) == NK_HashNode &&
+          cr_arg_param_hash_ty(g, argv[a]) != TY_UNKNOWN)
+        continue;
       cr_pin_add_scope(g, kind == 1 ? &g->poly_arrays : &g->poly_hashes, callee, pn);
     }
     /* The reverse direction: a callee parameter the analyzer widened to a poly
@@ -14627,6 +14676,21 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
           return;
         }
         free(ht.p);
+        /* The callee's own signature may already fix K/V (the hash sibling of
+           the empty-array literal's rule): `def store(h); h["k"] = "v"; h;
+           end; store({})` narrows the parameter to Hash(String, String), so the
+           literal there is that hash -- the boxed carrier would not match the
+           annotation. */
+        {
+          TyKind pt = cr_arg_param_hash_ty(g, id);
+          Buf pb; memset(&pb, 0, sizeof pb);
+          if (pt != TY_UNKNOWN && cr_map_type(g, pt, &pb)) {
+            buf_printf(b, "%s.new", pb.p);
+            free(pb.p);
+            return;
+          }
+          free(pb.p);
+        }
         buf_puts(b, "Hash(SpValue, SpValue).new");
         return;
       }

@@ -1,6 +1,27 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 954: `test/array_spaceship` is
+Last updated: 2026-11-12 (iteration 955: `test/empty_hash_arg_param_widen` is
+BUILDFAIL→PASS on the hash mirror of the empty-array-literal rule. Two decisions
+about an empty `{}` handed to a callee disagreed: the ARGUMENT was emitted from
+the literal's own analyzer type (poly ⇒ `Hash(SpValue, SpValue).new`) while the
+callee's body stores had already narrowed the parameter to `Hash(String,
+String)`, and `cr_scan_pin_flow` pinned that parameter into `poly_hashes`
+*because* its argument is a bare empty literal, which made the BODY box its
+stores against the same concrete annotation. `cr_arg_param_var` is now the one
+resolver for "which callee parameter is this direct argument bound to"
+(`cr_arg_param_type` is a read of it) and `cr_arg_param_hash_ty` answers that
+parameter's kind when its Crystal spelling is completely concrete, declining for
+a merge-family pin, a hash holding SpValues and a kind with no Crystal spelling.
+Measured before the change over the program's three call sites: `store_str` is
+`TY_STR_STR_HASH`, `store_sym_int` (Symbol→Int has no `hash_tbl` kind) and
+`store_mixed` (`detect_poly_params` folds String+Int to `TY_POLY`) carry no
+annotation and keep the boxed argument — so exactly one call site moved. The
+manifest delta is exactly that one program (no other corpus program hands `{}`
+to a concrete-hash parameter), byte-identical to CRuby. Gate green, no new DIFF.
+Counts at HEAD: **PASS 1,882 / DIFF 32 / BUILDFAIL 107 / REFUSED 7,136**. See
+`experiments/2026-11-12-empty-hash-arg-param-type.md`.)
+
+Previous entry: 2026-11-12 (iteration 954: `test/array_spaceship` is
 BUILDFAIL→PASS on three pieces. Ruby's `Array#<=>` compares ELEMENTWISE and
 answers nil for an incomparable pair, while Crystal's binds both element types
 at compile time, so a NUMERIC array against a STRING array now goes through the
@@ -1010,21 +1031,38 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/empty_hash_arg_param_widen`** — measured at 954: the emitted
-program annotates the callee's parameter (`def store_str(receiver : Hash(String,
-String))`) but hands it `store_str(Hash(SpValue, SpValue).new)`, so the build
-stops on `expected argument #1 to 'store_str' to be Hash(String, String), not
-Hash(SpValue, SpValue)`. The empty `{}` at the call site is boxed although the
-callee's parameter is a CONCRETE hash kind whose body stores exactly that kind;
-the ARRAY sibling of this rule already exists (iteration 580: "an empty array
-literal now takes the callee's own parameter type", `cr_call_param_array_ty`),
-so the rung is the hash mirror — `cr_call_param_hash_ty` — used where an empty
-hash literal is emitted as an argument (and by `cr_scan_hash_arg_boxing`, which
-must not box when the callee's parameter already carries the stored kinds).
-Measure the three call sites FIRST (`store_str` -> Hash(String,String),
-`store_sym_int` -> Symbol/Int64, `store_mixed` -> Hash(String, poly)) because
-the analyzer's ivar/param inference may leave the last one poly, where the boxed
-carrier is correct and only the first two must change.
+Next: **`test/ivar_reflection_object_wide_super`** — measured at 955 (the
+leftover-BUILDFAIL slice: of the stale baseline's 142 BUILDFAIL rows, 34 are
+PASS / 1 DIFF / 107 BUILDFAIL at HEAD, and the survey over those 107 is 97
+singletons with every >= 2 cluster already parked). Its first error is
+`undefined method '<<' for SpValue`, and the emitted lines are
+
+```crystal
+s = sp_ivar_get((Plain.new()), :"@p")
+s.<<("!")                       # the ivar is `String | SpStr` (+"pl")
+p(s, sp_ivar_get((Plain.new()), :"@q"))
+xs = [Plain.new(), 3_i64, nil]
+xs.each() { |__cr_elem0| p(sp_ivar_get((__cr_elem0), :"@p")) }
+```
+
+`sp_ivar_get` answers a boxed `SpValue`, so the append needs the boxed `<<`
+arm. MEASURED the second seam already: hand-patching that line to
+`s.sp_send("<<", [sp_box("!")])` BUILDS and then raises
+`undefined method '<<' for SpStr` at run time, i.e. `SpValue#sp_send` has no
+`<<` arm for a mutable String — so the rung is one gated helper (an `SpValue`
+holding a mutable `SpStr` appends in place and answers it; an immutable String
+takes Ruby's `FrozenError`; every other kind Ruby's NoMethodError) plus the
+emitter arm that claims `<<` on a receiver the ivar-get dispatch produced.
+Expect it to print `"pl!"` / `:none` / `"pl"` / `:none` / `:none`. The generic
+`sp_ivar_get(v, name)` arm already answers nil for the poly receiver, so no
+further seam is expected — but confirm with a hand-patched build before
+landing, and keep the helper gated (the unconditional prelude would re-emit the
+whole corpus).
+
+Residual of iteration 955 (reached by no corpus program): a callee parameter
+whose hash holds SpValues (`Hash(String, SpValue)` and friends) still receives
+the boxed `Hash(SpValue, SpValue)` literal while its own annotation says
+otherwise; routing it needs the boxed-container model.
 
 Residual of iteration 954 (no corpus program): `sp_cmp_any`'s Array arm uses
 OBJECT identity (`x.same?(y)`), where Ruby's guard is per recursion PAIR — two
