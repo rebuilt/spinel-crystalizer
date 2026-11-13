@@ -1,6 +1,22 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 953: `test/bool_local_bitwise_op_assign`
+Last updated: 2026-11-12 (iteration 954: `test/array_spaceship` is
+BUILDFAIL→PASS on three pieces. Ruby's `Array#<=>` compares ELEMENTWISE and
+answers nil for an incomparable pair, while Crystal's binds both element types
+at compile time, so a NUMERIC array against a STRING array now goes through the
+gated `sp_cmp_nil_any` (two numeric kinds and object arrays keep the native
+call); the new `cr_scan_self_hold_arrays` registers a local stored into ITSELF
+(`r.push(r)`) and the binding emits `sp_boxed_arr(<fresh value>)` so the local
+really is `Array(SpValue)`, gated to a value nothing else observes (a literal, a
+fresh-array call, or an argument-forwarding method called with a literal); and
+`sp_cmp_any`'s Array arm answers 0 for the identical pair, Ruby's
+`rb_exec_recursive_paired` guard, which is what terminates `r <=> r`. Manifest
+delta 42 programs (every `sp_cmp_any` user), all re-run with 0 regressions and
+no new DIFF. Gate green. Counts at HEAD: **PASS 1,881 / DIFF 32 / BUILDFAIL
+108 / REFUSED 7,136**. See
+`experiments/2026-11-12-array-spaceship.md`.)
+
+Previous entry: 2026-11-12 (iteration 953: `test/bool_local_bitwise_op_assign`
 is BUILDFAIL→PASS. Ruby's `TrueClass`/`FalseClass` `&`/`|`/`^` answer from the
 OPERAND's truthiness (`true & nil` is false, `false | "s"` is true, `true ^ 1`
 is false — probed, including `^`, which does NOT keep a Bool-only rule), while
@@ -994,18 +1010,29 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/array_spaceship`** — its first build error (re-measured at 953)
-is `expected argument #1 to 'Int64#>' to be Float32, … or UInt8, not String`
-raised from Crystal's `number.cr:233` (`Number#<=>`), i.e. Ruby's
-`Array#<=>` compares ELEMENTWISE and answers nil when two elements are not
-comparable, while Crystal's Array `<=>` compares with each element's own `<=>`
-and `Int64#<=>` a String does not compile. `ruby test/array_spaceship.rb` answers
-`-1, 1, 0, 1, -1` on its first five lines. The likely shape is a gated
-`sp_cmp_any`-based elementwise Array `<=>` (the existing dispatch helper already
-answers Ruby's nil for an incomparable pair), claimed for an Array receiver whose
-analyzer element kinds disagree or are poly — measure the emitted program's
-exact element types FIRST, and check the program's later lines for a further
-seam before choosing the rung's gate.
+Next: **`test/empty_hash_arg_param_widen`** — measured at 954: the emitted
+program annotates the callee's parameter (`def store_str(receiver : Hash(String,
+String))`) but hands it `store_str(Hash(SpValue, SpValue).new)`, so the build
+stops on `expected argument #1 to 'store_str' to be Hash(String, String), not
+Hash(SpValue, SpValue)`. The empty `{}` at the call site is boxed although the
+callee's parameter is a CONCRETE hash kind whose body stores exactly that kind;
+the ARRAY sibling of this rule already exists (iteration 580: "an empty array
+literal now takes the callee's own parameter type", `cr_call_param_array_ty`),
+so the rung is the hash mirror — `cr_call_param_hash_ty` — used where an empty
+hash literal is emitted as an argument (and by `cr_scan_hash_arg_boxing`, which
+must not box when the callee's parameter already carries the stored kinds).
+Measure the three call sites FIRST (`store_str` -> Hash(String,String),
+`store_sym_int` -> Symbol/Int64, `store_mixed` -> Hash(String, poly)) because
+the analyzer's ivar/param inference may leave the last one poly, where the boxed
+carrier is correct and only the first two must change.
+
+Residual of iteration 954 (no corpus program): `sp_cmp_any`'s Array arm uses
+OBJECT identity (`x.same?(y)`), where Ruby's guard is per recursion PAIR — two
+DISTINCT arrays holding themselves still recurse without bound. A self-holding
+local bound to an ARRAY LITERAL (`r = [1, 2]; r.push(r)`) keeps the existing
+widened-literal path (not measured against the new arm), and an aliased value
+(`r = other; r.push(r)`) is deliberately left alone because `sp_boxed_arr`
+copies.
 
 Residual of iteration 953 (no corpus program): a NILABLE Bool receiver
 (`Bool?`, Ruby's `NilClass#&` answers false and `NilClass#|`/`#^` answer from

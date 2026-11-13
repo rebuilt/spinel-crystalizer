@@ -20930,3 +20930,30 @@ manifest delta is exactly that program, so no baselined PASS can move. Gate
 green, no new DIFF. Counts at HEAD read **PASS 1,880 / DIFF 32 / BUILDFAIL 109 /
 REFUSED 7,136**. A nilable Bool RECEIVER (`Bool?`, Ruby's `NilClass#&` -> false)
 keeps its build error and is recorded as a residual.
+
+Iteration 954 (M3): `test/array_spaceship` turns BUILDFAIL→PASS on three
+measured pieces. Ruby's `Array#<=>` compares ELEMENTWISE and answers nil as soon
+as an element pair is not comparable, while Crystal's `Array#<=>` binds both
+element types at compile time (`Array(Int64)#<=>` an `Array(String)` fails
+inside `Number#<=>`; the emitted program's first error is
+`expected argument #1 to 'Int64#>' to be … not String`), so a numeric array
+against a String array now goes through the existing gated `sp_cmp_nil_any`
+dispatch — two numeric kinds and object arrays keep the native call, because
+Crystal's answer agrees there and an object array's element `<=>` is the class's
+own. Ruby's `r.push(r)` puts the array INSIDE itself, which no typed Crystal
+container can spell (`Array(Int64 | String)` rejects the argument and
+`sp_store_any` has no overload for the pair), so the new
+`cr_scan_self_hold_arrays` registers a local that is stored into itself and the
+binding arm emits `sp_boxed_arr(<fresh value>)` — an `Array(SpValue)` carrier;
+only a value nothing else observes (a literal, a fresh-array call, or an
+argument-forwarding method called with a literal) qualifies, so an alias is
+never copied. The third piece is Ruby's `rb_exec_recursive_paired` guard:
+`sp_cmp_any`'s Array arm answers 0 for the identical pair, which is what
+terminates `r <=> r` (without it the recursion reaches `sp_cmp_user` and the
+program prints nil). `test/array_spaceship` is byte-identical to CRuby over all
+14 lines; the manifest delta is 42 programs (every `sp_cmp_any` user, whose
+helper block changed) and all 42 were re-run with 0 regressions and no new DIFF.
+Counts at HEAD read **PASS 1,881 / DIFF 32 / BUILDFAIL 108 / REFUSED 7,136**.
+Residuals: two DISTINCT arrays holding themselves still recurse unbounded
+(Ruby's guard is per PAIR, not per object), and a self-holding local bound to an
+array LITERAL keeps the existing widened-literal path.

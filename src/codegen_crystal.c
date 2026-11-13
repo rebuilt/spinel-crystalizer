@@ -117,6 +117,12 @@ typedef struct {
                          a store past its length): the declaration spells
                          Array(T?) and the initialize literal `[...] of T?`.
                          Keyed c<class index>@name by cr_scan_gap_ivars. */
+  NameSet self_hold_arrays; /* locals STORED INTO THEMSELVES (`r.push(r)`):
+                          Ruby's array then holds an Array element, which no
+                          typed Crystal container can spell, so the binding
+                          takes sp_boxed_arr(...) and the local is really an
+                          Array(SpValue). Keyed scope@name by
+                          cr_scan_self_hold_arrays. */
   NameSet gap_aliases; /* locals whose only write is a SELF-RETURNING iterator
                           over a gap-widened local (`b = a.each_slice(2) { }`):
                           Ruby answers `a` itself, so `b` and `a` are the same
@@ -1239,6 +1245,7 @@ static void cr_scan_file_errno(CrGen *g);
 static void cr_scan_dir_errno(CrGen *g);
 static void cr_scan_struct_deconstruct(CrGen *g);
 static void cr_scan_last_match(CrGen *g);
+static void cr_scan_self_hold_arrays(CrGen *g);
 static int cr_lit_push_needs_lift(CrGen *g, int recv, const int *argv, int argc);
 static int cr_node_is_pure_read(CrGen *g, int id);
 static int cr_is_binop(const char *n);
@@ -17821,6 +17828,32 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
                      (a == TY_SYMBOL && b2 == TY_SYMBOL) ||
                      (a == TY_BOOL && b2 == TY_BOOL) ||
                      (ty_is_array(a) && ty_is_array(b2));
+    /* Ruby's Array#<=> compares ELEMENTWISE and answers nil as soon as an
+       element pair is not comparable, while Crystal's Array#<=> binds both
+       element types at compile time: `Array(Int64)#<=>` an `Array(String)`
+       fails inside `Number#<=>` (`Int64#>` a String). A numeric array against a
+       String array is exactly that pair, so it goes through the gated
+       sp_cmp_nil_any dispatch (whose sp_cmp_any raises ArgumentError there and
+       which answers Ruby's nil). Two NUMERIC kinds keep the native call --
+       Crystal compares `Int64 <=> Float64` and Ruby's answer agrees -- and an
+       object array keeps it too, because its element `<=>` is the class's own. */
+    if (ty_is_array(a) && ty_is_array(b2)) {
+      int anum = (a == TY_INT_ARRAY || a == TY_FLOAT_ARRAY);
+      int bnum = (b2 == TY_INT_ARRAY || b2 == TY_FLOAT_ARRAY);
+      if ((anum && b2 == TY_STR_ARRAY) || (a == TY_STR_ARRAY && bnum)) {
+        g->uses_cmp_nil_any = 1;
+        g->uses_cmp_any = 1;
+        int savn2 = g->nil_ok;
+        g->nil_ok = 1;
+        buf_puts(b, "sp_cmp_nil_any(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        g->nil_ok = savn2;
+        return 1;
+      }
+    }
     /* Only the SCALAR matrix folds: an object kind has Ruby's Object#<=> (0 for
        the same object, nil otherwise) and a class kind has Module#<=>'s ancestry
        order, neither of which is statically nil. Those keep the native call. */
@@ -18516,6 +18549,41 @@ static void cr_scan_fill_boxing(CrGen *g) {
   }
 }
 
+/* A local that is STORED INTO ITSELF (`r.push(r)`, `r << r`): Ruby's array then
+   holds an Array element, and no typed Crystal container can spell that
+   (`Array(Int64 | String)` rejects the array, `Array(SpValue)` is the boxed
+   carrier). The local is registered so its binding takes sp_boxed_arr(...).
+   The store itself already goes through sp_store_any: the analyzer types such
+   a slot TY_POLY_ARRAY. Only the array-storing names are claimed; `s << s` on a
+   String (or an Integer's shift) is a different receiver type and never
+   reaches the binding arm, which checks the emitted value's type. */
+static void cr_scan_self_hold_arrays(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  if (!CR_POLY_CONTAINERS) return;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm) continue;
+    if (!(sp_streq(nm, "push") || sp_streq(nm, "append") || sp_streq(nm, "<<") ||
+          sp_streq(nm, "unshift") || sp_streq(nm, "prepend") ||
+          sp_streq(nm, "concat")))
+      continue;
+    int argc = 0;
+    const int *argv = call_args(nt, id, &argc);
+    int recv = nt_ref(nt, id, "receiver");
+    if (recv < 0 || argc < 1 || !argv) continue;
+    if (nt_kind(nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(nt, recv, "name");
+    if (!rn) continue;
+    for (int i = 0; i < argc; i++) {
+      if (argv[i] < 0 || nt_kind(nt, argv[i]) != NK_LocalVariableReadNode) continue;
+      const char *an = nt_str(nt, argv[i], "name");
+      if (!an || !sp_streq(an, rn)) continue;
+      cr_pin_add_local(g, &g->self_hold_arrays, recv, rn);
+    }
+  }
+}
+
 /* A receiver expression whose array VALUE nothing else holds: an array
    literal, or a call that builds a new Array (a builtin that answers a fresh
    array, or a user method whose whole body is one array literal). Ruby widens
@@ -18539,6 +18607,35 @@ static int cr_recv_is_fresh_array(CrGen *g, int recv) {
     "entries", "bytes", "values", "keys", NULL };
   for (int i = 0; fresh[i]; i++) if (sp_streq(nm, fresh[i])) return 1;
   return 0;
+}
+
+/* The value bound to a self-holding array local (cr_scan_self_hold_arrays):
+   it must be an array nothing else observes, because the binding copies it
+   through sp_boxed_arr. An array literal qualifies, and so does a call that
+   builds a fresh array (cr_recv_is_fresh_array) or an argument-forwarding
+   method (`def polys(a) = a`) called with an array literal. A read of another
+   local or a method that may answer a shared array does not: the copy would
+   break Ruby's aliasing. */
+static int cr_self_hold_value_ok(CrGen *g, int val) {
+  if (val < 0) return 0;
+  val = cr_peek(g, val);
+  if (val < 0) return 0;
+  if (nt_kind(g->nt, val) == NK_ArrayNode) return 1;
+  if (nt_kind(g->nt, val) != NK_CallNode) return 0;
+  if (cr_recv_is_fresh_array(g, val)) return 1;
+  const char *nm = nt_str(g->nt, val, "name");
+  if (!nm || nt_ref(g->nt, val, "block") >= 0) return 0;
+  int recv = nt_ref(g->nt, val, "receiver");
+  if (recv >= 0 && nt_kind(g->nt, recv) != NK_SelfNode) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, val, &argc);
+  if (argc != 1 || !argv || argv[0] < 0) return 0;
+  int a0 = cr_peek(g, argv[0]);
+  if (a0 < 0 || nt_kind(g->nt, a0) != NK_ArrayNode) return 0;
+  Scope *cs = cr_callee_scope(g, nm, comp_ntype(g->c, val), recv < 0);
+  if (!cs || cs->body < 0) return 0;
+  int body = cr_single_expr(g->nt, cs->body);
+  return body >= 0 && nt_kind(g->nt, body) == NK_LocalVariableReadNode;
 }
 
 /* Does this fresh-array receiver take the boxed widening for `argc` stored
@@ -34241,6 +34338,21 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
            declared type the local is pinned to non-nil and every later `v.nil?`
            becomes a build error. Declaring `T?` states what the read actually
            produces, so nilability reaches the uses that ask about it. */
+        if (name && cr_pin_has(g, &g->self_hold_arrays, id, name) &&
+            cr_self_hold_value_ok(g, val)) {
+          /* The local holds ITSELF (`r.push(r)`), so its element type must be
+             able to hold an Array -- which no typed Crystal container can.
+             sp_boxed_arr copies the fresh value into Array(SpValue), so the
+             store's sp_store_any has its overload and the pushed element is an
+             SpValue; a LITERAL value keeps the existing widened-literal path. */
+          g->uses_widen_boxed = 1;
+          buf_printf(b, "%s = sp_boxed_arr(", cr_local(name));
+          cr_emit_expr(g, val, b);
+          buf_puts(b, ")");
+          nameset_add(&g->locals, name);
+          buf_puts(b, "\n");
+          return;
+        }
         if (name && cr_pin_has(g, &g->gap_arrays, id, name) &&
             nt_kind(g->nt, val) == NK_ArrayNode) {
           /* The element type comes from the literal's own node kind, or -- for
@@ -37805,6 +37917,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_hash_arg_boxing(&g);
   cr_scan_array_store_boxing(&g);
   cr_scan_fill_boxing(&g);
+  cr_scan_self_hold_arrays(&g);
   cr_scan_rb_backtrace(&g);
   cr_scan_random(&g);
   cr_scan_argf(&g);
@@ -42306,6 +42419,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return sp_cmp_any(x, y.raw)\n"
     "  end\n"
     "  if x.is_a?(Array) && y.is_a?(Array)\n"
+    /* Ruby's rb_exec_recursive_paired guard: comparing an array with ITSELF
+       answers 0, which is what terminates a self-referential `r <=> r` (the
+       element is the array). */
+    "    return 0 if x.same?(y)\n"
     "    n = x.size < y.size ? x.size : y.size\n"
     "    i = 0\n"
     "    while i < n\n"
