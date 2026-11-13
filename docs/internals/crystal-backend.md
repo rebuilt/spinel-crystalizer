@@ -20910,3 +20910,23 @@ four-program corpus run). Gate green, no new DIFF. Counts at HEAD read
 `dup`-to-SpStr misdetection hand-patched away the first call site still fails at
 `Array(SpValue)#[]=` taking an `Int64`, i.e. the boxed-CONTAINER value model, not
 `Integer#[]`.
+
+M3 iteration 953 gives a Bool receiver's `&`/`|`/`^` Ruby's operand rule. Ruby's
+`TrueClass`/`FalseClass` bit operators answer from the OPERAND's truthiness
+(`true & nil` is false, `false | "s"` is true, `true ^ 1` is false — probed on
+CRuby 4.0.9, including `^`, which the previous note suspected kept a Bool-only
+rule), while Crystal's `Bool#&`/`#|`/`#^` take a Bool only and reject a nil, a
+String or a number. The new `cr_bool_bitop_truthy` claims the three operators
+when the receiver is statically `TY_BOOL` (so neither `NilClass` arm is
+possible) and the operand is not a definite Bool or is a Bool read that may be
+nil (`Bool?` is rejected by Crystal's operators the same way), and both the
+plain-binop fallback of `cr_emit_call_special` and the local operator-write's
+"no compound form" arm emit `sp_truthy(<operand>)`, which is Ruby's truthiness
+(the helper's own gate, `uses_truthy_pred`, keeps every other program
+unchanged). The operand is evaluated exactly once as the helper's argument, so
+`h &= (calls += 1; false)` still answers `[false, 1]`.
+`test/bool_local_bitwise_op_assign` is BUILDFAIL→PASS byte-identically; the
+manifest delta is exactly that program, so no baselined PASS can move. Gate
+green, no new DIFF. Counts at HEAD read **PASS 1,880 / DIFF 32 / BUILDFAIL 109 /
+REFUSED 7,136**. A nilable Bool RECEIVER (`Bool?`, Ruby's `NilClass#&` -> false)
+keeps its build error and is recorded as a residual.

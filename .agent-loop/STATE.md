@@ -1,6 +1,19 @@
 # Loop state
 
-Last updated: 2026-11-12 (iteration 952: `test/hash_dig` is BUILDFAIL→PASS.
+Last updated: 2026-11-12 (iteration 953: `test/bool_local_bitwise_op_assign`
+is BUILDFAIL→PASS. Ruby's `TrueClass`/`FalseClass` `&`/`|`/`^` answer from the
+OPERAND's truthiness (`true & nil` is false, `false | "s"` is true, `true ^ 1`
+is false — probed, including `^`, which does NOT keep a Bool-only rule), while
+Crystal's `Bool#&`/`#|`/`#^` take a Bool only. The new `cr_bool_bitop_truthy`
+claims the three operators for a statically `TY_BOOL` receiver whose operand is
+not a definite Bool (or is a `Bool?` read), and both the plain-binop fallback
+and the local operator-write arm emit `sp_truthy(<operand>)` — evaluated once,
+so `h &= (calls += 1; false)` still pins `[false, 1]`. Manifest delta exactly
+that one program. Gate green, no new DIFF. Counts at HEAD: **PASS 1,880 /
+DIFF 32 / BUILDFAIL 109 / REFUSED 7,136**. See
+`experiments/2026-11-12-bool-bitop-truthiness.md`.)
+
+Previous entry: 2026-11-12 (iteration 952: `test/hash_dig` is BUILDFAIL→PASS.
 Crystal's `Hash#dig` takes only the receiver's own key kind at compile time AND
 raises `KeyError` on a miss where Ruby answers nil, so the sp_dig arm now claims
 a non-boxed Hash receiver at any arity (its `x[k]?` step is Ruby's lookup); the
@@ -981,20 +994,25 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`test/bool_local_bitwise_op_assign`** (a singleton in the
-`20261112-160724` survey). Measured at 952: the emitter spells `a &= b` /
-`c |= true` / `d ^= true` as Crystal's `Bool#&`/`|`/`^`, and `Bool#&` takes a
-Bool, so `e &= nil` (`true & nil` → Ruby answers `false`) and `g |= "s"`
-(`false | "s"` → `true`) fail to build: `expected argument #1 to 'Bool#&' to be
-Bool, not Nil`. Ruby's `TrueClass#&`/`#|` answer the OPERAND's TRUTHINESS
-(`&` is `obj ? true : false` for `true`, `false` for `false`; `|` is
-`obj ? true : false` for both receivers). Probe FIRST (`true ^ nil`, `true ^ 1`,
-`false ^ nil`, `true ^ "s"`) because `^` may keep Ruby's Bool-only rule; then
-emit the truthiness conversion through the existing `sp_truthy` path with the
-operand evaluated exactly once (`h &= (calls += 1; false)` pins `[false, 1]`),
-for both the binop and the compound-assignment form. Then check
-`test/array_spaceship`'s `Int64#>` with a String operand (Array `<=>` elementwise
-mismatch answers nil) as the following item.
+Next: **`test/array_spaceship`** — its first build error (re-measured at 953)
+is `expected argument #1 to 'Int64#>' to be Float32, … or UInt8, not String`
+raised from Crystal's `number.cr:233` (`Number#<=>`), i.e. Ruby's
+`Array#<=>` compares ELEMENTWISE and answers nil when two elements are not
+comparable, while Crystal's Array `<=>` compares with each element's own `<=>`
+and `Int64#<=>` a String does not compile. `ruby test/array_spaceship.rb` answers
+`-1, 1, 0, 1, -1` on its first five lines. The likely shape is a gated
+`sp_cmp_any`-based elementwise Array `<=>` (the existing dispatch helper already
+answers Ruby's nil for an incomparable pair), claimed for an Array receiver whose
+analyzer element kinds disagree or are poly — measure the emitted program's
+exact element types FIRST, and check the program's later lines for a further
+seam before choosing the rung's gate.
+
+Residual of iteration 953 (no corpus program): a NILABLE Bool receiver
+(`Bool?`, Ruby's `NilClass#&` answers false and `NilClass#|`/`#^` answer from
+the operand's truthiness) keeps its build error — `cr_bool_bitop_truthy` requires
+a statically definite `TY_BOOL`, and Crystal's `Nil` has none of the three
+operators. The `@x |= v` ivar form is still refused by name for a non-arithmetic
+operator (the ivar arm's own rule).
 
 PARKED at 952 (measured, do NOT re-measure): `test/dup_untyped_index_write_shape`
 is the boxed-CONTAINER model, not the `Integer#[]` bit protocol the previous

@@ -9212,6 +9212,24 @@ static void cr_emit_operand_nn_arg(CrGen *g, int id, Buf *b, const char *op,
   cr_emit_operand_nn(g, id, b);
 }
 
+/* Ruby's `TrueClass#&`/`#|`/`#^` and `FalseClass#&`/`#|`/`#^` answer from the
+   OPERAND's TRUTHINESS (`true & nil` is false, `false | "s"` is true, `true ^ 1`
+   is false), while Crystal's `Bool#&`/`#|`/`#^` take a Bool only and there is no
+   conversion for a nil, a String or a number. A statically Bool receiver (never
+   nil, so neither NilClass arm is possible) routes such an operand through
+   `sp_truthy`, which maps every kind to Ruby's truthiness; the operand is
+   evaluated exactly once, as the helper's argument. */
+static int cr_bool_bitop_truthy(CrGen *g, const char *op, TyKind recv_ty,
+                                int arg) {
+  if (!op) return 0;
+  if (!(sp_streq(op, "&") || sp_streq(op, "|") || sp_streq(op, "^"))) return 0;
+  if (recv_ty != TY_BOOL) return 0;
+  /* A Bool read that may be nil at run time is emitted `Bool?`, which Crystal's
+     Bool operators reject just like a String operand, and Ruby's truthiness is
+     the same answer for it. */
+  return comp_ntype(g->c, arg) != TY_BOOL || cr_operand_nilable(g, arg, 0);
+}
+
 /* `coll.each_cons(n)` / `coll.each_slice(n)` written WITHOUT a block: in Ruby that
    is an Enumerable source whose every step is ONE Array -- the window or the
    slice -- and Crystal spells the same call as its own lazy Iterator over those
@@ -18368,6 +18386,13 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       int savn = g->nil_ok; g->nil_ok = 1;
       cr_emit_operand(g, argv[0], b);
       g->nil_ok = savn;
+    } else if (cr_bool_bitop_truthy(g, name, comp_ntype(g->c, recv), argv[0])) {
+      /* Ruby's TrueClass/FalseClass `&`/`|`/`^` answer from the operand's
+         truthiness; Crystal's Bool operators take a Bool only. */
+      g->uses_truthy_pred = 1;
+      buf_puts(b, "sp_truthy(");
+      cr_emit_operand_nn_arg(g, argv[0], b, name, comp_ntype(g->c, recv));
+      buf_puts(b, ")");
     } else {
       cr_emit_operand_nn_arg(g, argv[0], b, name, comp_ntype(g->c, recv));
     }
@@ -34615,7 +34640,16 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         /* no compound form in Crystal (e.g. **=): expand to a plain assignment */
         buf_printf(b, "%s = %s", cr_local(name), cr_local(name));
         if (op) buf_printf(b, " %s ", op);
-        cr_emit_operand_nn_arg(g, val, b, op, lvt);
+        if (val >= 0 && cr_bool_bitop_truthy(g, op, lvt, val)) {
+          /* `a &= nil` on a Bool local: Ruby's TrueClass/FalseClass arm answers
+             from the operand's truthiness, Crystal's Bool#& takes a Bool. */
+          g->uses_truthy_pred = 1;
+          buf_puts(b, "sp_truthy(");
+          cr_emit_operand_nn_arg(g, val, b, op, lvt);
+          buf_puts(b, ")");
+        } else {
+          cr_emit_operand_nn_arg(g, val, b, op, lvt);
+        }
       }
       buf_puts(b, "\n");
       return;
