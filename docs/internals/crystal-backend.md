@@ -21370,3 +21370,47 @@ HEAD (`test_dir_entries_children`, now an error-message-text PASS, and
 item was void) and `test_dir_full_surface` is BUILDFAIL→PASS; all three are to be
 reconciled when the next full run is adopted, and the frozen baseline still
 carries them.
+
+## Phase: `SpStr#[]=` answers the assigned value
+
+Ruby's `String#[]=` answers the replacement in VALUE position for every key
+form (`p(s[0, 2] = "AB")` prints "AB"), while the mutable-`SpStr` model's own
+`[]=` overloads answer the underlying `IO::Memory` — nil for the
+`(start, length)` form — so the emitted program printed an object where CRuby
+printed the assigned text. `sp_mut_aset` gains three overloads
+(`(s, start, len, v)`, `(s, String, v)`, `(s, Range, v)`) that perform the
+store and answer `v`; Crystal evaluates call arguments left to right, so the
+receiver, key and value are each evaluated once in Ruby's order (receiver, key,
+value). The three-argument form always routes through the helper; a
+two-argument String-key/Range-key store routes there only in VALUE position
+(`g->cur_ctx.value`), so a statement-form store keeps its native spelling and
+the manifest delta stays with the programs that read the store's value.
+
+The `[]=` call on a mutable-String receiver is claimed by
+`cr_emit_call_special`'s `cr_spstr_mutator` arm BEFORE `cr_emit_index_call` is
+tried — only an Array `[start, len] = value` splice reaches the index path — so
+the wrapper lives in that arm; the index path mirrors the same rule for the
+`TY_STRBUF`-typed receivers it does see. A debug print at both entry points
+measured that split.
+
+`cr_str_frozen_static` now follows a local whose single write value is provably
+frozen (`f = -s0`: the `-@` arm already proves a String copy frozen), which
+makes `p f.frozen?` answer `true`. Only the TRUE answer is followed: a guessed
+`false` would let a program that freezes the String later print the wrong text,
+so those shapes keep their `!g->has_freeze_call` guard.
+
+`test_string_conformance_batch6` goes REFUSED→PASS, byte-identical to CRuby.
+The manifest delta is exactly eight programs: the target (NEW-EMIT) plus seven
+string-index-assign programs that re-emit (all seven run PASS, and
+`test_dup_untyped_index_write_shape` keeps its baselined BUILDFAIL at its next
+seam). Gate green (manifest PASS at 9,159 programs / 2,062 emitted, inventory
+PASS at 33 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD:
+**PASS 1,922 / DIFF 32 / BUILDFAIL 106 / REFUSED 7,097** (2,062 emitted), for
+the driver's next full run to confirm.
+
+Measured residual: `symbol_proc_pair_block_locals` reaches an `&:sym` call over
+an `each_with_index` pair (`e.map(&:first)`), where the desugar spells the pair
+as an Array whose element type is the union `Array(Int64) | Int64`; casting
+`pair[0]` to `Array(Int64)` and `pair[1]` to `Int64` by hand makes the whole
+program byte-identical to CRuby, so the next rung carries the chain's element
+types into that desugar.

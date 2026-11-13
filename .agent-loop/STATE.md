@@ -1,6 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 967: `Dir#path`/`#to_path` answer a FRESH
+Last updated: 2026-11-13 (iteration 968: `SpStr#[]=` answers the assigned VALUE,
+and a `-@` result read through a local is provably frozen. Ruby's `String#[]=`
+answers the replacement (`p(s[0, 2] = "AB")` prints "AB"), while the mutable
+`SpStr#[]=` overloads answer the underlying `IO::Memory` — nil for the
+`(start, length)` form — so the emitted program printed an object. The gated
+`sp_mut_aset` gains three overloads (`(s, start, len, v)`, `(s, String, v)`,
+`(s, Range, v)`) that perform the store and answer `v`, evaluating receiver, key
+and value once in Ruby's order. The `[]=` call on a mutable-String receiver is
+claimed by `cr_emit_call_special`'s `cr_spstr_mutator` arm BEFORE
+`cr_emit_index_call` is tried (measured with a debug print at both entry
+points; the index path only sees Array splice stores and non-read-tracked
+`TY_STRBUF` receivers, and it mirrors the same rule). The 3-argument form always
+routes through the helper; a 2-argument String/Range key only in VALUE position
+(`g->cur_ctx.value`), so a statement store keeps its native spelling. Separately
+`cr_str_frozen_static` now follows a local whose single write value is provably
+frozen (`f = -s0`); only the TRUE answer is followed, because a guessed `false`
+would let a program that freezes the String later print the wrong text.
+`test_string_conformance_batch6` REFUSED→PASS, byte-identical to CRuby; the
+manifest delta is exactly 8 programs (the target NEW-EMIT plus seven
+string-index-assign programs, all re-run: seven PASS and the baselined BUILDFAIL
+`test_dup_untyped_index_write_shape` still BUILDFAIL). Gate green (manifest PASS
+at 9,159 programs / 2,062 emitted, inventory PASS at 33 rows, ledger agree=109
+refuse=18 diverge=2). Counts at HEAD: **PASS 1,922 / DIFF 32 / BUILDFAIL 106 /
+REFUSED 7,097** (2,062 emitted). Recorded in
+`experiments/2026-11-13-strbuf-aset-value.md`. Measured residual for the next
+rung: `symbol_proc_pair_block_locals` reaches an `&:sym` call over an
+`each_with_index` pair whose emitted element type is the union
+`Array(Int64) | Int64`; casting `pair[0]` to `Array(Int64)` and `pair[1]` to
+`Int64` by hand makes the whole program byte-identical to CRuby.)
+
+Previous entry: 2026-11-13 (iteration 967: `Dir#path`/`#to_path` answer a FRESH
 unfrozen String. Ruby returns a new String on every call (`d.path.equal?(d.path)`
 is false and the copy is unfrozen), while Crystal hands back the stored String
 object and its immutable String `dup`/`clone` are identity (probed: `same?` is
@@ -1337,41 +1367,48 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`SpStr#[]=` answers the assigned value** — the
-`string_conformance_batch6` residual of iterations 966 and 967. Ruby's `String#[]=`
-answers the replacement, so `p(u[0, 2] = "AB")` prints "AB", `p(w["bc"] = "XY")`
-prints "XY" and `p(x[1..2] = "Z")` prints "Z". Crystal's mutable-String store
-answers nil for the `(start, len)` form and the underlying `IO::Memory` for the
-String-key and Range forms (probed at HEAD with the emitted `.cr` of
-`/tmp/exp/dirpath/aset.rb`):
+Next: **`&:sym` over a two-value chain carries the pair's element types** —
+the `symbol_proc_pair_block_locals` residual (REFUSED→BUILDFAIL exposure of
+iteration 721, still BUILDFAIL at HEAD). `def run(e) = e.map(&:first)` where `e`
+is an `each_with_index` chain emits
 
 ```
-p(u.[]=(0_i64, 2_i64, "AB"))   # nil      Ruby "AB"
-p(w["bc"] = "XY")              # #<IO::Memory …>   Ruby "XY"
-p(x[(1_i64..2_i64)] = "Z")     # #<IO::Memory …>   Ruby "Z"
+spa = __cr_elem1
+sx  = spa[0_i64]
+if spa.size() > 1_i64
+  sx.first(spa[1_i64]).to_a
+else
+  sp_first_any(sx)
+end
 ```
 
-Land a gated wrapper that answers the assigned argument for the three key
-forms, evaluating receiver, key and value ONCE in Ruby's order (receiver, key,
-value): bind the receiver and the key to temps, then `case` the key's kind
-(Int → the iteration-488 bounds-checked `sp_mut_aset` path, String → `s[k] = v`,
-Range(Int) → `s[r] = v`) and answer `v`. The statement form needs no wrapper.
-`string_conformance_batch6` ALSO refuses at `f = -s0; f.frozen?` — a `-@`
-result read through a local, which `cr_str_frozen_static` does not follow (the
-`-@` answer is `true`, so generalising the local arm for the TRUE answers is
-safe; only a guessed `false` needs the `!g->has_freeze_call` guard). Both halves
-must land for that program, and each is measured above; expected gain is 1
-REFUSED→PASS (HEAD would read **PASS 1,922 / REFUSED 7,097**).
+and Crystal rejects it: the materialized pair is a heterogeneous Array literal
+`[element, index]`, so BOTH `spa[0_i64]` and `spa[1_i64]` have the union type
+`Array(Int64) | Int64`, and `Array(Int64)#first` wants an Int. A hand-patch
+(`sx = spa[0_i64].as(Array(Int64))` and `.first(spa[1_i64].as(Int64))`) builds
+and is BYTE-IDENTICAL to CRuby for the whole 13-line program (measured this
+iteration in `/tmp/exp/asetval6/sym5.cr` vs `symref.out`); the desugared block
+also appears at the top level (`[[1, 2], [3]].each_with_index.map(&:first)`
+prints `[[], [3]]` in CRuby, so the argument IS the index and the emitted shape
+is right).
+
+The emitter must carry the chain element's own type here rather than a union:
+find where the `&:sym`-over-a-pair desugar is emitted (`_spx__bp` / the
+`__spa` temp; the `%:first` case at `cr_emit_block`'s `_spx` arm and the
+analyzer's operator-symbol rule are the places to look), and cast the two pair
+reads to the element types the analyzer already knows. Expected gain is 1
+BUILDFAIL→PASS (`test_symbol_proc_pair_block_locals`, HEAD would read **PASS
+1,922 / BUILDFAIL 105**); measure over the `.map(&:` family (grep the corpus
+for `(&:` in a chain over `each_with_index`/`with_index`) before landing.
 
 Adoption notes (the frozen baseline is from iteration 917, so it lags ~50
-iterations of gains): the next ADOPTION must confirm **PASS 1,921 / DIFF 32 /
-BUILDFAIL 106 / REFUSED 7,098** (2,061 emitted) and reconcile three stale
-inventory rows — `test_dir_entries_children` (PASS, error-message-text),
-`test_ivar_recv_before_boxed_index_user_brackets` (PASS; iteration 936's item
-was void) and `test_dir_full_surface` (BUILDFAIL→PASS) — dropping their
-inventory and baseline rows.
+iterations of gains): the next ADOPTION must confirm the driver's run counts and
+reconcile three stale inventory rows — `test_dir_entries_children` (PASS,
+error-message-text), `test_ivar_recv_before_boxed_index_user_brackets` (PASS;
+iteration 936's item was void) and `test_dir_full_surface` (BUILDFAIL→PASS) —
+dropping their inventory and baseline rows.
 
-Measured residuals of iteration 965 (do not re-measure):
+Measured residuals of the last iterations (do not re-measure):
 
 - `Hash#key?` on a boxed hash (11 programs) is PARKED in BLOCKERS: the
   `sp_hash_key_p_any` arm works and gives 1 PASS, but 8 of the 11 then hit
@@ -1385,10 +1422,7 @@ Measured residuals of iteration 965 (do not re-measure):
   its own. A Bignum receiver keeps the refusal (`test_integer_bit_read_never_nil`
   reaches `an integer that overflows 64 bits` behind it,
   `test_issue_3156` likewise).
-- `test_symbol_proc_pair_block_locals` is a REFUSED→BUILDFAIL exposure:
-  `def run(e) = e.map(&:first)` emits `first(n)` on the `each_with_index` pair
-  Tuple. That desugar is the next seam of the `&:sym` pair family.
-- The inventory is untouched by iteration 967 (33 rows, 0 fixable); the three
+- The inventory is untouched by iteration 968 (33 rows, 0 fixable); the three
   stale rows an adoption must reconcile are listed in the `Next` paragraph
   above (the baseline is frozen at iteration 917 and lags ~50 gains).
 

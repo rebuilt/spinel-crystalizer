@@ -22273,6 +22273,24 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && sp_streq(name, "[]=") && argc == 3) {
     TyKind rt = comp_ntype(g->c, recv);
     int pin = cr_recv_pin_kind(g, recv);
+    /* A mutable String's slice store answers the assigned VALUE in Ruby
+       (`p(s[0, 2] = "AB")` prints "AB"), while Crystal's SpStr#[]= answers the
+       underlying buffer. Bind receiver, start, length and value once in Ruby's
+       order (Crystal evaluates call arguments left to right) through the
+       helper, which performs the store and answers the value. */
+    if ((rt == TY_STRBUF || cr_value_is_spstr(g, recv)) &&
+        comp_ntype(g->c, argv[0]) == TY_INT &&
+        comp_ntype(g->c, argv[1]) == TY_INT) {
+      g->uses_mut_aset = 1;
+      buf_puts(b, "sp_mut_aset(");
+      cr_emit_recv(g, recv, b);
+      for (int ai = 0; ai < 3; ai++) {
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[ai], b);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
     /* A receiver whose type is not statically known may still be an Array: a
        splice with an ARRAY value is Ruby's widening splice (a String would
        raise TypeError), so name it rather than ship the raw []= form. A scalar
@@ -22484,17 +22502,36 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        []= for the in-range and append cases; a single-INTEGER index goes through
        the checked helper, which answers the assigned VALUE like Ruby. A Range /
        String / Regexp index keeps its own overload. */
-    if ((comp_ntype(g->c, recv) == TY_STRBUF || cr_value_is_spstr(g, recv)) &&
-        comp_ntype(g->c, argv[0]) == TY_INT) {
-      g->uses_mut_aset = 1;
-      buf_puts(b, "sp_mut_aset(");
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, ", ");
-      cr_emit_expr(g, argv[0], b);
-      buf_puts(b, ", ");
-      cr_emit_expr(g, argv[1], b);
-      buf_puts(b, ")");
-      return 1;
+    if ((comp_ntype(g->c, recv) == TY_STRBUF || cr_value_is_spstr(g, recv))) {
+      if (comp_ntype(g->c, argv[0]) == TY_INT) {
+        g->uses_mut_aset = 1;
+        buf_puts(b, "sp_mut_aset(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ")");
+        return 1;
+      }
+      /* The String-key and Range forms answer the assigned VALUE in Ruby
+         (`p(w["bc"] = "XY")` prints "XY"), while Crystal's SpStr#[]= answers
+         the underlying buffer. In VALUE position the store goes through the
+         helper, which evaluates receiver, key and value once in Ruby's order
+         (receiver, key, value) and answers the value; the statement form keeps
+         the native spelling. */
+      TyKind kt = comp_ntype(g->c, argv[0]);
+      if (g->cur_ctx.value && (kt == TY_STRING || kt == TY_RANGE)) {
+        g->uses_mut_aset = 1;
+        buf_puts(b, "sp_mut_aset(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ")");
+        return 1;
+      }
     }
     /* A widened container holds SpValues: a store onto one boxes what it stores,
        and a hash additionally boxes its key. Keyed off the one receiver-pin
@@ -27197,6 +27234,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "]");
       return 1;
     }
+    if (sp_streq(name, "[]=") && argc == 3) {
+      /* Ruby's slice store answers the assigned VALUE (`p(s[0, 2] = "AB")`
+         prints "AB"), while Crystal's SpStr#[]= answers the underlying buffer.
+         The helper evaluates receiver, start, length and value once in Ruby's
+         order (Crystal evaluates call arguments left to right), performs the
+         store and answers the value. */
+      g->uses_mut_aset = 1;
+      buf_puts(b, "sp_mut_aset(");
+      cr_emit_recv(g, recv, b);
+      for (int ai = 0; ai < 3; ai++) {
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[ai], b);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
     if (sp_streq(name, "[]=") && argc == 2) {
       /* Ruby raises IndexError for an integer index outside [-size, size]
          (`"abc"[5] = "x"` says `index 5 out of string`), while SpStr#[]= slices
@@ -27213,6 +27266,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         cr_emit_expr(g, argv[1], b);
         buf_puts(b, ")");
         return 1;
+      }
+      /* The String-key and Range forms answer the assigned VALUE in Ruby
+         (`p(w["bc"] = "XY")` prints "XY"), while Crystal's SpStr#[]= answers
+         the underlying buffer. VALUE position goes through the helper, which
+         evaluates receiver, key and value once in Ruby's order and answers the
+         value; the statement form keeps the native spelling. */
+      {
+        TyKind kt = comp_ntype(g->c, argv[0]);
+        if (g->cur_ctx.value && (kt == TY_STRING || kt == TY_RANGE)) {
+          g->uses_mut_aset = 1;
+          buf_puts(b, "sp_mut_aset(");
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, ", ");
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, ", ");
+          cr_emit_expr(g, argv[1], b);
+          buf_puts(b, ")");
+          return 1;
+        }
       }
       cr_emit_recv(g, recv, b);
       buf_puts(b, "[");
@@ -32525,6 +32597,14 @@ static int cr_str_frozen_static(CrGen *g, int id, int depth) {
     /* A Hash hands out frozen keys; every other local value could be either
        (a parameter may receive a frozen String), so it stays unknown. */
     if (cr_read_is_hash_key_param(g, id)) return 1;
+    /* A local whose only write is a value this function PROVES frozen
+       (`f = -s0`, `f = "x".freeze`) is frozen. Only the TRUE answer is
+       followed: a guessed `false` would let a program that freezes the String
+       later print the wrong text, so that shape keeps its refusal. */
+    {
+      int wv = cr_local_single_write_value(g, id);
+      if (wv >= 0 && cr_str_frozen_static(g, wv, depth + 1) == 1) return 1;
+    }
     return -1;
   }
   if (k != NK_CallNode) return -1;
@@ -41882,6 +41962,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  sz = s.size\n"
     "  raise IndexError.new(\"index #{i} out of string\") if i > sz || i < -sz\n"
     "  s[i] = v.to_s\n"
+    "  v\n"
+    "end\n"
+    "def sp_mut_aset(s : SpStr, start : Int, length : Int, v)\n"
+    "  s[start, length] = v\n"
+    "  v\n"
+    "end\n"
+    "def sp_mut_aset(s : SpStr, pat : String, v)\n"
+    "  s[pat] = v\n"
+    "  v\n"
+    "end\n"
+    "def sp_mut_aset(s : SpStr, r : Range, v)\n"
+    "  s[r] = v\n"
     "  v\n"
     "end\n\n");
 
