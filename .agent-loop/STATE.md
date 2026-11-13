@@ -1,6 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 966: `frozen?` on Strings answered from the
+Last updated: 2026-11-13 (iteration 967: `Dir#path`/`#to_path` answer a FRESH
+unfrozen String. Ruby returns a new String on every call (`d.path.equal?(d.path)`
+is false and the copy is unfrozen), while Crystal hands back the stored String
+object and its immutable String `dup`/`clone` are identity (probed: `same?` is
+true), so the emitted `sp_ident(d.path, d.path)` answered true. A gated
+`sp_str_fresh(s) = String.build { |io| io << s }` now rebuilds the value for
+`path` and `to_path` on a TY_DIR receiver (including a mixed-literal read that
+folds to a Dir), and `cr_str_frozen_static` answers `false` for such a read — a
+local whose only write is one included — unless the program also calls `freeze`.
+`test_dir_path_copy_identity` REFUSED→PASS, byte-identical to CRuby, and the
+manifest delta is exactly 4 programs (the target plus `test_boxed_dir_io_names`,
+`test_dir_handle_objects` and `test_issue_3250`, which held their status); the
+219-program Dir/frozen? subset shows that one gain and no regression. Gate green
+(manifest PASS at 9,159 programs / 2,061 emitted, inventory PASS at 33 rows,
+ledger agree=109 refuse=18 diverge=2). Counts at HEAD: **PASS 1,921 / DIFF 32 /
+BUILDFAIL 106 / REFUSED 7,098** (2,061 emitted). Recorded in
+`experiments/2026-11-13-dir-path-fresh.md`. Measured residual:
+`string_conformance_batch6` needs the `SpStr#[]=` VALUE forms AND a `-@` result
+read through a local; the stale inventory rows `test_dir_entries_children`
+(PASS, error-message-text) and `test_ivar_recv_before_boxed_index_user_brackets`
+(PASS since 936's item was void) plus `test_dir_full_surface` (BUILDFAIL→PASS)
+must be reconciled at the next adoption, since the frozen baseline still carries
+them.)
+
+Previous entry: 2026-11-13 (iteration 966: `frozen?` on Strings answered from the
 expression shape. The 17 sole-obstacle `frozen?` programs were classified: a
 String literal's `fzl`, a `freeze` result, a String/numeric `-@`, a typed
 `MatchData#string` (Ruby 4.0 freezes the copy), a String/Integer Hash key, and a
@@ -1313,24 +1337,39 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`Dir#path`/`Dir#to_path` answer a FRESH unfrozen String** — the
-`dir_path_copy_identity` residual of iteration 966. Ruby returns a new String on
-every call, so `d.path.equal?(d.path)` is false and `a.frozen?` is false;
-Crystal's `Dir#path` hands back the stored String object and `.dup` returns the
-SAME object (`same?` true, probed — Crystal's immutable String `dup`/`clone`
-are identity), so the emitted `sp_ident(`d.path(), d.path())` answered true.
-Iteration 966 already hand-patched the emitted `.cr` BYTE-IDENTICAL to CRuby
-with a gated `sp_str_fresh(s) = String.build { |io| io << s }` applied to both
-`path` and `to_path` on a `TY_DIR` receiver (recorded in
-`experiments/2026-11-13-frozen-query.md`); land that as an emitter arm plus the
-gated runtime helper, then re-run the 16 changed programs from iteration 966 and
-the `Dir`-named subset. Expected: `dir_path_copy_identity` REFUSED→PASS, so HEAD
-would read **PASS 1,921 / DIFF 32 / BUILDFAIL 106 / REFUSED 7,098**.
-Do NOT fold in the `SpStr#[]=` VALUE forms in the same step: `u[0,2] = v`,
-`w["bc"] = v` and a Range index return an IO in Crystal, and the wrapper must
-answer the assigned argument with all three operands evaluated once in Ruby's
-order (receiver, key, value) — that is the follow-up item, measured in the same
-experiment note.
+Next: **`SpStr#[]=` answers the assigned value** — the
+`string_conformance_batch6` residual of iterations 966 and 967. Ruby's `String#[]=`
+answers the replacement, so `p(u[0, 2] = "AB")` prints "AB", `p(w["bc"] = "XY")`
+prints "XY" and `p(x[1..2] = "Z")` prints "Z". Crystal's mutable-String store
+answers nil for the `(start, len)` form and the underlying `IO::Memory` for the
+String-key and Range forms (probed at HEAD with the emitted `.cr` of
+`/tmp/exp/dirpath/aset.rb`):
+
+```
+p(u.[]=(0_i64, 2_i64, "AB"))   # nil      Ruby "AB"
+p(w["bc"] = "XY")              # #<IO::Memory …>   Ruby "XY"
+p(x[(1_i64..2_i64)] = "Z")     # #<IO::Memory …>   Ruby "Z"
+```
+
+Land a gated wrapper that answers the assigned argument for the three key
+forms, evaluating receiver, key and value ONCE in Ruby's order (receiver, key,
+value): bind the receiver and the key to temps, then `case` the key's kind
+(Int → the iteration-488 bounds-checked `sp_mut_aset` path, String → `s[k] = v`,
+Range(Int) → `s[r] = v`) and answer `v`. The statement form needs no wrapper.
+`string_conformance_batch6` ALSO refuses at `f = -s0; f.frozen?` — a `-@`
+result read through a local, which `cr_str_frozen_static` does not follow (the
+`-@` answer is `true`, so generalising the local arm for the TRUE answers is
+safe; only a guessed `false` needs the `!g->has_freeze_call` guard). Both halves
+must land for that program, and each is measured above; expected gain is 1
+REFUSED→PASS (HEAD would read **PASS 1,922 / REFUSED 7,097**).
+
+Adoption notes (the frozen baseline is from iteration 917, so it lags ~50
+iterations of gains): the next ADOPTION must confirm **PASS 1,921 / DIFF 32 /
+BUILDFAIL 106 / REFUSED 7,098** (2,061 emitted) and reconcile three stale
+inventory rows — `test_dir_entries_children` (PASS, error-message-text),
+`test_ivar_recv_before_boxed_index_user_brackets` (PASS; iteration 936's item
+was void) and `test_dir_full_surface` (BUILDFAIL→PASS) — dropping their
+inventory and baseline rows.
 
 Measured residuals of iteration 965 (do not re-measure):
 
@@ -1349,12 +1388,9 @@ Measured residuals of iteration 965 (do not re-measure):
 - `test_symbol_proc_pair_block_locals` is a REFUSED→BUILDFAIL exposure:
   `def run(e) = e.map(&:first)` emits `first(n)` on the `each_with_index` pair
   Tuple. That desugar is the next seam of the `&:sym` pair family.
-- The inventory is untouched by this step (33 rows, 0 fixable). At the next
-  ADOPTION the full run should confirm **PASS 1,912 / DIFF 32 / BUILDFAIL 106 /
-  REFUSED 7,107** (2,052 emitted), and the stale
-  `test_ivar_recv_before_boxed_index_user_brackets` inventory row AND its
-  baseline row must be dropped then (the program is PASS at HEAD; the
-  iteration-936 item was void).
+- The inventory is untouched by iteration 967 (33 rows, 0 fixable); the three
+  stale rows an adoption must reconcile are listed in the `Next` paragraph
+  above (the baseline is frozen at iteration 917 and lags ~50 gains).
 
 Unchanged parked frontier (largest sole-obstacle buckets, all with a written
 reason in BLOCKERS.md): poly/unknown ivars 153 (the boxed-container model), the

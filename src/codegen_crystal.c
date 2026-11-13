@@ -357,6 +357,9 @@ typedef struct {
                            sp_neg_any (String identity, Int/Float negation). */
   int uses_byteslice1;  /* the one-index String#byteslice form went through
                            sp_byteslice1 (Ruby answers nil past the end). */
+  int uses_str_fresh;   /* Dir#path/#to_path went through sp_str_fresh (Ruby
+                           answers a NEW String on each call, Crystal the same
+                           stored object, whose dup/clone are identity). */
   int uses_nil_pred;    /* the program defines a user `nil?` (emitted as
                            sp_nil_pred_user), so every `.nil?` went through the
                            sp_nil_pred dispatch (user classes, then Nil/other). */
@@ -18015,6 +18018,29 @@ static TyKind cr_local_folded_elem_ty(CrGen *g, int recv) {
   return sel >= 0 ? comp_ntype(g->c, sel) : TY_UNKNOWN;
 }
 
+/* A read of Ruby's Dir#path / #to_path (Crystal spells both `path`), directly or
+   through a local whose only write is one. Ruby answers a FRESH unfrozen String
+   on every call, so `frozen?` on the read is provably false — while the plain
+   Crystal spelling hands back the stored String object. */
+static int cr_is_dir_path_call(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) == NK_ParenthesesNode)
+    return cr_is_dir_path_call(g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")));
+  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode)
+    return cr_is_dir_path_call(g, cr_local_single_write_value(g, id));
+  if (nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !(sp_streq(nm, "path") || sp_streq(nm, "to_path"))) return 0;
+  int ac = 0;
+  call_args(g->nt, id, &ac);
+  if (ac != 0 || nt_ref(g->nt, id, "block") >= 0) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  if (r < 0) return 0;
+  if (cr_user_method_ok(g, nm, TY_DIR, 0)) return 0;
+  if (comp_ntype(g->c, r) == TY_DIR) return 1;
+  return cr_local_folded_elem_ty(g, r) == TY_DIR;
+}
+
 /* A local whose only write is a mixed-array literal read at a constant index
    that selects a Range (`x = [(1..10), 5][0]`): the write itself is emitted as
    the selected Range, so the local's CRYSTAL type is a Range even when the
@@ -28325,6 +28351,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, "\n__spdir%d.rewind\n__spdir%d.%s\nend)", dt, dt, name);
     return 1;
   }
+  /* Ruby's Dir#path / #to_path (Crystal spells the latter `path`) answers a
+     FRESH String on every call: `d.path.equal?(d.path)` is false and the copy is
+     unfrozen. Crystal hands back the stored String object, and its immutable
+     String `dup`/`clone` are identity (probed: `same?` is true), so the plain
+     spelling made identity and frozen answers diverge. Rebuild the value so each
+     call is a distinct object. */
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "path") || sp_streq(name, "to_path")) &&
+      (srt == TY_DIR || cr_local_folded_elem_ty(g, recv) == TY_DIR) &&
+      !cr_user_method_ok(g, name, TY_DIR, 0)) {
+    g->uses_str_fresh = 1;
+    buf_puts(b, "sp_str_fresh(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".path)");
+    return 1;
+  }
   /* Ruby's Dir#pos = 0 rewinds the stream and answers 0; a closed Dir raises
      Ruby's IOError "closed directory". Other positions are opaque in Ruby and
      not modelled, so the arm takes the literal 0 only. */
@@ -32473,6 +32515,11 @@ static int cr_str_frozen_static(CrGen *g, int id, int depth) {
   if (k == NK_ParenthesesNode)
     return cr_str_frozen_static(g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")),
                                 depth + 1);
+  /* Ruby's Dir#path/#to_path answers a FRESH unfrozen String on every call
+     (`d.path.equal?(d.path)` is false there, and Crystal's plain spelling hands
+     back the stored object). A program that also calls `freeze` may freeze the
+     value a local holds, so it keeps the refusal like the String-literal arm. */
+  if (!g->has_freeze_call && cr_is_dir_path_call(g, id)) return 0;
   if (k == NK_StringNode) return nt_int(g->nt, id, "fzl", 0) ? 1 : 0;
   if (k == NK_LocalVariableReadNode) {
     /* A Hash hands out frozen keys; every other local value could be either
@@ -39763,6 +39810,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  j = i < 0 ? i + n : i\n"
     "  return nil if j < 0 || j >= n\n"
     "  s.byte_slice(j, 1)\n"
+    "end\n\n");
+
+  /* Ruby's Dir#path/#to_path answers a NEW String on every call, while Crystal
+     hands back the stored String object -- and its immutable String `dup` and
+     `clone` are identity (probed: `same?` is true), so neither can copy it.
+     Rebuild the value: `String.build` allocates one object per call. Appended
+     only when used. */
+  if (g.uses_str_fresh) buf_puts(&b,
+    "def sp_str_fresh(s : String) : String\n"
+    "  String.build { |io| io << s }\n"
     "end\n\n");
 
   /* A user class's own `nil?`. Crystal forbids redefining the pseudo-method, so

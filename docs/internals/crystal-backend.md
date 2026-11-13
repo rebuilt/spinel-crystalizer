@@ -21329,3 +21329,44 @@ refusals. Gate green (manifest PASS at 9,159 programs / 2,060 emitted, inventory
 PASS at 33 rows, ledger agree=109 refuse=18 diverge=2). Counts at HEAD:
 **PASS 1,920 / DIFF 32 / BUILDFAIL 106 / REFUSED 7,099** (2,060 emitted), for
 the driver's next full run to confirm.
+
+## Phase: `Dir#path` answers a fresh String
+
+Ruby's `Dir#path` (and its `#to_path` alias) returns a NEW String on every call:
+`d.path.equal?(d.path)` is false and the returned copy is unfrozen. Crystal's
+`Dir#path` hands back the stored String object, and its immutable String
+`dup`/`clone` are identity (probed: `same?` is true), so the plain spelling made
+both `equal?` and `frozen?` diverge on the same value — `sp_ident(d.path(),
+d.path())` answered `true` where Ruby answers `false`.
+
+The fix is a gated `sp_str_fresh(s : String) : String` spelled
+`String.build { |io| io << s }`, which allocates one object per call, applied to
+`path` and `to_path` on a `TY_DIR` receiver. `cr_translate_name` has already
+mapped `to_path` onto Crystal's `path`, so the arm accepts either written name,
+and a mixed-literal read that folds to a Dir (`x = [d, 1][0]`) is recognized
+through the same `cr_local_folded_elem_ty` gate the Dir `entries`/`pos=` arms
+use. A program method of the name keeps its own dispatch.
+
+`cr_str_frozen_static` (the `frozen?` shape analysis from the previous phase)
+answers `false` for such a read, directly or through a local whose only write is
+one — but only when the program contains no `freeze` call at all, because a
+local written once from `d.path` may be frozen afterwards: the String-literal
+arm carries the same guard.
+
+`test_dir_path_copy_identity` goes REFUSED→PASS, byte-identical to CRuby. The
+manifest delta is exactly four programs: the target plus `test_boxed_dir_io_names`,
+`test_dir_handle_objects` and `test_issue_3250`, which re-emit and hold their
+status. A 219-program subset (every `test/dir_*` file, every corpus program
+mentioning `Dir`, and the eight frozen? gains of the previous phase) shows that
+one transition and no regression. Gate green (manifest PASS at 9,159 programs /
+2,061 emitted, inventory PASS at 33 rows, ledger agree=109 refuse=18 diverge=2).
+Counts at HEAD: **PASS 1,921 / DIFF 32 / BUILDFAIL 106 / REFUSED 7,098**
+(2,061 emitted), for the driver's next full run to confirm.
+
+Measured residual: `string_conformance_batch6` needs the `SpStr#[]=` VALUE forms
+and a `-@` result read through a local. Two inventory rows are stale against
+HEAD (`test_dir_entries_children`, now an error-message-text PASS, and
+`test_ivar_recv_before_boxed_index_user_brackets`, PASS since iteration 936's
+item was void) and `test_dir_full_surface` is BUILDFAIL→PASS; all three are to be
+reconciled when the next full run is adopted, and the frozen baseline still
+carries them.
