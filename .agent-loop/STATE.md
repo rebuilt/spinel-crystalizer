@@ -1,6 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-14 (iteration 10 of the resumed loop, the driver's ninth:
+Last updated: 2026-11-14 (iteration 11 of the resumed loop, the driver's tenth:
+**`String#codepoints` / `#each_codepoint`**, the codepoint walk. Four programs'
+whole `why` set was that name (the handoff named three; `test/each_codepoint_block`
+with 7 sites was the fourth). Two probes changed the design before it was written
+(`experiments/2026-11-14-codepoints-walk.md`): Crystal's `Array(Int32)` DOES
+compare equal to an `Array(Int64)` (so the Int64 walk is needed for a shared slot
+and for arithmetic, not for `==`), and Crystal's codepoint walk is NUL-safe on
+both receivers (a NUL-then-`a` answers `[0, 97]`, and `SpStr#to_s` is an
+`IO::Memory` read BY LENGTH, not a C string), so no manual byte walk is needed. A
+`break` inside the block was probed through the helper's own inner block too: it
+stops the walk and abandons the call exactly as Ruby's does. The arm claims the
+DEFINITE String (`comp_ntype == TY_STRING`) and the mutable handle
+(`cr_value_is_spstr` / `cr_read_is_spstr`) for both names, blockless and block,
+and adds `codepoints` to the widened-receiver arm so a parameter that is a String
+at one call site and a mixed-literal element at another keeps one spelling; the
+gated `sp_codepoints` / `sp_codepoints_iter` pair answers `Array(Int64)` and
+yields Int64, and the block form ANSWERS THE RECEIVER (Ruby never yields the
+block's value). A blockless `each_codepoint` is Ruby's Enumerator, which is not
+modelled, so it is claimed only in CHAIN position (`cr_cp_chain_value`) -- and
+that gate needs the REAL parent map (`g->parent`, else `an_parent_map`): the
+node-table `"parent"` REF is not a general AST back-link, it reads -1 for the
+`to_a` hop (measured). Manifest delta exactly 4 programs (2,115 emitted / 9,159),
+all four re-run: 2 REFUSED->PASS byte-identical to live CRuby 4.0.9
+(`test_each_codepoint_block`, `test_each_codepoint_widened_receiver`),
+`test_each_codepoint_with_index_boxed` re-emitted and HOLDS PASS, and
+`test_gc_str_arg_rooted` REFUSED->BUILDFAIL at a seam that is NOT this rung's --
+`keep << "ab".bytes` ALONE fails with `expected argument #1 to
+'Array(Array(Int64))#<<' to be Array(Int64), not Array(UInt8)`, so the emitter's
+Crystal `bytes` disagrees with the analyzer's INTEGER typing of the same value
+(its own item, now first in `## NEXT`). `test/string_codepoints_block` keeps its
+refusal, now on `b` -- the binary-string byte/char model, exactly as the handoff
+predicted from a refusal that had been hiding the rest. Gate green (inventory
+clean at 33 rows, ledger agree=115/refuse=17/diverge=2). Counts at HEAD: **PASS
+1,972 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 7,044**; the driver's next
+full run confirms, and the next adoption should read exactly that.
+
+Earlier — last updated: 2026-11-14 (iteration 10 of the resumed loop, the driver's ninth:
 **`String#scrub!`, with Ruby's scan**. The survey's one bounded name in the
 in-place String mutator bucket turned out to need MORE than a translation:
 Crystal's `String#scrub` is not Ruby's — measured over every single byte, a
@@ -2164,72 +2200,73 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 ## NEXT
 
 Counts at HEAD (the commit this file's next edit describes is the
-`String#scrub!` rung -- see the header above): **PASS 1,970 / DIFF 32 / EXITDIFF
-2 / BUILDFAIL 108 / REFUSED 7,047**, manifest 2,112 emitted / 9,159, inventory
-clean at 33 rows (26 structural, 7 environmental), nothing owed.
-`test/crystal_corpus_baseline.txt` still names `test_scrub_bang_alias` and
-`test_scrub_bang_in_place` REFUSED (as it does the five gainers recorded before
-them) -- re-baseline it only from a driver-owned FULL run.
+`String#codepoints` / `#each_codepoint` rung -- see the header above): **PASS
+1,972 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 7,044**, manifest 2,115
+emitted / 9,159, inventory clean at 33 rows (26 structural, 7 environmental),
+NOTHING owed -- the rung landed no DIFF, so no row was added.
+`test/crystal_corpus_baseline.txt` still names `test_each_codepoint_block` and
+`test_each_codepoint_widened_receiver` REFUSED (and `test_scrub_bang_alias`,
+`test_scrub_bang_in_place` and the five gainers recorded before them) --
+re-baseline it only from a driver-owned FULL run.
 
-Next: **`String#codepoints` / `#each_codepoint`** -- three programs whose ENTIRE
-why set is that one name (`test/gc_str_arg_rooted`,
-`test/each_codepoint_widened_receiver`, `test/string_codepoints_block`; all three
-re-confirmed at HEAD with `SPINEL_CRYSTAL_WHYS=1`, the last with 7 sites and no
-other name) and the name has NO translation today. What a probe must settle, each
-already read out of the three sources:
+Next: **a definite String's `.bytes` answers Ruby's INTEGER array** -- the seam
+the codepoints rung exposed, and now the SOLE blocker of
+`test/gc_str_arg_rooted` (REFUSED->BUILDFAIL here; its `codepoints` obstacle is
+gone). Measured, not inferred. Reproducer with NO codepoint in sight
+(`.agent-loop/experiments/2026-11-14-codepoints-walk.md` H6, `exp/by1.rb`):
 
-1. the blockless form answers an Array of Integer. Crystal's `String#codepoints`
-   answers `Array(Int32)`, and Crystal's restricted `Array#== (other : self)`
-   makes `codepoints == [] of Int64` FALSE where Ruby answers true -- these tests
-   compare such values, so the element type must be Int64 (a codepoint walk, NOT
-   the native `codepoints`);
-2. the block form yields each codepoint and answers the RECEIVER (Ruby never
-   answers the block's value; `test/string_codepoints_block` prints it), so bind
-   the receiver once and have the block yield -- the self-returning-iterator
-   shape;
-3. `each_codepoint` is the same walk answering the receiver; a block parameter
-   used in ARITHMETIC needs `.to_i64` (Crystal yields Int32) -- the
-   `i = __spwiN.to_i64` fact from iteration 544;
-4. a NUL is a codepoint, so the walk must read the LENGTH and not stop at the
-   buffer end, as `sp_str_setbyte` does; and a binary (`.b`) String's codepoints
-   are its BYTES, which the parked `b` model cannot answer -- keep that program
-   refused rather than emit UTF-8 codepoints for it;
-5. `nil.codepoints` must raise Ruby's `undefined method 'codepoints' for nil`;
-   iteration 812's nil-receiver arm answers it as long as the name is not claimed
-   for a definite-nil receiver first.
+    keep = []
+    2.times { |i| keep << "ab#{i}".bytes }
 
-A refusal that fires FIRST hides the rest of the receiver subtree from
-`SPINEL_CRYSTAL_WHYS`, so a "sole obstacle" reading can be one layer shallow --
-re-read the why list after the rung lands.
+    Error: expected argument #1 to 'Array(Array(Int64))#<<' to be Array(Int64),
+           not Array(UInt8)
+
+The analyzer types `String#bytes` as an INTEGER array -- that is what pins
+`keep` as `Array(Array(Int64))` -- while the emitter spells the call as Crystal's
+`bytes`, whose element is `UInt8`. Emitter and analyzer disagree about the SAME
+value, so every UInt8 that reaches arithmetic or a typed slot is a latent
+divergence (`b.sum` over a 3,500-byte row wraps an Int64's answer in Crystal).
+The fix is the one the mutable receiver already uses: the arm at
+`src/codegen_crystal.c:28403` routes a `cr_value_is_spstr` / `cr_read_is_spstr`
+receiver's zero-argument `bytes` through `sp_str_bytes` (which answers
+`Array(Int64)`); give that helper a `String` overload and widen the gate with
+`comp_ntype(g->c, recv) == TY_STRING` (the idiom the `each_char` arm uses a few
+lines below). Size it BEFORE implementing -- 155 corpus programs mention
+`.bytes`, and the manifest delta is the regression proof: generate it, run every
+changed program through `scripts/crystal_corpus.sh`, and hold each baselined
+PASS. Two shapes the UInt8 spelling currently serves and must not silently lose:
+iteration 715's `cr_fresh_call_push_lift` arm 2 (it detects "the source elements
+are Crystal UInt8 (`String#bytes`)" and maps them to Integer -- it becomes dead,
+which is fine, but do not break its detection of OTHER UInt8 sources), and any
+`pack`/`unpack` path that feeds the elements straight into a packed buffer
+(`Array#pack("C*")` on an `Array(Int64)` needs the Integer->UInt8 conversion
+Crystal does not do for a boxed value).
+
+Leftovers of THIS rung, both honest refusals that stay: `test/string_codepoints_block`
+at `b` (the binary-string byte/char representation -- its codepoints are BYTES and
+the runtime carries no encoding tag), and a BARE blockless `each_codepoint`
+(`p str.each_codepoint`), which is Ruby's Enumerator value and is claimed only
+when chained. `test/string_enum_block_returns_self` still needs `String#lines`
+and `String#chars` with a block beside its now-translated `codepoints`.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
-BLOCKERS.md: the immutable-String mutator model (95 sole for `<<`), an `instance
-variable with a poly/unknown type` (164), the exception-class catch mapping (174
-— measured 14 PASS for 34 new divergences, do NOT re-run that probe), pattern
-matching (79), lambda/proc (84), a keyword-argument hash in a positional position
-(51), a call on a class value (29), and the emitted-union MEMBER LIST (one `case`
-arm per member) that every poly-dispatch rung keeps asking for.
-
-Leftovers of the `encoding` family, measured this turn so they are not
-re-derived: `test_encoding_ascii_compatible` and `test_poly_string_encoding` stop
-at a method PARAMETER receiver (`def escape_html(string)`, `def enc_of(v)`),
-`test_string_empty_constructor_encoding` at a method's RETURNED value and at
-`String.new(encoding:)`, `test_string_plus_encoding_ascii_only_binary` at `+`'s
-compatibility rule, and all five `b`-only programs at the binary-string byte/char
-representation (`test_binary_string_index_byte_offsets` is the proof). A runtime
-poly `encoding` helper is NOT the answer: the runtime stores no tag, so a `pack`
-result would answer UTF-8.
+BLOCKERS.md: the immutable-String mutator model, an `instance variable with a
+poly/unknown type`, the exception-class catch mapping (measured 14 PASS for 34 new
+divergences -- do NOT re-run that probe), pattern matching, lambda/proc, a
+keyword-argument hash in a positional position, a call on a class value, and the
+emitted-union MEMBER LIST (one `case` arm per member) that every poly-dispatch
+rung keeps asking for.
 
 REUSABLE measurement facts, each worth a probe to learn: a manifest delta of
-exactly N programs IS the regression proof — run those N through
-`scripts/crystal_corpus.sh` against the baseline and nothing else can move; a
-class body is emitted BEFORE the top-level statements bind their locals, so a
-fact a declaration asks about an argument needs `cr_value_is_spstr_unordered`,
-not the emission-order sets; an operator-assignment's target reads like a plain
-receiver, so any single-write-based walk must exclude `foo=` messages; an answer
-that REPLACES a call drops the receiver subtree, so every rule must follow only
-pure shapes; and the corpus oracle runs CRuby 4.0.9 WITHOUT
-`--enable-frozen-string-literal`, so a String literal there is MUTABLE — a pinned
-`.expected` can lag that oracle drift (`test_slice_length_overflow` and
-`test_string_index_write_boxed` were both measured against live CRuby, not the
-file).
+exactly N programs IS the regression proof -- run those N through
+`scripts/crystal_corpus.sh` against the baseline and nothing else can move; `out`
+is a Crystal KEYWORD, so a probe (or an emitted local) named `out` fails to parse
+with the error on the NEXT line; the node-table `"parent"` REF is only a
+ConstantPath/`class`-style link -- an AST parent test needs `g->parent` with the
+`an_parent_map(g->nt)` fallback; an operator-assignment's target reads like a
+plain receiver, so any single-write-based walk must exclude `foo=` messages; an
+answer that REPLACES a call drops the receiver subtree from
+`SPINEL_CRYSTAL_WHYS`, so a "sole obstacle" reading can be one layer shallow --
+re-read the why list after the rung lands (this turn's `b` discovery); and the
+corpus oracle runs CRuby 4.0.9 WITHOUT `--enable-frozen-string-literal`, so a
+String literal there is MUTABLE and a pinned `.expected` can lag that drift.

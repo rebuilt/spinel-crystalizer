@@ -461,6 +461,10 @@ typedef struct {
   int uses_each_byte;   /* each_byte/each_codepoint on a poly/union receiver went
                            through sp_each_byte/sp_each_codepoint (Array of byte
                            values, NoMethodError for a non-String). */
+  int uses_codepoints;  /* codepoints/each_codepoint on a String or the mutable
+                           handle went through sp_codepoints/sp_codepoints_iter
+                           (Ruby's Integer elements, the receiver as the answer
+                           of the block form). */
   int uses_case_op;     /* upcase/downcase/capitalize/swapcase WITH arguments on a
                            poly/union receiver: Ruby evaluates the options, then
                            raises ArgumentError or NoMethodError per arm. */
@@ -24656,6 +24660,22 @@ static int cr_expr_is_encoding_value(CrGen *g, int id, int depth) {
   return 0;
 }
 
+/* A blockless `each_codepoint` whose VALUE IS CHAINED -- `str.each_codepoint
+   .with_index(1).to_a` (did_you_mean's Levenshtein walks a word this way). The
+   materialized codepoint Array answers every chain these programs build, the
+   same answer the widened receiver already takes; a bare value
+   (`p str.each_codepoint`) prints Ruby's Enumerator, so that shape keeps its
+   named refusal instead of shipping the Array. */
+static int cr_cp_chain_value(CrGen *g, int id) {
+  const int *par = g->parent;
+  int *owned = NULL;
+  if (!par) { owned = an_parent_map(g->nt); par = owned; }
+  int p = (par && id < g->nt->count) ? par[id] : -1;
+  if (owned) free(owned);
+  return p >= 0 && nt_kind(g->nt, p) == NK_CallNode &&
+         nt_ref(g->nt, p, "receiver") == id;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -26249,11 +26269,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      raise Ruby's NoMethodError otherwise; a block runs over the Array. */
   if (recv >= 0 && argc == 0 &&
       (sp_streq(name, "each_byte") || sp_streq(name, "each_codepoint") ||
+       sp_streq(name, "codepoints") ||
        sp_streq(name, "each_char") || sp_streq(name, "each_line") ||
        sp_streq(name, "each_grapheme_cluster")) &&
       (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
-    g->uses_each_byte = 1;
+    if (sp_streq(name, "codepoints")) g->uses_codepoints = 1;
+    else g->uses_each_byte = 1;
     g->uses_no_method_error = 1;
     /* The BLOCK form runs the receiver's OWN method when it has one: a user
        class defining `each_char` (packages/stringio's StringIO) yields its own
@@ -33394,6 +33416,38 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".chars.map(&.to_s)");
+    return 1;
+  }
+  /* `codepoints` and `each_codepoint` on a definite String or the mutable
+     handle. Crystal's walk answers Int32s where Ruby's Integer is this
+     backend's Int64 (an Array comparison, a `sum` and a `<<` into a shared
+     Array all need Ruby's type), and the BLOCK form answers the RECEIVER --
+     Ruby never yields the block's value. Crystal's codepoints walks the buffer
+     by length, so an embedded NUL is a codepoint as Ruby's is, and the whole
+     SpStr buffer is read (`SpStr#to_s` is not a NUL-terminated read). A binary
+     String's codepoints are its BYTES, which this model cannot answer: the `b`
+     constructor that makes one keeps its named refusal, so no binary value
+     reaches here. A blockless `each_codepoint` answers Ruby's Enumerator, which
+     is not modelled; it is claimed only in CHAIN position (see
+     cr_cp_chain_value), where the materialized Array is what the chain reads. */
+  if (recv >= 0 && argc == 0 &&
+      (sp_streq(name, "codepoints") || sp_streq(name, "each_codepoint")) &&
+      (comp_ntype(g->c, recv) == TY_STRING || cr_value_is_spstr(g, recv) ||
+       cr_read_is_spstr(g, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      (block >= 0 || sp_streq(name, "codepoints") ||
+       cr_cp_chain_value(g, id))) {
+    g->uses_codepoints = 1;
+    if (block >= 0) {
+      buf_puts(b, "sp_codepoints_iter(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
+    buf_puts(b, "sp_codepoints(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
     return 1;
   }
   /* zero? is numeric in Ruby and Number-side in Crystal, so the concrete
@@ -42452,6 +42506,44 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    x.each_grapheme_cluster { |g| yield g }\n"
     "  else\n"
     "    raise NoMethodError.new(\"undefined method 'each_grapheme_cluster' for an instance of #{x.class}\")\n"
+    "  end\n"
+    "  x\n"
+    "end\n\n");
+
+  /* codepoints / each_codepoint on a String or the mutable handle. Ruby's
+     codepoints are Integers -- this backend's Int64 -- where Crystal's own walk
+     answers Int32s, and the block form answers the RECEIVER. Crystal's walk runs
+     over the buffer by length, so an embedded NUL is a codepoint and the whole
+     SpStr buffer is read. The generic pair is the widened-receiver path: it
+     classifies the receiver at run time and raises Ruby's NoMethodError for a
+     kind with no codepoints. Appended only when used. */
+  if (g.uses_codepoints) buf_puts(&b,
+    "def sp_codepoints(s : String) : Array(Int64)\n"
+    "  s.codepoints.to_a.map(&.to_i64)\n"
+    "end\n"
+    "def sp_codepoints(s : SpStr) : Array(Int64)\n"
+    "  s.to_s.codepoints.to_a.map(&.to_i64)\n"
+    "end\n"
+    "def sp_codepoints(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'codepoints' for an instance of #{x.class}\")\n"
+    "end\n"
+    "def sp_codepoints_iter(s : String, &)\n"
+    "  s.codepoints.each { |c| yield c.to_i64 }\n"
+    "  s\n"
+    "end\n"
+    "def sp_codepoints_iter(s : SpStr, &)\n"
+    "  s.to_s.codepoints.each { |c| yield c.to_i64 }\n"
+    "  s\n"
+    "end\n"
+    "def sp_codepoints_iter(x, &)\n"
+    "  if x.is_a?(String)\n"
+    "    x.codepoints.each { |c| yield c.to_i64 }\n"
+    "  elsif x.is_a?(SpStr)\n"
+    "    x.to_s.codepoints.each { |c| yield c.to_i64 }\n"
+    "  elsif x.responds_to?(:codepoints)\n"
+    "    x.codepoints { |c| yield c }\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'codepoints' for an instance of #{x.class}\")\n"
     "  end\n"
     "  x\n"
     "end\n\n");

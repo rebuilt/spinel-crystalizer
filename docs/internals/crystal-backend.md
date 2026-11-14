@@ -22411,3 +22411,62 @@ green (manifest 2,112 emitted / 9,159, inventory clean at 33 rows, ledger
 agree=115/refuse=17/diverge=2 unchanged). Counts at HEAD: **PASS 1,970 / DIFF 32
 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,047** (the driver's next full run
 confirms). Recorded in `experiments/2026-11-14-scrub-bang-utf8-scan.md`.
+
+## Iteration 10 (2026-11-14): `String#codepoints` / `#each_codepoint` — the walk
+
+Four programs' ENTIRE obstacle set was that one name: `test_gc_str_arg_rooted`,
+`test_each_codepoint_widened_receiver` and `test_string_codepoints_block` (seven
+sites) — and a fourth the survey had not surfaced, `test_each_codepoint_block`
+(seven sites again). The name had no translation at all: neither the allowlist
+nor any arm claimed it.
+
+Three probes decided the shape before it was written
+(`experiments/2026-11-14-codepoints-walk.md`):
+
+* Crystal's `codepoints` answers `Array(Int32)`, but `[97, 98] of Int32 ==
+  [97, 98] of Int64` answers **true** — the restricted `Array#==` reading was
+  wrong. Int64 is still required: `keep` holds `.bytes` beside `.codepoints` (one
+  slot, one element type) and a block parameter that feeds arithmetic needs
+  Ruby's Integer. So the walk builds `Array(Int64)` rather than forwarding the
+  native call.
+* Crystal's walk reads the buffer BY LENGTH, so a NUL is a codepoint
+  (`"\0a".codepoints` → `[0, 97]`), and `SpStr#to_s` is an `IO::Memory` read
+  rather than a NUL-terminated one, so the mutable handle answers `[97, 0, 98]`
+  too. No manual scan (the `sp_str_setbyte` shape) is needed.
+* A `break` inside the block still works when the `yield` sits inside the
+  helper's OWN inner block: it stops the walk and abandons the call, and the
+  probe answered did_you_mean's `prefix("martha", "marhta")` as `3`, CRuby's
+  value. The block form therefore answers the receiver with no
+  self-returning-iterator machinery.
+
+The arm claims the DEFINITE String (`comp_ntype == TY_STRING`) and the mutable
+handle (`cr_value_is_spstr` / `cr_read_is_spstr`), for `codepoints` and
+`each_codepoint`, blockless and block; the gated `sp_codepoints` /
+`sp_codepoints_iter` pair answers `Array(Int64)`, yields Int64, and answers the
+RECEIVER from the block form (Ruby never yields the block's value). `codepoints`
+also joins the widened-receiver arm, so a parameter that is a String at one call
+site and a mixed-literal element at another gets one spelling and the runtime
+`is_a?` dispatch. A blockless `each_codepoint` is Ruby's Enumerator, which is not
+modelled — a bare value (`p str.each_codepoint`) keeps its named refusal and only
+a CHAINED one (`cr_cp_chain_value`: `.to_a`, `.with_index(1).to_a`) takes the
+materialized Array, the answer the widened receiver already gives. That gate had
+to use the real parent map (`g->parent`, else `an_parent_map`): the node-table
+`"parent"` REF is a constant-path link, not an AST back-link, and reads −1 for
+the `to_a` hop.
+
+Measured: the manifest delta is exactly FOUR programs (2,112 → 2,115 emitted),
+all four re-run through the corpus harness. `test_each_codepoint_block` and
+`test_each_codepoint_widened_receiver` move REFUSED → **PASS**, both
+byte-identical to live CRuby 4.0.9; `test_each_codepoint_with_index_boxed`
+re-emits (it now takes the `codepoints` spelling) and **HOLDS PASS**; and
+`test_gc_str_arg_rooted` moves REFUSED → BUILDFAIL at a seam that is not this
+rung's — `keep << "ab".bytes` fails on its own with `expected argument #1 to
+'Array(Array(Int64))#<<' to be Array(Int64), not Array(UInt8)`, because the
+emitter spells `String#bytes` as Crystal's `UInt8` array while the analyzer types
+it an INTEGER array. That is the next item.
+`test_string_codepoints_block` keeps its refusal, now on `b`: a binary String's
+codepoints are its BYTES and the runtime carries no encoding tag, so emitting
+UTF-8 codepoints there would be a divergence, not a pass. Gate green (manifest
+2,115 emitted / 9,159, inventory clean at 33 rows, ledger
+agree=115/refuse=17/diverge=2). Counts at HEAD: **PASS 1,972 / DIFF 32 / EXITDIFF
+2 / BUILDFAIL 109 / REFUSED 7,044** (the driver's next full run confirms).
