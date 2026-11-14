@@ -1,6 +1,23 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 6 of the resumed loop: **`String#encoding`,
+Last updated: 2026-11-14 (iteration 9 of the resumed loop: a RECONCILIATION
+turn, no source change. The in-flight experiment note is committed:
+`experiments/2026-11-14-string-scrub-bang-mutator.md` re-derives the
+sole-obstacle NAME histogram at HEAD with the per-name recipe (383 programs whose
+ENTIRE why set is one method name, headed by the parked models) and DISPROVES the
+handoff's literal-receiver-gate hypothesis for four of the five in-place String
+mutator names — `strip!` (the mutation must be visible THROUGH an Array element),
+`upcase!` (a method parameter called with `+"abc"`, deliberately refused),
+`slice!` (three are `Array#slice!`, another seam) and `setbyte` (a fresh String
+from `pack` / `*`, the parked mutable-String VALUE model) — leaving `scrub!` as
+the one bounded rung: its receivers are already definite `SpStr`s plus two
+proven-frozen ones, and the Crystal spelling was probed byte-for-byte against
+CRuby 4.0.9 over 48 shapes with every row agreeing. Counts unchanged at
+**PASS 1,968 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,049**, manifest
+2,110 emitted / 9,159, inventory clean at 33 rows, ledger
+agree=115/refuse=17/diverge=2; the full gate re-ran green on the clean tree.
+`## NEXT` now names that rung and the two gated helpers it needs.
+Earlier — last updated: 2026-11-13 (iteration 6 of the resumed loop: **`String#encoding`,
 read off how the value is BUILT** — Spinel parses every source as UTF-8
 (`src/spinel_parse.c`), so a literal's encoding never depends on its bytes and
 the only tag this backend models is the ASCII-8BIT one a binary constructor
@@ -2125,35 +2142,45 @@ structural, 7 environmental), nothing owed. `test/crystal_corpus_baseline.txt`
 still names the four new PASSes as REFUSED — re-baseline it only from a
 driver-owned FULL run.
 
-Next: **re-survey, then the definite-String mutator rung.** The bounded names in
-the refusal frontier are consumed — `encoding` (8 sole-obstacle programs) landed
-this iteration and its four leftovers are named below — and every other big sole
-name is a PARKED model with a measured blocker in BLOCKERS.md (`proc` 40,
-`method` 39, `Rational` 31, `class` 23, `Complex` 18, `ffi_func` 14, `lambda`
-10, `define_method` 10). So:
+Next: **the `String#scrub!` rung** — the one BOUNDED name in the in-place String
+mutator bucket. The re-survey the last handoff asked for is DONE: the per-name
+sole-obstacle histogram was re-derived at HEAD with that recipe (383 programs
+whose ENTIRE why set is ONE method name), and the script, the data and the
+per-program read of the mutator bucket are all in
+`experiments/2026-11-14-string-scrub-bang-mutator.md`. Its headline: the
+literal-receiver gate is NOT the answer for four of the bucket's five names —
+`strip!` 6 (the mutation must be visible THROUGH an `Array` element, the parked
+immutable-String element model), `upcase!` 3 (a method PARAMETER called with
+`+"abc"`, deliberately refused), `slice!` 5 (three are `Array#slice!`, another
+seam entirely) and `setbyte` 5 (a fresh String from `pack` / `*`, the parked
+mutable-String VALUE model) — so none of them is receiver-gate work and they must
+NOT be re-attempted through iteration 815's `clear` arm. Only `scrub!` (3 sole
+programs) is bounded: its receivers are ALREADY definite (an `+"..."` literal, a
+`[+"..."][0]` element read, an ivar assigned one, plus two provably `.freeze`d
+ones) and the name simply has no translation. The Crystal spelling was probed
+byte-for-byte against CRuby 4.0.9 over twelve malformed byte shapes x four
+replacements (`?`, the empty String, `ab`, none) and agrees on every row,
+including the default U+FFFD, the multi-invalid-byte grouping, and Ruby's rule
+that the mutator answers the RECEIVER and does NOT raise when nothing was
+replaced (even when frozen). The landing shape the note records:
 
-1. Re-derive the frontier: `bash scripts/crystal_buildfail_survey.sh
-   .agent-loop/corpus/<newest>` (the newest run predates the last few iterations)
-   and `bash scripts/crystal_obstacle_survey.sh`, plus the per-name RECIPE that
-   produced the counts above: `grep -l "not in the Crystal subset"
-   <run>/logs/*.emit` → map the stems back to paths through `<run>/list.txt`
-   (key = path with `/`→`_` and `.rb` dropped) → re-emit that list with
-   `SPINEL_CRYSTAL_WHYS=1` (8 jobs, ~1 min for 1,096 programs) → keep only
-   programs whose ENTIRE why set is that one method name and count the name.
-   (The obstacle survey normalizes every quoted name to 'X', which is why the
-   bucket looks undifferentiated.)
-2. The cheapest BOUNDED rung the last frontier showed is the in-place String
-   mutators on a receiver that is definitely a mutable copy: `strip!` 6 sole
-   programs, `slice!` 5, `setbyte` 5, `upcase!` 3, `scrub!` 3. Iteration 815
-   already does exactly this for `clear` — a `clear` on a String-literal receiver
-   emits `SpStr.wrap(recv).clear` — so the shape is proven; check which of those
-   names reach the same gate (a literal receiver, or a local whose only write is
-   one) and land the names whose manifest delta is all gains. `setbyte` and
-   `slice!` already have SpStr helpers (`sp_str_setbyte`, `sp_mut_slice`), so for
-   those the work is the RECEIVER gate, not a new helper. Do NOT widen the
-   immutable-String model: the frozen bit landed for user objects (iteration 916)
-   and for a statically frozen String receiver (917/918) and `x.freeze` on a
-   definite String registers `SpFrz`, so a mutator rung must keep that check.
+1. a DEFINITE mutable `SpStr` receiver goes through a gated `sp_str_scrub_bang`
+   that scrubs the text and rewrites the buffer only when it changed, answering
+   the receiver;
+2. a receiver `cr_recv_is_frozen_string` PROVES frozen (an inline
+   `<string>.freeze`, or a local whose only write is one) goes through a
+   distinct-named `sp_str_scrub_bang_frz` — the receiver back when the scrub is a
+   no-op, Ruby's `FrozenError: can't modify frozen String: <inspect>` otherwise;
+3. every other receiver KEEPS the named refusal: rewriting an unproven immutable
+   String in place is the parked model, and answering a copy there would hide the
+   mutation from other names of the same object.
+
+Expected: `test/scrub_bang_alias` and `test/scrub_bang_in_place` gain;
+`test/issue_3338_scrub_bang_frozen_clean` keeps its refusal on its non-frozen
+literal local (a mutable String the model cannot rewrite). Do NOT widen the
+immutable-String model: the frozen bit landed for user objects (iteration 916)
+and for a statically frozen String receiver (917/918) and `x.freeze` on a
+definite String registers `SpFrz`, so a mutator rung must keep that check.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (95 sole for `<<`), an `instance
