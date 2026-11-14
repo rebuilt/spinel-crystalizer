@@ -22240,3 +22240,55 @@ for 34 new divergences, all of them raise sites that are already wrong (Ruby's
 IndexError text, Bignum growth, `StopIteration`, the exception's own
 `message`/`backtrace`), so it is parked behind that family. Recorded in
 `experiments/2026-11-13-data-with-and-rescue-ceiling.md`.
+
+## Iteration 5 (2026-11-13): a Data member that holds a shared String
+
+Iteration 4 landed `Data#with` and left three `with` programs refused, all at
+the same seam: a member's slot type comes from the constructor's argument
+values only. One of them is a whole rung — `Section = Data.define(:name,
+:data)` built with `Section.new(name: "x", data: buf)` for `buf = +"abc"`.
+Ruby's member is an untyped slot, so it holds the shared mutable String:
+`buf << "!"` is visible through `s.data`, `s.data.equal?(buf)` holds, and
+`s.with(data: other)` stores `other`'s String itself. The emitted slot said
+`String` and `crystal build` answered `expected argument 'data' to
+'Section.new' to be String, not SpStr`.
+
+`cr_ivar_is_spstr` already answers this question for a user class (its write
+nodes) and for a Struct (whose members the synthesized constructor assigns from
+`S.new(...)`), but it explicitly excluded `is_data` and matched those sites by
+POSITION only. A Data is built by keyword as often as by position, and
+`Data#with` is the other way a member takes a value — Ruby stores what it is
+given into the new instance's member — so the walk now drops the exclusion,
+matches a member by its literal Symbol keyword as well as by its positional
+index, and asks the class's own `with` sites (receiver statically this class,
+no block). A spread's layout is not static, so such a site is skipped.
+
+The trap that hid the shape: the value must be asked with the ORDER-INDEPENDENT
+predicate `cr_value_is_spstr_unordered`, not `cr_value_is_spstr`. The latter
+answers a local read from `spstr_locals`, which is filled in emission order,
+and a class body is emitted BEFORE the top-level `buf = +"abc"` that binds the
+local — the same ordering fact line 3444's comment records for the ivar-write
+scan. With the order-independent ask, the class spells `@data : String |
+SpStr`, both constructors and the `with` default, and nothing else changes: the
+`String | SpStr` spelling keeps the handle (`sp_ident` reads `same?` through
+its Reference arm), `SpStr#inspect(io)` renders Ruby's string form for `p` and
+for the synthesized `#<data Section …>` stringifier, and a value that really is
+a plain String (`[65, 66].pack("C*")`) stays a String.
+
+Measured through the corpus harness: the emitted program is byte-identical to
+CRuby's nine lines (`"abc!"`, `"AB"`, `"abc!"`, `"def?"`, `true true true`,
+`"x"`, `"y"`), a 6-program `data_with` subset reports 4 PASS / 2 REFUSED with
+iteration 4's three `with` PASSes held, and `crystal_emission_manifest.sh
+check` names a delta of exactly ONE program — so no other verdict can move.
+`test_data_with_shared_string_member` BUILDFAIL→**PASS**, 0 regressions, no new
+DIFF. Gate green (manifest 2,106 emitted / 9,159, inventory clean at 33 rows,
+ledger agree=115 refuse=17 diverge=2, unchanged). Counts at HEAD: **PASS 1,964 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,053** (the driver's next full
+run confirms). The other two `with` programs stay honest refusals at their real
+next seam, both measured here: `test_data_with_nil_member` needs a member slot
+holding the UNION of every kind its sites hand it (`Row.new(1)` gives Int64,
+`with(a: nil)` nil, `with(a: "s")` a String — CRuby answers `#<data Row a="s">`),
+which is the parked boxed-container / emitted-union-member model, and widening
+the nil arm alone moves it REFUSED→BUILDFAIL; `test_data_with_poly_member_coerce`
+refuses on the poly/unknown ivar declaration itself. Recorded in
+`experiments/2026-11-13-data-member-shared-string-slot.md`.

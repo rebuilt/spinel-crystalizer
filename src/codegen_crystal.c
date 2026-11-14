@@ -4474,27 +4474,66 @@ static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name) {
   /* Nothing but `o.instance_variable_set(:@text, s)` writes it, with `s` a
      mutable String: the slot carries the handle, so a reader's `<<` reaches it. */
   if (cr_ivar_set_writes_spstr(g, cid, name)) return 1;
-  /* A Struct has no user-written `initialize`: its members are assigned by the
-     synthesized constructor from the arguments of every `S.new(...)` site, so
-     the write-tracking above never sees them. Ask the call sites instead: a
-     member constructed with a mutable SpStr is emitted `String | SpStr`, and a
-     read of it must reach the mutator dispatch. */
-  if (!ci->is_struct || ci->is_data) return 0;
+  /* A Struct or Data has no user-written `initialize`: its members are assigned
+     by the synthesized constructor from the arguments of every `S.new(...)` /
+     `D.new(...)` site, so the write-tracking above never sees them. Ask the
+     call sites instead: a member constructed with a mutable SpStr is emitted
+     `String | SpStr`, and a read of it must reach the mutator dispatch. A Data
+     is built by KEYWORD as often as by position, and `Data#with` is the other
+     way a member takes a value (Ruby stores what it is given into the NEW
+     instance's member), so both spellings and the `with` keyword list are
+     asked; a spread's layout is not static, so such a site is skipped. The
+     value is asked with the ORDER-INDEPENDENT predicate: the class body is
+     emitted before the statements that bind `buf = +"abc"`, so a local that
+     really does hold the handle would be invisible to `spstr_locals` here. */
+  if (!ci->is_struct) return 0;
   int idx = -1;
+  const char *mn = NULL;
   for (int i = 0; i < ci->nivars; i++)
-    if (ci->ivars[i] && sp_streq(ci->ivars[i], name)) { idx = i; break; }
+    if (ci->ivars[i] && sp_streq(ci->ivars[i], name)) {
+      idx = i;
+      mn = ci->ivars[i] + 1;    /* the member's own name, for a keyword site */
+      break;
+    }
   if (idx < 0) return 0;
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *n = nt_str(g->nt, id, "name");
-    if (!n || !sp_streq(n, "new")) continue;
+    if (!n) continue;
     int r = nt_ref(g->nt, id, "receiver");
-    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) continue;
-    const char *rn = nt_str(g->nt, r, "name");
-    if (!rn || comp_class_index(g->c, rn) != cid) continue;
+    int is_new = 0, is_with = 0;
+    if (sp_streq(n, "new") && r >= 0 &&
+        nt_kind(g->nt, r) == NK_ConstantReadNode) {
+      const char *rn = nt_str(g->nt, r, "name");
+      is_new = rn && comp_class_index(g->c, rn) == cid;
+    } else if (ci->is_data && sp_streq(n, "with") && r >= 0 &&
+               nt_ref(g->nt, id, "block") < 0) {
+      TyKind rt = comp_ntype(g->c, r);
+      is_with = ty_is_object(rt) && ty_object_class(rt) == cid;
+    }
+    if (!is_new && !is_with) continue;
     int ac = 0; const int *av = call_args(g->nt, id, &ac);
-    if (!av || ac <= idx) continue;
-    if (cr_value_is_spstr(g, av[idx])) return 1;
+    if (!av) continue;
+    int pos = 0;
+    for (int a = 0; a < ac; a++) {
+      NodeKind k = nt_kind(g->nt, av[a]);
+      if (k == NK_BlockArgumentNode) continue;
+      if (k == NK_SplatNode) break;
+      if (k == NK_KeywordHashNode) {
+        int kn = 0; const int *ke = nt_arr(g->nt, av[a], "elements", &kn);
+        for (int e = 0; e < kn; e++) {
+          int key = nt_ref(g->nt, ke[e], "key");
+          const char *ks = (key >= 0 && nt_kind(g->nt, key) == NK_SymbolNode)
+                           ? nt_str(g->nt, key, "value") : NULL;
+          if (ks && mn && sp_streq(ks, mn) &&
+              cr_value_is_spstr_unordered(g, nt_ref(g->nt, ke[e], "value"), 0))
+            return 1;
+        }
+        continue;
+      }
+      if (pos == idx && cr_value_is_spstr_unordered(g, av[a], 0)) return 1;
+      pos++;
+    }
   }
   return 0;
 }
