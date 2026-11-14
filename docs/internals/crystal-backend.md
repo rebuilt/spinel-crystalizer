@@ -22177,3 +22177,66 @@ NoMethodError, and the `<=>` the emitter synthesizes for a Comparable class
 without one still raises NoMethodError -- changing it to nil would build
 Crystal's Comparable, which answers `false` rather than raising. Recorded in
 `experiments/2026-11-13-comparable-default-cmp.md`.
+
+## Iteration 4 (2026-11-13): Ruby's `Data#with` — the receiver, a copy, or ArgumentError
+
+`Data.define` classes emitted a `def with(**changes)` body that assigned each
+member through the RECEIVER and answered a new instance: the receiver kept the
+new values (Ruby leaves it alone) and the empty list answered a fresh copy
+where Ruby answers the receiver itself. The call site refused the name anyway,
+because a run-time Hash double-splat cannot type check against a record's
+keywords — so the method was both wrong and unreachable. Seven programs named
+it as their only obstacle.
+
+Ruby's rule, probed: `d.with` IS the receiver (`equal?` holds), `d.with(x: 1)`
+is a NEW instance whose named members are replaced and whose other members are
+copied by value, and a name outside the member list raises `ArgumentError:
+unknown keyword: :zz` (plural `unknown keywords: :a, :b`). Crystal 1.21 has no
+`Data.define`, a run-time Hash double-splat does not type check against a
+record's keywords (`no overload matches 'new' with named tuple`), and a nil
+cannot reach a non-nilable member at all — so the Hash cannot be forwarded and
+the decision must come from the LITERAL keyword names, which is exactly what
+Ruby's own keyword error needs anyway.
+
+Two pieces. The class body emits two overloads in place of the `**changes`
+one, skipped when the class chain defines `with` itself:
+`def with : X; self; end` and `def with(*, name : T = @name, ...) : X`
+building `X.new(@name, ...)`, each parameter DEFAULTING to the receiver's own
+member — Crystal resolves the zero-argument call to the arity-0 overload, and
+the slot spelling is already nilable exactly where the member may hold nil.
+The call-site arm `cr_emit_data_with`, hooked before the "not in the Crystal
+subset" allowlist gate, claims `with` on a `Data.define` class only when every
+argument is a literal keyword (or a literal-Hash double-splat with literal
+Symbol keys), declines an override, a `with(&block)`, a reserved member name,
+and a value that may answer nil into a slot that cannot hold one; it answers
+the receiver for the empty list, `recv.with(k: v, ...)` for a member list
+(a value riding a poly member slot rides `sp_box` with it), and Ruby's
+`ArgumentError` inline after evaluating the receiver when a name is not a
+member.
+
+Measured as a HEAD-vs-change pair over the change's exact manifest delta (27
+programs — 21 re-emitted, 6 newly emitted), both through the corpus harness:
+**5 REFUSED→PASS** (`test_data_with`, `test_data_with_no_overrides_is_self`,
+`test_data_with_unknown_kw`, `test_data_reopen_reader`,
+`test_class_maker_through_send`), one **REFUSED→BUILDFAIL** exposure
+(`test_data_with_shared_string_member`: the program's real next obstacle is
+`Section.new(data: buf)` storing a `+"abc"` SpStr into a `String` member — the
+parked mutable-String VALUE model), the other 21 unchanged, **0 PASS
+regressions**. Comparing with the newest full run instead shows two extra gains (`test_boxed_comparable_builtin_default`,
+`test_struct_keyword_init_inspect`); the before/after pair attributes neither
+to this change — they belong to iterations 31–35, which the run predates. Gate
+green (build, refusal, manifest 2,106 emitted / 9,159, inventory clean, ledger
+agree=115 refuse=17 diverge=2, unchanged). Counts at HEAD: **PASS 1,963 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 7,053** (the 1,958 / 32 / 108 /
+7,059 projection with these six transitions; the driver's next full run must
+confirm). `with(**computed)` keeps the named refusal, and
+`test_data_reopen_method`, `test_data_with_nil_member` and
+`test_data_with_poly_member_coerce` stay honest refusals at their real next
+seam (`to_h` on a reopened Data class, the poly ivar declaration). The same
+turn measured and REJECTED the exception-clause rung (157 programs whose only
+obstacle is `rescue NoMethodError|TypeError|NameError|RangeError`): emitting
+those operand classes as `rescue SpNamedError | Crystal::raises` buys 14 PASS
+for 34 new divergences, all of them raise sites that are already wrong (Ruby's
+IndexError text, Bignum growth, `StopIteration`, the exception's own
+`message`/`backtrace`), so it is parked behind that family. Recorded in
+`experiments/2026-11-13-data-with-and-rescue-ceiling.md`.

@@ -1,6 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 3 of the resumed loop: **Ruby's DEFAULT
+Last updated: 2026-11-13 (iteration 4 of the resumed loop: **Ruby's `Data#with`
+— the receiver, a copy, or `ArgumentError`** — the `Data.define` class body
+emitted a `def with(**changes)` body that assigned each member THROUGH the
+receiver and answered a new instance (the receiver kept the new values, which
+Ruby never does, and the empty list answered a copy where Ruby answers the
+receiver) while the call site refused the name, so the method was both wrong
+and unreachable and 7 programs named it as their only obstacle. Crystal 1.21
+cannot forward a run-time Hash double-splat into a record's keywords (`no overload matches 'new' with named
+tuple`) and no nil reaches a non-nilable member, so the decision is made from
+the LITERAL keyword names. Two pieces: the class body emits
+`def with : X; self; end` plus `def with(*, name : T = @name, ...) : X`
+building `X.new(@name, ...)` — each parameter DEFAULTS to the receiver's own
+member, Crystal resolves the zero-argument call to the arity-0 overload, and
+the slot spelling is already nilable exactly where the member may hold nil
+(skipped when the class chain defines `with`); and the call-site arm
+`cr_emit_data_with`, hooked BEFORE the "not in the Crystal subset" allowlist
+gate, claims `with` on a `Data.define` class when every argument is a literal
+keyword (or a literal-Hash double-splat with literal Symbol keys), answers the
+receiver for the empty list, `recv.with(k: v, ...)` for a member list (a value
+riding a poly member slot rides `sp_box`), raises Ruby's `ArgumentError` after
+evaluating the receiver for a name that is not a member, and declines an
+override, a `with(&block)`, a reserved member name and a may-be-nil value at a
+slot that cannot hold one. Measured as a HEAD-vs-change PAIR over the change's
+exact 27-program manifest delta (21 re-emitted, 6 newly emitted), both through
+the corpus harness: **5 REFUSED→PASS** (`test_data_with`,
+`test_data_with_no_overrides_is_self`, `test_data_with_unknown_kw`,
+`test_data_reopen_reader`, `test_class_maker_through_send`), one
+**REFUSED→BUILDFAIL** exposure (`test_data_with_shared_string_member`: its real
+next obstacle is a `+"abc"` SpStr stored in a `String` member — the parked
+mutable-String VALUE model; naming THAT refusal is the next item), the other 21
+unchanged, **0 PASS regressions**. Gate green (manifest 2,106 emitted / 9,159,
+inventory clean at 33 rows, ledger agree=115/refuse=17/diverge=2 unchanged).
+Counts at HEAD: **PASS 1,963 / DIFF 32 / BUILDFAIL 109 / REFUSED 7,053** (the
+driver's next full run confirms; no inventory row is owed — no new DIFF). See
+`experiments/2026-11-13-data-with-and-rescue-ceiling.md`.
+
+Previous entry: 2026-11-13 (iteration 3 of the resumed loop: **Ruby's DEFAULT
 `<=>` for a program class** — the assigned item,
 `test/boxed_comparable_builtin_default`, DIFF->**PASS** byte-identical over all
 24 lines. `sp_rel_any` (922) had an arm per class that defines an ordered
@@ -2014,43 +2050,71 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **widen the poly/union index-read dispatch past iteration 906's narrow
-shape** — `sp_aref_any` fires only for "a local whose single write is a call,
-String key, no program-defined `[]`", and its largest remaining cluster at the
-newest run is the 2-program `undefined method '[]' for Int64` row
-(`test_dup_untyped_index_write_shape` and its twin), where the receiver is a
-plain poly local or parameter. Measure first, on that cluster: the two measured
-exclusions that kept the ungated arm from landing at iteration 906 are the five
-`ENV` reads and one Struct read behind a block parameter, so the gate is
-"poly receiver, no `ENV` constant, no program-defined `[]`, and the key kind is
-known" — and it must be re-measured after iteration 3's `sp_cmp_any` change
-(any program whose receiver class now answers the `==`-based default `<=>` may
-have moved already). Land as PASSes or as named refusals; never as a DIFF.
+Next: **a `Data.define` member slot that must hold nil or a mutable String** —
+iteration 4 landed `Data#with` and the three `with` programs it could not claim
+are all the SAME rung one seam further: a member's slot type comes from the
+constructor's argument values only, so (a) `Row.new(1).with(a: nil)`
+(`test_data_with_nil_member`) has no way to hold the nil — the refusal is
+reported at the `.to_h` AFTER it, because a refused call emits `nil`; (b)
+`Section.new(data: +"abc")` (`test_data_with_shared_string_member`, this turn's
+REFUSED→BUILDFAIL exposure) fails at `expected argument 'data' to
+'Section.new' to be String, not SpStr`; (c)
+`test_data_with_poly_member_coerce` refuses on the poly-ivar declaration
+itself. The unblock is the slot spellings: let `cr_ivar_slot_type`/the Data
+body widen a member to `T?` when a `with`/`new` site hands it nil (iteration 29
+already answers `T? = nil` for an OMITTED keyword_init member — follow that
+path), and to `String | SpStr` when a site hands it a tracked mutable String
+(iteration 733's `cr_scan_is_spstr_d` reads a binding's value, and
+`cr_ivar_is_spstr` reads Struct `S.new(...)` sites — a Data class needs the same
+walk). If widening measures like the parked mutable-String VALUE model does
+(it is the same family, BLOCKERS' boxed-container rows), land instead the
+NAMED refusal that replaces this turn's BUILDFAIL: a store of a tracked SpStr
+into a definite-`String` Data/Struct member, refused at the `new`/`with` line.
+Never a DIFF.
 
-If that cluster measures as a dead end (the likeliness rose: `sp_aref_any`'s
-Hash arm answers `h[k]?`, which a widened `Int64 | Hash` receiver cannot keep),
-re-survey rather than guess:
+Then re-survey rather than guess:
 `bash scripts/crystal_buildfail_survey.sh .agent-loop/corpus/<newest>` (105
 BUILDFAILs at `20261113-134701`, 97 of them singletons — the unit of work is a
 rung, not a test) and `bash scripts/crystal_obstacle_survey.sh` for the refusal
-frontier.
+frontier. Two buckets were closed or confirmed this turn: the exception-clause
+rung (157 programs) is PARKED and re-measured — 14 PASS for 34 new divergences,
+its raise sites come first, do not re-run that probe (BLOCKERS' 2026-11-13
+rows); and `Data#with` (7 programs) is landed except the slot rung above.
 
-NOT this item: `OpenStruct` — `test_issue_3193`/`3194`/`3197`/`3201` plus
-`test_ostruct_poly_user_name_clash` (BUILDFAIL). A real value type with
-`method_missing`, `[]`, `respond_to?` and inspect: a large rung, not a turn.
-Also parked with their measured blockers in BLOCKERS.md: the nil-extension
-element model beyond the aliased local (iteration 887), the boxed-container /
-emitted-union-member-list model (iterations 511-512, 670, 633), the pointer
-`copy_from` cluster, and `value_leaves_logic`'s unannotated `TY_POLY_ARRAY`
-parameter.
+NOT this item: `class Data` as a REOPENED superclass (`test_data_reopen_method`:
+`class Data; def as_json; to_h; end; end` — Crystal has no common `Data` class
+to hang a shared method on, so it needs the class-value/superclass model, not a
+name gate). Also parked with their measured blockers in BLOCKERS.md: the
+nil-extension element model beyond the aliased local (iteration 887), the
+boxed-container / emitted-union-member-list model (iterations 511-512, 670,
+633), the pointer `copy_from` cluster, and `value_leaves_logic`'s unannotated
+`TY_POLY_ARRAY` parameter.
 
-Adoption notes (carried forward, re-measured at iteration 3):
+Measured at iteration 4 and REUSABLE: **attribute a rung's PASSes with a
+HEAD-vs-change pair, not against the newest full run.** `20261113-134701`
+predates iterations 31-35, so comparing with it credited this turn two gains it
+did not make (1,965 vs the true 1,963). The cheap exact recipe: `git stash push
+-- src/codegen_crystal.c`, `make -j bin/spinel`, run the manifest-delta list
+through `scripts/crystal_corpus.sh` into `before/`, restore the file, rebuild,
+run the same list into `after/`, and diff the two `results.txt` by key (the
+whole delta ran in about a minute at 8 jobs). `crystal_emission_manifest.sh
+check` names the delta set (its rows are indented, so `awk '$1=="CHANGED"'`
+works); `generate` after reviewing, and confirm its `git diff` names only those
+keys. Second reusable fact: a REFUSED call emits `nil` into the enclosing
+expression, so the obstacle a WHYS log names can sit on a LATER line than the
+real gap (`with(a: nil)` reports at `.to_h`). Third: this emitter's
+`Data.define` classes are `record`-style value types whose body already carries
+`initialize`/`members`/`to_h`/`deconstruct`/`inspect`, and there is no common
+Crystal `Data` type to hang a shared method on.
+
+Adoption notes (carried forward, re-measured at iteration 4):
 - Count from the run's own `results.txt`. Run `20261113-134701` is PASS 1,952 /
   DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 7,067; iterations 31-35 land 8
   more PASSes and iteration 3 moves `test_boxed_comparable_builtin_default`
-  DIFF→PASS, so the next run should read **1,958 PASS / DIFF 32 / EXITDIFF 2 /
-  BUILDFAIL 108 / REFUSED 7,059** (the manifest at HEAD agrees: 2,100 emitted /
-  7,059 refused).
+  DIFF→PASS, and iteration 4 lands 5 REFUSED→PASS with one REFUSED→BUILDFAIL
+  exposure, so the next run should read **1,963 PASS / DIFF 32 / EXITDIFF 2 /
+  BUILDFAIL 109 / REFUSED 7,053** (the manifest at HEAD agrees: 2,106 emitted /
+  7,053 refused).
 - `crystal_diff_inventory.sh` (no args, against the committed baseline) is CLEAN
   at 33 rows (26 structural, 7 environmental) and the target needs NO row now
   that it PASSes. `test_dir_entries_children` and

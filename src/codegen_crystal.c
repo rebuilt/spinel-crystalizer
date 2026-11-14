@@ -1270,6 +1270,8 @@ static int cr_self_call_bare(CrGen *g, int id, const char *name);
 static int cr_value_mentions_self_value(CrGen *g, int id);
 static int cr_ivar_seed_type(CrGen *g, int cid, const char *name, Buf *out);
 static Scope *cr_method_scope_in_chain(CrGen *g, const char *name, int cid);
+static int cr_value_may_nil_arg(CrGen *g, int id, int depth);
+static int cr_ivar_gets_nilable_param(CrGen *g, ClassInfo *ci, const char *name);
 static const char *cr_single_ivar_body(CrGen *g, Scope *sc);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_program_object_method(CrGen *g, const char *name);
@@ -33734,6 +33736,124 @@ static int cr_str_frozen_static(CrGen *g, int id, int depth) {
   return -1;
 }
 
+/* One argument of a `Data#with` call: append its literal `key: value` pairs to
+   (keys, vals) and answer 1. A keyword list is static, and so is a `**` of a
+   LITERAL hash; a computed key, a `**` of anything else, a nested spread or a
+   positional argument is not (0 -- the shape stays a named refusal). */
+static int cr_with_kw_pairs(CrGen *g, int arg, int *keys, int *vals, int *n,
+                            int cap, int nested) {
+  if (arg < 0) return 0;
+  NodeKind k = nt_kind(g->nt, arg);
+  if (k == NK_AssocSplatNode) {
+    if (nested) return 0;
+    int h = nt_ref(g->nt, arg, "value");
+    if (h < 0 || (nt_kind(g->nt, h) != NK_KeywordHashNode &&
+                  nt_kind(g->nt, h) != NK_HashNode))
+      return 0;
+    return cr_with_kw_pairs(g, h, keys, vals, n, cap, 1);
+  }
+  if (k != NK_KeywordHashNode && k != NK_HashNode) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, arg, "elements", &en);
+  if (!els) return 0;
+  for (int i = 0; i < en; i++) {
+    if (*n >= cap) return 0;
+    if (nt_kind(g->nt, els[i]) == NK_AssocSplatNode) {
+      if (!cr_with_kw_pairs(g, els[i], keys, vals, n, cap, 1)) return 0;
+      continue;
+    }
+    int key = nt_ref(g->nt, els[i], "key");
+    int val = nt_ref(g->nt, els[i], "value");
+    if (key < 0 || val < 0 || nt_kind(g->nt, key) != NK_SymbolNode) return 0;
+    keys[*n] = key; vals[*n] = val; (*n)++;
+  }
+  return 1;
+}
+
+/* Ruby's `Data#with`, decided where its keyword NAMES are literal: with no
+   override it answers THE RECEIVER itself (Crystal's keyword overload answers a
+   copy, and `equal?` sees the difference), a member keyword list answers a new
+   instance, and a keyword outside the member list is Ruby's ArgumentError --
+   raised after the receiver and the values, which therefore must be
+   side-effect-free here. An override whose Ruby nil a non-nilable member could
+   not hold is left to the named refusal, as is every shape the keyword form
+   cannot spell (a positional argument, a computed or non-literal key list). */
+static int cr_emit_data_with(CrGen *g, int recv, const int *argv, int argc,
+                             int block, Buf *b) {
+  if (recv < 0 || block >= 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!ty_is_object(rt)) return 0;
+  int ci = ty_object_class(rt);
+  if (ci < 0 || ci >= g->c->nclasses) return 0;
+  ClassInfo *cl = &g->c->classes[ci];
+  if (!cl->is_struct || !cl->is_data) return 0;
+  /* An override the program wrote is its own method: the call goes to it. */
+  if (cr_method_scope_in_chain(g, "with", ci)) return 0;
+  for (int m = 0; m < cl->nivars; m++)
+    if (!cl->ivars[m] || cr_is_reserved(cl->ivars[m] + 1)) return 0;
+  int keys[24], vals[24]; int nov = 0;
+  for (int a = 0; a < argc; a++)
+    if (!cr_with_kw_pairs(g, argv[a], keys, vals, &nov, 24, 0)) return 0;
+  const char *unk[8]; int nunk = 0;
+  for (int i = 0; i < nov; i++) {
+    const char *kn = nt_str(g->nt, keys[i], "value");
+    if (!kn) return 0;
+    int mi = -1;
+    for (int m = 0; m < cl->nivars; m++)
+      if (cl->ivars[m] && sp_streq(cl->ivars[m] + 1, kn)) { mi = m; break; }
+    for (int j = 0; j < i; j++)          /* a repeat: Crystal takes it once */
+      if (nt_str(g->nt, keys[j], "value") && sp_streq(kn, nt_str(g->nt, keys[j], "value")))
+        return 0;
+    if (mi < 0) {
+      if (nunk >= 8 || !cr_node_is_pure_read(g, vals[i])) return 0;
+      unk[nunk++] = kn;
+      continue;
+    }
+    if (cr_is_poly(cl->ivar_types[mi])) continue;   /* the boxed carrier holds nil */
+    int nilable_slot = cr_ivar_is_spstr(g, cl, cl->ivars[mi]) ||
+                       cr_ivar_gets_nilable_param(g, cl, cl->ivars[mi]) ||
+                       cr_member_arg_may_nil(g, cl, mi);
+    if (!nilable_slot && (cr_value_may_nil_arg(g, vals[i], 0) ||
+                          cr_arg_static_index_miss(g, vals[i])))
+      return 0;
+  }
+  if (nunk > 0) {
+    Buf msg; memset(&msg, 0, sizeof msg);
+    buf_puts(&msg, nunk == 1 ? "unknown keyword: " : "unknown keywords: ");
+    for (int i = 0; i < nunk; i++) buf_printf(&msg, "%s:%s", i ? ", " : "", unk[i]);
+    buf_puts(b, "(begin ");
+    cr_emit_expr(g, recv, b);
+    buf_printf(b, "; raise ArgumentError.new(\"%s\"); end)", msg.p ? msg.p : "");
+    free(msg.p);
+    return 1;
+  }
+  if (nov == 0) {           /* Ruby answers the receiver itself */
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  cr_emit_recv(g, recv, b);
+  buf_puts(b, ".with(");
+  for (int i = 0; i < nov; i++) {
+    const char *kn = nt_str(g->nt, keys[i], "value");
+    int mi = -1;
+    for (int m = 0; m < cl->nivars; m++)
+      if (cl->ivars[m] && sp_streq(cl->ivars[m] + 1, kn)) { mi = m; break; }
+    if (i) buf_puts(b, ", ");
+    buf_printf(b, "%s: ", kn ? kn : "");
+    if (mi >= 0 && cr_is_poly(cl->ivar_types[mi]) &&
+        !cr_node_is_spvalue(g, vals[i])) {
+      buf_puts(b, "sp_box(");
+      cr_emit_expr(g, vals[i], b);
+      buf_puts(b, ")");
+    } else {
+      cr_emit_expr(g, vals[i], b);
+    }
+  }
+  buf_puts(b, ")");
+  return 1;
+}
+
 static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
@@ -34804,6 +34924,11 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       buf_puts(b, ")");
       return;
     }
+    /* `Data#with` is decided where its keyword names are literal: Ruby's answer
+       is THE RECEIVER for the empty list, a new instance for a member list, and
+       an ArgumentError for a name that is not a member. */
+    if (sp_streq(name, "with") &&
+        cr_emit_data_with(g, recv, argv, argc, block, b)) return;
     /* A method Crystal does not have on THIS receiver, whatever its name is in
        the allowlist. Checked after the user-method test, so a method the program
        defines always wins, and before the allowlist gate, which cannot see a
@@ -39578,9 +39703,14 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       slots[i] = tmp.p;
     }
     Buf sig; memset(&sig, 0, sizeof sig);
+    /* `Data#with`'s parameter list: the same slot types, spelled as a keyword
+       parameter DEFAULTING to the receiver's own member (see the `with` arm). */
+    Buf wsig; memset(&wsig, 0, sizeof wsig);
     for (int i = 0; i < nslots; i++) {
-      if (i) buf_puts(&sig, ", ");
+      if (i) { buf_puts(&sig, ", "); buf_puts(&wsig, ", "); }
       buf_printf(&sig, "@%s : %s", ci->ivars[i] + 1, slots[i] ? slots[i] : "");
+      buf_printf(&wsig, "%s : %s = @%s", ci->ivars[i] + 1,
+                 slots[i] ? slots[i] : "", ci->ivars[i] + 1);
     }
     for (int i = 0; i < nslots; i++) free(slots[i]);
     if (ci->nivars > 0 && nslots == 0) { free(sig.p); sig.p = NULL; }
@@ -39603,28 +39733,28 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         buf_printf(b, "%s%s", i ? ", " : "", ci->ivars[i]);
       buf_puts(b, "]\n  end\n");
       cr_emit_struct_deconstruct_keys(g, ci, b);
-      /* `with(x: 9)` copies the receiver with the named members replaced; the
-         `has_key?` guard keeps a MISSING keyword at the receiver's value, and
-         `.not_nil!` keeps a non-nilable member's type (Ruby's Data#with only
-         takes member names). */
+      /* Ruby's `Data#with`: with NO override it answers THE RECEIVER itself, and
+         with one it answers a NEW instance while the receiver keeps its own
+         members. A `**changes` NamedTuple walk can answer neither (it builds a
+         copy for the empty list and assigns through the receiver); the keyword
+         DEFAULT is exactly "the member the site did not name", and Crystal
+         resolves the zero-argument call to the arity-0 overload. A keyword list
+         that is not literal member keywords, and an unknown keyword (Ruby's
+         ArgumentError), are named at the CALL site, so this signature only ever
+         sees member names. */
       { char cb3[CR_CLASSNAME_CAP];
         cr_emitted_class_name(g->c, (int)(ci - g->c->classes), cb3, sizeof cb3);
-        buf_puts(b, "  def with(**changes)\n");
-        for (int i = 0; i < ci->nivars; i++) {
-          const char *m = ci->ivars[i] + 1;
-          int nilable_slot = cr_ivar_is_spstr(g, ci, ci->ivars[i]) ||
-                             (!cr_is_poly(ci->ivar_types[i]) &&
-                              (cr_ivar_gets_nilable_param(g, ci, ci->ivars[i]) ||
-                               cr_member_arg_may_nil(g, ci, i)));
-          buf_printf(b, "    %s = changes.has_key?(:%s) ? changes[:%s]?%s : %s\n",
-                     ci->ivars[i], m, m, nilable_slot ? "" : ".not_nil!",
-                     ci->ivars[i]);
+        if (!cr_method_scope_in_chain(g, "with", (int)(ci - g->c->classes))) {
+          buf_printf(b, "  def with : %s\n    self\n  end\n", cb3);
+          if (wsig.p) {
+            buf_printf(b, "  def with(*, %s) : %s\n    %s.new(", wsig.p, cb3, cb3);
+            for (int i = 0; i < ci->nivars; i++)
+              buf_printf(b, "%s%s", i ? ", " : "", ci->ivars[i] + 1);
+            buf_puts(b, ")\n  end\n");
+          }
         }
-        buf_printf(b, "    %s.new(", cb3);
-        for (int i = 0; i < ci->nivars; i++)
-          buf_printf(b, "%s%s", i ? ", " : "", ci->ivars[i]);
-        buf_puts(b, ")\n  end\n");
       }
+      free(wsig.p);
       /* Ruby renders a Data instance as `#<data P x=1, y=2>`. */
       buf_puts(b, "  def inspect(io : IO) : Nil\n    io << \"#<data ");
       for (const char *q = ci->name; q && *q; q++) {
