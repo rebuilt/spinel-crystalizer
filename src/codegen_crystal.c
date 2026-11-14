@@ -20878,6 +20878,32 @@ static int cr_bare_raise_static(CrGen *g, int id) {
   return 1;
 }
 
+/* The message argument of a `raise` reaching a Crystal Exception constructor as
+   a mutable String: Ruby's `String.new("x")`, a `dup`, a reader over a
+   mutable-string slot, or a value that may be either spelling. `to_s` is a
+   no-op on a Crystal String and answers the buffer's content for the `SpStr`,
+   so the constructor always gets a String. */
+static int cr_raise_msg_is_spstr(CrGen *g, int id) {
+  return cr_value_may_spstr(g, id) || cr_read_may_spstr(g, id);
+}
+
+/* A computed String as the one-argument `raise`'s message. Ruby raises
+   RuntimeError with the String as its message; Crystal's `raise(String)` raises
+   a bare Exception, and its `raise` will not take the mutable `SpStr` at all,
+   so the RuntimeError is built explicitly and the message converted. A String
+   LITERAL is the arm above's. The value's Crystal type may be `String | Nil`
+   (the analyzer types a `cond ? "a" : nil` as a String) and the emitter has no
+   proof either way, so the nil case is tested at run time: Ruby raises
+   TypeError for a nil argument. */
+static int cr_raise_str_arg(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_StringNode || k == NK_InterpolatedStringNode || k == NK_NilNode)
+    return 0;
+  TyKind t = comp_ntype(g->c, id);
+  return t == TY_STRING || t == TY_STRBUF || cr_raise_msg_is_spstr(g, id);
+}
+
 /* Kernel call forms with no Crystal equivalent: bare `raise` (re-raise),
    `raise Cls, msg`, `raise Cls`, `exit(true/false)`, and blockless `loop`.
    Returns 1 when it emitted the call. */
@@ -20940,8 +20966,14 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
           buf_puts(b, ").to_s))");
           return 1;
         }
+        int msp = cr_raise_msg_is_spstr(g, argv[1]);
         buf_printf(b, "%s(%s.new(", rfn, cn);
+        /* Crystal's Exception constructor takes a String; a Ruby message that
+           is the mutable `SpStr` (or the `String | SpStr` union a shared-handle
+           parameter carries) converts to the buffer's content. */
+        if (msp) buf_puts(b, "(");
         cr_emit_expr(g, argv[1], b);
+        if (msp) buf_puts(b, ").to_s");
         buf_puts(b, ")");
         cr_rb_bt_frame(g, id, b);
         buf_puts(b, ")");
@@ -21009,6 +21041,27 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_printf(b, "%s(RuntimeError.new(", rfn);
       cr_emit_expr(g, cls, b);
       buf_puts(b, "))");
+      return 1;
+    }
+    /* The same rule for a COMPUTED message (`raise String.new("bad")`,
+       `raise s`, `raise a + "!"`): the mutable `SpStr` is not a Crystal String,
+       so `raise(expr)` does not even compile, and a plain String would raise
+       the bare Exception. The message is bound once (Ruby evaluates the
+       argument once), answers Ruby's TypeError for nil, and converts through
+       `to_s` -- the identity on a Crystal String, the buffer's content for the
+       `SpStr`, and defined on every member of a `String | SpStr` union. */
+    if (cr_raise_str_arg(g, argv[0]) &&
+        !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+      int t = g->tmp_seq++;
+      g->uses_class_render_type_error = 1;   /* Ruby's TypeError, not Crystal's */
+      buf_puts(b, "(begin\n");
+      buf_printf(b, "__sprs%d = ", t);
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, "\nif __sprs%d.nil?\n  %s(TypeError.new("
+                  "\"exception class/object expected\"))\n", t, rfn);
+      buf_printf(b, "else\n  %s(RuntimeError.new(__sprs%d.to_s)", rfn, t);
+      cr_rb_bt_frame(g, id, b);
+      buf_puts(b, ")\nend\nend)");
       return 1;
     }
   }

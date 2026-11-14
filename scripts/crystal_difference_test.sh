@@ -539,6 +539,49 @@ rescue
 end' \
   'RuntimeError.new("")'
 
+# A COMPUTED String message is Ruby's RuntimeError too. Crystal's `raise(String)`
+# raises the bare Exception (`rescue RuntimeError` misses it, `e.class` renders
+# Exception) and its `raise` will not take the mutable SpStr at all. The message
+# is bound once, as Ruby evaluates it once, and tested for nil: the analyzer
+# types `cond ? "a" : nil` as a String, and Ruby raises TypeError for a nil
+# argument. `to_s` is the identity on a Crystal String and the content of the
+# mutable buffer, and resolves on every member of a `String | SpStr` union.
+expect_agree "raise_computed_string_is_runtime_error" 's = "cal" + "led"
+begin
+  raise s
+rescue RuntimeError => e
+  p [e.class.to_s, e.message]
+end
+begin
+  raise String.new("mut")
+rescue RuntimeError => e
+  p [e.class.to_s, e.message]
+end
+begin
+  raise s + "!"
+rescue RuntimeError => e
+  p [e.class.to_s, e.message]
+end
+begin
+  raise ArgumentError, String.new("arg")
+rescue ArgumentError => e
+  p [e.class.to_s, e.message]
+end
+def pick(n)
+  n.zero? ? "text" : String.new("buf")
+end
+begin
+  raise pick(0)
+rescue RuntimeError => e
+  p [e.class.to_s, e.message]
+end
+begin
+  raise pick(1)
+rescue RuntimeError => e
+  p [e.class.to_s, e.message]
+end' \
+  'RuntimeError.new(__sprs|TypeError.new("exception class/object expected")|ArgumentError.new((SpStr.new("arg")).to_s)'
+
 # P25.0: valued control flow. Prism hides a return/next/break operand inside an
 # ArgumentsNode the walker did not model, so EVERY valued return/next/break was
 # refused as the bare node kind "ArgumentsNode" -- a bug, not a design limit,

@@ -1,6 +1,52 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 33 of the resumed loop: **a bare `raise`
+Last updated: 2026-11-13 (iteration 34 of the resumed loop: **`raise <computed
+String value>` answers Ruby's `RuntimeError`** — the assigned rung, iteration 33's
+`raise <mutable String>` exposure). The `raise` arms wrapped only a String
+LITERAL in `RuntimeError.new(...)`, so a computed message reached Crystal's
+`raise(value)`: for the mutable `SpStr` it does not even compile ("expected
+argument #1 to 'raise' to be Exception or String, not SpStr") and for a plain
+Crystal String it raises the bare `Exception` where Ruby raises `RuntimeError`
+(`rescue RuntimeError` misses it; `$!.class` renders `Exception`). The
+two-argument `raise Cls, msg` had the same gap for a class whose Crystal spelling
+is its own (`ArgumentError.new(SpStr)` does not typecheck). Ruby's rule is the
+literal arm's, and `Exception` renders its message through `to_s` — the identity
+on a Crystal String, the buffer's content for the `SpStr`. **A nil argument is
+NOT a RuntimeError**: CRuby raises `TypeError: exception class/object expected`,
+which is what the first version got wrong — it guarded the arm on
+`cr_recv_is_nilable` + `cr_value_may_nil_static` and emitted the short form, but
+`x = ENV["K"] ? "a" : nil` is typed TY_STRING by the analyzer and neither
+predicate sees the ternary in its write, so `raise x` answered
+`["RuntimeError", ""]` against CRuby's `["TypeError", "…"]`. Proving non-nil
+means classifying every producer (a call tail, an ivar, a hash read), so the arm
+now TESTS nil at run time, the shape `cr_emit_raise_class_value` uses: bind the
+message once (Ruby evaluates it once), `raise(TypeError.new("exception class/object
+expected"))` for nil, else `raise(RuntimeError.new(<temp>.to_s))` (plus the
+top-level backtrace frame). `Object#nil?` keeps the dead branch compiling for a
+definitely-String value and `to_s` resolves on every member of a `String | SpStr`
+union, so ONE spelling covers definite/mutable/union with no classification; the
+TypeError class rides the existing `uses_class_render_type_error` gate. The
+two-argument arm converts only a message that may be a mutable String, so
+`raise ArgumentError, "literal"` keeps its text. Manifest delta is exactly ONE
+program — `test_ensure_keeps_string_raise_message`, BUILDFAIL→**PASS**,
+byte-identical to CRuby — so no other program's verdict can move; the
+335-program subset of every corpus program naming
+`raise`/`error`/`exception`/`rescue`/`ensure` re-ran with that one move and 0
+regressions (the 7 other gains in that subset belong to iterations 29–33 against
+the 917-era baseline). Two probes are byte-identical: the six raise spellings
+(String local, `String.new`, `s + "!"`, a `String | SpStr` method tail, the
+two-argument mutable message) and `nilprobe` in BOTH states (nil → Ruby's
+TypeError, `"a"` → RuntimeError). No new DIFF; the ledger gained
+`raise_computed_string_is_runtime_error` (agree=115, refuse=17, diverge=2);
+inventory clean at 33 rows (26 structural, 7 environmental, 0 owed). Gate green
+(build, refusal, manifest 2,100 emitted / 9,159, inventory, ledger). Counts at
+HEAD: **PASS 1,956 / DIFF 33 / BUILDFAIL 109 / REFUSED 7,059** (iteration 33's
+1,955/33/110/7,059 plus this rung; the driver's next full run must confirm).
+Recorded in `experiments/2026-11-13-raise-computed-string-message.md` and
+`docs/internals/crystal-backend.md`. A literal `raise nil` still takes its own
+path; iteration 33's OpenStruct exposure and `test_issue_3212` remain.
+
+Previous entry: 2026-11-13 (iteration 33 of the resumed loop: **a bare `raise`
 outside a rescue clause** — the assigned rung). Ruby's bare `raise` with no
 `$!` raises `RuntimeError` with the EMPTY message (`["RuntimeError", ""]`;
 "unhandled exception" is only the default handler's stderr text, and
@@ -1896,44 +1942,64 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **`raise <computed String value>` answers Ruby's `RuntimeError`** — the
-exposure iteration 33 created, and the measured one-program gain. The `raise`
-arms only wrap a String LITERAL (`NK_StringNode`/`NK_InterpolatedStringNode`); a
-COMPUTED String goes straight to Crystal's `raise(value)`, which for the mutable
-`SpStr` does not even compile ("expected argument #1 to 'raise' to be Exception
-or String, not SpStr") and for a plain String raises Crystal's bare `Exception`
-where Ruby raises `RuntimeError` (a latent divergence). Ruby's rule is the same
-as for the literal: a one-argument `raise` whose argument is a String raises
-`RuntimeError` with it. Measured at iteration 33 by hand-patching the emitted
-program: wrapping the three SpStr sites of
-`test_ensure_keeps_string_raise_message` in `RuntimeError.new(<expr>.to_s)`
-builds and is byte-identical to CRuby. Gate the arm on the argument's static
-kind (`TY_STRING` keeps its exact text; the mutable-String kinds need `.to_s`),
-leave an Exception-object argument (`raise e`, `raise obj`) on its own path, and
-re-run every program spelling a non-literal `raise` argument.
+Next: **a maybe-nil USER-method answer at a definite parameter asserts** —
+`test_issue_3212`, iteration 33's last non-OpenStruct exposure and a measured
+one-program gain.
 
-Bookkeeping this rung will owe: the manifest delta (each program that emits a
-computed-String raise), the ledger (an `expect_agree` for `raise s` answering
-`RuntimeError` with `s`), and no inventory change unless a lifted program
-diverges.
+```ruby
+def maybe_string(flag)
+  flag ? " " : nil
+end
+module Crash
+  def self.call(value)
+    value.split(/ /)
+  end
+end
+raise unless Crash.call(maybe_string(true)) == []
+```
 
-The other five exposures of iteration 33 remain and are NOT this item:
-`OpenStruct` (the four `test_issue_3193`/`3194`/`3197`/`3201` programs plus the
-existing `test_ostruct_poly_user_name_clash` BUILDFAIL — a real value type, a
-large rung), and `test_issue_3212` (a maybe-nil USER-call answer passed to a
-String parameter: `cr_arg_needs_nn` already asserts a maybe-nil argument, but
-`cr_call_may_nil` does not read a ternary/if tail, which is the unblock).
+Measured at the iteration-34 HEAD: it emits (`unsupported=0`) and Crystal stops
+at the call — `expected argument #1 to 'Crash.call' to be String, not
+(String | Nil)` / `Overloads are: - Crash.call(value : String)`. Ruby answers
+`ok`. `cr_arg_needs_nn` already asserts a maybe-nil CALL argument at a definite
+parameter (`cr_recv_is_user_obj(recv) && cr_call_may_nil(g, recv)`), and
+`cr_call_may_nil` reads a user method's STATEMENT tail — it does not read the
+`if`/ternary whose arms are a String and nil, which is exactly the body above.
+That is the unblock. Keep iteration 885's other half of the rule: a callee whose
+body NIL-TESTS the parameter is widened to `T?` instead of asserted, and the
+assert must not fire where the parameter is used nil-tolerantly. Re-run every
+program that passes a user-method answer into a parameter — the assert changes no
+emission unless it fires, so the manifest delta is the lifted programs only.
 
-Adoption notes (carried forward): the next ADOPTION must count from the run's
-own `results.txt` (iteration 31's entry over-counted BUILDFAIL by one: run
-`20261113-134701` is PASS 1,952 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
-REFUSED 7,067), reconcile the stale inventory rows the 917-era baseline still
-carries (`test_dir_entries_children`, `test_ivar_recv_before_boxed_index_user_brackets`,
-`test_dir_full_surface`), and either ADD the row iteration 27 owes
-(`test_boxed_comparable_builtin_default`, REFUSED→DIFF: `sp_rel_any` has no arm
-for a class that includes Comparable and inherits a builtin `<=>`) or land that
-rung. `test_crystal_struct` and `test_promote_typed_sinks_more` are not in
-`scripts/crystal_corpus_list.sh`; both checked at HEAD (PASS / REFUSED).
+Measured the same turn and REUSABLE (do not re-derive): the emitter's nilability
+predicates (`cr_recv_is_nilable`, `cr_value_may_nil_static`) do NOT see a
+ternary written into a LOCAL — `x = ENV["K"] ? "a" : nil` is `TY_STRING` and
+neither predicate fires (that blind spot is why iteration 34's raise arm tests
+nil at run time instead of guarding on them). A route through the METHOD-TAIL
+analysis is the only reliable one for this shape.
+
+NOT this item: `OpenStruct` — the four `test_issue_3193`/`3194`/`3197`/`3201`
+programs plus `test_ostruct_poly_user_name_clash` (BUILDFAIL). A real value type
+with `method_missing`, `[]`, `respond_to?` and inspect: a large rung, not a turn.
+
+Adoption notes (carried forward, re-measured at iteration 34):
+- Count from the run's own `results.txt`. Run `20261113-134701` is PASS 1,952 /
+  DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 7,067; iterations 31-34 land 7
+  more PASSes, so the next run should read **1,956 PASS / DIFF 33 / EXITDIFF 2 /
+  BUILDFAIL 109 / REFUSED 7,059**.
+- `crystal_diff_inventory.sh` (no args, against the committed baseline) is CLEAN
+  at 33 rows (26 structural, 7 environmental). `test_dir_entries_children` and
+  `test_ivar_recv_before_boxed_index_user_brackets` are DIFF in the baseline, so
+  their rows are NOT stale — leave them.
+- `test_boxed_comparable_builtin_default` IS a DIFF at HEAD (measured alone: it
+  prints only the first line `nil` where CRuby prints 24 — `sp_rel_any` has no
+  arm for a class that includes Comparable and inherits a builtin `<=>`). Its row
+  CANNOT be added before the adoption: the script reports a row whose program is
+  REFUSED in the file it checks as a STALE row, so adding it now fails the gate.
+  ADD it in the adoption commit, immediately after the baseline is re-baselined
+  (family `coercion`, disposition `structural`) unless that rung is landed first.
+- `test_crystal_struct` and `test_promote_typed_sinks_more` are not in
+  `scripts/crystal_corpus_list.sh`; both checked at HEAD (PASS / REFUSED).
 
 Measured at iteration 32 (do not re-measure): the rest of the `Struct.new` +
 `instance_variable_set` family is settled by the 513-program subset run — only
@@ -1942,11 +2008,8 @@ run `20261113-134701`, and `test_defined_ivar_attr_writer` must stay REFUSED
 (`defined?(@ivar)` is a runtime fact; the refusal now names it). Do NOT lift
 `cr_struct_extra_ok` without a per-ivar assigned bit.
 
-Also measured at iteration 32 and not a rung: `test_time_year_zero_padded`'s
-only divergence is `Time.utc(10000, 1, 1)`, where Crystal raises "Invalid time"
-(years above 9999 are outside Crystal's Time) — its padding half already
-matches CRuby. `test_array_eql_to_ary_operand` needs `==`/`eql?` on POLY array
-parameters (`same?([1,2],[1,2])` printed false), the poly-container model.
-`test_defined_ivar_attr_writer`'s divergence is not Struct-specific (its `Parser`/
-`Late`/`Tag` classes answer `defined?` from runtime assignment state too), so a
-Struct-only `defined?` fix would not lift it.
+Also measured and not a rung: `test_time_year_zero_padded` diverges only on
+`Time.utc(10000, 1, 1)` (Crystal's Time stops at year 9999);
+`test_array_eql_to_ary_operand` needs `==`/`eql?` on POLY array parameters (the
+poly-container model); `test_defined_ivar_attr_writer`'s divergence is not
+Struct-specific, so a Struct-only `defined?` fix would not lift it.

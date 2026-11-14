@@ -22031,3 +22031,49 @@ emitted); no new DIFF; the difference ledger gained `bare_raise_runtime_error`
 (agree=114). Counts at HEAD: **PASS 1,955 / DIFF 33 / BUILDFAIL 110 / REFUSED
 7,059** (projected from the run's 1,952 / 33 / 105 / 7,067 plus iteration 31-32
 and this rung; the driver's next full run must confirm).
+
+## Phase: `raise <computed String>` answers Ruby's `RuntimeError` (iteration 34)
+
+Iteration 33's lift exposed it: the `raise` arms wrapped only a String LITERAL in
+`RuntimeError.new(...)`, so a computed String message went to Crystal's
+`raise(value)` -- which for the mutable `SpStr` does not compile (`expected
+argument #1 to 'raise' to be Exception or String, not SpStr`) and for a plain
+Crystal String raises the bare `Exception` where Ruby raises `RuntimeError`
+(`rescue RuntimeError` misses it and `$!.class` renders `Exception`). The two
+message slot of `raise Cls, msg` had the same gap beside a class whose Crystal
+spelling is its own: `ArgumentError.new(SpStr)` does not typecheck.
+
+Ruby's rule is the literal arm's: a one-argument `raise` whose argument is a
+String raises `RuntimeError` carrying it, and `Exception` renders the message
+through `to_s` -- the identity on a Crystal String, the content of the mutable
+buffer. A NIL argument is different: CRuby raises
+`TypeError: exception class/object expected`, so the arm cannot assume non-nil.
+The first version guarded the arm on `cr_recv_is_nilable` plus
+`cr_value_may_nil_static` and emitted the short form; `x = ENV["K"] ? "a" : nil`
+then `raise x` disproved it -- the analyzer types that local as a String and
+neither predicate sees the ternary in its write, so the program answered
+`["RuntimeError", ""]` where CRuby answers `["TypeError", "exception class/object
+expected"]`. Proving non-nil would mean classifying every producer (a call tail,
+an ivar, a hash read), so the arm now TESTS the nil at run time, the shape
+`cr_emit_raise_class_value` already uses: bind the message once (Ruby evaluates
+it once), raise Ruby's TypeError for nil, and otherwise
+`RuntimeError.new(<temp>.to_s)`. `Object#nil?` keeps the dead branch compiling
+for a definitely-String value and `to_s` resolves on every member of a
+`String | SpStr` union, so one spelling covers the definite, the mutable and the
+union case with no classification. `class TypeError < Exception` comes from the
+existing `uses_class_render_type_error` gate; the top-level backtrace frame rides
+the RuntimeError branch. The two-argument form converts only a message that may
+be a mutable String, so `raise ArgumentError, "literal"` keeps its text.
+
+Measured: the manifest delta is exactly ONE program,
+`test/ensure_keeps_string_raise_message`, which goes BUILDFAIL->**PASS**,
+byte-identical to CRuby; the 335-program subset of every corpus program naming
+`raise`/`error`/`exception`/`rescue`/`ensure` re-ran with that one move and no
+regression. Two probes are byte-identical too: the six raise spellings (a String
+local, `String.new`, `s + "!"`, a `String | SpStr` method tail, and the
+two-argument mutable message) and `x = ENV["K"] ? "a" : nil; raise x` in BOTH
+states -- nil answering Ruby's TypeError, the String answering `RuntimeError`.
+No new DIFF; the difference ledger gained `raise_computed_string_is_runtime_error`
+(agree=115). Counts at HEAD: **PASS 1,956 / DIFF 33 / BUILDFAIL 109 / REFUSED
+7,059** (iteration 33's 1,955 / 33 / 110 / 7,059 plus this rung; the driver's
+next full run must confirm). A literal `raise nil` is still left to its own path.
