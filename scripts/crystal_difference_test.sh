@@ -521,6 +521,24 @@ rescue RuntimeError => e
   p e.class
 end'
 
+# A bare `raise` with no `$!` raises RuntimeError with the EMPTY message (the
+# "unhandled exception" line is only CRuby's default handler's stderr text, and
+# `RuntimeError.new` alone answers "RuntimeError"). `$!` is DYNAMIC, so only a
+# top-level statement outside any rescue/ensure/def/block takes this arm; a bare
+# raise inside a rescue clause still re-raises the clause's exception.
+expect_agree "bare_raise_runtime_error" 'r = (begin; raise; rescue RuntimeError => e; [e.class.to_s, e.message]; end)
+p r
+begin
+  raise "x"
+rescue
+  begin
+    raise
+  rescue => e
+    p [e.class.to_s, e.message]
+  end
+end' \
+  'RuntimeError.new("")'
+
 # P25.0: valued control flow. Prism hides a return/next/break operand inside an
 # ArgumentsNode the walker did not model, so EVERY valued return/next/break was
 # refused as the bare node kind "ArgumentsNode" -- a bug, not a design limit,

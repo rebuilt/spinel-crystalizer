@@ -20858,6 +20858,26 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
   return 0;
 }
 
+/* A bare `raise` whose `$!` is statically nil, so Ruby raises RuntimeError
+   with the empty message. `$!` is DYNAMIC, not lexical: a `def`, a block or a
+   lambda body may run from inside a rescue clause, where the same bare raise
+   re-raises that exception, and an `ensure` body runs with `$!` set to the
+   exception in flight. `g->rescue_var` covers the lexical rescue-clause case;
+   this covers the scopes that are only dynamically inside one. */
+static int cr_bare_raise_static(CrGen *g, int id) {
+  if (g->rescue_var) return 0;
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!sc || sc->def_node >= 0 || (sc->name && *sc->name)) return 0;
+  for (int p = g->parent ? g->parent[id] : -1, guard = 0;
+       p >= 0 && p < g->nt->count && guard < 4096; guard++, p = g->parent[p]) {
+    NodeKind k = nt_kind(g->nt, p);
+    if (k == NK_DefNode || k == NK_BlockNode || k == NK_LambdaNode ||
+        k == NK_EnsureNode)
+      return 0;
+  }
+  return 1;
+}
+
 /* Kernel call forms with no Crystal equivalent: bare `raise` (re-raise),
    `raise Cls, msg`, `raise Cls`, `exit(true/false)`, and blockless `loop`.
    Returns 1 when it emitted the call. */
@@ -20875,6 +20895,17 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
      `raise` that fails to compile ("wrong number of arguments, expected 1"). */
   if (recv < 0 && sp_streq(name, "raise") && argc == 0) {
     if (g->rescue_var) { buf_printf(b, "%s(%s)", rfn, g->rescue_var); return 1; }
+    /* Outside any disposal of `$!` Ruby's bare `raise` raises RuntimeError
+       with the EMPTY message: what CRuby's default handler prints for it
+       ("unhandled exception") is stderr text, which the corpus does not
+       compare. `RuntimeError.new` alone takes the nil-message fallback and
+       answers "RuntimeError", so the message is spelled "". */
+    if (cr_bare_raise_static(g, id)) {
+      buf_printf(b, "%s(RuntimeError.new(\"\")", rfn);
+      cr_rb_bt_frame(g, id, b);
+      buf_puts(b, ")");
+      return 1;
+    }
     cr_mark_unsupported(g, id, "a bare `raise` outside a rescue clause "
                                 "(Crystal re-raises with `raise e`)");
     buf_puts(b, "nil");

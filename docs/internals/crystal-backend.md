@@ -21998,3 +21998,36 @@ agree=113). Counts at HEAD: **PASS 1,954 / DIFF 33 / BUILDFAIL 104 / REFUSED
 7,066** (projected from run `20261113-134701` -- 1,952 PASS / 105 BUILDFAIL /
 7,067 REFUSED -- plus iteration 31's BUILDFAIL->PASS and this REFUSED->PASS;
 the driver's next full run must confirm).
+
+## Phase: a bare `raise` outside a rescue clause (iteration 33)
+
+`cr_emit_kernel_call` refused a zero-argument `raise` outside a rescue clause,
+because Ruby's bare `raise` re-raises `$!` and Crystal has no `$!` (its no-arg
+`raise` does not compile). With no exception in flight CRuby answers
+`RuntimeError` with the EMPTY message (`["RuntimeError", ""]`); the "unhandled
+exception" line is only the default handler's stderr text, which the corpus does
+not compare, and `RuntimeError.new` alone takes Crystal's nil-message fallback
+and answers `"RuntimeError"`. The new arm emits `RuntimeError.new("")` (through
+`sp_raise` when the cause chain is modelled), plus the top-level backtrace frame
+when the program reads one.
+
+`$!` is DYNAMIC, not lexical, so the arm is gated by `cr_bare_raise_static()` to
+a top-level statement (the owning `Scope` has no `def_node` and no name) that is
+not lexically inside a rescue clause (`g->rescue_var`), and, walking
+`g->parent`, has no `DefNode`, `BlockNode`, `LambdaNode` or `EnsureNode`
+ancestor. Probes show why each exclusion is needed: a proc defined at top level
+and called from a rescue sees `$!` = that exception, and an `ensure` body runs
+with `$!` set to the exception in flight (or nil — a dynamic fact). Those shapes
+keep the named refusal.
+
+Measured on run `20261113-134701`: the nine corpus programs that mention the
+reason. `test_exception_empty_message` is the only sole-obstacle one and goes
+REFUSED->**PASS**, byte-identical to CRuby. The other six are REFUSED->BUILDFAIL
+exposures at their real next seam (`OpenStruct` in four, `raise <mutable
+String>`, and a maybe-nil String argument); `test_bare_raise_in_ensure` (raise
+in an ensure) and `test_issue_3155` (raise inside a def) stay REFUSED, which is
+the gate working. Manifest delta is exactly those seven programs (2,093 -> 2,100
+emitted); no new DIFF; the difference ledger gained `bare_raise_runtime_error`
+(agree=114). Counts at HEAD: **PASS 1,955 / DIFF 33 / BUILDFAIL 110 / REFUSED
+7,059** (projected from the run's 1,952 / 33 / 105 / 7,067 plus iteration 31-32
+and this rung; the driver's next full run must confirm).

@@ -1,6 +1,34 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 32 of the resumed loop: **the Struct ivar
+Last updated: 2026-11-13 (iteration 33 of the resumed loop: **a bare `raise`
+outside a rescue clause** — the assigned rung). Ruby's bare `raise` with no
+`$!` raises `RuntimeError` with the EMPTY message (`["RuntimeError", ""]`;
+"unhandled exception" is only the default handler's stderr text, and
+`RuntimeError.new` alone answers "RuntimeError"), so the new arm emits
+`RuntimeError.new("")` (through `sp_raise` when the cause chain is modelled, plus
+the top-level backtrace frame when the program reads one). `$!` is DYNAMIC, so
+`cr_bare_raise_static()` admits only a top-level statement (no `def_node`, no
+scope name) that is not lexically inside a rescue clause (`g->rescue_var`) and
+has no `DefNode`/`BlockNode`/`LambdaNode`/`EnsureNode` ancestor in `g->parent` —
+probed: a proc defined at top level and called from a rescue sees `$!` = that
+exception, and an `ensure` body runs with `$!` set to the exception in flight (or
+nil, a dynamic fact). Measured over the nine corpus programs that mention the
+reason in run `20261113-134701`: `test_exception_empty_message` (the only
+sole-obstacle one; iteration 32's "7" came from the run's FIRST-obstacle
+histogram) is REFUSED→**PASS**, byte-identical to CRuby, and the other six are
+REFUSED→BUILDFAIL exposures at their real next seam (OpenStruct ×4, `raise
+<mutable String>`, a maybe-nil String argument). `test_bare_raise_in_ensure`
+(raise in an ensure) and `test_issue_3155` (raise inside a def) stay REFUSED —
+the gate working. Manifest delta is exactly those seven programs (2,093 → 2,100
+emitted); no new DIFF; the ledger gained `bare_raise_runtime_error` (agree=114).
+Gate green (manifest PASS, inventory PASS at 33 rows, no row owed). Counts at
+HEAD: **PASS 1,955 / DIFF 33 / BUILDFAIL 110 / REFUSED 7,059** (run
+`20261113-134701`'s 1,952/105/7,067 plus iterations 31–33; the driver's next
+full run must confirm). Recorded in
+`experiments/2026-11-13-bare-raise-runtime-error.md` and
+`docs/internals/crystal-backend.md`.
+
+Previous entry: 2026-11-13 (iteration 32 of the resumed loop: **the Struct ivar
 surface for an `instance_variable_set`-created ivar** — the assigned rung) — a
 Struct's Ruby-member surface counted IVARS, not members: `S = Struct.new(:a)`
 plus an `instance_variable_set(:@z, 1)` anywhere in the program registers `@z`
@@ -1868,40 +1896,33 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **a bare `raise` outside a rescue clause answers Ruby's RuntimeError** —
-the emitter refuses it today (`codegen_crystal.c`, `cr_emit_kernel_call`:
-`if (recv < 0 && sp_streq(name, "raise") && argc == 0)` — inside a rescue clause
-it emits `raise <rescued var>`, and anywhere else it marks
-"a bare `raise` outside a rescue clause (Crystal re-raises with `raise e`)" and
-emits `nil`). Measured at iteration 32 from run `20261113-134701`: **7
-sole-obstacle programs** (`test_exception_empty_message`,
-`test_ensure_keeps_string_raise_message`, `test_issue_3193`, `test_issue_3194`,
-`test_issue_3197`, `test_issue_3201`, `test_issue_3212`), 13 programs mention
-the reason. CRuby's answer, probed (`begin; raise; rescue => e; p [e.class.to_s,
-e.message]; end` → `["RuntimeError", ""]`): a bare `raise` with no `$!` raises
-RuntimeError with the EMPTY message — NOT "unhandled exception" (that is only
-what CRuby's default handler prints for it on stderr, and stderr is not
-compared) and NOT `RuntimeError.new`'s nil-message fallback (whose `message` is
-"RuntimeError"). So the spelling is `RuntimeError.new("")`, or through
-`sp_raise` when `uses_exc_cause` is set, exactly as the `raise Cls, msg` arms
-already do.
+Next: **`raise <computed String value>` answers Ruby's `RuntimeError`** — the
+exposure iteration 33 created, and the measured one-program gain. The `raise`
+arms only wrap a String LITERAL (`NK_StringNode`/`NK_InterpolatedStringNode`); a
+COMPUTED String goes straight to Crystal's `raise(value)`, which for the mutable
+`SpStr` does not even compile ("expected argument #1 to 'raise' to be Exception
+or String, not SpStr") and for a plain String raises Crystal's bare `Exception`
+where Ruby raises `RuntimeError` (a latent divergence). Ruby's rule is the same
+as for the literal: a one-argument `raise` whose argument is a String raises
+`RuntimeError` with it. Measured at iteration 33 by hand-patching the emitted
+program: wrapping the three SpStr sites of
+`test_ensure_keeps_string_raise_message` in `RuntimeError.new(<expr>.to_s)`
+builds and is byte-identical to CRuby. Gate the arm on the argument's static
+kind (`TY_STRING` keeps its exact text; the mutable-String kinds need `.to_s`),
+leave an Exception-object argument (`raise e`, `raise obj`) on its own path, and
+re-run every program spelling a non-literal `raise` argument.
 
-The trap to measure before landing: `$!` is DYNAMIC, not lexical. A method body
-(a block, a lambda) may be executing inside a rescue clause, where the same
-bare `raise` must re-raise that exception — so the new arm must be gated to
-statements that cannot run inside a rescue: the top-level statement scope, not
-inside any method/block, and not lexically inside a rescue clause (a top-level
-`begin ... rescue` BODY is such a scope: `g->rescue_var` is already 0 there).
-That is exactly the two shapes the 7 programs use (`begin; raise; rescue
-RuntimeError => e001` at top level, and `raise unless cond` at top level). The
-first measurement is to emit each of the 7 with the arm lifted and diff; if a
-program then needs a further seam, say so in the note and keep the refusal for
-any other shape (never a static RuntimeError where `$!` may be set).
+Bookkeeping this rung will owe: the manifest delta (each program that emits a
+computed-String raise), the ledger (an `expect_agree` for `raise s` answering
+`RuntimeError` with `s`), and no inventory change unless a lifted program
+diverges.
 
-Bookkeeping this rung will owe: the manifest delta (each lifted program's row),
-the ledger (an `expect_agree` for `begin; raise; rescue => e` answering
-`RuntimeError`/""), and the inventory (no new DIFF unless a lifted program
-diverges — then name it).
+The other five exposures of iteration 33 remain and are NOT this item:
+`OpenStruct` (the four `test_issue_3193`/`3194`/`3197`/`3201` programs plus the
+existing `test_ostruct_poly_user_name_clash` BUILDFAIL — a real value type, a
+large rung), and `test_issue_3212` (a maybe-nil USER-call answer passed to a
+String parameter: `cr_arg_needs_nn` already asserts a maybe-nil argument, but
+`cr_call_may_nil` does not read a ternary/if tail, which is the unblock).
 
 Adoption notes (carried forward): the next ADOPTION must count from the run's
 own `results.txt` (iteration 31's entry over-counted BUILDFAIL by one: run
