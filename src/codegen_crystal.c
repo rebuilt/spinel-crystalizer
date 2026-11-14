@@ -24136,6 +24136,20 @@ static int cr_arg_static_index_miss(CrGen *g, int id) {
   return idx >= kn || idx < -kn;
 }
 
+/* A Struct class whose ivars include one that is NOT a member (an attr_writer's,
+   or one a method of the body assigns) keeps the constructor refusal UNLESS an
+   instance_variable_set names it: those extra ivars exist only in Ruby's runtime
+   assignment state (`defined?(@x)` is nil until something stores it), which this
+   backend answers statically, so emitting such a program would ship a wrong
+   answer. An extra ivar an instance_variable_set creates is the surface the
+   backend spells (cr_ivar_surface_ok). */
+static int cr_struct_extra_ok(CrGen *g, ClassInfo *ci) {
+  if (!ci->is_struct || ci->is_data) return 1;
+  for (int i = ci->nmembers; i < ci->nivars; i++)
+    if (ci->ivars[i] && !nameset_has(&g->ivar_set_names, ci->ivars[i])) return 0;
+  return 1;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -27225,6 +27239,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (sci >= 0 && sci < g->c->nclasses && g->c->classes[sci].is_struct &&
         !g->c->classes[sci].is_data) {
       ClassInfo *sci_ci = &g->c->classes[sci];
+      /* A Struct's constructor arity is its MEMBER count, not its ivar count:
+         an ivar an attr_writer or an instance_variable_set creates is not a Ruby
+         member (`P3.new(1).to_a` is [1], not [1, nil]), so `S.new(1)` on
+         `Struct.new(:a)` plus an extra @z passes every member. */
+      int snm = sci_ci->nmembers;
+      /* An extra ivar no instance_variable_set names keeps the refusal: its
+         Ruby assignment state is a runtime fact this backend folds statically
+         (see cr_struct_extra_ok). */
+      if (!cr_struct_extra_ok(g, sci_ci)) {
+        cr_mark_unsupported(g, id,
+          "a Struct class that carries an ivar which is not a member and that no "
+          "instance_variable_set names (Ruby answers it from runtime assignment "
+          "state, which this backend folds statically)");
+        buf_puts(b, "nil");
+        return 1;
+      }
       /* `keyword_init: true` takes its members BY KEYWORD: Ruby answers nil for
          a keyword the site omits and raises `wrong number of arguments` for a
          positional list, so the emitted class spells `def initialize(*, ...)`
@@ -27258,7 +27288,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                 const char *kn2 = (key >= 0 && nt_kind(g->nt, key) == NK_SymbolNode)
                                   ? nt_str(g->nt, key, "value") : NULL;
                 int mi = -1;
-                for (int m = 0; kn2 && m < sci_ci->nivars; m++)
+                for (int m = 0; kn2 && m < snm; m++)
                   if (sci_ci->ivars[m] && sp_streq(sci_ci->ivars[m] + 1, kn2))
                     { mi = m; break; }
                 if (mi < 0 || mi >= 30 || (seen & (1 << mi))) kwh = -2;
@@ -27288,7 +27318,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
               /* A member the inference left poly is the boxed carrier, so its
                  argument is boxed (sp_box is idempotent for an SpValue). */
               int mpoly = 0;
-              for (int m = 0; kn2 && m < sci_ci->nivars; m++)
+              for (int m = 0; kn2 && m < snm; m++)
                 if (sci_ci->ivars[m] && sp_streq(sci_ci->ivars[m] + 1, kn2) &&
                     cr_is_poly(sci_ci->ivar_types[m]))
                   mpoly = 1;
@@ -27311,7 +27341,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
           return 1;
         }
       }
-      if (argc != sci_ci->nivars) {
+      if (argc != snm) {
         int plain = 1;
         for (int a = 0; a < argc; a++) {
           NodeKind k = nt_kind(g->nt, argv[a]);
@@ -27319,7 +27349,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
               k == NK_BlockArgumentNode)
             plain = 0;
         }
-        if (!(plain && argc < sci_ci->nivars && cr_struct_short_ctor(g, sci_ci))) {
+        if (!(plain && argc < snm && cr_struct_short_ctor(g, sci_ci))) {
           cr_mark_unsupported(g, id,
             "a Struct constructor that does not pass every member (Ruby leaves the "
             "omitted ones nil; Crystal's synthesized constructor requires them)");
@@ -37742,6 +37772,7 @@ static int cr_member_reads_accept_nil(CrGen *g, ClassInfo *ci, int m) {
   return 1;
 }
 
+
 /* `keyword_init: true` as the class's own fact, INHERITED through the program's
    class chain: Ruby's Struct keyword_init is a property of the class every
    subclass shares (`class K2 < K` with K keyword_init takes keywords, and a
@@ -38379,13 +38410,16 @@ static int cr_emit_gap_ivar_decl(CrGen *g, ClassInfo *ci, const char *name,
    a member of the name shadows the method. */
 static void cr_emit_struct_deconstruct_keys(CrGen *g, ClassInfo *ci, Buf *b) {
   if (g->uses_struct_deconstruct) {
+    /* Ruby's member surfaces count MEMBERS: a Struct's extra ivar (an
+       attr_writer's, or an instance_variable_set's) is not a member. */
+    int nn = (ci->is_struct && !ci->is_data) ? ci->nmembers : ci->nivars;
     int has_dk = 0;
-    for (int i = 0; i < ci->nivars; i++)
+    for (int i = 0; i < nn; i++)
       if (ci->ivars[i] && sp_streq(ci->ivars[i] + 1, "deconstruct_keys"))
         has_dk = 1;
     if (!has_dk) {
       char *ty[64]; int nty = 0;
-      for (int i = 0; i < ci->nivars; i++) {
+      for (int i = 0; i < nn; i++) {
         Buf tmp; memset(&tmp, 0, sizeof tmp);
         if (cr_ivar_is_spstr(g, ci, ci->ivars[i]) &&
             (ci->ivar_types[i] == TY_STRING ||
@@ -38415,17 +38449,17 @@ static void cr_emit_struct_deconstruct_keys(CrGen *g, ClassInfo *ci, Buf *b) {
       for (int j = 0; j < nty; j++)
         buf_printf(b, "%s%s", j ? " | " : "", ty[j]);
       buf_puts(b, ")\n    if keys.nil?\n");
-      for (int i = 0; i < ci->nivars; i++)
+      for (int i = 0; i < nn; i++)
         buf_printf(b, "      h[:%s] = %s\n", ci->ivars[i] + 1, ci->ivars[i]);
       buf_puts(b, "      return h\n    end\n"
                   "    raise TypeError.new(\"wrong argument type \#{sp_ruby_class_name(keys)} (expected Array)\") unless keys.is_a?(Array)\n"
                   "    keys.each do |k|\n      if k.is_a?(Symbol)\n        case k\n");
-      for (int i = 0; i < ci->nivars; i++)
+      for (int i = 0; i < nn; i++)
         buf_printf(b, "        when :%s then h[:%s] = %s\n",
                    ci->ivars[i] + 1, ci->ivars[i] + 1, ci->ivars[i]);
       buf_puts(b, "        end\n      elsif k.is_a?(String) || k.is_a?(SpStr)\n"
                   "        s = k.to_s\n");
-      for (int i = 0; i < ci->nivars; i++)
+      for (int i = 0; i < nn; i++)
         buf_printf(b, "        %s s == \"%s\"\n          h[k] = %s\n",
                    i == 0 ? "if" : "elsif", ci->ivars[i] + 1, ci->ivars[i]);
       buf_puts(b, "        end\n      else\n"
@@ -38435,6 +38469,19 @@ static void cr_emit_struct_deconstruct_keys(CrGen *g, ClassInfo *ci, Buf *b) {
       g->struct_deconstruct_raised = 1;
     }
   }
+}
+
+/* Whether index i of a class is part of its instance_variable_get/set surface.
+   A non-Struct class answers every declared ivar (its whole identity is ivars).
+   A Struct's MEMBERS are not Ruby ivars -- `S.new(1).instance_variable_get(:@a)`
+   is nil in Ruby -- so only the EXTRA ivars (an attr_writer's, or one an
+   instance_variable_set creates) are answered, and only the ones the program
+   actually names in an instance_variable_set (ivar_set_names). */
+static int cr_ivar_surface_ok(CrGen *g, ClassInfo *cl, int i) {
+  if (!cl->ivars[i]) return 0;
+  if (!cl->is_struct) return 1;
+  if (cl->is_data || i < cl->nmembers) return 0;
+  return nameset_has(&g->ivar_set_names, cl->ivars[i]);
 }
 
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
@@ -38637,7 +38684,12 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       /* A Struct/Data member a constructor site hands nil holds it (Ruby's
          member is a plain slot), so the declaration carries the nil arm. */
       int member_nil = ci->is_struct && cr_member_arg_may_nil(g, ci, i);
+      /* A Struct ivar that is NOT a member (an attr_writer's, or one only
+         instance_variable_set creates) is not assigned by the constructor, so
+         Ruby reads it as nil until a write; the emitted slot carries the arm. */
+      int struct_extra = ci->is_struct && !ci->is_data && i >= ci->nmembers;
       int nilable = synth_init || nilparam || subskip || member_nil ||
+                    struct_extra ||
                     (!ci->is_struct && !inherited &&
                      !cr_ivar_assigned_in_init(g, ci, ci->ivars[i]));
       /* A nil assigned through instance_variable_set (pre-scanned) widens the
@@ -38740,15 +38792,18 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
   }
   /* instance_variable_get by name. Crystal's ivars are private, so the class
      answers its own (and its non-Struct ancestors') ivars; a Struct's members
-     are NOT Ruby ivars, so a Struct is skipped (the generic overload answers
-     nil). Emitted only when a program uses the method. */
-  if (!is_module && !ci->is_struct && !ci->is_data && g->uses_ivar_get) {
+     are NOT Ruby ivars, so only its EXTRA ivars are answered (cr_ivar_surface_ok)
+     and the generic overload answers nil for a member name. Emitted only when a
+     program uses the method. */
+  if (!is_module && !ci->is_data && g->uses_ivar_get) {
     int any_iv = 0;
     for (int p9 = (int)(ci - g->c->classes), guard9 = 0;
-         p9 >= 0 && p9 < g->c->nclasses && guard9 < 64;
+         p9 >= 0 && p9 < g->c->nclasses && guard9 < 64 && !any_iv;
          p9 = g->c->classes[p9].parent, guard9++) {
-      if (!g->c->classes[p9].is_struct && !g->c->classes[p9].is_data &&
-          g->c->classes[p9].nivars > 0) { any_iv = 1; break; }
+      ClassInfo *cl9 = &g->c->classes[p9];
+      if (cl9->is_data) continue;
+      for (int i9 = 0; i9 < cl9->nivars; i9++)
+        if (cr_ivar_surface_ok(g, cl9, i9)) { any_iv = 1; break; }
     }
     if (any_iv) {
       buf_puts(b, "  def sp_ivar_get(name : Symbol) : SpValue\n    case name\n");
@@ -38756,10 +38811,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
            p9 >= 0 && p9 < g->c->nclasses && guard9 < 64;
            p9 = g->c->classes[p9].parent, guard9++) {
         ClassInfo *cl9 = &g->c->classes[p9];
-        if (cl9->is_struct || cl9->is_data) continue;
+        if (cl9->is_data) continue;
         for (int i9 = 0; i9 < cl9->nivars; i9++)
-          buf_printf(b, "    when :\"%s\" then sp_box(%s)\n",
-                     cl9->ivars[i9], cl9->ivars[i9]);
+          if (cr_ivar_surface_ok(g, cl9, i9))
+            buf_printf(b, "    when :\"%s\" then sp_box(%s)\n",
+                       cl9->ivars[i9], cl9->ivars[i9]);
       }
       buf_puts(b, "    else SpValue.new(nil)\n    end\n  end\n");
     }
@@ -38767,10 +38823,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
   /* instance_variable_set by name over the class's OWN declared ivars (Crystal
      cannot create a typeless dynamic ivar); a nil assignment made the slot
      nilable in the pre-scan. */
-  if (!is_module && !ci->is_struct && !ci->is_data && g->uses_ivar_set) {
+  if (!is_module && !ci->is_data && g->uses_ivar_set) {
     int any_set = 0;
     for (int i9 = 0; i9 < ci->nivars; i9++)
-      if (ci->ivars[i9] && nameset_has(&g->ivar_set_names, ci->ivars[i9]))
+      if (ci->ivars[i9] && nameset_has(&g->ivar_set_names, ci->ivars[i9]) &&
+          cr_ivar_surface_ok(g, ci, i9))
         any_set = 1;
     if (any_set) {
       /* Ruby checks the frozen bit when the write happens; the value argument
@@ -38785,6 +38842,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       for (int i9 = 0; i9 < ci->nivars; i9++) {
         const char *ivn = ci->ivars[i9];
         if (!ivn || !nameset_has(&g->ivar_set_names, ivn)) continue;
+        if (!cr_ivar_surface_ok(g, ci, i9)) continue;
         char key[192];
         snprintf(key, sizeof key, "c%d@%s", (int)(ci - g->c->classes), ivn);
         int nilable = nameset_has(&g->nilable_ivars, key);
@@ -38905,6 +38963,13 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
      every member type is concrete (a poly member already refused above). Data is
      excluded (is_data): it is a value type needing member-wise ==, not this ctor. */
   if (ci->is_struct && !ci->is_data && !is_module && all_ivars_typed) {
+    /* Ruby's member surfaces count MEMBERS, not ivars: an ivar an attr_writer or
+       an instance_variable_set creates is not a Ruby member (`P3.new(1).to_a` is
+       [1], not [1, nil], and `.members` is [:a]), so the constructor, to_a,
+       values, deconstruct, dig, self.members, to_h, inspect, ==, [] and []= all
+       stop at nmembers. The extra ivars are reached only through
+       instance_variable_get/set (the per-class sp_ivar_* surface below). */
+    int nm = ci->nmembers;
     Buf sig; memset(&sig, 0, sizeof sig);
     /* A short ctor site makes every member Ruby's nil, so every parameter takes
        a `= nil` default: Crystal requires a default on each parameter after the
@@ -38918,9 +38983,9 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
        `keyword_init: true`, -1 for an explicit false and 0 for unspecified, so
        an ordinary Struct keeps its positional ctor: Ruby's two classes reject
        each other's spelling). */
-    int kwc = cr_struct_kw_init(g, ci) && ci->nivars > 0;
+    int kwc = cr_struct_kw_init(g, ci) && nm > 0;
     if (kwc) buf_puts(&sig, "*");
-    for (int i = 0; i < ci->nivars; i++) {
+    for (int i = 0; i < nm; i++) {
       if (i || kwc) buf_puts(&sig, ", ");
       /* A member some constructor call fills with a mutable SpStr is declared
          and taken as `String | SpStr` (see cr_ivar_is_spstr), so the ctor
@@ -38950,10 +39015,10 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
        (the => form, so it is a real Hash, not a NamedTuple). Emitted for every pure
        Struct with at least one typed member so any of them can be called. Data is
        excluded (a value type with a different API). */
-    if (ci->nivars > 0) {
+    if (nm > 0) {
       for (int which = 0; which < 2; which++) {
         buf_printf(b, "  def %s\n    [", which == 0 ? "to_a" : "values");
-        for (int i = 0; i < ci->nivars; i++)
+        for (int i = 0; i < nm; i++)
           buf_printf(b, "%s%s", i ? ", " : "", ci->ivars[i]);
         buf_puts(b, "]\n  end\n");
       }
@@ -38962,11 +39027,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          program calls it, and never when a member of the name shadows it. */
       if (g->uses_struct_deconstruct_vals) {
         int has_dc = 0;
-        for (int i = 0; i < ci->nivars; i++)
+        for (int i = 0; i < nm; i++)
           if (ci->ivars[i] && sp_streq(ci->ivars[i] + 1, "deconstruct")) has_dc = 1;
         if (!has_dc) {
           buf_puts(b, "  def deconstruct\n    [");
-          for (int i = 0; i < ci->nivars; i++)
+          for (int i = 0; i < nm; i++)
             buf_printf(b, "%s%s", i ? ", " : "", ci->ivars[i]);
           buf_puts(b, "]\n  end\n");
         }
@@ -38979,20 +39044,20 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          digs at all, never when a member of the name shadows it. */
       if (g->has_dig_site || g->uses_dig) {
         int has_dg = 0;
-        for (int i = 0; i < ci->nivars; i++)
+        for (int i = 0; i < nm; i++)
           if (ci->ivars[i] && sp_streq(ci->ivars[i] + 1, "dig")) has_dg = 1;
         if (!has_dg) {
           buf_puts(b, "  def dig(k)\n    case k\n    when Symbol\n      case k\n");
-          for (int i = 0; i < ci->nivars; i++)
+          for (int i = 0; i < nm; i++)
             buf_printf(b, "      when :%s then %s\n", ci->ivars[i] + 1, ci->ivars[i]);
           buf_puts(b, "      else nil\n      end\n    when String\n      case k\n");
-          for (int i = 0; i < ci->nivars; i++)
+          for (int i = 0; i < nm; i++)
             buf_printf(b, "      when \"%s\" then %s\n", ci->ivars[i] + 1, ci->ivars[i]);
           buf_puts(b, "      else nil\n      end\n    when Int\n");
-          buf_printf(b, "      i = k < 0 ? k + %d : k\n", ci->nivars);
+          buf_printf(b, "      i = k < 0 ? k + %d : k\n", nm);
           buf_printf(b, "      if i < 0 || i >= %d\n        nil\n      else\n"
-                        "        case i\n", ci->nivars);
-          for (int i = 0; i < ci->nivars; i++)
+                        "        case i\n", nm);
+          for (int i = 0; i < nm; i++)
             buf_printf(b, "        when %d then %s\n", i, ci->ivars[i]);
           buf_puts(b, "        else nil\n        end\n      end\n"
                       "    else\n"
@@ -39054,7 +39119,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         for (int j = 0; j < nety; j++) free(ety[j]);
       }
       buf_puts(b, "  def self.members\n    [");
-      for (int i = 0; i < ci->nivars; i++)
+      for (int i = 0; i < nm; i++)
         buf_printf(b, "%s:%s", i ? ", " : "", ci->ivars[i] + 1);
       buf_puts(b, "]\n  end\n");
       /* Ruby's `Struct.keyword_init?` answers true for a `keyword_init: true`
@@ -39068,7 +39133,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         buf_printf(b, "  def self.keyword_init?\n    %s\n  end\n",
                    cr_struct_kw_init(g, ci) ? "true" : "nil");
       buf_puts(b, "  def to_h\n    { ");
-      for (int i = 0; i < ci->nivars; i++)
+      for (int i = 0; i < nm; i++)
         buf_printf(b, "%s:%s => %s", i ? ", " : "", ci->ivars[i] + 1, ci->ivars[i]);
       buf_puts(b, " }\n  end\n");
 
@@ -39092,7 +39157,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           else { char ch[2] = { *q, 0 }; buf_puts(b, ch); }
         }
         buf_puts(b, "\"\n");
-        for (int i = 0; i < ci->nivars; i++) {
+        for (int i = 0; i < nm; i++) {
           buf_printf(b, "    io << \"%s%s=\"\n", i ? ", " : " ", ci->ivars[i] + 1);
           buf_printf(b, "    %s.inspect(io)\n", ci->ivars[i]);
         }
@@ -39106,7 +39171,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       { char cb2[CR_CLASSNAME_CAP];
         cr_emitted_class_name(g->c, (int)(ci - g->c->classes), cb2, sizeof cb2);
         buf_printf(b, "  def ==(other : %s)\n", cb2); }
-      for (int i = 0; i < ci->nivars; i++)
+      for (int i = 0; i < nm; i++)
         buf_printf(b, "    return false unless %s == other.%s\n", ci->ivars[i], ci->ivars[i] + 1);
       buf_puts(b, "    true\n  end\n");
 
@@ -39117,18 +39182,18 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          counts from the end). Emitted as bracket syntax at the call site, so no
          allowlist entry is needed. The result is the union of the member types. */
       buf_puts(b, "  def [](key : Symbol)\n    case key\n");
-      for (int i = 0; i < ci->nivars; i++)
+      for (int i = 0; i < nm; i++)
         buf_printf(b, "    when %s:%s then %s\n", "", ci->ivars[i] + 1, ci->ivars[i]);
       buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
       buf_puts(b, "  def [](key : String)\n    case key\n");
-      for (int i = 0; i < ci->nivars; i++)
+      for (int i = 0; i < nm; i++)
         buf_printf(b, "    when \"%s\" then %s\n", ci->ivars[i] + 1, ci->ivars[i]);
       buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
-      buf_printf(b, "  def [](key : Int64)\n    i = key < 0 ? key + %d : key\n", ci->nivars);
-      buf_printf(b, "    if i < 0; raise IndexError.new(\"offset #{key} too small for struct(size:%d)\"); end\n", ci->nivars);
-      buf_printf(b, "    if i >= %d; raise IndexError.new(\"offset #{key} too large for struct(size:%d)\"); end\n", ci->nivars, ci->nivars);
+      buf_printf(b, "  def [](key : Int64)\n    i = key < 0 ? key + %d : key\n", nm);
+      buf_printf(b, "    if i < 0; raise IndexError.new(\"offset #{key} too small for struct(size:%d)\"); end\n", nm);
+      buf_printf(b, "    if i >= %d; raise IndexError.new(\"offset #{key} too large for struct(size:%d)\"); end\n", nm, nm);
       buf_puts(b, "    case i\n");
-      for (int i = 0; i < ci->nivars; i++)
+      for (int i = 0; i < nm; i++)
         buf_printf(b, "    when %d then %s\n", i, ci->ivars[i]);
       buf_puts(b, "    else raise IndexError.new(\"bad index\")\n    end\n  end\n");
 
@@ -39139,7 +39204,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          of the wrong type. Members are grouped by their MAPPED Crystal spelling so
          Int32 and Int64 members share one overload. Each arm ends in the assignment,
          so the setter answers the stored value (Ruby's `s[k] = v` value). */
-      for (int gi = 0; gi < ci->nivars; gi++) {
+      for (int gi = 0; gi < nm; gi++) {
         Buf t; memset(&t, 0, sizeof t);
         cr_map_type(g, ci->ivar_types[gi], &t);         /* known to succeed */
         int seen = 0;
@@ -39157,7 +39222,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           buf_puts(b, "    SpFrz.check(self)\n");
         }
         buf_printf(b, "  def []=(key : Symbol, value : %s)\n    case key\n", t.p);
-        for (int i = 0; i < ci->nivars; i++) {
+        for (int i = 0; i < nm; i++) {
           Buf m; memset(&m, 0, sizeof m);
           cr_map_type(g, ci->ivar_types[i], &m);
           if (sp_streq(m.p, t.p))
@@ -39172,7 +39237,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           buf_puts(b, "    SpFrz.check(self)\n");
         }
         buf_printf(b, "  def []=(key : String, value : %s)\n    case key\n", t.p);
-        for (int i = 0; i < ci->nivars; i++) {
+        for (int i = 0; i < nm; i++) {
           Buf m; memset(&m, 0, sizeof m);
           cr_map_type(g, ci->ivar_types[i], &m);
           if (sp_streq(m.p, t.p))
@@ -39187,11 +39252,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           buf_puts(b, "    SpFrz.check(self)\n");
         }
         buf_printf(b, "  def []=(key : Int64, value : %s)\n", t.p);
-        buf_printf(b, "    i = key < 0 ? key + %d : key\n", ci->nivars);
-        buf_printf(b, "    if i < 0; raise IndexError.new(\"offset #{key} too small for struct(size:%d)\"); end\n", ci->nivars);
-      buf_printf(b, "    if i >= %d; raise IndexError.new(\"offset #{key} too large for struct(size:%d)\"); end\n", ci->nivars, ci->nivars);
+        buf_printf(b, "    i = key < 0 ? key + %d : key\n", nm);
+        buf_printf(b, "    if i < 0; raise IndexError.new(\"offset #{key} too small for struct(size:%d)\"); end\n", nm);
+      buf_printf(b, "    if i >= %d; raise IndexError.new(\"offset #{key} too large for struct(size:%d)\"); end\n", nm, nm);
         buf_puts(b, "    case i\n");
-        for (int i = 0; i < ci->nivars; i++) {
+        for (int i = 0; i < nm; i++) {
           Buf m; memset(&m, 0, sizeof m);
           cr_map_type(g, ci->ivar_types[i], &m);
           if (sp_streq(m.p, t.p))
@@ -42481,16 +42546,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_ivar_get) {
     for (int ci9 = 0; ci9 < c->nclasses; ci9++) {
       ClassInfo *cl9 = &c->classes[ci9];
-      if (cl9->is_native_class || cl9->def_node < 0 || cl9->is_struct ||
+      if (cl9->is_native_class || cl9->def_node < 0 ||
           cl9->is_data || is_builtin_reopen(cl9->name) ||
           comp_class_is_module(c, cl9))
         continue;
       int any_iv = 0;
       for (int p9 = ci9, guard9 = 0;
-           p9 >= 0 && p9 < c->nclasses && guard9 < 64;
+           p9 >= 0 && p9 < c->nclasses && guard9 < 64 && !any_iv;
            p9 = c->classes[p9].parent, guard9++) {
-        if (!c->classes[p9].is_struct && !c->classes[p9].is_data &&
-            c->classes[p9].nivars > 0) { any_iv = 1; break; }
+        ClassInfo *pl9 = &c->classes[p9];
+        if (pl9->is_data) continue;
+        for (int i9 = 0; i9 < pl9->nivars; i9++)
+          if (cr_ivar_surface_ok(&g, pl9, i9)) { any_iv = 1; break; }
       }
       if (!any_iv) continue;
       char cb9[CR_CLASSNAME_CAP];
@@ -42588,13 +42655,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_ivar_set) {
     for (int ci9 = 0; ci9 < c->nclasses; ci9++) {
       ClassInfo *cl9 = &c->classes[ci9];
-      if (cl9->is_native_class || cl9->def_node < 0 || cl9->is_struct ||
+      if (cl9->is_native_class || cl9->def_node < 0 ||
           cl9->is_data || is_builtin_reopen(cl9->name) ||
           comp_class_is_module(c, cl9))
         continue;
       int any_set = 0;
       for (int i9 = 0; i9 < cl9->nivars; i9++)
-        if (cl9->ivars[i9] && nameset_has(&g.ivar_set_names, cl9->ivars[i9]))
+        if (cl9->ivars[i9] && nameset_has(&g.ivar_set_names, cl9->ivars[i9]) &&
+            cr_ivar_surface_ok(&g, cl9, i9))
           any_set = 1;
       if (!any_set) continue;
       char cb9[CR_CLASSNAME_CAP];

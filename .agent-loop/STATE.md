@@ -1,6 +1,40 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 31 of the resumed loop: **the class value of
+Last updated: 2026-11-13 (iteration 32 of the resumed loop: **the Struct ivar
+surface for an `instance_variable_set`-created ivar** — the assigned rung) — a
+Struct's Ruby-member surface counted IVARS, not members: `S = Struct.new(:a)`
+plus an `instance_variable_set(:@z, 1)` anywhere in the program registers `@z`
+as a second ivar, so `nivars` was 2 while Ruby's member list stays `[:a]`, and
+`S.new(1)` stopped on "a Struct constructor that does not pass every member"
+while `to_a`/`self.members`/`to_h`/`==`/`[]`/`inspect` would have listed the
+extra ivar (Ruby does none of that). The ctor arity gate (positional and
+`keyword_init`) and every member surface inside the struct block now count
+`ci->nmembers`, and a Struct ivar that is not a member is declared nilable
+(`struct_extra`, since the constructor never assigns it and Crystal rejects the
+class otherwise). The extra ivars stay reachable through reflection: the
+per-class `sp_ivar_get`/`sp_ivar_set` helpers are now emitted for a Struct too,
+restricted by `cr_ivar_surface_ok` to the EXTRA ivars whose names an
+`instance_variable_set` spells, with the free `sp_ivar_{get,set}(v : S, ...)`
+overloads so a union receiver dispatches per member (Crystal expands a union
+argument over the overloads) and the FrozenError check stays at the top of the
+writer. Emission for a non-Struct class is byte-identical. The lift exposed a
+PRE-EXISTING divergence that is now a NAMED REFUSAL instead of a wrong answer:
+`defined?(@ivar)` is a runtime check in CRuby while the emitter folds it
+statically (12 of 18 lines wrong), so `cr_struct_extra_ok` refuses a Struct
+carrying an extra ivar no `instance_variable_set` names —
+`test_defined_ivar_attr_writer` stays REFUSED. Manifest delta is exactly ONE
+program, `test_poly_ivar_set_frozen` REFUSED→**PASS** byte-identical to CRuby;
+all 513 corpus programs spelling `Struct.new` or `instance_variable_set` re-ran
+against run `20261113-134701` with no other status change, and the ledger gained
+one `expect_agree` case (`struct_extra_ivar_surface`, agree=113). Gate green
+(manifest PASS at 2,093 emitted, inventory PASS at 33 rows, no row owed). Counts
+at HEAD: **PASS 1,954 / DIFF 33 / BUILDFAIL 104 / REFUSED 7,066** (run
+`20261113-134701`'s 1,952/105/7,067 plus iteration 31's BUILDFAIL→PASS and this
+REFUSED→PASS; the driver's next full run must confirm). Recorded in
+`experiments/2026-11-13-struct-ivar-surface.md` and
+`docs/internals/crystal-backend.md`.
+
+Previous entry: 2026-11-13 (iteration 31 of the resumed loop: **the class value of
 a `keyword_init: true` Struct** — the exposure iteration 30 created, and the
 measured one-program gain). Ruby asks the Struct metaclass whether it takes
 keywords (`true` for a keyword class, `nil` for a plain one; a Data class has no
@@ -1834,176 +1868,64 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **the Struct ivar SURFACE for an `instance_variable_set`-created ivar**
-(`test/poly_ivar_set_frozen`, worth 1 PASS; sized at iteration 29, so do not
-re-measure the shape). At HEAD the program's FIRST obstacle is still
-`test/poly_ivar_set_frozen.rb:5: a Struct constructor that does not pass every
-member`: the analyzer registers `@z` as an extra ivar on `S = Struct.new(:a)`
-(the `instance_variable_set(:@z, 1)` inside an `each` block), so `nivars` is 2
-while Ruby's member list is `[:a]`, and `S.new(1)` trips the ctor gate. The rung
-is two halves that must land together:
+Next: **a bare `raise` outside a rescue clause answers Ruby's RuntimeError** —
+the emitter refuses it today (`codegen_crystal.c`, `cr_emit_kernel_call`:
+`if (recv < 0 && sp_streq(name, "raise") && argc == 0)` — inside a rescue clause
+it emits `raise <rescued var>`, and anywhere else it marks
+"a bare `raise` outside a rescue clause (Crystal re-raises with `raise e`)" and
+emits `nil`). Measured at iteration 32 from run `20261113-134701`: **7
+sole-obstacle programs** (`test_exception_empty_message`,
+`test_ensure_keeps_string_raise_message`, `test_issue_3193`, `test_issue_3194`,
+`test_issue_3197`, `test_issue_3201`, `test_issue_3212`), 13 programs mention
+the reason. CRuby's answer, probed (`begin; raise; rescue => e; p [e.class.to_s,
+e.message]; end` → `["RuntimeError", ""]`): a bare `raise` with no `$!` raises
+RuntimeError with the EMPTY message — NOT "unhandled exception" (that is only
+what CRuby's default handler prints for it on stderr, and stderr is not
+compared) and NOT `RuntimeError.new`'s nil-message fallback (whose `message` is
+"RuntimeError"). So the spelling is `RuntimeError.new("")`, or through
+`sp_raise` when `uses_exc_cause` is set, exactly as the `raise Cls, msg` arms
+already do.
 
-1. every RUBY-MEMBER surface of a Struct class uses the MEMBER count
-   (`ci->nmembers`), not `ci->nivars`: the synthesized (positional and keyword)
-   `initialize`, `def self.members`, `to_a`/`values`, `to_h`, `each`/
-   `each_with_index`, `==`, `[]`/`[]=`, `dig`, `deconstruct_keys` and the
-   `Enumerable(T)` element union — an `attr_writer`'s or an
-   `instance_variable_set`'s ivar is NOT a Ruby member (`P3.new(1).to_a` is
-   `[1]`, not `[1, nil]`);
-2. the per-class `sp_ivar_get`/`sp_ivar_set` helpers (currently emitted only for
-   non-Struct classes, `cr_emit_class`) cover a Struct's EXTRA ivars, restricted
-   to `ivar_set_names`, so `o.instance_variable_set(:@new_slot, 5)` and
-   `o.instance_variable_get(:@z)` work on a boxed Struct receiver and the
-   FrozenError check still runs (the program's freeze path).
+The trap to measure before landing: `$!` is DYNAMIC, not lexical. A method body
+(a block, a lambda) may be executing inside a rescue clause, where the same
+bare `raise` must re-raise that exception — so the new arm must be gated to
+statements that cannot run inside a rescue: the top-level statement scope, not
+inside any method/block, and not lexically inside a rescue clause (a top-level
+`begin ... rescue` BODY is such a scope: `g->rescue_var` is already 0 there).
+That is exactly the two shapes the 7 programs use (`begin; raise; rescue
+RuntimeError => e001` at top level, and `raise unless cond` at top level). The
+first measurement is to emit each of the 7 with the arm lifted and diff; if a
+program then needs a further seam, say so in the note and keep the refusal for
+any other shape (never a static RuntimeError where `$!` may be set).
 
-Measure the whole `instance_variable_set` + `Struct.new` family (iteration 785's
-and 909's programs too) for PASS regressions before landing; the rung may not
-turn `test_defined_ivar_attr_writer` into a DIFF (it stays REFUSED: `defined?`
-of an ivar is a RUNTIME check in CRuby and the emitter answers it statically —
-see the iteration-29 notes below), and the `attr_writer`-only shape must not
-start storing through the new surface.
+Bookkeeping this rung will owe: the manifest delta (each lifted program's row),
+the ledger (an `expect_agree` for `begin; raise; rescue => e` answering
+`RuntimeError`/""), and the inventory (no new DIFF unless a lifted program
+diverges — then name it).
 
+Adoption notes (carried forward): the next ADOPTION must count from the run's
+own `results.txt` (iteration 31's entry over-counted BUILDFAIL by one: run
+`20261113-134701` is PASS 1,952 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
+REFUSED 7,067), reconcile the stale inventory rows the 917-era baseline still
+carries (`test_dir_entries_children`, `test_ivar_recv_before_boxed_index_user_brackets`,
+`test_dir_full_surface`), and either ADD the row iteration 27 owes
+(`test_boxed_comparable_builtin_default`, REFUSED→DIFF: `sp_rel_any` has no arm
+for a class that includes Comparable and inherits a builtin `<=>`) or land that
+rung. `test_crystal_struct` and `test_promote_typed_sinks_more` are not in
+`scripts/crystal_corpus_list.sh`; both checked at HEAD (PASS / REFUSED).
 
-Measured at iteration 30 (do not re-measure): `test_struct_member_array_literal_element`
-is REFUSED at a later seam on purpose — its `Timing.new(lines: 4, clock_hz:
-[7, 8][5])` is a member argument Ruby answers nil for and the emitter would spell
-as a raising `[7_i64, 8_i64][5_i64]`, so `cr_arg_static_index_miss` now names it
-(a Data/Struct ctor arm). Spelling the nil needs the parked nil-extension element
-model (the slot must widen AND the read must take `[]?`); iteration 30 measured
-that `cr_value_may_nil_arg` does not see such a read, so a naive widening plus a
-nil-tolerant read is the pair to build, not one of them.
+Measured at iteration 32 (do not re-measure): the rest of the `Struct.new` +
+`instance_variable_set` family is settled by the 513-program subset run — only
+`test_poly_ivar_set_frozen` and `test_struct_keyword_init_inspect` differ from
+run `20261113-134701`, and `test_defined_ivar_attr_writer` must stay REFUSED
+(`defined?(@ivar)` is a runtime fact; the refusal now names it). Do NOT lift
+`cr_struct_extra_ok` without a per-ivar assigned bit.
 
-Measured at iteration 29 (do not re-measure): the SHORT POSITIONAL ctor is
-landed — `cr_struct_short_ctor` gates the `= nil` defaults, the nilable slots
-(third arm of `cr_member_arg_may_nil`) and the call-site lift, with six gates
-(plain short positional site including a ZERO-argument call, which has no
-`ArgumentsNode`; a keyword list judged only for a kw class; no splat/keyword/block;
-nil-accepting member reads; no `initialize` in the chain; `nmembers == nivars`).
-Do not re-measure the two sized in
-`experiments/2026-11-13-struct-short-ctor.md`:
-`test_poly_ivar_set_frozen` needs the STRUCT IVAR SURFACE (its
-`instance_variable_set(:@z, ...)` ivar is registered as an extra ivar but the
-per-class `sp_ivar_get`/`sp_ivar_set` are deliberately not emitted for a Struct —
-`cr_emit_class`; the members-only ctor plus a surface restricted to
-`ivar_set_names` is the rung, worth 1 PASS); and `test_defined_ivar_attr_writer`
-is blocked by a PRE-EXISTING hidden divergence — CRuby's `defined?(ivar)` is a
-RUNTIME check (an `attr_writer` alone leaves it nil until the object stores one)
-while the emitter answers `"instance-variable"` statically from the program-wide
-write scan — so it must stay REFUSED until a per-ivar assigned bit exists, and
-any rung that lifts its ctor would ship a DIFF.
-
-Measured at iteration 30 and PARKED (do not re-measure): the non-keyword Struct's
-"a keyword-argument hash in a positional position" bucket is a multi-seam program
-family, not a rung — `test/struct_keyword_init_false_keywords`,
-`test/struct_literal_unknown_keyword` and `test/struct_keyword_integer_key` each
-spell unknown-keyword ArgumentError texts, integer/`to_int` key binding and
-`**` merging in source order, so a Hash emission for the positional position
-alone moves them to BUILDFAILs at their real seams.
-
-Do not re-measure (sized at iteration 28): `test_struct_member_arg_rooted`'s
-next seam is `undefined method 'name' for Int64 (compile-time type is (Int64 |
-Pair))` — the parked emitted-union-member model, not a ctor issue;
-`test_data_ivar_set_value_gc` stops on Ruby's `FrozenError#receiver` accessor
-(one program, and the answer must carry the frozen object's own type through
-the rescue binding — the class-value model, not a runtime field). The rest of
-the pre-existing do-not-measure list still stands: `test/boxed_dir_io_names`
-(needs `Dir#fileno`), `test/poly_call_unanswered_unrelated_class` (the analyzer
-return-union model), `test/hash_chunk_pair_params` (a Tuple read at an Int64
-literal index then an auto-splat), and `test/call_arg_int_to_obj_cast` (a
-union-of-program-classes dispatch; `h = maybe_holder(0_i64).as(Holder)` prints
-CRuby's `h0` byte-identically, but the general form is the parked union-member
-model).
-
-Superseded item (measured at iteration 25 and PARKED — do not re-measure): a
-zero-argument `fetch_values` on a poly receiver
-(`test_yield_receiver_builtin_array_hash_string_more_shared`) is a TEN-NAME
-compound (`fetch_values`, `concat`, `deconstruct`, `difference`, `intersection`,
-`to_ary`, `union`, `next`, `flatten(n)`, `max(n)`/`min(n)`/`insert(n)`) whose
-`next` arm must MINT a Symbol at run time (`:ab.next` is `:ac`), which Crystal
-cannot do. See `experiments/2026-11-13-fetch-values-poly-receiver.md` and
-BLOCKERS 2026-11-13.
-
-Measured at iteration 24 (do not re-measure):
-
-- `test_update_typed_and_boxed_param_sources` is a baselined PASS whose `obj`/
-  `@h` receivers are Hash parameters the analyzer leaves `TY_POLY`: any
-  `update` arm gated only on `TY_POLY` hijacks their `update`→`merge!` widening
-  path and emits `(null)(...)`. The gate that works is a zero-argument bare
-  CALL whose callee body constructs a program class.
-
-
-Measured at iteration 25 (do not re-measure):
-
-- `test_hash_store_via_local_from_param_element` (the other member of the key
-  cluster this iteration landed) is a MULTI-SEAM program: after the key
-  widening its `eff` stops on the union `Hash(SpValue, SpValue) | Symbol` its
-  outer literal `{type: :at, attrs: {...}}` produces (`sp_hash_store_any` has no
-  arm; the hand-patch `(block[:attrs]).as(Hash(SpValue, SpValue))` works, so the
-  unblock is the emitted-union member list, BLOCKERS 2026-11-13) and `listed`
-  needs the ARRAY element widen through a hash-literal element
-  (`{list: [1, 2]}` with `r = block[:list].clone; r << "s"`), whose boxed
-  rendering then fails in Crystal's `Array#inspect` macro.
-- The other two members of the survey's `undefined method '[]' for Int64`
-  cluster (`test_local_read_before_widen`, `test_masgn_param_target_widens`) are
-  gains from iterations 21 and 673 that landed AFTER that run; the remaining
-  member `test_dup_untyped_index_write_shape` is the parked poly-parameter
-  model (`build(node[0], n - 1)` re-instantiates `build` with `node : Int64`).
-
-Measured residuals of earlier iterations (do not re-measure):
-
-- `Hash#key?` on a boxed hash (11 programs) is PARKED in BLOCKERS: the
-  `sp_hash_key_p_any` arm works and gives 1 PASS, but 8 of the 11 then hit
-  `Index out of bounds` on `[5, 6][ARGV.size + 7]` — the nil-extension element
-  read — so it would trade refusals for wrong answers.
-- `Integer#[]` is landed for integer indices and LITERAL integer range bounds.
-  A COMPUTED range bound keeps its refusal on purpose:
-  `test_range_wide_ends_and_int_bit_range` is refused only because it also
-  overflows in `(a..b).min` on a huge Integer Range, which the bit arm's
-  removal exposed as a wrong answer; that Range-arithmetic overflow is a rung
-  of its own. A Bignum receiver keeps the refusal (`test_integer_bit_read_never_nil`
-  reaches `an integer that overflows 64 bits` behind it,
-  `test_issue_3156` likewise).
-- `sp_first_any`'s generic UNION arm is gated on `uses_first_any_union` (a poly
-  `first` receiver that is NOT a boxed SpValue). A boxed receiver's `first`
-  stays a build error because a boxed value never holds an Array and its own
-  class may define the reader — the same `cr_user_method_ok`-on-a-poly-receiver
-  gap that keeps `test_poly_attr_reader_shadows_builtin` a BUILDFAIL.
-- The inventory is untouched by iterations 20-26 of the resumed loop (33 rows, 0
-  fixable).
-
-
-Adoption notes: the next ADOPTION must confirm the driver's run counts and
-reconcile the stale inventory rows the 917-era baseline still carries
-(`test_dir_entries_children`, `test_ivar_recv_before_boxed_index_user_brackets`,
-`test_dir_full_surface`), and must ADD the row iteration 27 owes:
-`test_boxed_comparable_builtin_default` (REFUSED→DIFF: `sp_rel_any` has no arm
-for a class that includes Comparable and inherits a builtin `<=>`, so
-`Numeric#<=>`'s nil answer becomes the helper's NoMethodError instead of Ruby's
-ArgumentError). `test_crystal_struct` and `test_promote_typed_sinks_more` are not
-in the corpus list (`scripts/crystal_corpus_list.sh`), so their statuses are not
-baselined; both were checked at HEAD and are PASS/REFUSED respectively, neither a
-corpus regression. Iteration 27's gained programs: the 13 REFUSED→PASS Data
-names, 5 REFUSED→BUILDFAIL exposures, 1 REFUSED→DIFF; its manifest delta is 38
-programs (2,087 emitted).
-
-Parked frontier, re-measured at iteration 26 with the exact SOLE-obstacle
-counts (the `(1 total outside the subset)` rows of the `20261113-083915` emit
-logs — 2,408 sole-obstacle programs; the earlier numbers in this file were
-first-obstacle counts and overstate each bucket badly). All have a written
-reason in BLOCKERS.md: poly/unknown ivars 92 (the boxed-container model), the
-immutable String `<<` 65 and `[]=` (the mutable-String shared-handle model),
-class-body statements 31, `proc` 26 + a lambda/proc 23 + `method` 8 (a
-Proc/Method value model), a poly/union yielding method 22, pattern matching 21,
-keyword/rest parameters 21 (measured and reverted at 480: 2 PASS vs 11 exposures
-over 157 programs), `Hash.new(default)` in value position 17, `freeze` on a
-Hash/Object 9+9, a multi-assign with a non-local target 14, a keyword-argument
-hash in a positional position 14, a poly-array foreign push 13, `Data.define` 10
-(the NEXT item), `LocalVariableWriteNode` 10, `Hash#key?` on a boxed value 10
-(PARKED: 8 of the 11 then hit the nil-extension element read), `Thread.new` 9 +
-`Thread#join(limit)` 9, a backtick command 9, `&blk` 9+6, `Fiber.new` 8, a bare
-`raise` outside a rescue 7, `Queue` 6, a class value 6, `class << obj` 6, an
-`end[0]` index read 6, numbered block parameters 6, plus the `Rational`/
-`Complex` numeric model, `respond_to?` (needs a per-class builtin name table; a
-wrong `false` is worse than the refusal), `define_method` (an analyzer-side
-synthesized scope, measured at iteration 669), `lazy`, `instance_exec` (extends
-iteration 872's rung) and the `slice!`/`setbyte`/`b` tails.
+Also measured at iteration 32 and not a rung: `test_time_year_zero_padded`'s
+only divergence is `Time.utc(10000, 1, 1)`, where Crystal raises "Invalid time"
+(years above 9999 are outside Crystal's Time) — its padding half already
+matches CRuby. `test_array_eql_to_ary_operand` needs `==`/`eql?` on POLY array
+parameters (`same?([1,2],[1,2])` printed false), the poly-container model.
+`test_defined_ivar_attr_writer`'s divergence is not Struct-specific (its `Parser`/
+`Late`/`Tag` classes answer `defined?` from runtime assignment state too), so a
+Struct-only `defined?` fix would not lift it.

@@ -21950,3 +21950,51 @@ status change and no PASS regression; the difference ledger gained one
 `expect_agree` case for the surface. Counts at HEAD: **PASS 1,954 / DIFF 33 /
 BUILDFAIL 103 / REFUSED 7,067** (projected: the driver's next full run must
 confirm).
+
+## Phase: the Struct ivar SURFACE (iteration 32)
+
+A Struct's Ruby-member surface counted IVARS, not members. `ClassInfo` keeps
+both: `S = Struct.new(:a)` with an `instance_variable_set(:@z, 1)` anywhere in
+the program registers `@z` as a second ivar, so `nivars` was 2 while Ruby's
+member list is still `[:a]`. The emitted constructor therefore demanded two
+arguments (`S.new(1)` stopped on "a Struct constructor that does not pass every
+member"), and had it been spelled it would have listed `@z` in `to_a`,
+`self.members`, `to_h`, `==`, `[]` and `inspect` — Ruby does none of that.
+
+The constructor arity gate (positional and `keyword_init`) and every member
+surface inside the struct block (`initialize`, `to_a`/`values`, `deconstruct`,
+`dig`, `self.members`, `to_h`, `inspect`, `==`, `[]`/`[]=`) now count
+`ci->nmembers`; `each`, `each_with_index` and the `Enumerable(T)` element union
+already did. A Struct ivar that is NOT a member is not assigned by the
+constructor, so its declaration carries the nil arm Crystal requires
+(`@z : Int64?`; without it Crystal rejects the class with "this 'initialize'
+doesn't explicitly initialize instance variable '@z' ... rendering it
+nilable").
+
+The extra ivars stay reachable through reflection: the per-class
+`sp_ivar_get`/`sp_ivar_set` helpers (until now emitted only for non-Struct
+classes) are emitted for a Struct as well, restricted by
+`cr_ivar_surface_ok` to the EXTRA ivars whose names an `instance_variable_set`
+spells (`ivar_set_names`) — a Struct's members are not Ruby ivars, so
+`S.new(1).instance_variable_get(:@a)` stays nil. The free `sp_ivar_set(v : S, ...)`
+/ `sp_ivar_get(v : S, ...)` overloads make a union receiver (`K | S | Int64`)
+dispatch per member, and the FrozenError check stays at the top of the writer,
+so a frozen receiver raises before the store while the value argument was
+already evaluated. Emission for a non-Struct class is unchanged.
+
+The lift exposed one pre-existing divergence, which is now a NAMED REFUSAL
+instead of a wrong answer: `defined?(@ivar)` is a runtime check in CRuby (an
+`attr_writer` alone leaves it nil until something stores), while the emitter
+folds it statically. `cr_struct_extra_ok` therefore refuses a Struct that
+carries an extra ivar no `instance_variable_set` names
+(`test/defined_ivar_attr_writer` measures 12 of 18 lines wrong if emitted).
+
+Manifest delta is exactly one program: `test_poly_ivar_set_frozen`
+REFUSED→**PASS**, byte-identical to CRuby. All 513 corpus programs spelling
+`Struct.new` or `instance_variable_set` re-ran against the run
+`20261113-134701` at the parent HEAD with no other status change, and the
+difference ledger gained one `expect_agree` case (`struct_extra_ivar_surface`,
+agree=113). Counts at HEAD: **PASS 1,954 / DIFF 33 / BUILDFAIL 104 / REFUSED
+7,066** (projected from run `20261113-134701` -- 1,952 PASS / 105 BUILDFAIL /
+7,067 REFUSED -- plus iteration 31's BUILDFAIL->PASS and this REFUSED->PASS;
+the driver's next full run must confirm).

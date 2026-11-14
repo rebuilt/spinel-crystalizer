@@ -363,6 +363,18 @@ p k.class.inspect, k.class.to_s, k.class.name
 p "#{K}"' \
   'SpKwClassName|def self.keyword_init?'
 
+# A Struct's Ruby-member surface counts MEMBERS, not ivars: an ivar an
+# attr_writer or an instance_variable_set creates is not a member (to_a and
+# .members stay the member list, and the constructor takes the member arity),
+# and the extra ivar is reached only through instance_variable_get/set, whose
+# per-class surface carries just the names an instance_variable_set spells.
+expect_agree "struct_extra_ivar_surface" 'S = Struct.new(:a)
+s = S.new(1)
+p s.to_a, S.members, s.instance_variable_get(:@z)
+s.instance_variable_set(:@z, 5)
+p s.instance_variable_get(:@z), s.to_a' \
+  'when :"@z" then sp_box(@z)|when :"@z" then @z = sp_unbox_i(val)|def sp_ivar_set(v : S,'
+
 # No array autosplat and a max block arity of 1 in Crystal; we destructure the
 # yielded pair in the block body instead.
 expect_agree "block_autosplat" '[[1,2],[3,4]].each { |a,b| p a+b }'
