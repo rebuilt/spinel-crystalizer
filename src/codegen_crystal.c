@@ -23719,6 +23719,140 @@ static int cr_class_includes_comparable(CrGen *g, int ci) {
   return found;
 }
 
+/* A builtin Ruby class that INCLUDES Comparable: a user class whose written
+   superclass is one of them gets Ruby's `<`/`<=`/`>`/`>=` — and their
+   ArgumentError for a nil `<=>` — without naming Comparable itself. */
+static int cr_builtin_includes_comparable(const char *n) {
+  static const char *const CB[] = { "Comparable", "Numeric", "Integer", "Float",
+    "Rational", "Complex", "Time", "String", "Symbol", "Range", NULL };
+  if (!n) return 0;
+  for (int i = 0; CB[i]; i++) if (sp_streq(n, CB[i])) return 1;
+  return 0;
+}
+
+/* A builtin Ruby class that defines `<=>` of its own. It shadows Kernel's
+   `==`-based default for its subclasses, so such a subclass declines the
+   default comparison whatever its own `==` answers (probed: Numeric's is
+   identity, so two distinct instances answer nil). */
+static int cr_builtin_defines_cmp(const char *n) {
+  static const char *const CB[] = { "Numeric", "Integer", "Float", "Rational",
+    "Complex", "Time", "String", "Symbol", "Range", NULL };
+  if (!n) return 0;
+  for (int i = 0; CB[i]; i++) if (sp_streq(n, CB[i])) return 1;
+  return 0;
+}
+
+/* The class's OWN body includes Comparable, read DOWN its class-node subtree.
+   `cr_class_includes_comparable` reads it from the other end -- the include's
+   parent chain -- which a `Struct.new(:a) do include Comparable end` body
+   never completes to the ClassNode the analyzer synthesizes for it. */
+static int cr_class_body_includes_comparable(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 24) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (depth > 0 && (k == NK_ClassNode || k == NK_ModuleNode)) return 0;
+  if (k == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    if (nm && sp_streq(nm, "include") && nt_ref(g->nt, id, "receiver") < 0) {
+      int ac = 0;
+      const int *av = call_args(g->nt, id, &ac);
+      for (int i = 0; i < ac; i++)
+        if (nt_kind(g->nt, av[i]) == NK_ConstantReadNode &&
+            sp_streq(nt_str(g->nt, av[i], "name")
+                     ? nt_str(g->nt, av[i], "name") : "", "Comparable"))
+          return 1;
+    }
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_class_body_includes_comparable(g, nt_ref_at(g->nt, id, i), depth + 1))
+      return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0;
+    const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_class_body_includes_comparable(g, a[j], depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* Ruby's Comparable and `<=>` facts at class index `c`, from its own NAME when
+   the program reopens a builtin (`class Numeric` IS indexed, so an ancestor
+   walk lands on it) and from its WRITTEN superclass name (ClassInfo.parent is
+   -1 for a builtin parent). `*comparable` is Ruby's Comparable included there,
+   `*defines_cmp` a `<=>` of its own, which shadows Kernel's `==`-based default. */
+static void cr_class_cmp_builtin_facts(CrGen *g, int c, int *comparable,
+                                       int *defines_cmp) {
+  *comparable = 0;
+  *defines_cmp = 0;
+  if (c < 0 || c >= g->c->nclasses) return;
+  const char *n = g->c->classes[c].name;
+  if (n && is_builtin_reopen(n)) {
+    if (cr_builtin_includes_comparable(n)) *comparable = 1;
+    if (cr_builtin_defines_cmp(n)) *defines_cmp = 1;
+  }
+  const char *pn = cr_class_ruby_parent(g, c);
+  if (pn && is_builtin_reopen(pn)) {
+    if (cr_builtin_includes_comparable(pn)) *comparable = 1;
+    if (cr_builtin_defines_cmp(pn)) *defines_cmp = 1;
+  }
+}
+
+/* Ruby's Comparable is REACHABLE from `ci`: the class includes it (its own body
+   or a program ancestor's), or its written superclass is a builtin that
+   includes it (`class NumericDefault < Numeric`). Ruby then supplies the four
+   ordered operators, which answer from the class's `<=>` and raise their
+   ArgumentError when it answers nil. */
+static int cr_class_reaches_comparable(CrGen *g, int ci) {
+  if (ci < 0 || ci >= g->c->nclasses) return 0;
+  for (int c = ci, guard = 0; c >= 0 && c < g->c->nclasses && guard < 32;
+       guard++) {
+    int cbits = 0, dbits = 0;
+    cr_class_cmp_builtin_facts(g, c, &cbits, &dbits);
+    if (cbits) return 1;
+    if (cr_class_includes_comparable(g, c)) return 1;
+    if (g->c->classes[c].def_node >= 0 &&
+        cr_class_body_includes_comparable(g, g->c->classes[c].def_node, 0))
+      return 1;
+    int par = g->c->classes[c].parent;
+    if (par >= 0 && par < g->c->nclasses && par != c) { c = par; continue; }
+    break;
+  }
+  return 0;
+}
+
+/* The Scope of a program class whose `<=>` is RUBY'S DEFAULT: the class has no
+   `<=>` of its own or from an ancestor (the Comparable `<=>` the emitter
+   synthesizes is emitted text, not a Scope) and no builtin superclass that
+   defines one, and it defines its OWN one-argument `==`, which Kernel#<=>
+   asks: `self == obj ? 0 : nil` (probed: a class with `def ==(o) = true`
+   answers 0 for its own pair, with or without Comparable).
+   NULL when any of that fails. Two shapes are deliberately NOT claimed: a
+   class that only INHERITS `==` while Comparable is reachable (Ruby finds
+   Comparable's own `==` there, which re-enters `<=>` and answers nil), and an
+   `==` whose parameter has a concrete type (the dispatch hands it the union,
+   which its own body could not type check). */
+static Scope *cr_class_default_cmp(CrGen *g, int ci) {
+  if (ci < 0 || ci >= g->c->nclasses) return NULL;
+  if (cr_method_scope_in_chain(g, "<=>", ci)) return NULL;
+  for (int c = ci, guard = 0; c >= 0 && c < g->c->nclasses && guard < 32;
+       guard++) {
+    int cbits = 0, dbits = 0;
+    cr_class_cmp_builtin_facts(g, c, &cbits, &dbits);
+    if (dbits) return NULL;
+    int par = g->c->classes[c].parent;
+    if (par >= 0 && par < g->c->nclasses && par != c) { c = par; continue; }
+    break;
+  }
+  Scope *eq = cr_method_scope_in_chain(g, "==", ci);
+  if (!eq || eq->class_id != ci || eq->nparams != 1) return NULL;
+  if (eq->rest_idx >= 0 || eq->npost_rest > 0 || eq->kwrest_idx >= 0 ||
+      eq->blk_param)
+    return NULL;
+  LocalVar *lv = eq->pnames && eq->pnames[0] ? scope_local(eq, eq->pnames[0]) : NULL;
+  TyKind pt = lv ? lv->type : TY_UNKNOWN;
+  if (pt != TY_POLY && pt != TY_UNKNOWN) return NULL;
+  return eq;
+}
+
 /* True when class `ci` or an emitted ancestor defines instance method `m`
    (a def, a synthesized attr reader, or an attr writer whose base is `m`). */
 static int cr_class_answers_method(CrGen *g, int ci, const char *m) {
@@ -41518,11 +41652,35 @@ char *codegen_program_crystal(const NodeTable *nt) {
           }
         }
       }
-      if (!ops && !cmp_only) continue;
+      /* Ruby's Comparable reaches a class that defines NEITHER the operator
+         NOR `<=>` (it is included by the class, by an ancestor, or by the
+         builtin superclass, as `Numeric` does). The class then has Ruby's
+         DEFAULT `<=>`, which answers nil unless the class defines its own
+         `==`; a nil answer is Ruby's `comparison of X with Y failed`, so the
+         arm fails, and a 0 decides the operator by its own rule. */
+      int default_cmp = 0;
+      if (!ops && !cmp_only && cr_class_reaches_comparable(&g, ci))
+        default_cmp = cr_class_default_cmp(&g, ci) ? 1 : -1;
+      if (!ops && !cmp_only && !default_cmp) continue;
       char cb[CR_CLASSNAME_CAP];
       if (!cr_emitted_class_name(g.c, ci, cb, sizeof cb) || !cb[0]) continue;
       buf_printf(&b, "  when %s\n", cb);
       if (!ops) {
+        if (default_cmp) {
+          if (default_cmp < 0) buf_puts(&b, "    sp_rel_fail(x, y)\n");
+          else buf_puts(&b,
+            "    if x == y\n"
+            "      case op\n"
+            "      when \"<\" then false\n"
+            "      when \"<=\" then true\n"
+            "      when \">\" then false\n"
+            "      else true\n"
+            "      end\n"
+            "    else\n"
+            "      sp_rel_fail(x, y)\n"
+            "    end\n");
+          continue;
+        }
         static const char *const OPS[4] = { "<", "<=", ">", ">=" };
         if (cmp_guard) buf_printf(&b, "    if y.is_a?(%s)\n", cb);
         buf_puts(&b, "      case op\n");
@@ -45598,7 +45756,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* The comparator sort/min/max over a poly array use: Ruby's `<=>` semantics,
      with the ArgumentError Ruby raises for two incomparable values. */
-  if (g.uses_cmp_any) buf_puts(&b,
+  if (g.uses_cmp_any) {
+    buf_puts(&b,
     "def sp_cmp_any(x, y) : Int32\n"
     /* A BOXED operand compares as its raw value (Ruby's `<=>` sees the
        object): unwrap each side before the kind dispatch. */
@@ -45644,7 +45803,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  elsif x.nil? && y.nil?\n"
     "    # NilClass#<=> answers 0 for the two-nil pair.\n"
     "    return 0\n"
-    "  end\n"
+    "  end\n");
+    /* Ruby's DEFAULT `<=>` for a program class: Kernel#<=> asks the class's
+       own `==`, so the pair answers 0 when it is true and nil otherwise,
+       which the caller reads as the raise below (`sp_cmp_nil_any` turns
+       into nil, as Ruby's `<=>` answers). Tested per class BEFORE the raise
+       because the union site resolves the sp_cmp_user overloads statically:
+       the pair's runtime kind is what decides here. */
+    for (int ci = 0; ci < g.c->nclasses; ci++) {
+      ClassInfo *cl = &g.c->classes[ci];
+      if (!cl->name || !cl->name[0] || cl->name[0] == '_') continue;
+      if (cl->def_node < 0 || cl->enclosing_class >= 0) continue;
+      if (cl->is_native_class || comp_class_is_module(g.c, cl)) continue;
+      if (is_builtin_reopen(cl->name)) continue;
+      if (!cr_class_default_cmp(&g, ci)) continue;
+      char cb[CR_CLASSNAME_CAP];
+      if (!cr_emitted_class_name(g.c, ci, cb, sizeof cb) || !cb[0]) continue;
+      buf_printf(&b,
+        "  if x.is_a?(%s)\n"
+        "    # Ruby's Kernel#<=>: the class's own == decides (0 or nil).\n"
+        "    return 0 if x == y\n"
+        "  end\n", cb);
+    }
+    buf_puts(&b,
     "  return sp_cmp_user(x, y)\n"
     "end\n\n"
     "def sp_cmp_user(x, y) : Int32\n"
@@ -45654,6 +45835,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  d = y.is_a?(Int) || y.is_a?(Float) || y.is_a?(Symbol) || y.is_a?(Bool) || y.nil? ? y.inspect : sp_ruby_class_name(y)\n"
     "  raise ArgumentError.new(\"comparison of #{sp_ruby_class_name(x)} with #{d} failed\")\n"
     "end\n\n");
+  }
+
   /* A user class that defines `<=>` answers the comparison; the helper is
      monomorphized into sp_cmp_any, so the pair's static types pick the
      most-specific overload (a common ancestor accepts a subclass pair). */

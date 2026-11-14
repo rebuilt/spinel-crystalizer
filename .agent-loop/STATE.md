@@ -1,6 +1,46 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 35 of the resumed loop: **a maybe-nil
+Last updated: 2026-11-13 (iteration 3 of the resumed loop: **Ruby's DEFAULT
+`<=>` for a program class** — the assigned item,
+`test/boxed_comparable_builtin_default`, DIFF->**PASS** byte-identical over all
+24 lines. `sp_rel_any` (922) had an arm per class that defines an ordered
+operator itself and one per class that `include Comparable` WITH its own `<=>`;
+a class that gets Comparable and defines NEITHER hit the `else` (NoMethodError)
+where CRuby raises ArgumentError. Ruby's rule, probed: the four ordered
+operators come from Comparable whenever it is REACHABLE — own include, a program
+ancestor, or the builtin superclass (`Numeric` includes it) — and run the
+class's `<=>`, a nil answer being `comparison of X with Y failed`; that `<=>`,
+when the program never writes one, is `self == obj ? 0 : nil` when the class
+defines its OWN `==` (Kernel#<=> asks it) and nil otherwise — an inherited `==`
+is shadowed by Comparable's own, which re-enters to nil, and a builtin
+superclass that defines `<=>` shadows Kernel's, which is why `NumericDefault`
+answers nil. Three pieces: the `sp_rel_any` arm (`if x == y` decides the
+operator, else `sp_rel_fail`; an `==` with a CONCRETE parameter is not claimed —
+the arm hands it the union); the `sp_cmp_any` per-class `if x.is_a?(C) … return
+0 if x == y` before the `sp_cmp_user` raise — NOT an overload, since the union
+site resolves overloads statically and `xs[i] <=> xs[j]` is where the expected 0
+lives; and two facts read for the first time — the builtin's
+Comparable/`<=>` status from the class's own NAME as well as its written parent
+(`class Numeric; def default_marker` makes Numeric an INDEXED class, so the
+ancestor walk lands on it and `ClassInfo.parent` never shows a builtin; gated by
+`is_builtin_reopen`), and the class's own `include Comparable` read DOWN the
+class-node subtree (inside `Struct.new(:a) do … end` the include never completes
+a parent chain to the ClassNode the analyzer synthesizes, so
+`cr_class_includes_comparable` saw only the plain-class form). Manifest delta
+exactly TWO programs (the target and `test_call_plan_poly_operator_override`);
+those plus iteration 922's two canaries run PASS through the corpus harness, 0
+regressions. Gate green (manifest 2,100 emitted / 9,159, inventory 33 rows
+clean, ledger agree=115/refuse=17/diverge=2 unchanged). Counts at HEAD: **PASS
+1,958 / DIFF 32 / BUILDFAIL 108 / REFUSED 7,059** (the driver's next full run
+confirms; no inventory row is owed — the target PASSes). Residual, recorded not
+shipped: `a <= a` for a declining class (Ruby's `rb_equal` identity fast path
+answers 0), a concrete-parameter `==`, and the synthesized Comparable `<=>` that
+still raises NoMethodError (nil would build Crystal's Comparable, which answers
+false instead of raising). See
+`experiments/2026-11-13-comparable-default-cmp.md`.
+
+Previous entry: 2026-11-13 (iteration 35 of the resumed loop:
+ **a maybe-nil
 USER-method answer at a `def self.` parameter asserts** — the assigned item,
 `test/issue_3212`. The handoff's premise was WRONG and the four-callee probe
 disproved it: `cr_call_may_nil` DOES read a ternary tail (a top-level
@@ -1974,71 +2014,54 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **an ordered comparison for a program class that `include Comparable`** —
-`test_boxed_comparable_builtin_default`, the one DIFF at HEAD whose blocker is
-already named, and the one whose landing also clears the inventory row the
-adoption commit otherwise owes.
+Next: **widen the poly/union index-read dispatch past iteration 906's narrow
+shape** — `sp_aref_any` fires only for "a local whose single write is a call,
+String key, no program-defined `[]`", and its largest remaining cluster at the
+newest run is the 2-program `undefined method '[]' for Int64` row
+(`test_dup_untyped_index_write_shape` and its twin), where the receiver is a
+plain poly local or parameter. Measure first, on that cluster: the two measured
+exclusions that kept the ungated arm from landing at iteration 906 are the five
+`ENV` reads and one Struct read behind a block parameter, so the gate is
+"poly receiver, no `ENV` constant, no program-defined `[]`, and the key kind is
+known" — and it must be re-measured after iteration 3's `sp_cmp_any` change
+(any program whose receiver class now answers the `==`-based default `<=>` may
+have moved already). Land as PASSes or as named refusals; never as a DIFF.
 
-Measured at the iteration-35 HEAD (`crystal build` succeeds; the run stops after
-its first line): `Unhandled exception: undefined method '<=' for an instance of
-NumericDefault (NoMethodError)` from `sp_rel_any` (emitted line 2166, called at
-2028), where CRuby's second line is `ArgumentError`. So the dispatch
-`sp_rel_any` (helper at `src/codegen_crystal.c:41393`, arm at 19412) has no case
-for a program class that does NOT define the operator itself but gets it from
-`Comparable` — its `when <Class>` arms are generated per class that defines an
-ordered operator (iteration 922).
+If that cluster measures as a dead end (the likeliness rose: `sp_aref_any`'s
+Hash arm answers `h[k]?`, which a widened `Int64 | Hash` receiver cannot keep),
+re-survey rather than guess:
+`bash scripts/crystal_buildfail_survey.sh .agent-loop/corpus/<newest>` (105
+BUILDFAILs at `20261113-134701`, 97 of them singletons — the unit of work is a
+rung, not a test) and `bash scripts/crystal_obstacle_survey.sh` for the refusal
+frontier.
 
-CRuby's semantics, probed this turn (do not re-derive):
+NOT this item: `OpenStruct` — `test_issue_3193`/`3194`/`3197`/`3201` plus
+`test_ostruct_poly_user_name_clash` (BUILDFAIL). A real value type with
+`method_missing`, `[]`, `respond_to?` and inspect: a large rung, not a turn.
+Also parked with their measured blockers in BLOCKERS.md: the nil-extension
+element model beyond the aliased local (iteration 887), the boxed-container /
+emitted-union-member-list model (iterations 511-512, 670, 633), the pointer
+`copy_from` cluster, and `value_leaves_logic`'s unannotated `TY_POLY_ARRAY`
+parameter.
 
-```
-Comparable.instance_methods(false)  # => [:clamp, :between?, :<=, :>=, :==, :<, :>]
-Object.instance_method(:<=>).owner  # => Kernel      (Object#<=> IS ==-based)
-Numeric.instance_method(:<=>).owner # => Numeric     (identity for a non-Numeric)
-class CD; include Comparable; def ==(o) = true; end
-class CE;                     def ==(o) = true; end
-S = Struct.new(:a) { include Comparable }
-CD.new <=> CD.new   # => 0      (Kernel#<=> asks ==, which is true)
-CE.new <=> CE.new   # => 0      (same, no Comparable needed)
-CD.new <=  CD.new   # => true   (Comparable#<= runs the class's <=>)
-CE.new <=  CE.new   # => NoMethodError undefined method '<=' for an instance of CE
-S.new(1) <=> S.new(1)  # => nil (Comparable#== <=> 0 re-enters Kernel#<=>, whose
-                       #          == re-entry answers nil -> every Comparable
-                       #          family WITHOUT its own == declines to nil)
-```
-
-So the piece is: for a class that includes Comparable and does not define the
-operator, route `<`/`<=`/`>`/`>=` through the class's OWN `<=>` (Ruby's
-Comparable), and when that answers nil raise Ruby's
-`ArgumentError: comparison of <Class> with <Class> failed`; the `<=>` of a class
-with none of its own is `Kernel#<=>` = `(self == obj ? 0 : nil)`, `Numeric`'s is
-identity, and a Comparable class that inherits `==` re-enters to nil. The
-program's own `<=>` answers (its `==`, and `[a, b].sort` through the same rule)
-are part of the same program: if the `sort`/`==` halves resist, land the ordered
-arm and record the residual rather than bending the existing arms — the gate's
-`sp_rel_any` users (iteration 922's two PASSes) must hold.
-
-Inventory: its row is STILL owed and must NOT be added now — the script reports a
-row whose program is REFUSED in the file it checks as STALE, so adding it fails
-the gate. If this rung lands and the program PASSes, no row is ever needed;
-otherwise ADD it in the adoption commit right after the re-baseline (family
-`coercion`, disposition `structural`).
-
-NOT this item: `OpenStruct` — the four `test_issue_3193`/`3194`/`3197`/`3201`
-programs plus `test_ostruct_poly_user_name_clash` (BUILDFAIL). A real value type
-with `method_missing`, `[]`, `respond_to?` and inspect: a large rung, not a turn.
-
-Adoption notes (carried forward, re-measured at iteration 35):
+Adoption notes (carried forward, re-measured at iteration 3):
 - Count from the run's own `results.txt`. Run `20261113-134701` is PASS 1,952 /
   DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 7,067; iterations 31-35 land 8
-  more PASSes, so the next run should read **1,957 PASS / DIFF 33 / EXITDIFF 2 /
+  more PASSes and iteration 3 moves `test_boxed_comparable_builtin_default`
+  DIFF→PASS, so the next run should read **1,958 PASS / DIFF 32 / EXITDIFF 2 /
   BUILDFAIL 108 / REFUSED 7,059** (the manifest at HEAD agrees: 2,100 emitted /
   7,059 refused).
 - `crystal_diff_inventory.sh` (no args, against the committed baseline) is CLEAN
-  at 33 rows (26 structural, 7 environmental). `test_dir_entries_children` and
+  at 33 rows (26 structural, 7 environmental) and the target needs NO row now
+  that it PASSes. `test_dir_entries_children` and
   `test_ivar_recv_before_boxed_index_user_brackets` are DIFF in the baseline, so
   their rows are NOT stale — leave them.
 - `test_crystal_struct` and `test_promote_typed_sinks_more` are not in
-  `scripts/crystal_corpus_list.sh`; both checked at HEAD (PASS / REFUSED).
+  `scripts/crystal_corpus_list.sh`; both checked at iteration 35 (PASS / REFUSED).
+- The difference ledger carries two standing NOTEs (`p25_diverge_hash_pair_is_array`,
+  `p25_diverge_bool_class_identity` now agree) — pre-existing, unrelated to the
+  rungs; promoting them is a ledger change, so do it deliberately, not in a
+  rung's commit.
 
 Measured at iteration 35 and REUSABLE (do not re-derive): a class-VALUE receiver
 (`Crash.call(x)`, `Box.new(x)`) is never `ty_is_object`, so `user_meth` is 0 and
@@ -2046,6 +2069,15 @@ the call emitter's `callee` is NULL there — any argument rule keyed on `callee
 is silently skipped for every `def self.m(...)` until it goes through
 `cr_callee_class_scope` (the `NK_ConstantReadNode` + `is_cmethod` walk that
 `cr_callee_scope_of_node` and therefore the arity raise already trust).
+
+Measured at iteration 3 and REUSABLE: a builtin Ruby class the program REOPENS
+(`class Numeric; def default_marker = true; end`) is an INDEXED ClassInfo, so an
+ancestor walk lands on it and `ClassInfo.parent` never shows a builtin — read
+the builtin's facts from the class NAME, gated by `is_builtin_reopen`. And a
+`Struct.new(:a) do … end` / `Data.define … do … end` body's statements never
+complete a parent chain to the ClassNode the analyzer synthesizes: read the
+class body DOWN its class-node subtree (`cr_class_body_includes_comparable`),
+not through `an_parent_map`.
 
 Measured at iteration 32 (do not re-measure): the rest of the `Struct.new` +
 `instance_variable_set` family is settled by the 513-program subset run — only

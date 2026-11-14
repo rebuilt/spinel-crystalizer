@@ -22121,3 +22121,59 @@ run must confirm). The assertion is an assertion, so a call site that really
 passes nil dies at the call rather than in the callee's own use -- the trade-off
 iteration 885 accepted, invisible to a program whose live path passes non-nil.
 Recorded in `experiments/2026-11-13-maybe-nil-arg-at-class-method-param.md`.
+
+## Iteration 3 (loop 36, 2026-11-13): Ruby's DEFAULT `<=>` for a program class
+
+`sp_rel_any` (iteration 922) answered an ordered comparison of a union or
+poly value with one `when` arm per class that defines the operator itself and
+one per class that `include Comparable` WITH its own `<=>`. A class that gets
+Comparable and defines NEITHER fell through to the dispatch's `else`, Ruby's
+NoMethodError, where CRuby raises `ArgumentError`:
+`test/boxed_comparable_builtin_default` stopped after its first line with
+`undefined method '<=' for an instance of NumericDefault`.
+
+Ruby's rule, probed: `<`/`<=`/`>`/`>=` come from Comparable whenever Comparable
+is reachable -- included by the class, by a program ancestor, or by the builtin
+superclass (`Numeric` includes it) -- and Comparable runs the class's `<=>`,
+turning a nil answer into `comparison of X with Y failed`. What that `<=>` is
+when the program never writes one: `self == obj ? 0 : nil` when the class
+defines its OWN `==` (`Kernel#<=>` asks it; Comparable is not what supplies
+`<=>`), and nil otherwise -- a class that only INHERITS `==` finds Comparable's
+own `==`, which re-enters `<=>` and answers nil, and a builtin superclass that
+defines `<=>` (`Numeric`: identity) shadows Kernel's whatever its subclass's
+`==` answers.
+
+Three pieces. `sp_rel_any` gains the arm for a class whose Comparable is only
+inherited: `if x == y` decides the operator, else `sp_rel_fail` (an `==` whose
+parameter has a concrete type is not claimed -- the arm hands it the union).
+`sp_cmp_any` gains, before its `sp_cmp_user` raise, `if x.is_a?(C) … return 0
+if x == y` per such class -- NOT an `sp_cmp_user` overload, because the union
+site resolves overloads statically and `xs[i] <=> xs[j]` is exactly where the
+expected `0` lives; a declined class keeps the raise, which `sp_cmp_nil_any`
+turns into nil, as Ruby answers. And the class's facts are read two ways the
+emitter had not read them: the builtin's Comparable/`<=>` status comes from the
+class's own NAME as well as its written superclass (`class Numeric; def
+default_marker = true; end` makes `Numeric` an INDEXED class, so the ancestor
+walk lands on it and `ClassInfo.parent` never shows a builtin), gated by
+`is_builtin_reopen` so a user class cannot claim it; and the class's own
+`include Comparable` is read DOWN the class-node subtree, because the include
+of a `Struct.new(:a) do include Comparable end` body never completes a parent
+chain to the ClassNode the analyzer synthesizes for it (`cr_class_includes_comparable`
+found only the plain-class form).
+
+Measured: the manifest delta is exactly TWO programs -- the target and
+`test_call_plan_poly_operator_override` -- and all four of those plus
+iteration 922's two canaries (`test_poly_user_relop_no_coerce`,
+`test_time_cmp_nilable_operand`) run PASS through the corpus harness: the
+target goes DIFF->**PASS**, byte-identical to CRuby over all 24 lines, and the
+other re-emitted program holds. Gate green (build, refusal, manifest 2,100
+emitted / 9,159, inventory 33 rows clean, ledger agree=115 refuse=17 diverge=2,
+unchanged). Counts at HEAD: **PASS 1,958 / DIFF 32 / BUILDFAIL 108 / REFUSED
+7,059** (iteration 35's 1,957 / 33 / 108 / 7,059 with this DIFF moved to PASS;
+the driver's next full run must confirm). Residual, recorded and not shipped:
+`a <= a` for a class that declines (`rb_equal`'s identity fast path answers 0
+where the arm raises), an `==` with a concrete parameter keeps today's
+NoMethodError, and the `<=>` the emitter synthesizes for a Comparable class
+without one still raises NoMethodError -- changing it to nil would build
+Crystal's Comparable, which answers `false` rather than raising. Recorded in
+`experiments/2026-11-13-comparable-default-cmp.md`.
