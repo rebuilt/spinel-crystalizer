@@ -18196,8 +18196,41 @@ static int cr_is_multiline_ctl(NodeKind k) {
    Crystal rejects the call, while Ruby passes nil through and the CALLEE's own
    use is what raises there. Assert at the call instead. A parameter the
    cr_scan_nilable_params widening spells `T?` keeps its own path, and one whose
-   body nil-TESTS the value is widened there rather than asserted here. */
-static int cr_arg_needs_nn(CrGen *g, int a, Scope *callee, int idx) {
+   body nil-TESTS the value is widened there rather than asserted here. The
+   callee of a `Klass.m(...)` call is resolved from `call`, the node the
+   argument belongs to (cr_callee_class_scope). */
+/* A class/module SINGLETON method (`module Crash; def self.call(value); end`)
+   called off its class name: the call emitter's `user_meth` needs a user-object
+   receiver, so `callee` is NULL for a class-value one and no argument rule
+   reaches the call. Resolve the `def self.` scope the way
+   cr_callee_scope_of_node already does for the wrong-number-of-arguments raise,
+   narrowed to that walk: a `NK_ConstantReadNode` receiver naming a program
+   class or module and the scope declared on it. The narrower form matters here
+   -- the general resolver's first half could hand back a same-leaf user method
+   for a BUILTIN receiver, whose argument this rule must not reinterpret. */
+static Scope *cr_callee_class_scope(CrGen *g, const char *name, int call) {
+  if (call < 0 || !name || nt_kind(g->nt, call) != NK_CallNode) return NULL;
+  if (nt_ref(g->nt, call, "block") >= 0) return NULL;
+  int rrecv = nt_ref(g->nt, call, "receiver");
+  if (rrecv < 0 || nt_kind(g->nt, rrecv) != NK_ConstantReadNode) return NULL;
+  const char *rnm = nt_str(g->nt, rrecv, "name");
+  if (!rnm) return NULL;
+  for (int i = 0; i < g->c->nclasses; i++) {
+    if (!g->c->classes[i].name || !sp_streq(g->c->classes[i].name, rnm)) continue;
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *sc = &g->c->scopes[s];
+      if (sc->class_id == i && sc->is_cmethod && sc->name &&
+          sp_streq(sc->name, name))
+        return sc;
+    }
+  }
+  return NULL;
+}
+
+static int cr_arg_needs_nn(CrGen *g, int a, Scope *callee, int idx, int call) {
+  if (!callee)
+    callee = cr_callee_class_scope(g,
+        call >= 0 ? nt_str(g->nt, call, "name") : NULL, call);
   if (!callee || idx < 0 || idx >= callee->nparams || !callee->pnames) return 0;
   const char *pn = callee->pnames[idx];
   if (!pn) return 0;
@@ -18278,7 +18311,8 @@ static int cr_arg_is_index_read(CrGen *g, int id, int depth) {
   return 1;
 }
 
-static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
+static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, int call,
+                         Buf *b) {
   if (CR_POLY_BOXED && callee && cr_param_poly(callee, idx)) {
     cr_emit_boxed(g, a, b);
     return;
@@ -18315,7 +18349,7 @@ static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
     buf_puts(b, ")");
     return;
   }
-  if (cr_arg_needs_nn(g, a, callee, idx)) {
+  if (cr_arg_needs_nn(g, a, callee, idx, call)) {
     buf_puts(b, "(");
     cr_emit_expr(g, a, b);
     buf_puts(b, ").not_nil!");
@@ -18347,7 +18381,7 @@ static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, Buf *b) {
 static void cr_emit_args(CrGen *g, const int *argv, int argc, Buf *b) {
   for (int i = 0; i < argc; i++) {
     if (i) buf_puts(b, ", ");
-    cr_emit_arg1(g, argv[i], NULL, i, b);
+    cr_emit_arg1(g, argv[i], NULL, i, -1, b);
   }
 }
 
@@ -35011,7 +35045,7 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         }
         for (int i = 0; i < argc; i++) {
           if (i) buf_puts(b, ", ");
-          cr_emit_arg1(g, argv[i], callee, i, b);
+          cr_emit_arg1(g, argv[i], callee, i, id, b);
         }
         g->nil_ok = sav2;
         g->ctx.class_render = savcr;
@@ -35069,7 +35103,7 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       g->nil_ok = 1;
       g->ctx.class_render = 1;
     }
-    cr_emit_arg1(g, argv[i], callee, i, b);
+    cr_emit_arg1(g, argv[i], callee, i, id, b);
   }
   g->nil_ok = sav2;
   g->ctx.class_render = savcr;

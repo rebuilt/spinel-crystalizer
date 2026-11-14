@@ -1,6 +1,38 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 34 of the resumed loop: **`raise <computed
+Last updated: 2026-11-13 (iteration 35 of the resumed loop: **a maybe-nil
+USER-method answer at a `def self.` parameter asserts** — the assigned item,
+`test/issue_3212`. The handoff's premise was WRONG and the four-callee probe
+disproved it: `cr_call_may_nil` DOES read a ternary tail (a top-level
+`def crash` over the same `flag ? " " : nil` body already emits
+`crash((maybe_string(true)).not_nil!)`, because `an_tail_answers_nil` counts the
+`IfNode`'s nil arm), so the blocker was the CALLEE. `cr_arg_needs_nn` is reached
+only through `cr_emit_arg1`'s `callee`, which the call emitter sets behind
+`user_meth = cr_user_method_ok` whose qualified-call arm needs `ty_is_object(rt)`
+— a class/module VALUE receiver is not an object, so `callee` was NULL for
+`Crash.call(...)` / `Box.call(...)` and the rule never ran.
+`cr_callee_scope_of_node` already resolves that shape (a `NK_ConstantReadNode`
+receiver naming a program class, its `is_cmethod` scope) and the emitter already
+trusts it for the wrong-number-of-arguments raise, so a narrower
+`cr_callee_class_scope` (the class walk ONLY, so no builtin receiver can resolve
+a same-leaf user method) supplies it when `callee` is NULL; `cr_arg_needs_nn` and
+`cr_emit_arg1` gained the call node and every other guard — `cr_param_is_nilable`,
+`pl->nullable_int`, the POLY/UNKNOWN parameter, the definite-type test,
+`cr_body_tests_local` — is untouched, so iteration 885's other half (a callee that
+NIL-TESTS its parameter is widened to `T?`, never asserted) still decides.
+Manifest delta exactly ONE program — `test_issue_3212`, BUILDFAIL→**PASS**,
+byte-identical to CRuby — and a 48-program subset (the target, iteration 885's
+two canaries, and every corpus program defining `def self.m(...)`) reports that
+single move against the committed baseline: 7 PASS / 41 REFUSED, 0 regressions.
+No new DIFF; ledger unchanged (agree=115, refuse=17, diverge=2). Gate green
+(build, refusal, manifest 2,100 emitted / 9,159, inventory 33 rows clean, ledger).
+Counts at HEAD: **PASS 1,957 / DIFF 33 / BUILDFAIL 108 / REFUSED 7,059**
+(iteration 34's 1,956/33/109/7,059 plus this rung; the driver's next full run
+must confirm). Recorded in
+`experiments/2026-11-13-maybe-nil-arg-at-class-method-param.md` and
+`docs/internals/crystal-backend.md`. The four OpenStruct programs remain.
+
+Previous entry: 2026-11-13 (iteration 34 of the resumed loop: **`raise <computed
 String value>` answers Ruby's `RuntimeError`** — the assigned rung, iteration 33's
 `raise <mutable String>` exposure). The `raise` arms wrapped only a String
 LITERAL in `RuntimeError.new(...)`, so a computed message reached Crystal's
@@ -1942,64 +1974,78 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **a maybe-nil USER-method answer at a definite parameter asserts** —
-`test_issue_3212`, iteration 33's last non-OpenStruct exposure and a measured
-one-program gain.
+Next: **an ordered comparison for a program class that `include Comparable`** —
+`test_boxed_comparable_builtin_default`, the one DIFF at HEAD whose blocker is
+already named, and the one whose landing also clears the inventory row the
+adoption commit otherwise owes.
 
-```ruby
-def maybe_string(flag)
-  flag ? " " : nil
-end
-module Crash
-  def self.call(value)
-    value.split(/ /)
-  end
-end
-raise unless Crash.call(maybe_string(true)) == []
+Measured at the iteration-35 HEAD (`crystal build` succeeds; the run stops after
+its first line): `Unhandled exception: undefined method '<=' for an instance of
+NumericDefault (NoMethodError)` from `sp_rel_any` (emitted line 2166, called at
+2028), where CRuby's second line is `ArgumentError`. So the dispatch
+`sp_rel_any` (helper at `src/codegen_crystal.c:41393`, arm at 19412) has no case
+for a program class that does NOT define the operator itself but gets it from
+`Comparable` — its `when <Class>` arms are generated per class that defines an
+ordered operator (iteration 922).
+
+CRuby's semantics, probed this turn (do not re-derive):
+
+```
+Comparable.instance_methods(false)  # => [:clamp, :between?, :<=, :>=, :==, :<, :>]
+Object.instance_method(:<=>).owner  # => Kernel      (Object#<=> IS ==-based)
+Numeric.instance_method(:<=>).owner # => Numeric     (identity for a non-Numeric)
+class CD; include Comparable; def ==(o) = true; end
+class CE;                     def ==(o) = true; end
+S = Struct.new(:a) { include Comparable }
+CD.new <=> CD.new   # => 0      (Kernel#<=> asks ==, which is true)
+CE.new <=> CE.new   # => 0      (same, no Comparable needed)
+CD.new <=  CD.new   # => true   (Comparable#<= runs the class's <=>)
+CE.new <=  CE.new   # => NoMethodError undefined method '<=' for an instance of CE
+S.new(1) <=> S.new(1)  # => nil (Comparable#== <=> 0 re-enters Kernel#<=>, whose
+                       #          == re-entry answers nil -> every Comparable
+                       #          family WITHOUT its own == declines to nil)
 ```
 
-Measured at the iteration-34 HEAD: it emits (`unsupported=0`) and Crystal stops
-at the call — `expected argument #1 to 'Crash.call' to be String, not
-(String | Nil)` / `Overloads are: - Crash.call(value : String)`. Ruby answers
-`ok`. `cr_arg_needs_nn` already asserts a maybe-nil CALL argument at a definite
-parameter (`cr_recv_is_user_obj(recv) && cr_call_may_nil(g, recv)`), and
-`cr_call_may_nil` reads a user method's STATEMENT tail — it does not read the
-`if`/ternary whose arms are a String and nil, which is exactly the body above.
-That is the unblock. Keep iteration 885's other half of the rule: a callee whose
-body NIL-TESTS the parameter is widened to `T?` instead of asserted, and the
-assert must not fire where the parameter is used nil-tolerantly. Re-run every
-program that passes a user-method answer into a parameter — the assert changes no
-emission unless it fires, so the manifest delta is the lifted programs only.
+So the piece is: for a class that includes Comparable and does not define the
+operator, route `<`/`<=`/`>`/`>=` through the class's OWN `<=>` (Ruby's
+Comparable), and when that answers nil raise Ruby's
+`ArgumentError: comparison of <Class> with <Class> failed`; the `<=>` of a class
+with none of its own is `Kernel#<=>` = `(self == obj ? 0 : nil)`, `Numeric`'s is
+identity, and a Comparable class that inherits `==` re-enters to nil. The
+program's own `<=>` answers (its `==`, and `[a, b].sort` through the same rule)
+are part of the same program: if the `sort`/`==` halves resist, land the ordered
+arm and record the residual rather than bending the existing arms — the gate's
+`sp_rel_any` users (iteration 922's two PASSes) must hold.
 
-Measured the same turn and REUSABLE (do not re-derive): the emitter's nilability
-predicates (`cr_recv_is_nilable`, `cr_value_may_nil_static`) do NOT see a
-ternary written into a LOCAL — `x = ENV["K"] ? "a" : nil` is `TY_STRING` and
-neither predicate fires (that blind spot is why iteration 34's raise arm tests
-nil at run time instead of guarding on them). A route through the METHOD-TAIL
-analysis is the only reliable one for this shape.
+Inventory: its row is STILL owed and must NOT be added now — the script reports a
+row whose program is REFUSED in the file it checks as STALE, so adding it fails
+the gate. If this rung lands and the program PASSes, no row is ever needed;
+otherwise ADD it in the adoption commit right after the re-baseline (family
+`coercion`, disposition `structural`).
 
 NOT this item: `OpenStruct` — the four `test_issue_3193`/`3194`/`3197`/`3201`
 programs plus `test_ostruct_poly_user_name_clash` (BUILDFAIL). A real value type
 with `method_missing`, `[]`, `respond_to?` and inspect: a large rung, not a turn.
 
-Adoption notes (carried forward, re-measured at iteration 34):
+Adoption notes (carried forward, re-measured at iteration 35):
 - Count from the run's own `results.txt`. Run `20261113-134701` is PASS 1,952 /
-  DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 7,067; iterations 31-34 land 7
-  more PASSes, so the next run should read **1,956 PASS / DIFF 33 / EXITDIFF 2 /
-  BUILDFAIL 109 / REFUSED 7,059**.
+  DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 7,067; iterations 31-35 land 8
+  more PASSes, so the next run should read **1,957 PASS / DIFF 33 / EXITDIFF 2 /
+  BUILDFAIL 108 / REFUSED 7,059** (the manifest at HEAD agrees: 2,100 emitted /
+  7,059 refused).
 - `crystal_diff_inventory.sh` (no args, against the committed baseline) is CLEAN
   at 33 rows (26 structural, 7 environmental). `test_dir_entries_children` and
   `test_ivar_recv_before_boxed_index_user_brackets` are DIFF in the baseline, so
   their rows are NOT stale — leave them.
-- `test_boxed_comparable_builtin_default` IS a DIFF at HEAD (measured alone: it
-  prints only the first line `nil` where CRuby prints 24 — `sp_rel_any` has no
-  arm for a class that includes Comparable and inherits a builtin `<=>`). Its row
-  CANNOT be added before the adoption: the script reports a row whose program is
-  REFUSED in the file it checks as a STALE row, so adding it now fails the gate.
-  ADD it in the adoption commit, immediately after the baseline is re-baselined
-  (family `coercion`, disposition `structural`) unless that rung is landed first.
 - `test_crystal_struct` and `test_promote_typed_sinks_more` are not in
   `scripts/crystal_corpus_list.sh`; both checked at HEAD (PASS / REFUSED).
+
+Measured at iteration 35 and REUSABLE (do not re-derive): a class-VALUE receiver
+(`Crash.call(x)`, `Box.new(x)`) is never `ty_is_object`, so `user_meth` is 0 and
+the call emitter's `callee` is NULL there — any argument rule keyed on `callee`
+is silently skipped for every `def self.m(...)` until it goes through
+`cr_callee_class_scope` (the `NK_ConstantReadNode` + `is_cmethod` walk that
+`cr_callee_scope_of_node` and therefore the arity raise already trust).
 
 Measured at iteration 32 (do not re-measure): the rest of the `Struct.new` +
 `instance_variable_set` family is settled by the 513-program subset run — only

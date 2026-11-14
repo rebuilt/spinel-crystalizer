@@ -22077,3 +22077,47 @@ No new DIFF; the difference ledger gained `raise_computed_string_is_runtime_erro
 (agree=115). Counts at HEAD: **PASS 1,956 / DIFF 33 / BUILDFAIL 109 / REFUSED
 7,059** (iteration 33's 1,955 / 33 / 110 / 7,059 plus this rung; the driver's
 next full run must confirm). A literal `raise nil` is still left to its own path.
+
+## Phase: a maybe-nil answer at a `def self.` parameter asserts (iteration 35)
+
+`test/issue_3212` is a `module Crash; def self.call(value); value.split(/ /);
+end; end` called as `Crash.call(maybe_string(true))` where
+`def maybe_string(flag) = flag ? " " : nil`. Ruby passes nil through and the
+CALLEE's own use is what raises; Crystal rejects the call at compile time
+("expected argument #1 to 'Crash.call' to be String, not (String | Nil)"), so
+the program never ran. Iteration 885's rule already covers this shape for a
+user-OBJECT callee: `cr_arg_needs_nn` asserts a maybe-nil call argument at a
+parameter the emitter spells with a definite type, while a callee that NIL-TESTS
+the parameter is widened to `T?` by `cr_scan_nilable_params` and never asserted.
+
+The blocker was not the nil analysis. Four probes with the same
+`flag ? " " : nil` tail and different callees showed a top-level `def crash`
+emitting `crash((maybe_string(true)).not_nil!)` -- so `cr_call_may_nil` DOES read
+the ternary, through `an_tail_answers_nil` counting the `IfNode`'s nil arm --
+while both `module Crash; def self.call` and `class Box; def self.call` emitted
+the bare argument. `cr_arg_needs_nn` is reached only through `cr_emit_arg1`'s
+`callee`, and the call emitter sets that behind `user_meth = cr_user_method_ok`,
+whose qualified-call arm requires `ty_is_object(rt)`: a class or module VALUE
+receiver is not an object, so `callee` was NULL and the whole argument rule was
+skipped. `cr_callee_scope_of_node` already resolves exactly this shape (a
+`NK_ConstantReadNode` receiver naming a program class, the `is_cmethod` scope
+declared on it) and the emitter already trusts it for the
+wrong-number-of-arguments raise, so the resolution is reused here through a
+narrower `cr_callee_class_scope`: the class walk ONLY, so no builtin receiver can
+be resolved to a same-leaf user method and reinterpreted by this rule.
+`cr_arg_needs_nn` and `cr_emit_arg1` gain the call node; every other guard --
+`cr_param_is_nilable`, `pl->nullable_int`, the POLY/UNKNOWN parameter, the
+definite-type test, `cr_body_tests_local` -- is unchanged, and the second arm's
+`callee` is left alone, so nothing else about the rule moved.
+
+Measured: the manifest delta is exactly ONE program, `test/issue_3212`,
+BUILDFAIL->**PASS**, byte-identical to CRuby; a 48-program subset of the target
+plus every corpus program defining `def self.m(...)` reports that one move
+against the committed baseline and no regression (7 PASS, 41 REFUSED). No new
+DIFF; the difference ledger is unchanged (agree=115, refuse=17, diverge=2).
+Counts at HEAD: **PASS 1,957 / DIFF 33 / BUILDFAIL 108 / REFUSED 7,059**
+(iteration 34's 1,956 / 33 / 109 / 7,059 plus this rung; the driver's next full
+run must confirm). The assertion is an assertion, so a call site that really
+passes nil dies at the call rather than in the callee's own use -- the trade-off
+iteration 885 accepted, invisible to a program whose live path passes non-nil.
+Recorded in `experiments/2026-11-13-maybe-nil-arg-at-class-method-param.md`.
