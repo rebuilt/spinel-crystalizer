@@ -22350,3 +22350,64 @@ cannot see — a method parameter (`test_encoding_ascii_compatible`,
 (`test_string_plus_encoding_ascii_only_binary`) — which is the parked
 per-call-site parameter model, not a name table. Recorded in
 `experiments/2026-11-13-string-encoding-static-read.md`.
+
+## Iteration 9 (2026-11-14): `String#scrub!` — Ruby's scan, in place
+
+The in-place String mutator bucket was re-surveyed by name (the programs whose
+ENTIRE obstacle set is one method name: 383 of them, headed by the parked value
+models) and only `scrub!` was bounded: `strip!` needs the mutation visible
+through an `Array` element, `upcase!` sits behind a method parameter, three of
+the five `slice!` programs are `Array#slice!`, and the `setbyte` receivers are
+fresh Strings from `pack`/`*` — all parked models, none of them receiver-gate
+work (`experiments/2026-11-14-string-scrub-bang-mutator.md`). `scrub!`'s
+receivers were already definite; only the translation was missing.
+
+The translation is NOT Crystal's `String#scrub`. Measured over every single
+byte, a byte-class sample of every lead and continuation boundary taken
+pairwise and triple-wise, and random sequences — 21,508 shapes against the four
+replacement forms, 86,032 rows — Crystal emits ONE replacement per invalid BYTE
+where Ruby GROUPS a truncated sequence into one:
+
+    bytes                    CRuby 4.0.9     Crystal 1.21
+    [0xE2,0x99]              [U+FFFD]        [U+FFFD,U+FFFD]
+    [0xF0,0x9F,0x8D]         [U+FFFD]        [U+FFFD,U+FFFD,U+FFFD]
+
+Ruby's rule is Onigmo's approximate mbclen: consume the LONGEST VALID PREFIX of
+a sequence (a lead byte plus as many in-range continuation bytes as follow,
+minimum one) and emit ONE replacement when that prefix does not complete the
+character — which also explains `[0xE0,0x80]` → two (0xE0 wants 0xA0..0xBF, so
+its prefix is one byte and 0x80 is no lead either) and `[0xE2,0x99,0x41]` → one
+replacement plus `A`. `sp_utf8_scrub` implements that scan and was compared with
+CRuby 4.0.9 over the full matrix: byte-identical on all 86,032 rows.
+
+Three receivers are claimed, and every other one keeps the named refusal because
+rewriting an unproven immutable Crystal String in place is the parked model and
+answering a copy there would hide the mutation from every other name of the same
+object:
+
+* the DEFINITE mutable `SpStr` → `sp_str_scrub_bang`, which scrubs the text,
+  rewrites the buffer only when it changed, and answers the RECEIVER (Ruby's
+  mutator never answers nil);
+* a mutable-String IVAR slot — declared `String | SpStr` as every such slot is —
+  whose every write in the class's own chain hands it the handle and whose
+  program has no `instance_variable_set` (`cr_ivar_slot_is_spstr_only`), so the
+  read is bound once, the `SpStr` arm is the only reachable one, and the form
+  answers the bound receiver;
+* a receiver `cr_recv_is_frozen_string` PROVES frozen → `sp_str_scrub_bang_frz`:
+  the receiver back when the scrub changes nothing (Ruby does not raise then,
+  frozen or not) and Ruby's `FrozenError: can't modify frozen String: <inspect>`
+  otherwise. The frozen proof requires a `.freeze` in the program, and that same
+  fact is what emits the gated `class FrozenError`, so the helper's constant is
+  always there.
+
+Measured: `crystal_emission_manifest.sh generate` names a delta of exactly TWO
+programs — `test_scrub_bang_alias` and `test_scrub_bang_in_place`, both moving
+from `-` (refused) to an emitted hash — and both run **PASS** through the corpus
+harness, byte-identical to live CRuby 4.0.9 (including the ivar case, the
+`equal?` self-answer and the two frozen lines). So +2 PASS, 0 regressions, no
+new DIFF (no inventory row owed). `test_issue_3338_scrub_bang_frozen_clean`
+keeps its refusal: its receiver is a plain literal local, the parked model. Gate
+green (manifest 2,112 emitted / 9,159, inventory clean at 33 rows, ledger
+agree=115/refuse=17/diverge=2 unchanged). Counts at HEAD: **PASS 1,970 / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,047** (the driver's next full run
+confirms). Recorded in `experiments/2026-11-14-scrub-bang-utf8-scan.md`.

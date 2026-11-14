@@ -897,6 +897,9 @@ typedef struct {
                            appended then. */
   int uses_str_slice_bang; /* String#slice! (mutable receiver) was emitted; the
                               SpStr in-place helpers are appended then. */
+  int uses_str_scrub_bang; /* String#scrub! was translated; the Ruby-faithful
+                              UTF-8 scrub scan and its receiver forms are
+                              appended then. */
   int uses_then;       /* `then`/`yield_self` was translated; the helper that
                            yields the receiver to the block is appended then. */
   int uses_eql;        /* `eql?` was translated; the class-strict equality
@@ -3490,6 +3493,50 @@ static int cr_ivar_set_writes_spstr(CrGen *g, int cid, const char *iv) {
     if (cr_value_is_spstr_unordered(g, av[1], 0)) return 1;
   }
   return 0;
+}
+
+/* An ivar read whose `String | SpStr` slot can only ever hold the MUTABLE
+   handle: every `@x = …` in the class's own chain hands it an SpStr, and the
+   program has no `instance_variable_set` (the reflection arm stores a plain
+   String through `to_s`) or `remove_instance_variable`. The slot's declared
+   type is the union — that is how a mutable-String ivar is declared — but the
+   String arm is unreachable, which is what lets a read of the slot take an
+   in-place mutator instead of the named refusal. A Struct or Data is left out:
+   its synthesized constructor takes whatever EVERY `new`/`with` site passes,
+   and one of them may hand a plain String. */
+static int cr_ivar_slot_is_spstr_only(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_InstanceVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!n || !sc || sc->class_id < 0 || sc->class_id >= g->c->nclasses) return 0;
+  ClassInfo *ci = &g->c->classes[sc->class_id];
+  if (ci->is_struct || !cr_ivar_is_spstr(g, ci, n)) return 0;
+  int chain[24], nc = 0;
+  for (int k = sc->class_id; k >= 0 && k < g->c->nclasses && nc < 24;
+       k = cr_emitted_parent(g, &g->c->classes[k]))
+    chain[nc++] = k;
+  int any = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_CallNode) {
+      const char *cn = nt_str(g->nt, id, "name");
+      if (cn && (sp_streq(cn, "instance_variable_set") ||
+                 sp_streq(cn, "remove_instance_variable"))) return 0;
+      continue;
+    }
+    if (k != NK_InstanceVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, id, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    Scope *ws = comp_scope_of(g->c, id);
+    int in_chain = 0;
+    if (ws)
+      for (int c = 0; c < nc; c++)
+        if (ws->class_id == chain[c]) { in_chain = 1; break; }
+    if (!in_chain) return 0;
+    any = 1;
+    if (!cr_value_is_spstr_unordered(g, nt_ref(g->nt, id, "value"), 0)) return 0;
+  }
+  return any;
 }
 
 /* A zero-argument reader of a mutable-string ivar (`h.buf`), scanned from the
@@ -25504,6 +25551,66 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's String#scrub! replaces every invalid byte sequence IN THE RECEIVER
+     with the replacement (U+FFFD when none is given) and answers the RECEIVER:
+     never nil, and no error when there was nothing to replace, even when the
+     String is frozen. Crystal's `String#scrub` is NOT Ruby's scan — it emits one
+     replacement per invalid BYTE where Ruby groups a truncated multi-byte
+     sequence into one — so the rule (consume the longest valid prefix of a
+     sequence, one replacement when it does not complete a character) is spelled
+     in the gated sp_utf8_scrub. Three receivers are claimed: the DEFINITE
+     mutable SpStr, whose in-place rewrite this model carries; an ivar slot that
+     only ever holds that handle (declared `String | SpStr` like every
+     mutable-string ivar, so the read is bound once and takes the SpStr arm);
+     and a receiver `cr_recv_is_frozen_string` PROVES frozen, whose answer is the
+     receiver itself unless the scrub would have changed it — then Ruby's
+     FrozenError. Every other receiver keeps the named refusal: rewriting an
+     immutable Crystal String in place is the parked model, and answering a copy
+     there would hide the mutation from every other name of the same object. */
+  if (recv >= 0 && block < 0 && argc <= 1 && sp_streq(name, "scrub!") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int frz_recv = cr_recv_is_frozen_string(g, recv);
+    int mut_recv = !frz_recv && !cr_read_is_spstr_param(g, recv) &&
+                   (comp_ntype(g->c, recv) == TY_STRBUF ||
+                    cr_value_is_spstr(g, recv));
+    int slot_recv = !frz_recv && !mut_recv && cr_ivar_slot_is_spstr_only(g, recv);
+    if (frz_recv || mut_recv || slot_recv) {
+      TyKind srt1 = argc == 1 ? comp_ntype(g->c, argv[0]) : TY_STRING;
+      if (argc == 1 && srt1 != TY_STRING && srt1 != TY_STRBUF &&
+          nt_kind(g->nt, argv[0]) != NK_StringNode) {
+        cr_mark_unsupported(g, id,
+                            "String#scrub! with a non-String replacement");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      /* The helper's replacement is the TEXT; a mutable handle hands it over
+         with `to_s`, and no argument is Ruby's default U+FFFD. */
+      Buf rb; memset(&rb, 0, sizeof rb);
+      if (argc == 1) {
+        cr_emit_expr(g, argv[0], &rb);
+        if (srt1 == TY_STRBUF) buf_puts(&rb, ".to_s");
+      } else {
+        buf_puts(&rb, "\"\\uFFFD\"");
+      }
+      g->uses_str_scrub_bang = 1;
+      if (frz_recv) g->uses_frozen_error = 1;
+      if (slot_recv) {
+        int st = g->tmp_seq++;
+        buf_printf(b, "(begin; __spsb%d = ", st);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, "; if __spsb%d.is_a?(SpStr); "
+                      "sp_str_scrub_bang(__spsb%d.as(SpStr), %s); end; "
+                      "__spsb%d; end)", st, st, rb.p, st);
+      } else {
+        buf_puts(b, frz_recv ? "sp_str_scrub_bang_frz(" : "sp_str_scrub_bang(");
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ", %s)", rb.p);
+      }
+      free(rb.p);
+      return 1;
+    }
+  }
+
   /* A union receiver that MAY be a Time (`b = [t, 1][0]`): the Time fields
      arm below requires a statically Time receiver, so its round/floor/ceil and
      ctime/asctime would be emitted raw and fail on the union. Route those
@@ -46263,6 +46370,105 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  to += str.size if to < 0\n"
     "  to -= 1 if r.excludes_end? && !te.nil?\n"
     "  sp_str_bang_cut(s, from, to - from + 1)\n"
+    "end\n\n");
+
+  /* Ruby's String#scrub!. Crystal's `String#scrub` is not Ruby's scan: it
+     emits one replacement per invalid BYTE where Ruby GROUPS a truncated
+     multi-byte sequence into one (Onigmo's approximate mbclen — consume the
+     longest valid prefix of a sequence, one replacement when it does not
+     complete the character), so the scan is spelled out. Verified byte-for-byte
+     against CRuby 4.0.9 over every single byte, a byte-class sample of every
+     lead and continuation boundary taken pairwise and triple-wise, and random
+     sequences, for all four replacement forms (`?`, `""`, `ab`, U+FFFD):
+     86,032 rows, identical (`experiments/2026-11-14-scrub-bang-utf8-scan.md`).
+     Ruby's mutator answers the RECEIVER and rewrites nothing when the text is
+     already clean; a frozen receiver takes the copy answer in that case and
+     Ruby's FrozenError otherwise (`.freeze` in the program is what makes the
+     frozen proof, and that same fact emits `class FrozenError`). */
+  if (g.uses_str_scrub_bang) buf_puts(&b,
+    "def sp_utf8_scrub(src : String, rep : String) : String\n"
+    "  bytes = src.to_slice\n"
+    "  n = bytes.size\n"
+    "  out = IO::Memory.new(n + rep.bytesize)\n"
+    "  i = 0\n"
+    "  while i < n\n"
+    "    b = bytes[i]\n"
+    "    if b <= 0x7F\n"
+    "      out.write(bytes[i, 1])\n"
+    "      i += 1\n"
+    "      next\n"
+    "    end\n"
+    "    len = 0\n"
+    "    lo = 0\n"
+    "    hi = 0\n"
+    "    if b >= 0xC2 && b <= 0xDF\n"
+    "      len = 2\n"
+    "      lo = 0x80\n"
+    "      hi = 0xBF\n"
+    "    elsif b == 0xE0\n"
+    "      len = 3\n"
+    "      lo = 0xA0\n"
+    "      hi = 0xBF\n"
+    "    elsif b == 0xED\n"
+    "      len = 3\n"
+    "      lo = 0x80\n"
+    "      hi = 0x9F\n"
+    "    elsif (b >= 0xE1 && b <= 0xEC) || (b >= 0xEE && b <= 0xEF)\n"
+    "      len = 3\n"
+    "      lo = 0x80\n"
+    "      hi = 0xBF\n"
+    "    elsif b == 0xF0\n"
+    "      len = 4\n"
+    "      lo = 0x90\n"
+    "      hi = 0xBF\n"
+    "    elsif b == 0xF4\n"
+    "      len = 4\n"
+    "      lo = 0x80\n"
+    "      hi = 0x8F\n"
+    "    elsif b >= 0xF1 && b <= 0xF3\n"
+    "      len = 4\n"
+    "      lo = 0x80\n"
+    "      hi = 0xBF\n"
+    "    else\n"
+    "      out << rep\n"
+    "      i += 1\n"
+    "      next\n"
+    "    end\n"
+    "    take = 1\n"
+    "    while take < len && i + take < n\n"
+    "      c = bytes[i + take]\n"
+    "      low = take == 1 ? lo : 0x80\n"
+    "      high = take == 1 ? hi : 0xBF\n"
+    "      break if c < low || c > high\n"
+    "      take += 1\n"
+    "    end\n"
+    "    if take == len\n"
+    "      out.write(bytes[i, len])\n"
+    "    else\n"
+    "      out << rep\n"
+    "    end\n"
+    "    i += take\n"
+    "  end\n"
+    "  out.to_s\n"
+    "end\n"
+    "def sp_str_scrub_bang(s : SpStr, rep : String) : SpStr\n"
+    "  old = s.to_s\n"
+    "  n = sp_utf8_scrub(old, rep)\n"
+    "  s.replace(n) if n != old\n"
+    "  s\n"
+    "end\n");
+  if (g.uses_str_scrub_bang && (g.has_freeze_call || g.uses_frozen_error))
+    buf_puts(&b,
+    "def sp_str_scrub_bang_frz(s : String, rep : String) : String\n"
+    "  n = sp_utf8_scrub(s, rep)\n"
+    "  return s if n == s\n"
+    "  raise FrozenError.new(\"can't modify frozen String: \#{s.inspect}\")\n"
+    "end\n"
+    "def sp_str_scrub_bang_frz(s : SpStr, rep : String) : SpStr\n"
+    "  t = s.to_s\n"
+    "  n = sp_utf8_scrub(t, rep)\n"
+    "  return s if n == t\n"
+    "  raise FrozenError.new(\"can't modify frozen String: \#{s.inspect}\")\n"
     "end\n\n");
 
   /* Ruby's Array#slice!: remove the slice in place and answer it (nil when the
