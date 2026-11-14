@@ -1,6 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-13 (iteration 5 of the resumed loop: **a `Data.define`
+Last updated: 2026-11-13 (iteration 6 of the resumed loop: **`String#encoding`,
+read off how the value is BUILT** — Spinel parses every source as UTF-8
+(`src/spinel_parse.c`), so a literal's encoding never depends on its bytes and
+the only tag this backend models is the ASCII-8BIT one a binary constructor
+gives. `cr_str_enc_name` answers the NAME statically: a String literal / an
+all-literal interpolation is UTF-8, a Symbol is US-ASCII while 7-bit and UTF-8
+beyond, `b` and a `pack` whose directives are not `U`/`u` and the no-argument
+`String.new`/`String.allocate` are ASCII-8BIT, and `dup`/`clone`/`freeze`/
+`encode`/`String.new(str)` keep their source's, while a local with exactly one
+write is followed as long as nothing mutates that name. The `encoding` arm emits
+`SpEncoding.new("<name>")` and claims no further — the runtime carries no tag, so
+a parameter or a method's answer keeps its named refusal (these programs PRINT
+the value: a wrong encoding is worse than the refusal). Two traps: Prism spells
+`t += "e"` as a call whose RECEIVER is the local read, so the walk saw "one
+write" and answered the FIRST value (Ruby's `+` takes the non-ASCII-only
+operand) — any `foo=`-shaped message on the name is now a rebind; and the answer
+REPLACES the call, so the receiver subtree is dropped, which is sound only for
+the pure shapes the rules allow (`pack` demands a literal array of literal
+elements, `String.new` demands no program `String` class). The same prelude was
+latent-wrong in four ways and is fixed: no `==` (so `Encoding::UTF_8 ==
+Encoding::UTF_8` was false), ASCII-8BIT rendered as `US-ASCII` (Ruby prints
+`#<Encoding:BINARY (ASCII-8BIT)>` for both names), no `ascii_compatible?`/
+`dummy?`, and `.class` printed `SpEncoding` where Ruby prints `Encoding`.
+Manifest delta exactly SEVEN programs (4 newly emitted, 3 prelude hashes); all
+seven run **PASS**, so 4 REFUSED→**PASS**, 3 baselined PASSes held, 0 regressions,
+no new DIFF. Gate green (2,110 emitted / 9,159, inventory clean at 33 rows,
+ledger agree=115/refuse=17/diverge=2). Counts at HEAD: **PASS 1,968 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,049** — the driver's next full run
+confirms, and the next adoption should read exactly that. `String#b` is NOT
+landed: a `b`→`dup` translation diverges (`test_binary_string_index_byte_offsets`
+— Ruby counts BYTES in an ASCII-8BIT `index`, CHARACTERS in a UTF-8 one, Crystal
+always bytes). Details in `experiments/2026-11-13-string-encoding-static-read.md`.
+Earlier — last updated: 2026-11-13 (iteration 5 of the resumed loop: **a `Data.define`
+
 member slot that holds a shared String** — `cr_ivar_is_spstr`'s
 synthesized-constructor walk dropped its `is_data` exclusion, matches a member
 by its literal Symbol KEYWORD as well as by positional index, and now also asks
@@ -2085,122 +2118,71 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Next: **Ruby's encoding facts on a String — `String#encoding`, with `String#b`
-as its sibling** — the largest BOUNDED names in the refusal frontier, measured
-this turn by a per-name breakdown of the biggest sole-obstacle bucket
-("method 'X' is not in the Crystal subset": `proc` 40, `method` 39,
-`Rational` 31, `class` 23, `Complex` 18, `ffi_func` 14, `lambda` 10,
-`define_method` 10 — every one a PARKED value model, `define_method` needing an
-analyzer scope per iteration 669; then `encoding` **8** and `strip!` 6, `lazy`
-6, `instance_exec` 6, `b` **5**, `slice!` 5, `setbyte` 5). `encoding` and `b`
-are ONE family: the corpus's BINARY-string programs (`"".b`, `"\xff".b`,
-`append_as_bytes`, `String.new(capacity: 16, encoding: Encoding::BINARY)`) ask
-what encoding a String has — `test_append_as_bytes_rooted`,
-`test_binary_string_append_integer_byte`, `test_binary_string_charset_bytes`
-are three of the eight. Ruby derives an encoding from the BYTES (an ASCII-only
-String is US-ASCII, valid UTF-8 with a non-ASCII byte is UTF-8, an invalid byte
-sequence is ASCII-8BIT) while `String#b`/`force_encoding` SET a tag that then
-sticks; Crystal's String has no encoding at all. The unblock is the
-`SpEncoding` value iterations 827/861 already carry (`Regexp#encoding`,
-`Encoding::UTF_8`/`US_ASCII`/`BINARY`, iteration 828's `cr_re_literal_enc_bits`
-ASCII-ness mapping) plus a run-time "valid UTF-8?" walk for a mutable `SpStr`
-buffer, so `p s.encoding` renders Ruby's `Encoding(US-ASCII)` text. Land the
-READ first and, if the sticky-tag model measures past one turn, answer
-`encoding` only where the bytes are static (a literal, a `.b` literal) and keep
-the named refusal elsewhere. Never a DIFF: a wrong encoding is worse than the
-refusal, and these programs PRINT the value.
+Counts at HEAD (the commit before this file's next edit is the `String#encoding`
+static-read rung): **PASS 1,968 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
+7,049**, manifest 2,110 emitted / 9,159, inventory clean at 33 rows (26
+structural, 7 environmental), nothing owed. `test/crystal_corpus_baseline.txt`
+still names the four new PASSes as REFUSED — re-baseline it only from a
+driver-owned FULL run.
 
-Then re-survey rather than guess: `bash scripts/crystal_buildfail_survey.sh
-.agent-loop/corpus/<newest>` (re-derive — `20261113-134701` predates iterations
-31-35 and 3-5; at that run the largest first-error cluster is 2 programs and 97
-of 105 are singletons) and `bash scripts/crystal_obstacle_survey.sh` for the
-refusal frontier. Its other big sole buckets are all parked with a measured
-blocker in BLOCKERS.md: the immutable-String mutator model (95 sole for `<<`,
-plus `strip!` 6 / `slice!` 5 / `upcase!` 3 / `scrub!` 3), an `instance variable
-with a poly/unknown type` (164), the exception-class catch mapping (174 — 14
-PASS for 34 new divergences, do NOT re-run that probe), pattern matching (79),
-lambda/proc (84), a keyword-argument hash in a positional position (51) and a
-call on a class value (29).
+Next: **re-survey, then the definite-String mutator rung.** The bounded names in
+the refusal frontier are consumed — `encoding` (8 sole-obstacle programs) landed
+this iteration and its four leftovers are named below — and every other big sole
+name is a PARKED model with a measured blocker in BLOCKERS.md (`proc` 40,
+`method` 39, `Rational` 31, `class` 23, `Complex` 18, `ffi_func` 14, `lambda`
+10, `define_method` 10). So:
 
-RECIPE worth reusing (it produced the numbers above in about a minute): the
-corpus run's per-program `.emit` logs name the refusal WITH the method name, so
-`grep -l "not in the Crystal subset" .agent-loop/corpus/<run>/logs/*.emit` →
-map the stems back to paths through `<run>/list.txt` (key = path with `/`→`_`
-and `.rb` dropped) → re-emit that list with `SPINEL_CRYSTAL_WHYS=1` (1,096
-programs at 8 jobs) → keep only programs whose ENTIRE why set is
-`method 'NAME' is not in the Crystal subset` and count NAME. The obstacle
-survey itself normalizes every quoted name to 'X', which is why the bucket
-looked undifferentiated.
+1. Re-derive the frontier: `bash scripts/crystal_buildfail_survey.sh
+   .agent-loop/corpus/<newest>` (the newest run predates the last few iterations)
+   and `bash scripts/crystal_obstacle_survey.sh`, plus the per-name RECIPE that
+   produced the counts above: `grep -l "not in the Crystal subset"
+   <run>/logs/*.emit` → map the stems back to paths through `<run>/list.txt`
+   (key = path with `/`→`_` and `.rb` dropped) → re-emit that list with
+   `SPINEL_CRYSTAL_WHYS=1` (8 jobs, ~1 min for 1,096 programs) → keep only
+   programs whose ENTIRE why set is that one method name and count the name.
+   (The obstacle survey normalizes every quoted name to 'X', which is why the
+   bucket looks undifferentiated.)
+2. The cheapest BOUNDED rung the last frontier showed is the in-place String
+   mutators on a receiver that is definitely a mutable copy: `strip!` 6 sole
+   programs, `slice!` 5, `setbyte` 5, `upcase!` 3, `scrub!` 3. Iteration 815
+   already does exactly this for `clear` — a `clear` on a String-literal receiver
+   emits `SpStr.wrap(recv).clear` — so the shape is proven; check which of those
+   names reach the same gate (a literal receiver, or a local whose only write is
+   one) and land the names whose manifest delta is all gains. `setbyte` and
+   `slice!` already have SpStr helpers (`sp_str_setbyte`, `sp_mut_slice`), so for
+   those the work is the RECEIVER gate, not a new helper. Do NOT widen the
+   immutable-String model: the frozen bit landed for user objects (iteration 916)
+   and for a statically frozen String receiver (917/918) and `x.freeze` on a
+   definite String registers `SpFrz`, so a mutator rung must keep that check.
 
-Measured this turn and REUSABLE: **a class body is emitted before the
-top-level statements bind their locals**, so any fact a class declaration asks
-about a `new`/`with` ARGUMENT must use `cr_value_is_spstr_unordered` (follows
-the local to its single write) rather than the emission-order sets
-(`spstr_locals`); `cr_ivar_is_spstr`'s Struct walk had the same blind spot for a
-positional site whose argument is a local. Second: a manifest delta of exactly
-one program IS the regression proof — no pair run is needed, because no other
-emitted file changed (`crystal_emission_manifest.sh check` names the delta).
-Third: `cr_ivar_is_spstr` is consulted by the declaration, both constructors,
-the `with` signature, `to_h`, `inspect`, `==`/`hash` and the `sp_ivar_set` arm,
-so one scan change re-spells the whole Data surface — that is why a delta of
-one is possible at all.
+Carried, still the frontier's big items, each PARKED with its measured unblock in
+BLOCKERS.md: the immutable-String mutator model (95 sole for `<<`), an `instance
+variable with a poly/unknown type` (164), the exception-class catch mapping (174
+— measured 14 PASS for 34 new divergences, do NOT re-run that probe), pattern
+matching (79), lambda/proc (84), a keyword-argument hash in a positional position
+(51), a call on a class value (29), and the emitted-union MEMBER LIST (one `case`
+arm per member) that every poly-dispatch rung keeps asking for.
 
-Carried, still current — measured at iteration 4 and REUSABLE: **attribute a
-rung's PASSes with a HEAD-vs-change pair, not against the newest full run**
-(`20261113-134701` predates iterations 31-35). A REFUSED call emits `nil` into
-the enclosing expression, so the obstacle a WHYS log names can sit on a LATER
-line than the real gap. This emitter's `Data.define` classes are `record`-style
-value types whose body already carries
-`initialize`/`members`/`to_h`/`deconstruct`/`with`/`inspect`, and there is no
-common Crystal `Data` type to hang a shared method on (so
-`test_data_reopen_method`'s `class Data; def as_json; to_h; end; end` needs the
-class-value/superclass model, NOT a name gate).
+Leftovers of the `encoding` family, measured this turn so they are not
+re-derived: `test_encoding_ascii_compatible` and `test_poly_string_encoding` stop
+at a method PARAMETER receiver (`def escape_html(string)`, `def enc_of(v)`),
+`test_string_empty_constructor_encoding` at a method's RETURNED value and at
+`String.new(encoding:)`, `test_string_plus_encoding_ascii_only_binary` at `+`'s
+compatibility rule, and all five `b`-only programs at the binary-string byte/char
+representation (`test_binary_string_index_byte_offsets` is the proof). A runtime
+poly `encoding` helper is NOT the answer: the runtime stores no tag, so a `pack`
+result would answer UTF-8.
 
-Measured at iteration 35 and REUSABLE (do not re-derive): a class-VALUE receiver
-(`Crash.call(x)`, `Box.new(x)`) is never `ty_is_object`, so `user_meth` is 0 and
-the call emitter's `callee` is NULL there — any argument rule keyed on `callee`
-is silently skipped for every `def self.m(...)` until it goes through
-`cr_callee_class_scope` (the `NK_ConstantReadNode` + `is_cmethod` walk that
-`cr_callee_scope_of_node` and therefore the arity raise already trust).
-
-Measured at iteration 3 and REUSABLE: a builtin Ruby class the program REOPENS
-(`class Numeric; def default_marker = true; end`) is an INDEXED ClassInfo, so an
-ancestor walk lands on it and `ClassInfo.parent` never shows a builtin — read
-the builtin's facts from the class NAME, gated by `is_builtin_reopen`. And a
-`Struct.new(:a) do … end` / `Data.define … do … end` body's statements never
-complete a parent chain to the ClassNode the analyzer synthesizes: read the
-class body DOWN its class-node subtree (`cr_class_body_includes_comparable`),
-not through `an_parent_map`.
-
-Measured at iteration 32 (do not re-measure): the rest of the `Struct.new` +
-`instance_variable_set` family is settled by the 513-program subset run — only
-`test_poly_ivar_set_frozen` and `test_struct_keyword_init_inspect` differ from
-run `20261113-134701`, and `test_defined_ivar_attr_writer` must stay REFUSED
-(`defined?(@ivar)` is a runtime fact; the refusal now names it). Do NOT lift
-`cr_struct_extra_ok` without a per-ivar assigned bit.
-
-Also measured and not a rung: `test_time_year_zero_padded` diverges only on
-`Time.utc(10000, 1, 1)` (Crystal's Time stops at year 9999);
-`test_array_eql_to_ary_operand` needs `==`/`eql?` on POLY array parameters (the
-poly-container model); `test_defined_ivar_attr_writer`'s divergence is not
-Struct-specific, so a Struct-only `defined?` fix would not lift it.
-
-Adoption notes (carried forward, re-measured at iteration 5):
-- Count from the run's own `results.txt`. Run `20261113-134701` is PASS 1,952 /
-  DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 7,067; iterations 31-35 land 8
-  more PASSes, iteration 3 moves `test_boxed_comparable_builtin_default`
-  DIFF→PASS and lands 1, iteration 4 lands 5 REFUSED→PASS with one
-  REFUSED→BUILDFAIL exposure and iteration 5 closes that exposure as a PASS, so
-  the next run should read **1,964 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 /
-  REFUSED 7,053** (the manifest at HEAD agrees: 2,106 emitted / 7,053 refused).
-- `crystal_diff_inventory.sh` (no args, against the committed baseline) is CLEAN
-  at 33 rows (26 structural, 7 environmental) and nothing is owed.
-  `test_dir_entries_children` and
-  `test_ivar_recv_before_boxed_index_user_brackets` are DIFF in the baseline, so
-  their rows are NOT stale — leave them.
-- `test_crystal_struct` and `test_promote_typed_sinks_more` are not in
-  `scripts/crystal_corpus_list.sh`; both checked at iteration 35 (PASS / REFUSED).
-- The difference ledger carries two standing NOTEs (`p25_diverge_hash_pair_is_array`,
-  `p25_diverge_bool_class_identity` now agree) — pre-existing, unrelated to the
-  rungs; promoting them is a ledger change, so do it deliberately, not in a
-  rung's commit.
+REUSABLE measurement facts, each worth a probe to learn: a manifest delta of
+exactly N programs IS the regression proof — run those N through
+`scripts/crystal_corpus.sh` against the baseline and nothing else can move; a
+class body is emitted BEFORE the top-level statements bind their locals, so a
+fact a declaration asks about an argument needs `cr_value_is_spstr_unordered`,
+not the emission-order sets; an operator-assignment's target reads like a plain
+receiver, so any single-write-based walk must exclude `foo=` messages; an answer
+that REPLACES a call drops the receiver subtree, so every rule must follow only
+pure shapes; and the corpus oracle runs CRuby 4.0.9 WITHOUT
+`--enable-frozen-string-literal`, so a String literal there is MUTABLE — a pinned
+`.expected` can lag that oracle drift (`test_slice_length_overflow` and
+`test_string_index_write_boxed` were both measured against live CRuby, not the
+file).

@@ -24443,6 +24443,172 @@ static int cr_struct_extra_ok(CrGen *g, ClassInfo *ci) {
   return 1;
 }
 
+/* A program class of that name: its constructor and methods are the program's
+   own, so a builtin spelling of the same name cannot be folded away. */
+static int cr_class_named(CrGen *g, const char *n) {
+  for (int i = 0; i < g->c->nclasses; i++)
+    if (g->c->classes[i].name && sp_streq(g->c->classes[i].name, n)) return 1;
+  return 0;
+}
+
+/* Ruby's String#encoding, read statically. Spinel parses every source as
+ * UTF-8 (src/spinel_parse.c), so a String literal is UTF-8 whatever its bytes
+ * are; a Symbol takes US-ASCII when its bytes are 7-bit and UTF-8 otherwise;
+ * the binary constructors (`b`, a `pack` whose directives are not U, the
+ * no-argument `String.new` and `String.allocate`) answer ASCII-8BIT; and
+ * `dup`, `clone`, `freeze`, `encode` and `String.new(str)` keep their
+ * source's. A local with exactly one write is followed while nothing mutates
+ * that name in place. Answers NULL when the encoding is not statically known:
+ * the runtime carries no tag for it, so a value from a parameter or an
+ * unrecognised call keeps the named refusal instead of guessing. */
+static const char *cr_str_enc_name(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 4) return NULL;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_str_enc_name(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_StatementsNode) {
+    int n = 0;
+    const int *bs = nt_arr(g->nt, id, "body", &n);
+    if (n == 0) return NULL;
+    return cr_str_enc_name(g, bs[n - 1], depth + 1);
+  }
+  if (k == NK_StringNode) return "UTF-8";
+  if (k == NK_InterpolatedStringNode) {
+    int n = 0;
+    const int *els = nt_arr(g->nt, id, "elements", &n);
+    for (int i = 0; i < n; i++)
+      if (nt_kind(g->nt, els[i]) != NK_StringNode) return NULL;
+    return "UTF-8";
+  }
+  if (k == NK_SymbolNode) {
+    const char *v = nt_str(g->nt, id, "value");
+    size_t vlen = nt_str_len(g->nt, id, "value");
+    if (!v) return NULL;
+    for (size_t i = 0; i < vlen; i++)
+      if ((unsigned char)v[i] >= 0x80) return "UTF-8";
+    return "US-ASCII";
+  }
+  if (k == NK_LocalVariableReadNode) {
+    const char *lname = nt_str(g->nt, id, "name");
+    Scope *sc = comp_scope_of(g->c, id);
+    int wv = cr_local_single_write_value(g, id);
+    if (!lname || !sc || wv < 0) return NULL;
+    static const char *const mutators[] = {
+      "<<", "[]=", "concat", "prepend", "insert", "setbyte", "replace",
+      "clear", "slice!", "squeeze!", "upcase!", "downcase!", "capitalize!",
+      "swapcase!", "chomp!", "chop!", "strip!", "lstrip!", "rstrip!",
+      "delete!", "force_encoding", "encode!", "scrub!", "unicode_normalize!",
+      "push", "append", "unshift", "pop", "shift", "delete", "delete_at",
+      "fill", "map!", "collect!", "sort!", "sort_by!", "reverse!", "compact!",
+      "flatten!", "uniq!", "select!", "filter!", "reject!", "keep_if",
+      "delete_if", NULL };
+    for (int c2 = 0; c2 < g->nt->count; c2++) {
+      if (nt_kind(g->nt, c2) != NK_CallNode) continue;
+      int r2 = nt_ref(g->nt, c2, "receiver");
+      if (r2 < 0 || nt_kind(g->nt, r2) != NK_LocalVariableReadNode) continue;
+      const char *rn = nt_str(g->nt, r2, "name");
+      if (!rn || !sp_streq(rn, lname) || comp_scope_of(g->c, r2) != sc)
+        continue;
+      const char *cn = nt_str(g->nt, c2, "name");
+      if (!cn) continue;
+      for (int m = 0; mutators[m]; m++)
+        if (sp_streq(cn, mutators[m])) return NULL;
+      /* a compound assignment (`t += "e"`, `t ||= String.new`) rebinds the
+         name to a value the walk has not seen, and Ruby's `+` picks the
+         encoding of the operand that is not ASCII-only. Any `foo=`-shaped
+         message (a setter, an operator-assign) is taken as a rebind. */
+      size_t cl = strlen(cn);
+      if (cl > 1 && cn[cl - 1] == '=' && !sp_streq(cn, "==") &&
+          !sp_streq(cn, "!=") && !sp_streq(cn, "<=>") &&
+          !sp_streq(cn, "<=") && !sp_streq(cn, ">="))
+        return NULL;
+    }
+    return cr_str_enc_name(g, wv, depth + 1);
+  }
+  if (k != NK_CallNode) return NULL;
+  const char *cname = nt_str(g->nt, id, "name");
+  if (!cname) return NULL;
+  int recv = nt_ref(g->nt, id, "receiver");
+  int argc = 0;
+  const int *av = call_args(g->nt, id, &argc);
+  if (nt_ref(g->nt, id, "block") >= 0) return NULL;
+  if (argc == 0 && sp_streq(cname, "b"))
+    return cr_str_enc_name(g, recv, depth + 1) ? "ASCII-8BIT" : NULL;
+  /* `dup`, `clone`, `freeze` and `encode` keep the encoding: with no
+     default_internal set, Ruby's no-argument `encode` answers a copy in the
+     receiver's own encoding. */
+  if (argc == 0 && (sp_streq(cname, "dup") || sp_streq(cname, "clone") ||
+                    sp_streq(cname, "freeze") || sp_streq(cname, "encode")))
+    return cr_str_enc_name(g, recv, depth + 1);
+  if (sp_streq(cname, "pack") && argc == 1 &&
+      nt_kind(g->nt, av[0]) == NK_StringNode) {
+    /* Every directive but U answers the binary tag. The answer replaces the
+       whole call, so the receiver has to be a literal the emission can drop:
+       an element that is a call would lose its side effect. */
+    const char *fmt = nt_str(g->nt, av[0], "value");
+    size_t flen = nt_str_len(g->nt, av[0], "value");
+    if (!fmt) return NULL;
+    for (size_t i = 0; i < flen; i++)
+      if (fmt[i] == 'U' || fmt[i] == 'u') return NULL;
+    int pr = nt_ref(g->nt, id, "receiver");
+    if (pr < 0 || nt_kind(g->nt, pr) != NK_ArrayNode) return NULL;
+    int en = 0;
+    const int *es = nt_arr(g->nt, pr, "elements", &en);
+    for (int i = 0; i < en; i++)
+      switch (nt_kind(g->nt, es[i])) {
+        case NK_IntegerNode: case NK_FloatNode: case NK_StringNode:
+        case NK_SymbolNode: case NK_NilNode: case NK_TrueNode:
+        case NK_FalseNode: break;
+        default: return NULL;
+      }
+    return "ASCII-8BIT";
+  }
+  /* String.new / String.allocate: the empty constructor starts binary, the
+     copy keeps its argument's encoding. */
+  if (recv >= 0 &&
+      (nt_kind(g->nt, recv) == NK_ConstantReadNode ||
+       nt_kind(g->nt, recv) == NK_ConstantPathNode) &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "",
+               "String") && !cr_class_named(g, "String")) {
+    if (sp_streq(cname, "allocate") && argc == 0) return "ASCII-8BIT";
+    if (sp_streq(cname, "new") && argc == 0) return "ASCII-8BIT";
+    if (sp_streq(cname, "new") && argc == 1)
+      return cr_str_enc_name(g, av[0], depth + 1);
+  }
+  return NULL;
+}
+
+/* The expression is Ruby's Encoding value: a String/Symbol `encoding` read
+   this file can name statically, or an `Encoding::NAME` constant. Its Crystal
+   spelling is SpEncoding, whose Ruby class name is Encoding. */
+static int cr_expr_is_encoding_value(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 3) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_expr_is_encoding_value(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_LocalVariableReadNode) {
+    int wv = cr_local_single_write_value(g, id);
+    return wv >= 0 && cr_expr_is_encoding_value(g, wv, depth + 1);
+  }
+  if (k == NK_ConstantPathNode) {
+    int p = nt_ref(g->nt, id, "parent");
+    const char *owner = (p >= 0 && nt_kind(g->nt, p) == NK_ConstantReadNode)
+        ? nt_str(g->nt, p, "name") : NULL;
+    return owner && sp_streq(owner, "Encoding") &&
+           cr_encoding_name_of(nt_str(g->nt, id, "name")) != NULL &&
+           !cr_lexical_type_decl(g, id, "Encoding");
+  }
+  if (k != NK_CallNode) return 0;
+  const char *cname = nt_str(g->nt, id, "name");
+  if (!cname) return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (nt_ref(g->nt, id, "block") >= 0 || argc != 0) return 0;
+  if (sp_streq(cname, "encoding"))
+    return cr_str_enc_name(g, nt_ref(g->nt, id, "receiver"), 0) != NULL;
+  return 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -32108,6 +32274,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* String#encoding and Symbol#encoding, read from how the value is built
+     (cr_str_enc_name): Spinel's strings are UTF-8 except for the ASCII-8BIT
+     tag a binary constructor gives, and the runtime carries no tag, so a value
+     whose construction is not statically known keeps its named refusal. A
+     Regexp receiver is the arm above's. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "encoding") &&
+      comp_ntype(g->c, recv) != TY_REGEX) {
+    const char *en = cr_str_enc_name(g, recv, 0);
+    if (en) {
+      g->uses_re_encoding = 1;
+      buf_printf(b, "SpEncoding.new(\"%s\")", en);
+      return 1;
+    }
+  }
+
   /* Ruby's Time#utc / #getlocal (no argument) answer a Time in the UTC / local
      zone; Crystal spells those to_utc / to_local. The argument-taking
      getlocal(offset) and the in-place gmtime/localtime are refused by the
@@ -32393,6 +32574,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
     if (render) {
+      /* An Encoding value's Ruby class is Encoding; its Crystal spelling is
+         the small SpEncoding value (see cr_str_enc_name), whose .class would
+         otherwise print SpEncoding. */
+      if (cr_expr_is_encoding_value(g, recv, 0)) {
+        buf_puts(b, "SpClassName.new(\"Encoding\")");
+        return 1;
+      }
       /* A blockless `Range#sort_by` is Ruby's Enumerator; the value is the
          materialized sorted Array (see the sort_by arm), so name the Ruby
          class directly, as the module case above does. */
@@ -46536,10 +46724,38 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  def initialize(@name : String)\n"
     "  end\n"
     "  def inspect(io : IO) : Nil\n"
-    "    io << \"#<Encoding:\"; io << @name; io << \">\"\n"
+    /* Ruby prints the ASCII-8BIT encoding under its other name (probed:
+       Encoding::ASCII_8BIT.inspect and Encoding::BINARY.inspect are both
+       `#<Encoding:BINARY (ASCII-8BIT)>` -- one object, one rendering). */
+    "    io << \"#<Encoding:\"\n"
+    "    io << (@name == \"ASCII-8BIT\" ? \"BINARY (ASCII-8BIT)\" : @name)\n"
+    "    io << \">\"\n"
     "  end\n"
     "  def to_s(io : IO) : Nil\n"
     "    io << @name\n"
+    "  end\n"
+    /* Encoding objects are singletons in Ruby, so `==` compares the encoding,
+       not the value that carries it: Encoding::UTF_8 == Encoding::UTF_8 is true
+       while Encoding::UTF_8 == Encoding::BINARY is false (both probed). */
+    "  def ==(other) : Bool\n"
+    "    other.is_a?(SpEncoding) && other.name == @name\n"
+    "  end\n"
+    "  def eql?(other) : Bool\n"
+    "    self == other\n"
+    "  end\n"
+    "  def hash(hasher) : Int32\n"
+    "    @name.hash(hasher)\n"
+    "  end\n"
+    /* The ASCII-compatibility and dummy facts of the encoding names this value
+       can carry, probed against CRuby 4.0.9: UTF-8, US-ASCII, ASCII-8BIT,
+       ISO-8859-1, EUC-JP and Windows-31J are all ASCII-compatible and none is a
+       dummy, while the UTF-16/UTF-32 family is not (and UTF-16/UTF-32 without a
+       byte order are dummies). */
+    "  def ascii_compatible? : Bool\n"
+    "    !(@name.starts_with?(\"UTF-16\") || @name.starts_with?(\"UTF-32\"))\n"
+    "  end\n"
+    "  def dummy? : Bool\n"
+    "    @name == \"UTF-16\" || @name == \"UTF-32\"\n"
     "  end\n"
     "end\n"
     "def sp_re_encoding_src(s : String) : SpEncoding\n"

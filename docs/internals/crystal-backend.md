@@ -22292,3 +22292,61 @@ which is the parked boxed-container / emitted-union-member model, and widening
 the nil arm alone moves it REFUSED→BUILDFAIL; `test_data_with_poly_member_coerce`
 refuses on the poly/unknown ivar declaration itself. Recorded in
 `experiments/2026-11-13-data-member-shared-string-slot.md`.
+
+Iteration 6 of the resumed loop lands `String#encoding` as a STATIC read. Spinel
+parses every source as UTF-8 (`src/spinel_parse.c`: a literal takes UTF-8 even
+under `# encoding: binary`), so a String literal's encoding never depends on its
+bytes — the only tag this backend models is the ASCII-8BIT one a binary
+constructor gives. `cr_str_enc_name` therefore reads the name off how the value
+is BUILT: a String literal and an all-literal interpolation are UTF-8, a Symbol
+is US-ASCII while its bytes are 7-bit and UTF-8 beyond that, `b` and a `pack`
+whose directives are not `U`/`u` and the no-argument `String.new`/
+`String.allocate` are ASCII-8BIT, `dup`/`clone`/`freeze`/`encode`/
+`String.new(str)` keep their source's, and a local with exactly one write is
+followed while nothing mutates that name. The arm answers only that far: the
+runtime carries no encoding tag, so a parameter, a method's answer or a mutation
+history keeps the named refusal, which is the honest answer rather than a guess
+— these programs PRINT the value, and a wrong encoding is worse than the refusal.
+
+Two traps the probes caught. First, an operator-assignment on a local
+(`t = String.new; t += "é"`) is a call node whose RECEIVER is the local read, so
+`cr_local_single_write_value` still reports a single write and the walk answered
+the first value's ASCII-8BIT where Ruby's `+` takes the encoding of the operand
+that is not ASCII-only; any `foo=`-shaped message on the name is now a rebind
+(`==`, `!=`, `<=>`, `<=`, `>=` excepted). Second, the answer REPLACES the whole
+call, so the receiver subtree is never emitted and its side effects vanish —
+sound only because every rule follows a pure shape, which is why `pack` demands
+an array LITERAL of literal elements and `String.new` demands that the program
+declare no `String` class of its own.
+
+Same area, same prelude: `class SpEncoding` had no `==` (Crystal's identity
+answer made `Encoding::UTF_8 == Encoding::UTF_8` false where CRuby says true),
+rendered ASCII-8BIT as `US-ASCII` (Ruby prints one object as
+`#<Encoding:BINARY (ASCII-8BIT)>` for both `BINARY` and `ASCII-8BIT`), and had
+no `ascii_compatible?`/`dummy?` (every encoding this backend produces is
+ASCII-compatible and none is a dummy, as in CRuby), and its `.class` printed
+`SpEncoding` where Ruby prints `Encoding` (the print-context fold, gated the same
+way the builtin-module fold is, with iteration 861's `Encoding`-namesake guard).
+
+Measured: `crystal_emission_manifest.sh generate` names a delta of exactly SEVEN
+programs — the four REFUSED→emitted targets (`test_encoding_class_queries`,
+`test_encoding_constant_compare`, `test_float_hex_encoding_isa_bool_wave10`,
+`test_string_encoding`) and three whose hash moved with the prelude
+(`test_builtin_const_path_beside_nested_namesake`,
+`test_regexp_encoding_introspection`, `test_regexp_literal_encoding_options`);
+all seven run through the corpus harness report **7 PASS** — so the three
+baselined PASSes hold, four move REFUSED→**PASS**, 0 regressions, no new DIFF (no
+inventory row owed). Gate green (manifest 2,110 emitted / 9,159, inventory clean
+at 33 rows, ledger agree=115/refuse=17/diverge=2 unchanged). Counts at HEAD:
+**PASS 1,968 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,049** (the
+driver's next full run confirms). `String#b` is NOT landed with it:
+`test_binary_string_index_byte_offsets` shows a `b` → `dup` translation diverges,
+because Ruby counts BYTES in an ASCII-8BIT `index` and CHARACTERS in a UTF-8 one
+while Crystal always counts bytes, and every `+`-encoding target needs `b` too.
+The four remaining sole-`encoding` programs stop at receivers the static walk
+cannot see — a method parameter (`test_encoding_ascii_compatible`,
+`test_poly_string_encoding`), a method's returned value
+(`test_string_empty_constructor_encoding`) and `+`'s compatibility rule
+(`test_string_plus_encoding_ascii_only_binary`) — which is the parked
+per-call-site parameter model, not a name table. Recorded in
+`experiments/2026-11-13-string-encoding-static-read.md`.
