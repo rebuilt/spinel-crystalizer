@@ -22871,3 +22871,56 @@ Counts at HEAD: **PASS 1,988 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
 ELEMENT receiver (Ruby mutates the element in place; the emitted element is a copy
 — the parked mutable-ELEMENT model) and the frozen-literal mutator receiver.
 `experiments/2026-11-15-array-slice-bang-boxed-index.md` has the probes.
+
+**Phase: `Hash#values_at`/`#fetch_values` over the boxed hash; multi-argument
+`String#prepend` refused by name** (iteration 11, 2026-11-15). Closed iteration
+10's honesty debt. The receiver is the boxed carrier the pin does not *name* —
+`(1..40).to_h { |i| ["k#{i}", i*10] }` emits `sp_to_h(...) :
+Hash(SpValue, SpValue)` while the analyzer calls it `TY_POLY_POLY_HASH` — met by
+an `Array(String)` key array, which the shipped `Hash(K, V)`/`Array(K)` helper
+cannot type. The keys now stay RAW at the call site and a boxed helper takes any
+key array: `sp_hash_values_at_boxed` boxes each key and pads a miss with nil,
+`sp_hash_fetch_values_boxed` fills `KeyError#key` through the `sp_hash_key_field`
+helper `sp_hash_fetch_any` already uses (boxing at the CALL SITE, the first
+attempt, only moves the error to `KeyError#sp_key=`, which takes the Raw union;
+and the names are distinct rather than overloads so the pinned-boxed-local path,
+which does box its keys, keeps its own spelling). Both ride their own
+`uses_*_boxed` flags: sharing the shipped blocks re-emitted every typed-helper
+program. Probes (built `--release`, diffed against CRuby 4.0.9): `[50, 10]`,
+`[50, 10]`, `[50, nil]`, `key not found: "nope"`, `"nope"` all byte-identical;
+the one residual, `e.receiver.class` answering `SpValue` for `Hash`, is
+identical on the TYPED path — the parked class-value rendering, not a new
+divergence. The hand-patch that proved the overload also DISPROVED the plan's
+premise: `test_shift_slice_values_at_recv_root` is a four-seam program (the
+values_at overload, then a `def title = "lit".dup` method tail that needs the
+mutable-String model, then multi-argument `String#prepend`, then `Array#shift(-1)`
+Ruby's `negative array size` text), so it cannot PASS yet. Its real first
+remaining build error is refused by name instead — `String#prepend` with two or
+more arguments, inside the maybe-SpStr mutator block and guarded by
+`cr_any_method_named` so a program's own `prepend` (the baselined PASS
+`test_share_strings_prepend_override`, a `class String` reopen) keeps its method.
+Ruby prepends the arguments FORWARD (`s.prepend("a","b")` is `"ab"+s`), so an
+in-place chain would have to run BACKWARDS; the fold was left unlanded because
+the four other programs mentioning that shape are honest refusals today and a
+fold only trades each for a next-seam build error.
+
+Measured: the manifest delta is **exactly one** program of 9,159 (2,132 → 2,131
+emitted, 7,027 → 7,028 refused) — `test_shift_slice_values_at_recv_root`
+BUILDFAIL→REFUSED, which is the status `test/crystal_corpus_baseline.txt` already
+records, so the debt is closed. A 10-program subset through
+`scripts/crystal_corpus.sh` (both typed-helper users, the reopen program, the
+multi-argument array `prepend` users, the target) reports 7 PASS / 3 REFUSED with
+**every row equal to the baseline: 0 PASS regressions, 0 new DIFF**, the inventory
+untouched at 33 rows. Gate green: build, refusal gate, manifest (9,159 programs,
+2,131 emitted), inventory (33 classified rows), difference ledger (agree=115
+refuse=17 diverge=2). The refusal arm lives in a
+`cr_str_prepend_multi_refuse` helper rather than inline, so the 9,576-line
+`cr_emit_call_special` does not grow: the emission manifest `check` re-passed
+identical after the extraction and the fast gate went green again.
+
+Counts at HEAD: **PASS 1,988 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+7,028** expected (no PASS move: the gated program is a refusal, and no other
+program's emitted bytes changed). What stays refused: the `SpStr` zero-argument
+bang set, the block parameter over `split`/`lines`/`chars` (the mutable-ELEMENT
+model), and this program's three remaining seams.
+`experiments/2026-11-15-hash-values-at-on-boxed-hash.md` has the probes.

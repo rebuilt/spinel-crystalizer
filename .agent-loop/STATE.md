@@ -1,6 +1,54 @@
 # Loop state
 
-Last updated: 2026-11-15 (iteration 18 of the resumed loop, the driver's ninth:
+Last updated: 2026-11-15 (iteration 19 of the resumed loop, the driver's tenth:
+**`Hash#values_at`/`#fetch_values` over the BOXED hash, and multi-argument
+`String#prepend` refused by name** — the handoff's premise ("the `values_at`
+overload is all that stands between `test_shift_slice_values_at_recv_root` and
+PASS") was DISPROVED by hand-patching the emitted `.cr` in dependency order: it
+is a FOUR-seam program. Seam 1, the boxed hash met by a typed key array
+(`table()` emits `sp_to_h(...) : Hash(SpValue, SpValue)`, the analyzer calls it
+`TY_POLY_POLY_HASH`, the key array stays `Array(String)`), is LANDED: the keys
+now stay RAW at the call site and a boxed helper takes any key array —
+`sp_hash_values_at_boxed` boxes each key and pads a miss with nil,
+`sp_hash_fetch_values_boxed` fills `KeyError#key` through the `sp_hash_key_field`
+helper `sp_hash_fetch_any` already uses (iteration 18's attempt boxed at the CALL
+SITE and only moved the error to `KeyError#sp_key=`, which takes the Raw union;
+and the names are DISTINCT, not overloads, because a pinned boxed local boxes its
+keys at the call site and the more specific receiver overload would then win and
+re-create that error). Both ride their OWN `uses_*_boxed` flags — sharing the
+shipped `uses_hash_values_at`/`uses_key_error_key` blocks re-emitted every
+typed-helper program. Probed byte-identical to CRuby for `[50, 10]`, `[50, nil]`,
+`key not found: "nope"` and `e.key`; the one residual, `e.receiver.class`
+answering `SpValue` for Ruby's `Hash`, is IDENTICAL on the typed path (the same
+`e.sp_receiver = sp_box(h)`), so it is the parked class-value rendering, not a new
+divergence. Seam 2 (`def title = "lit".dup` must answer an `SpStr`: the mutator
+CALLS already take the SpStr helpers on that receiver while the body emits a plain
+Crystal `String`) is the parked mutable-String model's method-tail hole; seam 3,
+multi-argument `String#prepend`, is refused BY NAME this iteration — Ruby prepends
+its arguments FORWARD (`s.prepend("a","b")` is `"ab"+s`) so an in-place `SpStr`
+chain must run BACKWARDS, and the four other programs mentioning that shape are
+honest refusals today, so a fold would only trade each for a next-seam build
+error; seam 4 is `Array#shift(-1)`'s Ruby `negative array size` text. The refusal
+is guarded by `cr_any_method_named` because the baselined PASS
+`test_share_strings_prepend_override` reopens `class String` with its own
+`prepend(a, b)` and `cr_user_method_ok` does NOT see a reopened builtin.
+Measured: the manifest delta is EXACTLY **1** program of 9,159 (2,132 → 2,131
+emitted, 7,027 → 7,028 refused) — `test_shift_slice_values_at_recv_root`
+BUILDFAIL→REFUSED, the status the baseline already records, so iteration 10's
+honesty debt is closed. A 10-program subset (both typed-helper users, the reopen
+program, the multi-argument array `prepend` users, the target) reports 7 PASS /
+3 REFUSED with EVERY ROW EQUAL TO THE BASELINE: 0 PASS regressions, 0 new DIFF,
+the inventory untouched at 33 rows. Gate green: build, refusal gate, manifest
+(9,159 programs, 2,131 emitted), inventory (33 classified rows), difference
+ledger (agree=115 refuse=17 diverge=2, the two advisory NOTEs unchanged; the
+refusal arm was then extracted into `cr_str_prepend_multi_refuse` so the 9,576-line
+`cr_emit_call_special` does not grow, and the manifest `check` re-passed identical
+plus the fast gate went green again). Counts
+at HEAD: **PASS 1,988 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 7,028**
+(no PASS move — the gated program is a refusal); the driver's next full run
+confirms.
+
+Earlier — last updated: 2026-11-15 (iteration 18 of the resumed loop, the driver's ninth:
 **`Array#slice!` with a boxed or parenthesised index — Ruby's `to_int` and the
 run-time Range split** — the handoff named the AST test
 `nt_kind(argv[0]) == NK_RangeNode` as the miss, and it is one, but unwrapping the
@@ -2472,55 +2520,86 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 ## NEXT
 
 Counts at HEAD (the commit this file's next edit describes is the
-**`Array#slice!` boxed / parenthesised index** rung — see the header above): **PASS
-1,988 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,027**, manifest 2,132
-emitted / 9,159, inventory clean at 33 rows (26 structural, 7 environmental),
-NOTHING owed — the rung landed no DIFF, so no row was added.
-`test/crystal_corpus_baseline.txt` lags HEAD by every uncounted gain of the recent
-iterations (this rung's two, iteration 17's one, iteration 16's three, iteration
-15's three, iteration 14's three and the earlier `test_gc_str_arg_rooted`,
-`test_bundle_file_a`, `test_each_codepoint_block`,
+**`Hash#values_at`/`#fetch_values` over the BOXED hash + multi-argument
+`String#prepend` named refusal** rung — see the header above): **PASS 1,988 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 7,028** EXPECTED at the next
+driver run — **no PASS move**: BUILDFAIL −1 and REFUSED +1, because the manifest
+delta is EXACTLY one program (`test_shift_slice_values_at_recv_root`
+emitted→`-`, which is the status the baseline already records, so iteration 10's
+honesty debt is closed). Manifest 2,131 emitted / 9,159, inventory clean at 33
+rows (26 structural, 7 environmental), NOTHING owed.
+`test/crystal_corpus_baseline.txt` still lags HEAD by every uncounted gain of the
+recent iterations (iteration 10's two, iteration 17's one, iteration 16's three,
+iteration 15's three, iteration 14's three and the earlier
+`test_gc_str_arg_rooted`, `test_bundle_file_a`, `test_each_codepoint_block`,
 `test_each_codepoint_widened_receiver`, `test_scrub_bang_in_place`,
 `test_straight_line_append_accumulator`, `test_string_concat_value_snapshot`);
-re-baseline it only from a driver-owned FULL run. Of the four programs this rung
-emits for the first time, the baseline has two as REFUSED that now PASS, one
-(`test_float_range_index_boxed`) as the BUILDFAIL it still is, and
-`test_shift_slice_values_at_recv_root` as REFUSED where HEAD now BUILDFAILs — the
-one honesty debt below, so the next full run must read +2 PASS and +1 BUILDFAIL.
+re-baseline it only from a driver-owned FULL run.
 
-Next: **close this rung's own honesty debt — `Hash#values_at` on the BOXED hash**
-(`test_shift_slice_values_at_recv_root`, REFUSED→BUILDFAIL at this HEAD). The build
-error is `sp_hash_values_at(<the boxed hash>, ["a", "b"])` where the receiver is the
-`Hash(SpValue, SpValue)` that `to_h { |i| ["k#{i}", i*10] }` builds and the key array
-stays `Array(String)`: the shipped helper is `def sp_hash_values_at(h : Hash(K, V),
-ks : Array(K)) forall K, V` (codegen_crystal.c ~48,666), so K cannot be both kinds.
-Two routes, cheapest first — (a) a gated overload `sp_hash_values_at(h :
-Hash(SpValue, SpValue), ks : Array)` that boxes each key ITSELF and fills
-`KeyError#sp_key` through `sp_hash_key_field` (~43,495, the function the
-`sp_hash_fetch_any` miss arm already uses); boxing the keys at the CALL SITE was
-tried at iteration 18 and only moved the error to `e.sp_key = k` — "expected
-argument #1 to 'KeyError#sp_key=' to be (Bool | Float64 | Int64 | String | Symbol |
-Nil), not SpValue"; (b) if that still will not build, name it at the Ruby line: the
-receiver pin `cr_recv_pin_kind` reports `TY_POLY_POLY_HASH`, so a refusal gated on
-that plus a key array whose element kind is not the key kind costs no emission
-elsewhere. Its `ints.slice!((churn; 5..7))` seam is ALREADY fixed by this rung, so
-(a) is all that stands between that program and PASS. Measure first by hand-patching
-the emitted `.cr` and diffing against
-`test/shift_slice_values_at_recv_root.rb.expected` — same file, `sp_hash_fetch_values`
-(~48,676) and `sp_hash_values_at_present` share the signature and will need the same
-arm. The generic shape (a boxed container met by a typed operation on it) is what the
-parked `Hash#[]=` cluster and `test_float_range_index_boxed` keep asking for: read the
-boxed-container rows in `BLOCKERS.md` before writing a third hand-rolled overload.
+Next: **land the three seams that still stand between
+`test/shift_slice_values_at_recv_root` and PASS, as ONE rung, and lift this
+iteration's refusal in the same commit.** Measured today by hand-patching the
+emitted `.cr` in dependency order
+(`experiments/2026-11-15-hash-values-at-on-boxed-hash.md`): the `Hash#values_at`
+half is ALREADY in (`sp_hash_values_at_boxed`/`sp_hash_fetch_values_boxed`, keys
+RAW at the call site, `KeyError#key` through `sp_hash_key_field`), and with it
+the program builds and prints CRuby's answer for every line except three:
 
-Its SIBLING, same file and same missing-name mechanism, is the zero-argument bang
-set `SpStr` does not carry — `squeeze!` (1 program, `string_squeeze_empty_set`, 2
-sites; measured at iteration 18: Ruby's `squeeze("")` squeezes NOTHING, as
-Crystal's also does, so that program's real need is MULTI-set `squeeze` semantics —
-verify there before widening `SpStr#squeeze`), `lstrip!`, `rstrip!`, `delete!`,
-`tr!`, `tr_s!`, `delete_prefix!`, `delete_suffix!`. Put any new `SpStr` method
-behind its OWN `uses_*` flag: `SpStr` is in the UNCONDITIONAL prelude, so adding
-methods to it re-emits all 2,132 programs. (`swapcase!` is FREE —
-`sp_str_swapcase_bang` already exists; no single-obstacle program asks for it.)
+1. `def title = "abcdefghij".dup` emits a plain Crystal `String`. Hand-patched to
+   `SpStr.new("abcdefghij")` the five `title` lines build and print CRuby's
+   `"abcdeXfghij"`, `"abcdefghijXY"`, `"XYZabcdefghij"`, `"c"`, `"cde"` — the
+   mutator-CALL predicates already treat that call as may-be-SpStr
+   (`sp_mut_insert(title(), …)`, `sp_str_slice_bang_i(title(), …)`), so the
+   missing half is only the BODY: a `String#dup`/`#clone` method tail must answer
+   the mutable buffer. `cr_local_mutated_string` is LOCAL-only (iteration 740
+   spells `dup` as `SpStr.new` inside `cr_emit_boxed`); find the method-tail
+   equivalent and measure the manifest delta BEFORE writing it — every program
+   with a `def m = "lit".dup` tail is in its blast radius, and a method whose
+   callers never mutate the answer must keep the plain `String` spelling.
+2. multi-argument `String#prepend` — REMOVE the refusal this iteration added
+   (`String#prepend with %d arguments`, codegen_crystal.c just above the
+   `sp_mut_prepend` arm of the maybe-SpStr mutator block) and fold instead: Ruby
+   prepends the arguments FORWARD (`s.prepend("a","b")` is `"ab"+s`), so an
+   in-place `SpStr` chain must run BACKWARDS; `sp_concat_n` (iteration 334/363)
+   is the shape to copy, one-evaluation receiver, each argument evaluated before
+   any mutation, the receiver ANSWERED. Four other programs mention the shape
+   (`mutator_value_forms_bang_nil`, `string_append_chain_prepend`,
+   `string_mutator_receiver_once`, `string_plain_mutator_result_kept`) — all
+   baseline REFUSED, so a fold EXPOSES their next seams; after landing the fold,
+   rebuild all four and keep a named refusal for any that fails to build.
+   `test_share_strings_prepend_override` is a baselined PASS whose own
+   `class String; def prepend(a, b)` reopen must keep winning: `cr_any_method_named`
+   is the guard that protects it, and it is NOT protected by `cr_user_method_ok`.
+3. `ints.shift((churn; -1))` inside `rescue ArgumentError => e; puts e.message`:
+   Crystal raises `Can't shift negative count`, Ruby's text is `negative array
+   size` (already spelled by `sp_arr_new`, iteration 442). A gated helper for
+   `shift(n)`/`pop(n)` on a negative count — check `pop`'s programs too, and
+   remember Ruby evaluates the fill/argument BEFORE the check.
+
+Rank after that (all measured, cheapest first): (a) a nilable GLOBAL slot plus
+Ruby's `NoMethodError` nil arm — `$s = +"abc"` emits `@@s : (String | SpStr)?` and
+`scan_param_subject_hash_keys` asks `$s.upcase!` inside `def hash` (1 program);
+(b) `cr_value_is_spstr` through a call WITH arguments — `id(u).upcase!.sub!(…)`
+(`sub_block_value_operands`) and a poly local (`strbuf_demand_value_widens_later`)
+(2 programs); (c) the **mutable-ELEMENT model** — `split`/`lines`/`chars` answering
+`Array(SpStr)` so a block parameter over them IS a handle: 7 single-obstacle
+programs (`string_split_*` `strip!`/`chomp!`, `string_lines_element_alias_mutation`,
+`string_lines_local_each_mutation`), it is also `test_string_slice_bang_empty`'s
+LAST seam (`b = ["abc".dup, 1][0]; b.slice!(…)` — Ruby mutates the array's element
+in place, the emitted element is a copy) and the `Hash#[]=` key/value cluster's
+prerequisite, so it is the biggest coherent rung left — measure the manifest delta
+BEFORE writing the arm, its radius is every program that calls `split`/`lines`;
+(d) a frozen literal as a mutator receiver (`test_string_slice_bang_two_arg_nonvar_recv`,
+3 sites: `"abc".slice!(1, 2)` must answer Ruby's `FrozenError` text, and
+`cr_str_fresh_value` claims neither a ternary between literals nor
+`"x".dup.concat("abc")`); (e) `squeeze!`/`lstrip!`/`rstrip!`/`delete!`/`tr!`/`tr_s!`/
+`delete_prefix!`/`delete_suffix!` on a definite `SpStr` — only ONE single-obstacle
+program (`string_squeeze_empty_set`) and iteration 18 measured that Ruby's
+`squeeze("")` squeezes NOTHING (as Crystal's does), so its real need is MULTI-SET
+`squeeze` semantics: verify there before widening `SpStr#squeeze`. Any new `SpStr`
+method needs its OWN `uses_*` flag — `SpStr` is in the UNCONDITIONAL prelude, so
+adding methods re-emits all 2,131 programs. (`swapcase!` is FREE:
+`sp_str_swapcase_bang` already exists.)
 
 Also measured, ranked after those, all from the 212-program bang-family
 disaggregation in `experiments/2026-11-15-string-bang-mutators-on-spstr-params.md`:
@@ -2555,7 +2634,18 @@ debts, both advisory NOTEs the gate prints every run:
 with CRuby (iterations 553 and 557 fixed them) and could be promoted to
 `expect_agree` — pre-existing, not caused by this turn's change.
 
-REUSABLE measurement facts, each worth a probe to learn: a manifest delta of
+REUSABLE measurement facts, each worth a probe to learn: **a `rescue => e; puts
+e.message` line makes a raise's TEXT as observable as stdout** — Crystal's
+`Can't shift negative count` is a DIFF waiting for the next refusal to lift, and
+Ruby's `negative array size` is already spelled by `sp_arr_new`; **a new refusal
+gate must be guarded against a program-defined name of the same spelling, and
+`cr_user_method_ok` does NOT see a reopened builtin** (`class String;
+def prepend(a, b)` is invisible to it — `cr_any_method_named` is the guard that
+kept the baselined PASS `test_share_strings_prepend_override`); **a hand-patch
+sequence answers "what is ALL that stands between program P and PASS" and a
+why-set never does** — patch the emitted `.cr` one seam at a time, rebuilding
+after each, and write the seam list into the experiment note before promising a
+PASS; a manifest delta of
 exactly N programs IS the regression proof — run those N through
 `scripts/crystal_corpus.sh` and nothing else can move; **a REFUSED program is
 absent from the manifest (`-` + name), so a rung that lifts refusals shows its

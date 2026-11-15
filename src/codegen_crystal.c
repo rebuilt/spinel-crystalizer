@@ -660,6 +660,12 @@ typedef struct {
                               raises on a miss). */
   int uses_hash_fetch_values; /* Hash#fetch_values was emitted; the KeyError and
                                  block helpers are appended. */
+  int uses_hash_values_at_boxed; /* Hash#values_at on the boxed carrier the pin
+                                    does not name (a `to_h` answer): the helper
+                                    boxes each key itself. */
+  int uses_hash_fetch_values_boxed; /* Hash#fetch_values on that same carrier;
+                                       the miss fills KeyError#key from the raw
+                                       key the call site kept. */
   int uses_hash_fetch_any; /* Hash#fetch with a key that may be nil or of a
                               different kind than the receiver's typed Hash
                               was emitted; the runtime-key helper is appended. */
@@ -24893,6 +24899,23 @@ static void cr_emit_str_char_block(CrGen *g, int id, int recv, int block,
   cr_emit_block(b, g, block, 0, recv, name);
 }
 
+/* Ruby's String#prepend takes any number of strings and prepends them in the
+   order given (`s.prepend("a", "b")` answers "ab"+s); the mutable-String model's
+   mutator takes exactly one, and chaining it would have to run BACKWARDS to keep
+   that order. Named refusal — Array#prepend is the unshift rename, and a program
+   that defines `prepend` itself (a Module method or a String reopen) keeps its
+   own method (see the cr_any_method_named call site: cr_user_method_ok does not
+   see a reopened builtin). */
+static int cr_str_prepend_multi_refuse(CrGen *g, int id, int argc, Buf *b) {
+  char why[200];
+  snprintf(why, sizeof why,
+    "String#prepend with %d arguments (Ruby prepends each in order; the "
+    "mutable-String mutator takes one)", argc);
+  cr_mark_unsupported(g, id, why);
+  buf_puts(b, "nil");
+  return 1;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -27433,12 +27456,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      KeyError for fetch_values) at run time, so that shape keeps a named
      refusal. A default hash is refused too: Ruby's values_at answers the
      default, which a plain Hash(K, V) helper cannot see. A widened
-     (SpValue-keyed) hash boxes each key, like the read path does. */
+     (SpValue-keyed) hash boxes each key, like the read path does; the
+     carrier the pin does not name (a `to_h` answer) takes the boxed helper,
+     which boxes each key inside so a KeyError can still name the raw key. */
   if (recv >= 0 && (block < 0 || sp_streq(name, "fetch_values")) &&
       (sp_streq(name, "values_at") || sp_streq(name, "fetch_values")) &&
       ty_is_hash(comp_ntype(g->c, recv)) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), argc)) {
     int boxed = cr_recv_pin_kind(g, recv) == 2;
+    /* The boxed carrier the pin does not NAME: a receiver whose analyzer type
+       is the poly hash while its emitted spelling is `Hash(SpValue, SpValue)`
+       (a `to_h` answer, a getter over a boxed ivar). Its keys must NOT be
+       boxed at the call site — Ruby's KeyError names the RAW key — so the
+       boxed helper takes any key array and boxes each key itself. */
+    int boxed_recv = block < 0 && !boxed &&
+                     comp_ntype(g->c, recv) == TY_POLY_POLY_HASH;
     TyKind hk, hv;
     int kv = cr_hash_kv(comp_ntype(g->c, recv), &hk, &hv);
     if (cr_local_default_hash(g, recv)) {
@@ -27475,20 +27507,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         }
       }
     }
-    const char *helper = sp_streq(name, "values_at") ? "sp_hash_values_at"
-                                                     : "sp_hash_fetch_values";
+    const char *helper =
+        sp_streq(name, "values_at")
+            ? (boxed_recv ? "sp_hash_values_at_boxed" : "sp_hash_values_at")
+            : (boxed_recv ? "sp_hash_fetch_values_boxed"
+                          : "sp_hash_fetch_values");
     if (sp_streq(name, "values_at")) {
-      g->uses_hash_values_at = 1;
+      if (boxed_recv) g->uses_hash_values_at_boxed = 1;
+      else g->uses_hash_values_at = 1;
       /* Every requested key is a literal key of the receiver's only hash
          literal, so Ruby's answer has no nil: taking the non-nilable helper
          keeps the element type an element read can bind (`values_at(k).each {
          |v| v << ... }`). */
-      int hlit = cr_local_hash_literal(g, recv), present = hlit >= 0;
+      int hlit = boxed_recv ? -1 : cr_local_hash_literal(g, recv),
+          present = hlit >= 0;
       for (int i = 0; present && i < argc; i++)
         if (!cr_hash_literal_has_key(g, hlit, argv[i])) present = 0;
       if (present) helper = "sp_hash_values_at_present";
     } else {
-      g->uses_hash_fetch_values = 1;
+      if (boxed_recv) g->uses_hash_fetch_values_boxed = 1;
+      else g->uses_hash_fetch_values = 1;
       g->uses_key_error_key = 1;
     }
     buf_printf(b, "(%s(", helper);
@@ -28826,6 +28864,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ")");
       return 1;
     }
+    /* Ruby's String#prepend with two or more arguments is refused by name
+       (cr_str_prepend_multi_refuse); a program's own `prepend` keeps its method. */
+    if (sp_streq(name, "prepend") && argc >= 2 && block < 0 &&
+        !cr_any_method_named(g, name))
+      return cr_str_prepend_multi_refuse(g, id, argc, b);
     /* Ruby's String#prepend mutates in place; a plain array's prepend is the
        push arm below, so only the maybe-SpStr receiver takes this path. */
     if (sp_streq(name, "prepend") && argc == 1 && block < 0) {
@@ -43525,6 +43568,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "    raise e\n"
       "  end\n"
       "end\n", srecv, srecv);
+    /* Hash#fetch_values over the boxed carrier the pin does not name: the keys
+       keep their own kinds at the call site (Ruby's KeyError names the RAW key,
+       which a boxed key cannot), so each key is boxed here and the miss fills
+       KeyError#key through the same field helper the fetch arm uses. */
+    if (g.uses_hash_fetch_values_boxed) buf_printf(&b,
+      "def sp_hash_fetch_values_boxed(h : Hash(SpValue, SpValue), ks : Array)"
+      " : Array(SpValue)\n"
+      "  acc = Array(SpValue).new\n"
+      "  ks.each { |k|\n"
+      "  kk = sp_box(k)\n"
+      "  if h.has_key?(kk)\n"
+      "    acc << h[kk]\n"
+      "  else\n"
+      "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
+      "    e.sp_key = sp_hash_key_field(k)\n"
+      "%s"
+      "    raise e\n"
+      "  end\n"
+      "  }\n"
+      "  acc\n"
+      "end\n", srecv);
     buf_puts(&b,
       "def sp_env_fetch(k : String) : String\n"
       "  ENV.fetch(k) do\n"
@@ -48670,6 +48734,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_hash_values_at_present(h : Hash(K, V), ks : Array(K)) : Array(V) forall K, V\n"
     "  ks.map { |k| h[k] }\n"
+    "end\n\n");
+  /* The receiver is the boxed carrier but the pin does not name it (a `to_h`
+     answer, a getter over a boxed ivar), so the key array keeps its own kinds:
+     box each key here and answer Ruby's Array of boxed values, nil for a miss.
+     Its own flag, so the typed helper's programs are not re-emitted. */
+  if (g.uses_hash_values_at_boxed) buf_puts(&b,
+    "def sp_hash_values_at_boxed(h : Hash(SpValue, SpValue), ks : Array)"
+    " : Array(SpValue?)\n"
+    "  acc = Array(SpValue?).new\n"
+    "  ks.each { |k| kk = sp_box(k); acc << (h.has_key?(kk) ? h[kk] : nil) }\n"
+    "  acc\n"
     "end\n\n");
   if (g.uses_hash_fetch_values) buf_puts(&b,
     "def sp_hash_fetch_values(h : Hash(K, V), ks : Array(K)) : Array(V) forall K, V\n"
