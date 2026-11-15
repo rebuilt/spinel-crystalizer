@@ -1121,6 +1121,10 @@ typedef struct {
                            the Ruby-faithful helper that raises NoMethodError
                            (instead of `.not_nil!`'s NilAssertionError) is
                            appended only then. */
+  int uses_glob_spstr;  /* a Ruby String mutator ran on a user global whose
+                           SpGlob slot is the mutable-String union; the helper
+                           that narrows that nilable read to the SpStr (with
+                           Ruby's NoMethodError for nil) is appended only then. */
   int uses_nil_arg;     /* a nilable value used as the ARGUMENT of an
                            arithmetic operator was emitted; the Ruby-faithful
                            helper that raises TypeError naming the coerced
@@ -4960,6 +4964,57 @@ static int cr_recv_boxed_global(CrGen *g, int id) {
   if (id < 0 || nt_kind(g->nt, id) != NK_GlobalVariableReadNode) return 0;
   int gi = cr_glob_index(g, nt_str(g->nt, id, "name"));
   return gi >= 0 ? cr_glob_poly(g, gi) : 0;
+}
+
+/* True when `id` is a read of a user global whose SpGlob slot is the MUTABLE
+   String union (`$s = +"abc"` makes the slot `(String | SpStr)?`) and whose
+   every write hands that slot an SpStr: the slot's non-nil value is then always
+   the shared-mutable buffer, so a Ruby String mutator can run on the read. The
+   slot is still NILABLE -- Ruby's unset global is nil -- and Ruby's answer for a
+   nil receiver (`undefined method 'upcase!' for nil`) is what sp_glob_spstr
+   raises. A global with any other write keeps today's refusal: the plain-String
+   member of the union is the parked immutable-String mutator model, and one
+   write of a String that is not the shared handle means the run-time value
+   cannot carry Ruby's in-place mutation. */
+static int cr_glob_spstr_recv(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_GlobalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n || !nameset_has(&g->spstr_globs, n)) return 0;
+  int gi = cr_glob_index(g, n);
+  if (gi < 0 || cr_glob_poly(g, gi)) return 0;
+  /* The union spelling is applied to the slot only where its declared type is
+     `String`; any other slot reads as another Crystal type and is not claimed. */
+  Buf tb; memset(&tb, 0, sizeof tb);
+  int union_slot = cr_glob_slot_type(g, gi, &tb) && tb.p && sp_streq(tb.p, "String");
+  free(tb.p);
+  if (!union_slot) return 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    NodeKind k = nt_kind(g->nt, x);
+    /* A `||=`, `&&=`, `op=` or mass-assign target answers a value this scan does
+       not see (the OLD slot value, or the shared RHS of a multi-assign), so a
+       global written that way is not claimed. */
+    if (k == NK_GlobalVariableOrWriteNode || k == NK_GlobalVariableAndWriteNode ||
+        k == NK_GlobalVariableOperatorWriteNode || k == NK_GlobalVariableTargetNode) {
+      const char *wn = nt_str(g->nt, x, "name");
+      if (wn && sp_streq(wn, n)) return 0;
+      continue;
+    }
+    if (k != NK_GlobalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, x, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    int v = nt_ref(g->nt, x, "value");
+    if (v < 0 || !(cr_value_is_spstr(g, v) || cr_read_is_spstr(g, v))) return 0;
+  }
+  return 1;
+}
+
+/* The zero-argument in-place mutators SpStr defines -- the ones a global's
+   narrowed read answers through its own methods. */
+static int cr_spstr_zero_arg_mutator(const char *n) {
+  return n && (sp_streq(n, "upcase!") || sp_streq(n, "downcase!") ||
+               sp_streq(n, "capitalize!") || sp_streq(n, "strip!") ||
+               sp_streq(n, "chomp!") || sp_streq(n, "reverse!") ||
+               sp_streq(n, "succ!") || sp_streq(n, "clear"));
 }
 
 /* True when `id` evaluates to an SpValue whose Ruby truthiness Crystal's own
@@ -24968,6 +25023,30 @@ static void cr_emit_str_char_block(CrGen *g, int id, int recv, int block,
   cr_emit_block(b, g, block, 0, recv, name);
 }
 
+/* A Ruby String mutator on a USER GLOBAL whose SpGlob slot is the mutable
+   String union: `$s = +"abc"` then `$s.upcase!`. The read is emitted as
+   `SpGlob.s`, whose Crystal type is `(String | SpStr)?` -- nilable because
+   Ruby's unset global is nil -- so the mutator is not a method of the read's own
+   type at all. Narrow it through the gated helper, which answers the `SpStr`
+   every write stored (cr_glob_spstr_recv proves that) and raises Ruby's
+   `undefined method 'upcase!' for nil` where Crystal's `.not_nil!` would raise
+   a NilAssertionError with another class and message. */
+static int cr_emit_glob_str_mutator(CrGen *g, int recv, const char *name,
+                                    int argc, int block, Buf *b) {
+  if (recv < 0 || argc != 0 || block >= 0 || !cr_spstr_zero_arg_mutator(name) ||
+      !cr_glob_spstr_recv(g, recv) || cr_any_method_named(g, name) ||
+      cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0))
+    return 0;
+  g->uses_glob_spstr = 1;
+  g->uses_no_method_error = 1;
+  buf_puts(b, "sp_glob_spstr(");
+  /* Nil-tolerant: the HELPER owns the nil answer (Ruby's NoMethodError), so the
+     slot read must not carry the receiver position's `.not_nil!`. */
+  cr_emit_recv_nilok(g, recv, b);
+  buf_printf(b, ", \"%s\").%s", name, name);
+  return 1;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -29010,6 +29089,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+
+  /* A Ruby String mutator on a global's mutable-String slot (see the helper). */
+  if (cr_emit_glob_str_mutator(g, recv, name, argc, block, b)) return 1;
 
   /* An in-place String mutator on an array ELEMENT whose array is not tracked
      as SpStr-holding: Ruby mutates the element in place, while the emitted
@@ -43442,6 +43524,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_nil_recv(v, name : String)\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for nil\") if v.nil?\n"
     "  v.not_nil!\n"
+    "end\n\n");
+  /* A Ruby String mutator on a user global whose SpGlob slot is the mutable
+     String union: the slot is nilable because Ruby's unset global is nil, and
+     Ruby's answer for a nil receiver is a NoMethodError naming the method. The
+     plain-String member is excluded by the emitter's gate (cr_glob_spstr_recv
+     asks every write), so the arm that rejects it cannot be reached: a global
+     that can hold a plain String keeps its compile-time refusal, because the
+     immutable-String mutator model is the parked gap there. Appended only when
+     used. */
+  if (g.uses_glob_spstr) buf_puts(&b,
+    "def sp_glob_spstr(v : (String | SpStr)?, name : String) : SpStr\n"
+    "  raise NoMethodError.new(\"undefined method '#{name}' for nil\") if v.nil?\n"
+    "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of String\") unless v.is_a?(SpStr)\n"
+    "  v.not_nil!.as(SpStr)\n"
     "end\n\n");
   /* A nilable value used as the ARGUMENT of an arithmetic operator: Ruby
      raises TypeError naming the coercing receiver (`1 + nil` -> "nil can't be

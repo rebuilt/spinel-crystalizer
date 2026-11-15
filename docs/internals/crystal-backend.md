@@ -22985,3 +22985,83 @@ zero-argument bang set, the block parameter over `split`/`lines`/`chars` (the
 mutable-ELEMENT model), a shift/pop count that is not an Integer (Ruby's
 `to_int`), and a `dup`-tail method whose answer only some callers mutate.
 `experiments/2026-11-15-three-seams-to-pass.md` has the probes.
+
+**Phase: a Ruby String mutator on a nilable GLOBAL slot** (driver iteration 13,
+resumed-loop iteration 21, 2026-11-15). `$s = +"abc"` gives the global a
+`SpGlob` slot spelled `@@s : (String | SpStr)?` — the union because the scan
+(`cr_scan_globals` → `spstr_globs`) saw a mutable String written there, the
+`?` because Ruby's unset global is nil. Nothing claimed a mutator CALL on that
+read: `cr_read_is_spstr` asks a LOCAL read's name in `spstr_locals`, and
+`cr_value_is_spstr` has no `NK_GlobalVariableReadNode` branch at all, so
+`test_scan_param_subject_hash_keys`'s `$s.upcase!` inside `def hash` was
+refused, as was `$s << "x"`.
+
+*One line was available and was not taken.* Adding a global branch to
+`cr_value_is_spstr` would name the receiver everywhere, and that set is read
+from some forty call sites — parameter widening, container pins, the `dup`
+model, `is_a?(String)`. `SpStr`'s READ surface is curated, so any read the class
+does not define (`$s.scan`, `$s.chars`) would turn into a build error: the same
+trap that gated the tail-`dup` rung. The receiver predicate is therefore local
+to the mutator position.
+
+*`cr_glob_spstr_recv` asks three things of the read.* The name is in
+`spstr_globs`; the slot really is the union (`!cr_glob_poly` and
+`cr_glob_slot_type` == `"String"`, the same test the declaration applies); and
+EVERY write hands it an SpStr. That last clause is what makes the helper's
+plain-String arm UNREACHABLE rather than a silently wrong `SpStr.wrap` copy: one
+write of a String that is not the shared handle means the slot can hold a value
+that cannot carry Ruby's in-place mutation — the parked immutable-String
+mutator model — and a global written by `||=`, `&&=`, `op=` or a mass-assign
+target is disqualified for the same reason (the value that lands is the OLD slot
+value or a shared RHS this scan cannot see).
+
+*Emission.* `cr_emit_glob_str_mutator` claims a zero-argument mutator —
+`cr_spstr_zero_arg_mutator` is exactly the eight `SpStr` defines (`upcase!`,
+`downcase!`, `capitalize!`, `strip!`, `chomp!`, `reverse!`, `succ!`, `clear`);
+the argument-taking shapes keep their refusal — guarded by `!cr_any_method_named`
+as well as `cr_user_method_ok`, since the latter does not see a reopened
+builtin, and emits `sp_glob_spstr(<recv>, "<name>").<name>`. The receiver is
+emitted NIL-TOLERANT (`cr_emit_recv_nilok`): the helper owns the nil answer, so
+the read must not carry the call position's `.not_nil!` — an early version did,
+and the arm was silently dead.
+
+*The helper* rides its own `uses_glob_spstr` flag. Sharing the shipped
+`sp_mut_upcase` block was measured against: its generic overload is live for
+`String | SpStr` PARAMETERS, where a nil can never occur, so a nil-raising arm
+there would move those programs for no gain.
+
+```crystal
+def sp_glob_spstr(v : (String | SpStr)?, name : String) : SpStr
+  raise NoMethodError.new("undefined method '#{name}' for nil") if v.nil?
+  raise NoMethodError.new("undefined method '#{name}' for an instance of String") unless v.is_a?(SpStr)
+  v.not_nil!.as(SpStr)
+end
+```
+
+`NoMethodError` is not a Crystal constant, so the arm sets
+`g->uses_no_method_error` beside its own flag.
+
+Measured: the manifest delta is **exactly ONE row** of 9,159 (2,132 → 2,133
+emitted, 7,027 → 7,026 refused) — `test_scan_param_subject_hash_keys` goes
+REFUSED→**PASS**, byte-identical to live CRuby 4.0.9, through
+`scripts/crystal_corpus.sh`. Nothing else can move: every other program's
+emitted bytes are identical, which is also how the extraction into
+`cr_emit_glob_str_mutator` was proved neutral (the target row carries the same
+hash, `a1d59732…`, before and after — the extraction had in fact inverted
+`cr_user_method_ok`'s polarity and the manifest delta had gone to zero). Two
+probes bound the rung: a VALUE-position `p $s.upcase!` prints `"ABC"` like
+CRuby, and a global with NO write at all is the poly `SpValue` slot, is not
+claimed, and emits byte-identical to the base commit (checked against a stashed
+build) — its pre-existing BUILDFAIL stays, so no honesty regressed. A `rescue
+NoMethodError` around the nil arm stays refused on the parked exception-catch
+mapping. Gate green: build, refusal gate, manifest (9,159 programs, 2,133
+emitted), inventory (33 classified rows, no new DIFF), difference ledger
+(agree=115 refuse=17 diverge=2, the two advisory NOTEs unchanged).
+
+Counts at HEAD: **PASS 1,990 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+7,026** expected (+1 PASS, −1 REFUSED). What stays refused: a global whose slot
+can hold a plain String or a boxed value (the immutable-String mutator model),
+the argument-taking mutators on a global receiver, the `SpStr` zero-argument
+bang set on a non-SpStr receiver, and the block parameter over
+`split`/`lines`/`chars` (the mutable-ELEMENT model).
+`experiments/2026-11-15-nilable-global-spstr-slot.md` has the probes.
