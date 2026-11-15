@@ -22519,3 +22519,51 @@ shipping an unmeasured arm. Gate green (manifest 2,115 emitted / 9,159,
 inventory clean at 33 rows, ledger agree=115/refuse=17/diverge=2). Counts at
 HEAD: **PASS 1,973 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,044** (the
 driver's next full run confirms).
+
+## Iteration 12 (2026-11-14; driver iteration 3, resumed-loop iteration 13): `String#lines` with a separator, `chomp:`, and a block
+
+Ruby's `String#lines` is not Crystal's. Crystal's takes only a `chomp:` option
+and answers the split Array; Ruby's also takes `$/`'s separator and, with a
+block, yields every piece and answers the **receiver** — and `lines("")` is
+*paragraph* mode. None of it is expressible through Crystal's stdlib, so the
+rung carries it in the gated `sp_rb_lines` / `sp_rb_lines_each` /
+`sp_rb_lines_each_mut` trio, and the split model behind it is **measured, not
+reasoned**: a 1,012-row matrix probe over CRuby 4.0.9 (separators `nil`, `""`,
+`"\n"`, `"\n\n"`, `"-"`, `"x"`, `"\r\n"`, with paragraph runs and both
+`chomp:` answers) compared against a Crystal port of the emitted algorithm —
+`mismatches=0`. Its rules: split **after** each non-overlapping separator
+occurrence and keep the separator on the piece (no trailing empty piece); a nil
+separator never splits (`"a\nb".lines(nil) == ["a\nb"]`, and `"".lines(nil) ==
+[""]`); any other separator on an empty subject answers `[]`; `sep == ""`
+accumulates lines until the chunk has content and then swallows the blank line,
+dropping blank lines that sit between chunks; `chomp: true` drops the plain
+separator, or `\r\n` **as a unit** when the separator is `"\n"`, or in
+paragraph mode the blank line plus the content line's own terminator (a final
+chunk with no blank line keeps its newline). `.agent-loop/experiments/`
+`2026-11-14-string-lines-separator-block.md` records the probe and the model.
+
+Alongside it, `chars` with a block on a definite String yields one-character
+Strings and answers the receiver — the `each_char` block arms' logic factored
+into one `cr_emit_str_char_block` that both names call, choosing
+`sp_each_char_iter` or the shared-handle `sp_each_char_mut` when the block hands
+its value to a user object (`cr_read_is_escaping_str_iter_param` learns `chars`
+and `lines` at the same time, so the callee's parameter and the yielded value
+stay consistent) — and `bytes` with a block stops emitting the build error
+`'String#bytes' is not expected to be invoked with a block` in favour of
+`sp_each_byte_iter`, the same gate as iteration 11's blockless Int64 arm. A
+non-String separator, a non-literal `chomp:`, a splat, a second positional
+argument and a `break` in a *used* `lines` all keep the named refusal, as do a
+bare blockless `each_codepoint`, `each_byte` on a definite String and a binary
+String's codepoints.
+
+Manifest delta is **exactly three** programs (emitted 2,115 -> 2,118):
+`test_string_enum_block_returns_self`, `test_string_lines_block_separator` and
+`test_string_lines_paragraph_mode`, each `REFUSED` in the committed baseline and
+each **PASS** through the corpus harness, every built `.cr` separately diffed
+byte-for-byte against live CRuby 4.0.9. The other 9,156 programs emit
+byte-identically, so nothing else could move: **0 regressions, 0 new DIFF**,
+the inventory untouched. Gate green: refusal gate, manifest (2,118 emitted /
+9,159), inventory (33 classified rows), difference ledger (agree=115
+refuse=17 diverge=2, unchanged, with the two advisory `expect_agree` NOTEs of
+earlier iterations). Counts at HEAD: **PASS 1,976 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 108 / REFUSED 7,041** (the driver's next full run confirms).

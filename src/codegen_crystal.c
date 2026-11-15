@@ -874,6 +874,11 @@ typedef struct {
                            as Ruby's format takes it) is appended then. */
   int uses_str_bytes;   /* `String#bytes` on a mutable-String receiver was
                            emitted; the byte-Array helper is appended then. */
+  int uses_str_lines;   /* `String#lines` with a separator, the `chomp:` keyword
+                           or a block was emitted; Ruby's split-after-the-
+                           separator, paragraph and chomp rules (and the
+                           receiver as the block form's answer) are appended
+                           then. */
   int uses_sort_any;    /* `sort` on a poly/unknown receiver was emitted; the
                            Hash-pairs / Array dispatch is appended then. */
   int uses_mut_to_s;    /* a `to_s` handed to a `String | SpStr` parameter was
@@ -3653,7 +3658,9 @@ static int cr_read_is_escaping_str_iter_param(CrGen *g, int id, const char *name
   if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
   if (nt_ref(g->nt, call, "block") != blk) return 0;
   const char *cn = nt_str(g->nt, call, "name");
-  if (!cn || !(sp_streq(cn, "each_char") || sp_streq(cn, "each_line"))) return 0;
+  if (!cn || !(sp_streq(cn, "each_char") || sp_streq(cn, "each_line") ||
+              sp_streq(cn, "chars") || sp_streq(cn, "lines")))
+    return 0;
   int recv = nt_ref(g->nt, call, "receiver");
   if (recv < 0) return 0;
   TyKind rt = comp_ntype(g->c, recv);
@@ -24676,6 +24683,55 @@ static int cr_cp_chain_value(CrGen *g, int id) {
          nt_ref(g->nt, p, "receiver") == id;
 }
 
+/* Ruby's String#each_char and #chars WITH a block. Crystal's each_char yields a
+   Char where Ruby yields a one-character String, and Crystal 1.21 rejects a
+   block on `chars` outright, so the call goes through a helper that converts
+   each Char and answers x: Ruby's call answers the RECEIVER. When the block
+   hands its value to a user object -- which may keep it and append to it,
+   Ruby's String being mutable -- a fresh mutable SpStr handle is yielded
+   instead; that shape is tap-wrapped in value position so the receiver is still
+   answered, and a `break` there would be lost, so it is named at the Ruby line
+   instead. */
+static void cr_emit_str_char_block(CrGen *g, int id, int recv, int block,
+                                   const char *name, Buf *b) {
+  if (g->reopens_string) {
+    cr_mark_unsupportedf(g, id, "String#%s with a block whose String handle must "
+                                "stay mutable (a user object keeps it, or the "
+                                "program reopens class String)", name);
+    buf_puts(b, "nil");
+    return;
+  }
+  if (cr_block_escapes_param(g, block)) {
+    g->uses_str_iter_mut = 1;
+    if (g->cur_ctx.value) {
+      if (cr_subtree_has_kind(g, block, NK_BreakNode)) {
+        cr_mark_unsupportedf(g, block, "a break in a used String#%s (the tap wrap "
+                                       "would lose the break value)", name);
+        buf_puts(b, "nil");
+        return;
+      }
+      char tmp[48];
+      snprintf(tmp, sizeof tmp, "__cr_ret%d", g->tmp_seq++);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ".tap { |%s| sp_each_char_mut(%s) ", tmp, tmp);
+      cr_emit_block(b, g, block, 0, recv, name);
+      buf_puts(b, " }");
+      return;
+    }
+    buf_puts(b, "sp_each_char_mut(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    cr_emit_block(b, g, block, 0, recv, name);
+    return;
+  }
+  g->uses_each_byte = 1;
+  g->uses_no_method_error = 1;
+  buf_puts(b, "sp_each_char_iter(");
+  cr_emit_recv(g, recv, b);
+  buf_puts(b, ")");
+  cr_emit_block(b, g, block, 0, recv, name);
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -26008,16 +26064,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_node_is_spvalue(g, recv) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_ident = 1;
-    /* A multi-line `if`/`case` operand must be parenthesized, or Crystal reads
-       the following comma as part of the control expression. */
+    /* A multi-line `if`/`case` operand, or a call carrying a `do ... end`
+       block, must be parenthesized, or Crystal reads the following comma as
+       part of that expression (`sp_ident(f do ... end, s)`). */
     int pw1 = cr_peek(g, recv);
     int pw2 = cr_peek(g, argv[0]);
-    int w1 = pw1 >= 0 && (nt_kind(g->nt, pw1) == NK_IfNode ||
-                          nt_kind(g->nt, pw1) == NK_UnlessNode ||
-                          nt_kind(g->nt, pw1) == NK_CaseNode);
-    int w2 = pw2 >= 0 && (nt_kind(g->nt, pw2) == NK_IfNode ||
-                          nt_kind(g->nt, pw2) == NK_UnlessNode ||
-                          nt_kind(g->nt, pw2) == NK_CaseNode);
+    int w1 = cr_node_is_blockcall(g, pw1) || (pw1 >= 0 &&
+                          (nt_kind(g->nt, pw1) == NK_IfNode ||
+                           nt_kind(g->nt, pw1) == NK_UnlessNode ||
+                           nt_kind(g->nt, pw1) == NK_CaseNode));
+    int w2 = cr_node_is_blockcall(g, pw2) || (pw2 >= 0 &&
+                          (nt_kind(g->nt, pw2) == NK_IfNode ||
+                           nt_kind(g->nt, pw2) == NK_UnlessNode ||
+                           nt_kind(g->nt, pw2) == NK_CaseNode));
     buf_puts(b, "sp_ident(");
     if (w1) buf_puts(b, "(");
     cr_emit_recv_nilok(g, recv, b);
@@ -28436,6 +28495,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "sp_str_bytes(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* `bytes` WITH a block: Crystal rejects a block on String#bytes outright
+     ("'String#bytes' is not expected to be invoked with a block"), while Ruby
+     yields each byte as an Integer and ANSWERS the receiver. The `_iter`
+     helper's String arms yield `to_i64` (an Int32 element would not add into an
+     Int64 slot) and answer x, so `r = s.bytes { |b| ... }` holds the same
+     object Ruby's call answers. */
+  if (recv >= 0 && argc == 0 && block >= 0 && sp_streq(name, "bytes") &&
+      (srt == TY_STRING || cr_value_is_spstr(g, recv) ||
+       cr_read_is_spstr(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_each_byte = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_each_byte_iter(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    cr_emit_block(b, g, block, 0, recv, name);
     return 1;
   }
   /* `sort` (no block) on a POLY/UNKNOWN receiver: an Array sorts its elements
@@ -30999,9 +31076,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
        comp_ntype(g->c, recv) == TY_UNKNOWN) &&
       !cr_user_method_ok(g, name, TY_STRING, 0)) {
     if (block >= 0 && comp_ntype(g->c, recv) == TY_STRING) {
-      cr_mark_unsupported(g, id, "String#chars with a block (Crystal's chars "
-                                "yields Char; Ruby's yields one-character Strings)");
-      buf_puts(b, "nil");
+      /* Crystal rejects a block on `chars` outright; the each_char helper
+         answers Ruby's one-character Strings and the receiver. */
+      cr_emit_str_char_block(g, id, recv, block, name, b);
       return 1;
     }
     if (block >= 0) return 0;  /* poly receiver, block form: as emitted before */
@@ -33355,20 +33432,97 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   }
   /* String#lines: Crystal's lines chomps by default, Ruby's keeps the
      terminators; chomp: false restores Ruby's exact answer (probed). Crystal
-     1.21 knows only the chomp form, so the separator forms (lines(sep), the
-     paragraph-mode lines("")) and the block form (Crystal rejects a block on
-     lines at compile time) are named. */
+     1.21 knows ONLY that spelling: a separator argument (with the paragraph
+     mode lines("")), the `chomp:` keyword beside a separator, and a block are
+     carried by sp_rb_lines, which measures Ruby's rules -- split AFTER each
+     separator occurrence and keep it on the piece, nil does not split at all,
+     "" is paragraph mode, `chomp: true` drops the terminator, and a block
+     yields every piece and ANSWERS the receiver. The model behind it is the
+     1,012-row CRuby matrix recorded in
+     .agent-loop/experiments/2026-11-14-string-lines-separator-block.md. A
+     splat, a second positional argument or a non-literal `chomp:` stays named:
+     the separator's KIND is decided at run time (Ruby's TypeError for anything
+     that is not a String), its shape is not. */
   if (recv >= 0 && sp_streq(name, "lines") &&
       cr_value_emitted_string(g, recv) &&
       !cr_user_method_ok(g, name, TY_STRING, 0)) {
-    if (argc > 0 || block >= 0) {
+    int lsep = -1, lkw = -1, lbadd = 0, lchomp = 0;
+    for (int a = 0; a < argc; a++) {
+      NodeKind ak = nt_kind(g->nt, argv[a]);
+      if (ak == NK_KeywordHashNode) {
+        if (lkw >= 0) lbadd = 1;
+        lkw = argv[a];
+        continue;
+      }
+      if (lsep >= 0 || ak == NK_SplatNode || ak == NK_BlockArgumentNode) {
+        lbadd = 1;
+        break;
+      }
+      lsep = argv[a];
+    }
+    if (lkw >= 0) {
+      int kn = 0;
+      const int *kel = nt_arr(g->nt, lkw, "elements", &kn);
+      int vk = -1;
+      const char *ks = NULL;
+      if (kel && kn == 1) {
+        int key = nt_ref(g->nt, kel[0], "key");
+        ks = (key >= 0 && nt_kind(g->nt, key) == NK_SymbolNode)
+                 ? nt_str(g->nt, key, "value")
+                 : NULL;
+        int val = nt_ref(g->nt, kel[0], "value");
+        if (val >= 0) vk = nt_kind(g->nt, val);
+      }
+      if (ks && sp_streq(ks, "chomp") && (vk == NK_TrueNode || vk == NK_FalseNode))
+        lchomp = (vk == NK_TrueNode);
+      else
+        lbadd = 1;
+    }
+    if (lbadd || (lsep >= 0 && !(nt_kind(g->nt, lsep) == NK_NilNode ||
+                                 comp_ntype(g->c, lsep) == TY_NIL ||
+                                 comp_ntype(g->c, lsep) == TY_STRING))) {
+      /* The separator's VALUE may be nil (Ruby's "do not split"), but its KIND
+         has to be provably a String: Ruby raises TypeError for anything else,
+         and a poly or mutable-String separator is not claimable here. */
       cr_mark_unsupported(g, id, "a String#lines with a separator or block (Crystal's "
                                  "lines has only a chomp option)");
       buf_puts(b, "nil");
       return 1;
     }
+    if (block >= 0 && g->cur_ctx.value &&
+        cr_subtree_has_kind(g, block, NK_BreakNode)) {
+      cr_mark_unsupported(g, block, "a break in a used String#lines (the helper would "
+                                    "lose the break value)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    if (argc == 0 && block < 0) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".lines(chomp: false)");
+      return 1;
+    }
+    /* A block that hands its line to a user object may keep and MUTATE that
+       line (Ruby's String is mutable): yield a fresh SpStr handle per piece,
+       the model each_line's block arm uses, and which
+       cr_read_is_escaping_str_iter_param reports for the same shape so the
+       callee's parameter is spelled `String | SpStr` to match. */
+    int lmut = block >= 0 && !g->reopens_string && cr_block_escapes_param(g, block);
+    g->uses_str_lines = 1;
+    g->uses_no_method_error = 1;
+    buf_printf(b, "%s(", lmut ? "sp_rb_lines_each_mut"
+                              : (block >= 0 ? "sp_rb_lines_each" : "sp_rb_lines"));
     cr_emit_recv(g, recv, b);
-    buf_puts(b, ".lines(chomp: false)");
+    buf_puts(b, ", ");
+    if (lsep >= 0) {
+      int lsv = g->nil_ok;
+      g->nil_ok = 1; /* Ruby's missing separator is nil, which means "no split" */
+      cr_emit_expr(g, lsep, b);
+      g->nil_ok = lsv;
+    } else {
+      buf_puts(b, "\"\\n\""); /* $/ is "\n"; no program in this corpus writes it */
+    }
+    buf_printf(b, ", %s)", lchomp ? "true" : "false");
+    if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
     return 1;
   }
   /* String#each_char mirrors chars above: the blockless chained form maps each
@@ -33376,49 +33530,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      silently Char-typing the block parameter. */
   if (recv >= 0 && argc == 0 && comp_ntype(g->c, recv) == TY_STRING &&
       sp_streq(name, "each_char") && !cr_user_method_ok(g, name, TY_STRING, 0)) {
-    if (block >= 0 && g->reopens_string) {
-      /* A reopened String breaks Crystal's own stdlib uses of the method: keep
-         the named refusal. */
-      cr_mark_unsupported(g, id, "String#each_char with a block whose String "
-                                 "handle must stay mutable (a user object keeps "
-                                 "it, or the program reopens class String)");
-      buf_puts(b, "nil");
-      return 1;
-    }
-    if (block >= 0 && cr_block_escapes_param(g, block)) {
-      /* The block hands its char to a user object that may keep and mutate it
-         later (Ruby's String is mutable): yield a fresh mutable handle. */
-      g->uses_str_iter_mut = 1;
-      if (g->cur_ctx.value) {
-        if (cr_subtree_has_kind(g, block, NK_BreakNode)) {
-          cr_mark_unsupported(g, block, "a break in a used String#each_char (the tap wrap would lose the break value)");
-          buf_puts(b, "nil");
-          return 1;
-        }
-        char tmp[48];
-        snprintf(tmp, sizeof tmp, "__cr_ret%d", g->tmp_seq++);
-        cr_emit_recv(g, recv, b);
-        buf_printf(b, ".tap { |%s| sp_each_char_mut(%s) ", tmp, tmp);
-        cr_emit_block(b, g, block, 0, recv, name);
-        buf_puts(b, " }");
-        return 1;
-      }
-      buf_puts(b, "sp_each_char_mut(");
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, ")");
-      cr_emit_block(b, g, block, 0, recv, name);
-      return 1;
-    }
     if (block >= 0) {
-      /* Crystal's each_char yields a Char; Ruby's yields one-character Strings.
-         The gated `_iter` helper's String arm converts each Char, so the block
-         parameter is Ruby's value (the poly path uses the same helper). */
-      g->uses_each_byte = 1;
-      g->uses_no_method_error = 1;
-      buf_puts(b, "sp_each_char_iter(");
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, ")");
-      cr_emit_block(b, g, block, 0, recv, name);
+      cr_emit_str_char_block(g, id, recv, block, name, b);
       return 1;
     }
     cr_emit_recv(g, recv, b);
@@ -42577,6 +42690,106 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_each_line_mut(x : SpStr, &)\n"
     "  x.to_s.lines(chomp: false).each { |l| yield SpStr.new(l) }\n"
+    "  x\n"
+    "end\n\n");
+
+  /* String#lines with a separator, the `chomp:` keyword, or a block: Crystal's
+     `lines` knows only `chomp:` and rejects a block, so Ruby's rules are
+     measured here. A chunk runs THROUGH its separator (split AFTER each
+     non-overlapping occurrence and keep it, so a run of separators yields
+     pieces that are just the separator); a nil separator does not split at all
+     (and `"".lines(nil)` is [""] while `"".lines("\n")` is []); "" is paragraph
+     mode, where a chunk accumulates lines until it has content and consumes a
+     blank line -- which is why "\n\na" keeps its blank line as the first
+     paragraph -- and blank lines BETWEEN paragraphs are dropped; `chomp: true`
+     drops a plain separator, or a "\r\n" pair when the separator is "\n"
+     (Ruby's chomp rule), and in paragraph mode the terminating blank line plus
+     the content line's own terminator, while a final chunk that ran to the end
+     of the string keeps its newline. The block form yields every piece and
+     ANSWERS the receiver; when the block hands its value to a user object a
+     fresh mutable SpStr handle is yielded instead, because Ruby's String is
+     mutable and the callee may keep and append to it. The emitter has already
+     proved the separator's KIND (a String or nil), so the helper takes it
+     typed; the receiver is dispatched at run time because a `String | SpStr`
+     union reaches it. Appended only when used. */
+  if (g.uses_str_lines) buf_puts(&b,
+    "def sp_rb_lines_str(x) : String\n"
+    "  return x if x.is_a?(String)\n"
+    "  return x.to_s if x.is_a?(SpStr)\n"
+    "  raise NoMethodError.new(\"undefined method 'lines' for an instance of #{x.class}\")\n"
+    "end\n"
+    "def sp_rb_lines_split(s : String, sep : String?, chomp : Bool) : Array(String)\n"
+    "  return [s] if sep.nil?\n"
+    "  parts = [] of String\n"
+    "  return parts if s.empty?\n"
+    "  if sep.empty?\n"
+    "    lines = [] of String\n"
+    "    start = 0\n"
+    "    i = 0\n"
+    "    while i < s.size\n"
+    "      if s.byte_at(i) == '\\n'.ord\n"
+    "        lines << s[start..i]\n"
+    "        start = i + 1\n"
+    "      end\n"
+    "      i += 1\n"
+    "    end\n"
+    "    lines << s[start..] if start < s.size\n"
+    "    k = 0\n"
+    "    while k < lines.size\n"
+    "      chunk = \"\"\n"
+    "      started = false\n"
+    "      ended = false\n"
+    "      loop do\n"
+    "        ln = lines[k]\n"
+    "        k += 1\n"
+    "        chunk += ln\n"
+    "        if (ln == \"\\n\" || ln == \"\\r\\n\") && started\n"
+    "          ended = true\n"
+    "          break\n"
+    "        end\n"
+    "        started = true\n"
+    "        break if k >= lines.size\n"
+    "      end\n"
+    "      if chomp && ended\n"
+    "        chunk = chunk[0, chunk.size - lines[k - 1].size]\n"
+    "        if chunk.ends_with?(\"\\r\\n\")\n"
+    "          chunk = chunk[0, chunk.size - 2]\n"
+    "        elsif chunk.ends_with?(\"\\n\")\n"
+    "          chunk = chunk[0, chunk.size - 1]\n"
+    "        end\n"
+    "      end\n"
+    "      parts << chunk\n"
+    "      while k < lines.size && (lines[k] == \"\\n\" || lines[k] == \"\\r\\n\")\n"
+    "        k += 1\n"
+    "      end\n"
+    "    end\n"
+    "    return parts\n"
+    "  end\n"
+    "  pos = 0\n"
+    "  while (idx = s.index(sep, pos))\n"
+    "    parts << s[pos...(idx + sep.size)]\n"
+    "    pos = idx + sep.size\n"
+    "  end\n"
+    "  parts << s[pos..] if pos < s.size\n"
+    "  if chomp\n"
+    "    parts.map! do |piece|\n"
+    "      next piece unless piece.ends_with?(sep)\n"
+    "      n = sep.size\n"
+    "      n += 1 if sep == \"\\n\" && piece.size >= 2 && piece[piece.size - 2] == '\\r'\n"
+    "      piece[0, piece.size - n]\n"
+    "    end\n"
+    "  end\n"
+    "  parts\n"
+    "end\n"
+    "def sp_rb_lines(x, sep : String?, chomp : Bool) : Array(String)\n"
+    "  sp_rb_lines_split(sp_rb_lines_str(x), sep, chomp)\n"
+    "end\n"
+    "def sp_rb_lines_each(x, sep : String?, chomp : Bool, &)\n"
+    "  sp_rb_lines(x, sep, chomp).each { |piece| yield piece }\n"
+    "  x\n"
+    "end\n"
+    "def sp_rb_lines_each_mut(x, sep : String?, chomp : Bool, &)\n"
+    "  sp_rb_lines(x, sep, chomp).each { |piece| yield SpStr.new(piece) }\n"
     "  x\n"
     "end\n\n");
 

@@ -1,6 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-14 (iteration 12 of the resumed loop, the driver's second:
+Last updated: 2026-11-14 (iteration 13 of the resumed loop, the driver's third:
+**`String#lines` with a separator, the `chomp:` keyword, and a block** — plus the
+`chars`/`bytes` block forms the same rung owns. Ruby's `lines` is not Crystal's:
+Crystal knows only `lines(chomp:)`, has no separator argument, no paragraph mode
+and no block form, so the surface went into a gated `sp_rb_lines` /
+`sp_rb_lines_each` / `sp_rb_lines_each_mut` trio whose split model was MEASURED
+by a 1,012-row CRuby matrix probe compared against a Crystal port of the emitted
+algorithm (`mismatches=0`,
+`experiments/2026-11-14-string-lines-separator-block.md`): split AFTER each
+non-overlapping separator occurrence and keep it on the piece, a nil separator
+that never splits (`"".lines(nil) == [""]`), `[]` for an empty subject under any
+other separator, paragraph mode for `sep == ""` (a chunk accumulates lines until
+it has content, then swallows the blank line; blanks between chunks are dropped),
+and `chomp: true` dropping the plain separator — or `\r\n` as a UNIT when the
+separator is `"\n"`, or in paragraph mode the blank line plus the content line's
+own terminator. `chars` with a block on a definite String now shares `each_char`'s arms through
+one new `cr_emit_str_char_block` (choosing `sp_each_char_iter` or
+the shared-handle `sp_each_char_mut`, with `cr_read_is_escaping_str_iter_param`
+taught both names so a callee's parameter and the yielded value agree), and a
+`bytes` call with a block no longer emits the build error `'String#bytes' is not
+expected to be invoked with a block`, going through `sp_each_byte_iter` instead.
+A non-String separator, a non-literal `chomp:`, a splat, a second positional
+argument and a `break` in a *used* `lines` all keep the named refusal, as does
+the blockless `each_line(sep)` that is the next item. Measured: the manifest
+delta is EXACTLY **3** programs (emitted 2,115 -> 2,118), all three `REFUSED` in
+the committed baseline and all three **PASS** through `scripts/crystal_corpus.sh`
+with each built `.cr` separately diffed byte-for-byte against live CRuby 4.0.9;
+the other 9,156 programs emit byte-identically, so nothing else could move. No
+new DIFF, so nothing is owed. Gate green (manifest 2,118 emitted / 9,159,
+inventory clean at 33 rows, ledger agree=115/refuse=17/diverge=2). Counts at
+HEAD: **PASS 1,976 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,041**; the
+driver's next full run confirms, and the next adoption should read exactly that.
+
+Earlier — last updated: 2026-11-14 (iteration 12 of the resumed loop, the driver's second:
 **`String#bytes` answers Ruby's Integers on every receiver** — the seam the
 codepoints rung named and left open. The analyzer types `String#bytes` an
 INTEGER array while the emitter spelled Crystal's `bytes`, whose element is
@@ -2244,84 +2277,95 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 ## NEXT
 
 Counts at HEAD (the commit this file's next edit describes is the
-`String#bytes` Int64 rung — see the header above): **PASS 1,973 / DIFF 32 /
-EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,044**, manifest 2,115 emitted / 9,159,
-inventory clean at 33 rows (26 structural, 7 environmental), NOTHING owed — the
-rung landed no DIFF, so no row was added.
-`test/crystal_corpus_baseline.txt` lags HEAD: it still names
-`test_gc_str_arg_rooted` and `test_bundle_file_a` REFUSED/BUILDFAIL although
-both are PASS now, and `test_each_codepoint_block`,
+`String#lines` separator/`chomp:`/block rung — see the header above): **PASS
+1,976 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,041**, manifest 2,118
+emitted / 9,159, inventory clean at 33 rows (26 structural, 7 environmental),
+NOTHING owed — the rung landed no DIFF, so no row was added.
+`test/crystal_corpus_baseline.txt` lags HEAD: it still names this rung's three
+gains (`test_string_enum_block_returns_self`, `test_string_lines_block_separator`,
+`test_string_lines_paragraph_mode`) as REFUSED, plus `test_gc_str_arg_rooted`,
+`test_bundle_file_a`, `test_each_codepoint_block`,
 `test_each_codepoint_widened_receiver`, `test_scrub_bang_in_place`,
 `test_straight_line_append_accumulator` and `test_string_concat_value_snapshot`
-likewise (the last three from iterations 917–918) — re-baseline it only from a
-driver-owned FULL run.
+— re-baseline it only from a driver-owned FULL run.
 
-Next: **Ruby's self-returning String element iterators WITH A BLOCK —
-`bytes`, `chars`, `lines` on a definite String.** Sized by the whole-why-set
-scan over the 199 corpus programs that mention chars/lines/each_char/each_line:
-exactly THREE have their ENTIRE `SPINEL_CRYSTAL_WHYS` set inside that family, and
-all three are REFUSED in the baseline — `test/string_enum_block_returns_self`
-(`String#chars with a block` + `a String#lines with a separator or block`),
-`test/string_lines_block_separator` (10 sites) and
-`test/string_lines_paragraph_mode` (10 sites). Ruby's rules to carry: `chars`
-yields one-character STRINGS (Crystal yields `Char`) and ANSWERS THE RECEIVER;
-`lines` with no argument yields lines WITH their trailing `\n` and answers the
-receiver; `lines(sep)` takes a separator and the `chomp:` keyword
-(`"1-2-3".lines("-", chomp: true)`, and its ArgumentError class is printed), and
-`lines("")` is PARAGRAPH mode — split on runs of `\n\n`, keep the trailing
-newlines, `""` subject answers `[]`. The same rung owns an emission gap I probed
-while sizing it: a `bytes` call with a BLOCK is excluded from the Int64 arm (it
-requires `block < 0`), so `r = s.bytes { |b| … }` still emits
-`r = s.bytes() do |b| … end` and Crystal refuses to compile it —
-`Error: 'String#bytes' is not expected to be invoked with a block, but a block
-was given` (`/tmp/exp/byt/bb1.rb`). Two corpus programs use that shape
-(`test/string_each_char_in_yielding_method`, `test/string_enum_block_returns_self`)
-and both are REFUSED today on the family's OTHER names, which is the only reason
-no corpus program builds that text — claiming `chars`/`lines` without the `bytes`
-block form would EXPOSE it, so take all three names together. The helpers are
-close: iteration 877 already routes a definite String's `each_char` block form
-through the `_iter` helper and iteration 881 added the shared-handle
-`sp_each_line_mut` pair, and iteration 483 built the self-returning-iterator
-conditional-break shape for the Array/Hash receivers.
+Next: **`String#each_line` with a separator argument (and its `chomp:`
+keyword)** — sized with the current binary at **exactly SIX programs whose
+ENTIRE why-set is the single line `a String#each_line with a separator argument
+(Crystal's each_line has no separator form)`**, all six `REFUSED` in the
+baseline: `test/each_line_nil_separator_and_paragraph_chomp`,
+`test/each_line_separator_with_chomp`, `test/route_line_nil`,
+`test/string_each_line_expr`, `test/string_each_line_separator`,
+`test/string_enum_arg_forms`. (Scan: `grep -l each_line` over the corpus list →
+81 programs; keep those whose `spinel-crystal-why:` set is that one line.) The
+rung is the one just landed: Ruby's `each_line(sep, chomp:)` yields exactly the
+pieces `lines(sep, chomp:)` answers and returns the receiver, so a separator or
+`chomp:` present means emitting `sp_rb_lines_each` / `sp_rb_lines_each_mut`
+(both already answer the receiver) where the default-separator arm emits
+`sp_each_line_iter` / `sp_each_line_mut` (iteration 877's `_iter` helper,
+iteration 881's mut pair, `cr_block_escapes_param` the mut gate, and
+`cr_read_is_escaping_str_iter_param` already knowing `lines`). Reuse the `lines`
+arm's argument walk verbatim: the single `KeywordHashNode` `chomp:` literal, the
+nil-tolerant separator read, and `cr_emit_str_char_block`'s mut/value split.
+Keep the named refusal for a
+non-String separator, a non-literal `chomp:`, a splat, a second positional
+argument and a `break` in a used call; check both the VALUE position (Ruby
+answers the receiver) and a bare blockless `each_line` (Ruby's Enumerator).
 
-Leftovers that stay honest refusals: `test/string_codepoints_block` at `b` (the
-binary-string byte/char representation — its codepoints are BYTES and the runtime
-carries no encoding tag), a BARE blockless `each_codepoint` (`p str.each_codepoint`,
-Ruby's Enumerator value, claimed only when chained), and `each_byte` on a definite
-String (`method 'each_byte' is not in the Crystal subset`, probed).
+Adjacent and cheap, same family: **two** more programs have the single why
+`method 'each_byte' is not in the Crystal subset` — `test/int_to_enum_times`
+and `test/string_iter_yield_inlined`. Ruby's `each_byte` yields Integers and
+answers the receiver, and `sp_each_byte_iter` is already in the prelude from
+this rung, so it is the whole implementation. Take it as the second slice of
+the same item or as the next one.
 
-Carried, still the frontier's big items, each PARKED with its measured unblock in
-BLOCKERS.md: the immutable-String mutator model, an `instance variable with a
-poly/unknown type`, the exception-class catch mapping (measured 14 PASS for 34 new
-divergences — do NOT re-run that probe), pattern matching, lambda/proc, a
-keyword-argument hash in a positional position, a call on a class value, and the
-emitted-union MEMBER LIST (one `case` arm per member) that every poly-dispatch
-rung keeps asking for. Two small ledger debts, both advisory NOTEs the gate
-prints every run: `p25_diverge_hash_pair_is_array` and
+Leftovers in this family that stay honest refusals: a BARE blockless
+`each_codepoint` (Ruby's Enumerator value, claimed only when chained), a
+binary (`b`) String's codepoints (they are BYTES and the runtime carries no
+encoding tag), and `lines`/`each_line` with a non-String separator or a
+non-literal `chomp:`.
+
+Carried, still the frontier's big items, each PARKED with its measured unblock
+in BLOCKERS.md: the immutable-String mutator model, an `instance variable with
+a poly/unknown type`, the exception-class catch mapping (measured 14 PASS for
+34 new divergences — do NOT re-run that probe), pattern matching, lambda/proc,
+a keyword-argument hash in a positional position, a call on a class value, and
+the emitted-union MEMBER LIST (one `case` arm per member) that every
+poly-dispatch rung keeps asking for. Two small ledger debts, both advisory
+NOTEs the gate prints every run: `p25_diverge_hash_pair_is_array` and
 `p25_diverge_bool_class_identity` now AGREE with CRuby (iterations 553 and 557
 fixed them) and could be promoted to `expect_agree` — pre-existing, not caused
 by this turn's change.
 
 REUSABLE measurement facts, each worth a probe to learn: a manifest delta of
 exactly N programs IS the regression proof — run those N through
-`scripts/crystal_corpus.sh` and nothing else can move; **baseline and results.txt
-rows are `STATUS<spaces>name` (space-padded, NOT tab-separated) — a `\t`-anchored
-grep silently matches nothing and looks like "no status moved"**, use
+`scripts/crystal_corpus.sh` and nothing else can move; map a manifest/baseline
+name back to a corpus path with `awk 'NR==FNR{w[$1]=1;next}{n=$0;
+gsub(/\//,"_",n); sub(/\.rb$/,"",n); if(n in w) print $0}' names.txt corpus.txt`
+(you cannot un-underscore a name); **baseline and results.txt rows are
+`STATUS<spaces>name` (space-padded, NOT tab-separated)**, so use
 `grep -E "test_<name>$" | awk '{print $1}'`; **credit a gain against HEAD, not
-against the committed baseline** — re-emit the delta with HEAD's binary, compile
-each `before/<name>.cr` and diff its output against live CRuby, because the
-baseline lags HEAD by every uncounted gain of the last few iterations;
-**Crystal's `Array(UInt8)#sum` accumulates in the ELEMENT type and raises
-`Arithmetic overflow (OverflowError)`**, so any Integer the emitter narrows to
-`UInt8`/`Int32` is a latent wrong answer, not merely a typing nuisance; size a
-rung by the whole-why-set scan (grep the corpus for the names, then require EVERY
-`SPINEL_CRYSTAL_WHYS` line to be inside the family — 199 mentions → 3 programs);
-`out` is a Crystal KEYWORD, so a probe (or an emitted local) named `out` fails to
+against the committed baseline** — the baseline lags HEAD by every uncounted
+gain of recent iterations; **emit and build from the same path** — an emit loop
+writing `/tmp/exp/<n>.cr` and a build loop reading `/tmp/exp/lines/<n>.cr`
+produced three phantom BUILDFAILs (one of them an already-fixed error) and
+nearly caused a correct source tree to be reverted, so confirm the failing text
+is in the file the compiler is actually reading before touching the source;
+**`/tmp` is shared and not durable** — a concurrently running agent loop for
+another repository on this machine deleted this turn's scratch and a completed
+`results.txt`, so copy a results file out of its run directory the moment it
+appears and keep the measured model in the experiment note, not in a probe
+file; the per-site refusal lines are `spinel-crystal-why: <text>` while the
+summary line is `unsupported=N` — grepping the bare word `unsupported` finds
+only the summary; `out` is a Crystal KEYWORD, so a local named `out` fails to
 parse with the error on the NEXT line; the node-table `"parent"` REF is only a
 ConstantPath/`class`-style link — an AST parent test needs `g->parent` with the
 `an_parent_map(g->nt)` fallback; an operator-assignment's target reads like a
 plain receiver, so any single-write-based walk must exclude `foo=` messages; an
 answer that REPLACES a call drops the receiver subtree from
-`SPINEL_CRYSTAL_WHYS`, so a "sole obstacle" reading can be one layer shallow; and
-the corpus oracle runs CRuby 4.0.9 WITHOUT `--enable-frozen-string-literal`, so a
-String literal there is MUTABLE and a pinned `.expected` can lag that drift.
+`SPINEL_CRYSTAL_WHYS`, so a "sole obstacle" reading can be one layer shallow;
+`class TypeError < Exception` is emitted by several overlapping flag blocks
+(`uses_str_plus`, `uses_count_x`, …), so a new raiser of it must reuse one of
+those flags or the program emits the class twice; and the corpus oracle runs
+CRuby 4.0.9 WITHOUT `--enable-frozen-string-literal`, so a String literal there
+is MUTABLE and a pinned `.expected` can lag that drift.
