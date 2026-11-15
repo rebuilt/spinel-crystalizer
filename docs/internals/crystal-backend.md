@@ -23065,3 +23065,64 @@ the argument-taking mutators on a global receiver, the `SpStr` zero-argument
 bang set on a non-SpStr receiver, and the block parameter over
 `split`/`lines`/`chars` (the mutable-ELEMENT model).
 `experiments/2026-11-15-nilable-global-spstr-slot.md` has the probes.
+
+**Phase: a Ruby String mutator answers its RECEIVER — the chain**
+(driver iteration 14, resumed-loop iteration 22, 2026-11-15).
+`test/sub_block_value_operands.rb` ends with `id(u).upcase!.sub!("W") { |m| m + m }`
+and the emitter named `method 'sub!'` as the program's only obstacle. The first
+link was never the gap: `def id(v) = v` is an SpStr-returning forwarder, so
+`id(u).upcase!` already emitted `sp_mut_upcase(id(u))`. What was missing is the
+fact Ruby gives the chain its meaning — **a String mutator answers its RECEIVER,
+or nil when it changed nothing** — so `sub!` had no receiver to run on and no
+nil to raise on.
+
+*The narrowing already existed.* `SpStr`'s bangs are typed `SpStr?` (`upcase!`,
+`downcase!`, `capitalize!`, `strip!`, `chomp!`, `reverse!`, `sub!`, `gsub!`), as
+Ruby's are, and `sp_mut_upcase` answers the same for the union receiver. So the
+chain's receiver really is nilable, and `cr_emit_recv` already routes every
+nilable receiver through the gated `sp_nil_recv(v, name)`, which raises Ruby's
+`undefined method 'sub!' for nil` where Crystal's `.not_nil!` would raise a
+NilAssertionError. `cr_spstr_bang_answer` claims exactly the calls whose EMITTED
+answer is that `SpStr?`: the six zero-argument bangs on the shared handle, on
+another such answer (an arbitrarily long chain wraps once per level), or — for
+`upcase!`, the union's only bang arm — on a value that may hold the handle. It
+excludes the `String | SpStr` PARAMETER slot, whose bang is the write-back arm
+answering `String | SpStr | Nil` (`.sub!` on its String member would not
+compile), and any program that names the method itself; the non-nilable mutators
+(`<<`, `concat`, `replace`, `insert`, `clear`) need no narrowing and are already
+carried by `cr_value_is_spstr`. The SpStr mutator arm takes such an answer as its
+receiver, so the second mutation runs on the narrowed buffer. Hand-patched first:
+`sp_nil_recv(sp_mut_upcase(id(u)), "sub!").sub!("W") { |m| m + m }` builds and
+prints `"WWBCW"` like CRuby, and the nil arm (`"ABC"`, so `upcase!` answers nil)
+raises the same text with the same exit status.
+
+*The lifted refusal needed the non-bang substitution.* The program's other line,
+`r << s.sub("W") { |m| m + m }`, emits against an SpStr receiver for which Crystal
+defines no `sub` — a latent build error the refusal had been hiding. Ruby's
+non-bang `sub`/`gsub` answer a NEW String and leave the receiver and every alias
+alone, so a `class SpStr` reopen gated on a new `uses_spstr_sub_block` answers
+`to_s.<call>(pat) { |m| block.call(m) }`. Ruby reads a String pattern LITERALLY
+here, as Crystal does — measured, `"axb".sub("a.") { }` matches nothing in both
+languages — so the pattern is passed through unchanged. The arm claims only the
+one-argument block form on the handle, and a program that names `sub`/`gsub`
+keeps its dispatch.
+
+Gate green: build, refusal gate, manifest (9,159 programs, 2,135 emitted, delta
+EXACTLY the two lifted refusals — no other program's bytes moved), inventory
+(33 classified rows, no new DIFF), difference ledger (agree=115 refuse=17
+diverge=2, the two advisory NOTEs unchanged). A 71-program subset of every
+emitted program mentioning `sub`/`gsub`/a bang mutator reports 65 PASS, 6
+BUILDFAIL, and ZERO PASS regressions against the committed baseline; the two
+transitions of this rung are the target REFUSED→**PASS** (byte-identical to live
+CRuby 4.0.9) and its sibling `test/inline_block_operands_not_held`
+REFUSED→BUILDFAIL, whose two seams — `m + t` with a mutable-String operand, and a
+bang on a `String | SpStr` union where `String` has no `downcase!` — are
+pre-existing gaps the lifted refusal had been hiding, now recorded in
+`BLOCKERS.md` with their cheapest unblock.
+
+Counts at HEAD: **PASS 1,991 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+7,024** expected (+1 PASS, +1 BUILDFAIL, −2 REFUSED). What stays refused: the
+mutable-ELEMENT model (the block parameter over `split`/`lines`/`chars`), the
+frozen-literal mutator receiver, and every zero-argument bang on a `String |
+SpStr` union but `upcase!`. `experiments/2026-11-15-str-mutator-answers-receiver.md`
+has the probes.

@@ -610,6 +610,9 @@ typedef struct {
                            chain). Appended only then. */
   int uses_spstr_prefix; /* start_with?/end_with? on a mutable SpStr: the
                            String read surface is reopened only then. */
+  int uses_spstr_sub_block; /* sub/gsub with a block on a mutable SpStr: Ruby's
+                           non-bang substitution answers a NEW String, and
+                           Crystal defines it on String, not on the buffer. */
   int uses_prefix_re;   /* start_with? with a Regexp candidate on a mutable
                            String/Symbol/poly receiver: the SpLM prefix
                            helpers are appended only then. */
@@ -1304,6 +1307,7 @@ static void cr_scan_yield_ivar_types(CrGen *g);
 static void cr_scan_str_iter_block_risk(CrGen *g);
 static const char *cr_type_decl_leaf(const char *nm);
 static int cr_program_defines_method(CrGen *g, const char *name);
+static int cr_any_method_named(CrGen *g, const char *name);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
 static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name);
 static int cr_ivar_spstr_array(CrGen *g, ClassInfo *ci, const char *name);
@@ -1320,6 +1324,7 @@ static int cr_value_may_nil_arg(CrGen *g, int id, int depth);
 static int cr_ivar_gets_nilable_param(CrGen *g, ClassInfo *ci, const char *name);
 static const char *cr_single_ivar_body(CrGen *g, Scope *sc);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
+static int cr_any_method_named(CrGen *g, const char *n);
 static int cr_program_object_method(CrGen *g, const char *name);
 static int cr_reopened_builtin_method(CrGen *g, const char *name);
 static int cr_class_reopened_method(CrGen *g, const char *cname, const char *name);
@@ -4779,6 +4784,51 @@ static int cr_str_slice_bang_nil(CrGen *g, int id) {
   const char *nm = nt_str(g->nt, id, "name");
   return nm && sp_streq(nm, "slice!") &&
          cr_recv_is_spstr_slice(g, nt_ref(g->nt, id, "receiver"));
+}
+
+/* Ruby answers an in-place String mutator with its RECEIVER, or with nil when
+   nothing changed, so `<mutator-call>.<next-call>` runs the next call on THAT
+   value: `id(u).upcase!.sub!("W") { }` mutates u twice once the case changed,
+   and raises `undefined method 'sub!' for nil` where upcase! answered nil. The
+   emitter renders such a bang on the shared handle as SpStr's own method, typed
+   `SpStr?`, and the one it renders on a union that may hold the handle
+   (`sp_mut_upcase`) is typed the same -- so the next call's receiver is nilable
+   and cr_emit_recv narrows it through sp_nil_recv, which raises RUBY's
+   NoMethodError rather than Crystal's NilAssertionError. Claimed for the shapes
+   whose emitted answer really is `SpStr?`: a zero-argument bang on the handle,
+   on another such answer (each level of a longer chain wraps once), or for
+   `upcase!` on the union; never the `String | SpStr` PARAMETER slot, whose bang
+   is the write-back arm answering `String | SpStr | Nil` (`.sub!` on its String
+   member would not compile), and never a program that names the method itself.
+   The non-nilable mutators (`<<`, `concat`, `replace`, `insert`, `clear`) need
+   no narrowing and are already carried by cr_value_is_spstr. */
+static int cr_spstr_bang_answer(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !(sp_streq(nm, "upcase!") || sp_streq(nm, "downcase!") ||
+               sp_streq(nm, "capitalize!") || sp_streq(nm, "strip!") ||
+               sp_streq(nm, "chomp!") || sp_streq(nm, "reverse!")))
+    return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (argc != 0 || nt_ref(g->nt, id, "block") >= 0) return 0;
+  if (cr_any_method_named(g, nm)) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0) return 0;
+  if (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv) ||
+      cr_spstr_bang_answer(g, recv))
+    return 1;
+  return sp_streq(nm, "upcase!") && !cr_read_is_spstr_param_slot(g, recv) &&
+         (cr_value_may_spstr(g, recv) || cr_read_may_spstr(g, recv));
+}
+
+/* The receiver a Ruby in-place String mutator runs on directly: the shared
+   handle itself, or an earlier mutator's ANSWER -- Ruby's mutator hands out its
+   receiver, or nil when it changed nothing, and cr_emit_recv narrows that read
+   with Ruby's NoMethodError for the call that follows. */
+static int cr_spstr_mutator_recv(CrGen *g, int recv) {
+  return cr_read_is_spstr(g, recv) || cr_value_is_spstr(g, recv) ||
+         cr_spstr_bang_answer(g, recv);
 }
 
 /* An argument Ruby may hand over as NIL because it is String#slice!'s miss:
@@ -11563,6 +11613,10 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
       const char *cn0 = nt_str(g->nt, recv, "name");
       if (cn0 && sp_streq(cn0, "cause")) assert_nil = 1;
     }
+    /* An in-place String mutator answers its receiver, or nil when it changed
+       nothing, so the call after it runs on the buffer the first one mutated --
+       and on Ruby's NoMethodError for the nil (`id(u).upcase!.sub!("W") { }`). */
+    if (!assert_nil) assert_nil = cr_spstr_bang_answer(g, recv);
     /* A CALL receiver whose user method may answer nil (`s.set(...).name`
        where the method's tail is the assigned value): Crystal infers `T | Nil`
        and Ruby raises NoMethodError on the nil at this receiver use. */
@@ -25047,6 +25101,28 @@ static int cr_emit_glob_str_mutator(CrGen *g, int recv, const char *name,
   return 1;
 }
 
+/* Ruby's non-bang `sub`/`gsub` with a block, on the mutable String: Crystal
+   defines them on String, not on the buffer (whose arms are the bangs), and
+   Ruby's answer is a NEW String while the receiver keeps its identity. Answer
+   through the reopened method (its `to_s` is the value Ruby copies). Only the
+   one-argument block form is claimed, and a program that names the method
+   itself keeps its dispatch. */
+static int cr_emit_spstr_sub_block(CrGen *g, const CrCall *c, Buf *b) {
+  const char *name = c->name;
+  int recv = c->recv;
+  if (recv < 0 || c->block < 0 || c->argc != 1) return 0;
+  if (!sp_streq(name, "sub") && !sp_streq(name, "gsub")) return 0;
+  if (!cr_value_is_spstr(g, recv) && !cr_read_is_spstr(g, recv)) return 0;
+  if (cr_any_method_named(g, name)) return 0;
+  g->uses_spstr_sub_block = 1;
+  cr_emit_recv(g, recv, b);
+  buf_printf(b, ".%s(", name);
+  cr_emit_expr(g, c->argv[0], b);
+  buf_puts(b, ")");
+  cr_emit_block(b, g, c->block, 0, recv, name);
+  return 1;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -29139,8 +29215,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   }
   /* A mutable SpStr local/block parameter answers the Ruby in-place mutators
      directly. This runs before the String immutability and index specials so
-     `s << x`, `s[i] = x`, `s.upcase!` reach SpStr's methods. */
-  if (recv >= 0 && (cr_read_is_spstr(g, recv) || cr_value_is_spstr(g, recv)) &&
+     `s << x`, `s[i] = x`, `s.upcase!` reach SpStr's methods. The receiver may
+     also be an earlier mutator's ANSWER -- Ruby's mutator hands out its receiver
+     or nil, and cr_emit_recv narrows that read for this call. */
+  if (recv >= 0 && cr_spstr_mutator_recv(g, recv) &&
       cr_spstr_mutator(name) &&
       (block < 0 || sp_streq(name, "sub!") || sp_streq(name, "gsub!")) &&
       /* A Hash replacement needs Ruby's key-miss-is-"" rule; that shape is
@@ -33010,6 +33088,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, ", %s)", sp_streq(name, "gsub") ? "true" : "false");
     return 1;
   }
+
+  /* Ruby's non-bang `sub`/`gsub` with a block, on the mutable String. */
+  if (cr_emit_spstr_sub_block(g, c, b)) return 1;
 
   /* Ruby's sub/gsub replacement strings expand `\&` (the whole match) and
      `\k<name>` (empty when the group did not participate); Crystal's replacement
@@ -45292,6 +45373,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    s = @io.to_s\n"
     "    others.each { |o| s = s.delete(o.to_s) }\n"
     "    s\n"
+    "  end\n"
+    "end\n\n");
+
+  /* A mutable SpStr's Ruby String surface has no non-bang substitution: Crystal
+     defines `sub`/`gsub` on String, and the buffer's own arms are the BANGS.
+     Ruby's non-bang form answers a NEW String and leaves the receiver (and every
+     alias of it) alone, which is exactly `to_s.<call>` here. Ruby reads a String
+     pattern literally, as Crystal does (measured: `"axb".sub("a.") { }` matches
+     nothing in both). Reopened only when such a call was emitted. */
+  if (g.uses_spstr_sub_block) buf_puts(&b,
+    "class SpStr\n"
+    "  def sub(pat, &block : String -> String) : String\n"
+    "    to_s.sub(pat) { |m| block.call(m) }\n"
+    "  end\n"
+    "  def gsub(pat, &block : String -> String) : String\n"
+    "    to_s.gsub(pat) { |m| block.call(m) }\n"
     "  end\n"
     "end\n\n");
 
