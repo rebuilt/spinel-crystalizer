@@ -458,6 +458,11 @@ typedef struct {
   int uses_str_iter_mut; /* a String#each_char/each_line block hands its value
                             to a user object (which may keep and mutate it), so
                             the arm yields a fresh mutable SpStr handle */
+  int uses_str_elems;   /* a `split`/`lines` answer whose elements the program
+                           mutates in place was emitted through sp_str_elems
+                           (Array(SpStr)) or sp_mut_chomp_b (chomp!(separator));
+                           both are gated helpers, so an unwrapped program's
+                           emitted bytes do not move. */
   int uses_each_byte;   /* each_byte/each_codepoint on a poly/union receiver went
                            through sp_each_byte/sp_each_codepoint (Array of byte
                            values, NoMethodError for a non-String). */
@@ -2773,6 +2778,7 @@ static int cr_spstr_mutator(const char *n) {
 static int cr_value_mut_container(CrGen *g, int id);
 static int cr_value_reads_spstr(CrGen *g, int id);
 static int cr_read_is_spstr(CrGen *g, int recv);
+static int cr_str_elems_value(CrGen *g, int id, int depth);
 
 static int cr_value_is_spstr(CrGen *g, int id) {
   if (id < 0) return 0;
@@ -3054,6 +3060,10 @@ static int cr_value_mut_container(CrGen *g, int id) {
   NodeKind k = nt_kind(g->nt, id);
   if (k == NK_ParenthesesNode)
     return cr_value_mut_container(g, nt_ref(g->nt, id, "body"));
+  /* Ruby's `split`/`lines` answer whose elements the program mutates is emitted
+     as Array(SpStr) (cr_str_elems_value), so its element reads are SpStr
+     handles exactly like a literal Array of mutable Strings. */
+  if (k == NK_CallNode && cr_str_elems_value(g, id, 0)) return 1;
   if (k == NK_LocalVariableReadNode) {
     const char *n = nt_str(g->nt, id, "name");
     if (!n) return 0;
@@ -3266,6 +3276,8 @@ static int cr_local_default_hash(CrGen *g, int recv) {
 }
 
 /* True when the first push to local `varname` is an SpStr value. */
+static int cr_push_write_is_strbuf(CrGen *g, int id);
+static int cr_read_is_spstr_elem_param(CrGen *g, int id, const char *name);
 static int cr_pushed_spstr(CrGen *g, const char *varname) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
@@ -3276,8 +3288,16 @@ static int cr_pushed_spstr(CrGen *g, const char *varname) {
     const char *rn = nt_str(g->nt, recv, "name");
     if (!rn || !sp_streq(rn, varname)) continue;
     int argc = 0; const int *argv = call_args(g->nt, id, &argc);
-    for (int a = 0; a < argc; a++)
-      if (cr_value_is_spstr(g, argv[a])) return 1;
+    for (int a = 0; a < argc; a++) {
+      if (cr_value_is_spstr(g, argv[a]) || cr_push_write_is_strbuf(g, argv[a]))
+        return 1;
+      /* The pushed value is the block parameter over Array(SpStr): the store
+         keeps the handle, so the empty Array literal carries SpStr too. */
+      if (nt_kind(g->nt, argv[a]) == NK_LocalVariableReadNode) {
+        const char *an = nt_str(g->nt, argv[a], "name");
+        if (an && cr_read_is_spstr_elem_param(g, argv[a], an)) return 1;
+      }
+    }
   }
   return 0;
 }
@@ -3477,6 +3497,161 @@ static int cr_local_single_write_value(CrGen *g, int read) {
     val = nt_ref(g->nt, w, "value");
   }
   return seen == 1 ? val : -1;
+}
+
+/* The container whose ELEMENT this expression reads out: the receiver of an
+   index/head read (`a[0]`, `a.first`, `a.shift`), the receiver of the iterator
+   whose block binds this parameter (`a.each { |e| ... }` -- the FIRST required
+   parameter is the yielded element), or the value a local's single write came
+   from (`x = a.first`, which hands out the element itself). -1 when the
+   expression is none of these. The walk is by node kind only: it has to answer
+   before the emission-order name sets are filled. */
+static int cr_elem_container_step(CrGen *g, int id) {
+  if (id < 0) return -1;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    if (nt_ref(g->nt, id, "block") >= 0) return -1;
+    const char *nm = nt_str(g->nt, id, "name");
+    int recv = nt_ref(g->nt, id, "receiver");
+    int argc = 0;
+    call_args(g->nt, id, &argc);
+    if (recv < 0 || !nm) return -1;
+    if ((argc == 1 && (sp_streq(nm, "[]") || sp_streq(nm, "fetch"))) ||
+        (argc == 0 && (sp_streq(nm, "first") || sp_streq(nm, "last") ||
+                       sp_streq(nm, "shift") || sp_streq(nm, "pop") ||
+                       sp_streq(nm, "sample"))))
+      return recv;
+    return -1;
+  }
+  if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) return -1;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n) return -1;
+  /* A block's FIRST parameter names the container itself when the block is
+     over a Hash pair or an index-pair (`lines.each_with_index { |line, i| }`):
+     the pair's FIRST member is the element, so the walk continues through the
+     iterator's receiver rather than stopping at the pair. */
+  if (g->parent) {
+    int p = g->parent[id];
+    for (int guard = 0; guard < 64 && p >= 0; guard++) {
+      if (nt_kind(g->nt, p) == NK_BlockNode) {
+        int bps = nt_ref(g->nt, p, "parameters");
+        int inner = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+        int pn = 0;
+        const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn)
+                                     : NULL;
+        if (preq && pn >= 1) {
+          const char *pname = nt_str(g->nt, preq[0], "name");
+          if (pname && sp_streq(pname, n)) {
+            int call = g->parent[p];
+            if (call >= 0 && nt_kind(g->nt, call) == NK_CallNode &&
+                nt_ref(g->nt, call, "block") == p)
+              return nt_ref(g->nt, call, "receiver");
+          }
+        }
+      }
+      p = g->parent[p];
+    }
+  }
+  return cr_local_single_write_value(g, id);
+}
+
+/* Is some String mutator run on an ELEMENT of the array `call` answers --
+   `a.each { |e| e.strip! }`, `a[0].upcase!`, `x = a.first; x.chomp!`? Ruby's
+   split/lines answer holds fresh String objects, so the mutation is seen
+   THROUGH the Array, while the emitted immutable element would lose it to a
+   copy. The walk reads node kinds only (no name sets), so it answers in the
+   pre-pass and during emission alike. */
+static int cr_elems_mutated(CrGen *g, int call) {
+  if (call < 0) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !cr_name_is_str_mutator(nm)) continue;
+    int recv0 = nt_ref(g->nt, id, "receiver");
+    /* `<<`, `insert` and `clear` are String mutators AND Array mutators: the
+       call that runs on the Array itself (`parts << "x"`, `parts.concat([1])`)
+       grows the container, it does not mutate one of its Strings. The analyzer
+       kind of the receiver tells the two apart. */
+    if (recv0 >= 0) {
+      TyKind kt = comp_ntype(g->c, recv0);
+      if (ty_is_array(kt) || ty_is_hash(kt)) continue;
+    }
+    int cur = recv0;
+    for (int step = 0; step < 8 && cur >= 0; step++) {
+      if (cur == call) return 1;
+      int nx = cr_elem_container_step(g, cur);
+      if (nx < 0 || nx == cur) break;
+      cur = nx;
+    }
+  }
+  return 0;
+}
+
+/* The SHAPE: String#split (a separator and a limit at most) or String#lines on
+   a String receiver, with no program method of that spelling. The ARGUMENTS do
+   not matter: the wrapper turns whatever the call emitter answers into the
+   mutable-element Array, so a Regexp separator or a limit rides unchanged. */
+static int cr_str_elems_shape(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (!nm || recv < 0 || nt_ref(g->nt, id, "block") >= 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (rt != TY_STRING && rt != TY_STRBUF) return 0;
+  if (cr_any_method_named(g, nm)) return 0;
+  if (sp_streq(nm, "split")) return argc <= 2;
+  if (sp_streq(nm, "lines")) return argc <= 1;
+  return 0;
+}
+
+/* Does this expression answer Ruby's fresh-String Array whose ELEMENTS the
+   program mutates? Only that array needs `Array(SpStr)`: every other split or
+   lines keeps the plain immutable spelling (the alternative is a manifest that
+   moves the whole split-using corpus). `X.lines.to_a` answers the same objects,
+   so the hop is claimed with it. */
+static int cr_str_elems_value(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 3 || g->reopens_string) return 0;
+  if (nt_kind(g->nt, id) == NK_ParenthesesNode)
+    return cr_str_elems_value(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (cr_str_elems_shape(g, id)) return cr_elems_mutated(g, id);
+  const char *nm = nt_str(g->nt, id, "name");
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (!nm || !sp_streq(nm, "to_a") || argc != 0 ||
+      nt_ref(g->nt, id, "block") >= 0 || cr_any_method_named(g, nm))
+    return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (!cr_str_elems_shape(g, recv)) return 0;
+  if (cr_elems_mutated(g, id) || cr_elems_mutated(g, recv)) return 1;
+  /* The receiver LOCAL of the `to_a` hop is the name the program mutates
+     through (`lines = src.lines.to_a; lines.each { |l| l.chomp! }`), so the
+     mutator walk starts from that read as well. */
+  if (recv >= 0 && nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    int wsrc = cr_local_single_write_value(g, recv);
+    while (wsrc >= 0 && nt_kind(g->nt, wsrc) == NK_CallNode &&
+           sp_streq(nt_str(g->nt, wsrc, "name"), "to_a"))
+      wsrc = cr_local_single_write_value(g, nt_ref(g->nt, wsrc, "receiver"));
+    if (wsrc >= 0 && cr_elems_mutated(g, wsrc)) return 1;
+  }
+  return 0;
+}
+
+/* The separator argument Ruby's `chomp!(separator)` accepts here: a String,
+   literal or not. The EMPTY literal is Ruby's paragraph mode, whose rule
+   Crystal's `chomp` does not implement, so that one stays unclaimed. */
+static int cr_str_elems_chomp_arg(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) == NK_StringNode) {
+    /* A StringNode keeps its bytes under "content". The EMPTY literal is Ruby's
+       paragraph mode, whose rule Crystal's `chomp` does not implement, so that
+       one stays unclaimed. */
+    const char *v = nt_str(g->nt, id, "content");
+    return v && nt_str_len(g->nt, id, "content") > 0;
+  }
+  TyKind t = comp_ntype(g->c, id);
+  return t == TY_STRING || t == TY_STRBUF;
 }
 
 /* The pure Struct class a `.class` receiver instantiates, when the emitter can
@@ -3792,7 +3967,11 @@ static int cr_value_is_spstr_array_lit(CrGen *g, int id) {
     }
     break;
   }
-  if (id < 0 || nt_kind(g->nt, id) != NK_ArrayNode) return 0;
+  if (id < 0) return 0;
+  /* The `split`/`lines` answer the emitter wraps in Array(SpStr): its block
+     parameter IS the element handle, exactly as for a mutable literal. */
+  if (nt_kind(g->nt, id) == NK_CallNode && cr_str_elems_value(g, id, 0)) return 1;
+  if (nt_kind(g->nt, id) != NK_ArrayNode) return 0;
   int n = 0;
   const int *els = nt_arr(g->nt, id, "elements", &n);
   if (n == 0) return 0;
@@ -4827,8 +5006,18 @@ static int cr_spstr_bang_answer(CrGen *g, int id) {
    receiver, or nil when it changed nothing, and cr_emit_recv narrows that read
    with Ruby's NoMethodError for the call that follows. */
 static int cr_spstr_mutator_recv(CrGen *g, int recv) {
-  return cr_read_is_spstr(g, recv) || cr_value_is_spstr(g, recv) ||
-         cr_spstr_bang_answer(g, recv);
+  if (cr_read_is_spstr(g, recv) || cr_value_is_spstr(g, recv) ||
+      cr_spstr_bang_answer(g, recv))
+    return 1;
+  /* The element parameter of a block over Array(SpStr) -- a `split`/`lines`
+     answer the emitter wrapped (cr_str_elems_value) or a literal of mutable
+     Strings: the block binds the handle the Array holds, so Ruby's in-place
+     mutator runs on it and the Array sees the change. */
+  if (recv >= 0 && nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, recv, "name");
+    if (n && cr_read_is_spstr_elem_param(g, recv, n)) return 1;
+  }
+  return 0;
 }
 
 /* An argument Ruby may hand over as NIL because it is String#slice!'s miss:
@@ -29292,6 +29481,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_expr(g, argv[1], b);
       return 1;
     }
+    /* Ruby's `chomp!(separator)` drops a trailing separator; Crystal defines no
+       chomp! at all and the emitted buffer's own takes no argument. The helper
+       answers Ruby's pair (the mutated receiver, nil when nothing was dropped)
+       and keeps the shared handle. Ruby's paragraph mode (`chomp("")`) is NOT
+       claimed: Crystal's `chomp("")` is not Ruby's rule. */
+    if (sp_streq(name, "chomp!") && argc == 1 && block < 0 &&
+        cr_str_elems_chomp_arg(g, argv[0])) {
+      g->uses_str_elems = 1;
+      buf_puts(b, "sp_mut_chomp_b(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_str_append_arg(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     cr_emit_recv(g, recv, b);
     buf_printf(b, ".%s(", name);
     for (int i = 0; i < argc; i++) {
@@ -35508,6 +35712,20 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     buf_puts(b, ")");
     return;
   }
+  /* Ruby's `chomp!` with an EXPLICIT separator: Crystal's `String#chomp!` (and
+     SpStr's) takes no argument, so the separator form of the shared-mutable
+     buffer routes through the helper. Ruby's chomp argument is a String, a
+     Char or nil (nil is a no-op). */
+  if (block < 0 && !user_meth && argc == 1 && sp_streq(name, "chomp!") &&
+      recv >= 0 && cr_spstr_mutator_recv(g, recv)) {
+    g->uses_str_elems = 1;
+    buf_puts(b, "sp_mut_chomp_b(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return;
+  }
   /* Ruby's String#chomp/ord/chop have no Crystal form that answers the same
        values. Crystal's own `chomp` leaves a lone trailing "\r" in place where
        Ruby removes it, has no paragraph mode (`chomp("")` removes ALL trailing
@@ -36115,6 +36333,10 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     if (!cr_builtin_ok(name) && !translated && !isa_const && !user_meth &&
         !obj_meth &&
         !(recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name)) &&
+        /* The element parameter of a block over Array(SpStr) answers Ruby's
+           in-place mutators the same way (cr_spstr_mutator_recv claims it). */
+        !(recv >= 0 && cr_spstr_mutator_recv(g, recv) &&
+          cr_spstr_mutator(name)) &&
         /* Array#sample is deliberately absent from the allowlist because
            Crystal's empty sample raises; it is still the exact read this
            tracked mutable-String container needs, so allow that receiver. */
@@ -36562,6 +36784,27 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
   const char *nm = nt_str(g->nt, id, "name");
   const char *saved = g->recv_call_name;
   g->recv_call_name = nm;
+  /* Ruby's String#split and String#lines answer FRESH String objects, and a
+     program that mutates one of them in place (`a.each { |s| s.strip! }`; `p a`
+     prints the change) reads it back through the Array. Crystal's Array(String)
+     element is immutable, so the answer is handed out as Array(SpStr): the
+     wrapper turns whatever the arms below spell into the mutable-element Array,
+     so a separator, a limit, a block or `to_a` all ride unchanged. Claimed for
+     the arrays whose elements are ACTUALLY mutated (cr_str_elems_value); every
+     other split and lines keeps the plain spelling, which is what the corpus
+     almost entirely uses. */
+  if (cr_str_elems_value(g, id, 0)) {
+    Buf tmp;
+    memset(&tmp, 0, sizeof tmp);
+    g->uses_str_elems = 1;
+    cr_emit_call_inner(g, id, &tmp);
+    buf_puts(b, "sp_str_elems(");
+    if (tmp.p) buf_puts(b, tmp.p);
+    buf_puts(b, ")");
+    free(tmp.p);
+    g->recv_call_name = saved;
+    return;
+  }
   cr_emit_call_inner(g, id, b);
   g->recv_call_name = saved;
 }
@@ -37871,7 +38114,13 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
            nil. Otherwise the reads are ordinary present-key reads and `T` is the
            honest type; that is what keeps `x = c.last; p x + 1.0` monomorphic. */
         int missing = cr_maybe_missing(g, val) && cr_all_reads_nil_safe(&g->nil_uses, name);
-        if (missing && cr_map_type(g, vt, &ann)) {
+        /* The value is the mutable String even where the analyzer still types it
+           as a String — an element of a `split`/`lines` answer the program
+           mutates — so the annotation names `SpStr` or Crystal refuses the
+           initialiser. */
+        if (missing && vt == TY_STRING && cr_value_is_spstr(g, val))
+          buf_printf(b, "%s : SpStr? = ", cr_local(name)), nameset_add(&g->miss_locals, name);
+        else if (missing && cr_map_type(g, vt, &ann)) {
           buf_printf(b, "%s : %s? = ", cr_local(name), ann.p);
           nameset_add(&g->miss_locals, name);
         } else {
@@ -43347,6 +43596,36 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_each_line_mut(x : SpStr, &)\n"
     "  x.to_s.lines(chomp: false).each { |l| yield SpStr.new(l) }\n"
     "  x\n"
+    "end\n\n");
+
+  /* Ruby's String#split and String#lines answer FRESH String objects, and a
+     program that mutates one of them in place reads the change back through the
+     Array (`a.each { |s| s.strip! }; p a`). Crystal's Array(String) element is
+     immutable, so those answers are handed out as Array(SpStr): every element
+     is the shared-mutable buffer, the very object Ruby's Array holds. SpStr's
+     own inspect/to_s/== are Ruby's, so `p`, `join` and a content comparison
+     answer the same. Appended only when used. */
+  if (g.uses_str_elems) buf_puts(&b,
+    "def sp_str_elems(a : Array(String)) : Array(SpStr)\n"
+    "  a.map { |e| SpStr.new(e) }\n"
+    "end\n"
+    "def sp_mut_chomp_b(s : SpStr, other : String) : SpStr?\n"
+    "  old = s.to_s\n"
+    "  n = old.chomp(other)\n"
+    "  return nil if n == old\n"
+    "  s.replace(n)\n"
+    "end\n"
+    "def sp_mut_chomp_b(s : SpStr, other : Char) : SpStr?\n"
+    "  old = s.to_s\n"
+    "  n = old.chomp(other)\n"
+    "  return nil if n == old\n"
+    "  s.replace(n)\n"
+    "end\n"
+    "def sp_mut_chomp_b(s : SpStr, other : Nil) : SpStr?\n"
+    "  s\n"
+    "end\n"
+    "def sp_mut_chomp_b(s, other) : SpStr?\n"
+    "  s.is_a?(SpStr) ? sp_mut_chomp_b(s, other) : nil\n"
     "end\n\n");
 
   /* String#lines with a separator, the `chomp:` keyword, or a block: Crystal's

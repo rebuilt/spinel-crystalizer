@@ -23245,3 +23245,36 @@ build, refusal gate, emission manifest, DIFF inventory, difference ledger
 DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024**, baseline equals HEAD,
 nothing owed. `experiments/2026-11-15-ledger-diverge-promotions.md` has the
 probe.
+
+**Phase: the mutable String ELEMENT model** (driver iteration 18, resumed-loop
+iteration 26, 2026-11-15). A `String#split`/`#lines` answer whose elements the
+program mutates in place (`s.split.map { |p| p << "!" }`,
+`src.lines.each { |l| l.chomp! }`) was refused as `mutable string receiver: each`
+because nothing said what the yielded ELEMENT is. It is now `Array(SpStr)`:
+`cr_str_elems_shape` recognises the call (the (separator, limit) or separator
+forms over a definite `TY_STRING`/`TY_STRBUF`, no block, no program-defined
+method of that name), `cr_elems_mutated` asks whether a String mutator runs on an
+element (`<<`/`insert`/`clear` are skipped when the receiver's analyzer kind is
+Array/Hash — they grow the container, they do not mutate a String), and
+`cr_elem_container_step` walks one element→container hop by node kind only
+(the `[]`/`fetch`/`first`/`last`/`shift`/`pop`/`sample` receiver, the iterator
+whose block binds the first required parameter, a single-write local, and a pair
+parameter read), so the pre-pass and the emitter answer the same question. The
+call site renders the inner spelling into a temp buffer and wraps it in the gated
+`sp_str_elems` (`a.map { |e| SpStr.new(e) }`), which keeps a separator, a limit,
+a `chomp:` keyword and Ruby's `to_a` hop unchanged. The scan answers
+(`cr_scan_is_spstr`, `cr_value_is_spstr_array_lit`, `cr_value_mut_container`,
+`cr_pushed_spstr`, `cr_spstr_mutator_recv`) then report the element handle, so a
+block parameter over the array is the buffer and a callee reached through the
+call site is emitted `String | SpStr`; a nilable `SpStr?` local annotation covers
+an element read. `chomp!(separator)` has no Crystal form, so it goes through the
+gated `sp_mut_chomp_b` (Ruby's paragraph mode stays refused). Measured: manifest
+delta exactly 10 programs (2,135 → 2,144 emitted) — the nine targets plus the
+baselined PASS `test_mutable_str_into_str_array`, re-emitted and re-run PASS —
+**9 REFUSED→PASS**, 0 new DIFF; the five other family programs keep their named
+next seam (`retry` ×3, `String#b`, `GC.stat`). Gate green: build, refusal gate,
+emission manifest, DIFF inventory (32 rows), difference ledger
+(`agree=117 refuse=17 diverge=0`). Counts at HEAD: **PASS 2,000 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,015**; the baseline still equals the
+1,991 adoption until the next driver-owned full run.
+`experiments/2026-11-15-mutable-string-elements.md` has the probes and traps.
