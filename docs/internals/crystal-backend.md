@@ -22657,3 +22657,85 @@ ledger (agree=115 refuse=17 diverge=2, unchanged, with the two advisory
 `expect_agree` NOTEs of earlier iterations). Counts at HEAD: **PASS 1,982 / DIFF
 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 7,034** (the driver's next full run
 confirms).
+
+## Iteration 15 (2026-11-15; driver iteration 7, resumed-loop iteration 16): Ruby's bang mutators on a `String | SpStr` parameter
+
+The frontier sized the generic `method 'X' is not in the Crystal subset` bucket
+at `strip!` 5 + `upcase!` 3 + `sub!` 2 single-why programs. Disaggregating the
+212 baseline-`REFUSED` programs that mention a String bang mutator — each one's
+why-set plus the refused line from the summary diagnostic — shows the bucket is
+NOT one family
+(`.agent-loop/experiments/2026-11-15-string-bang-mutators-on-spstr-params.md`):
+seven are a block parameter over `split`/`lines` (the parked mutable-ELEMENT
+model, which needs those builders to answer `Array(SpStr)`), one is a global
+slot (`$s = +"abc"` emits `@@s : (String | SpStr)?`, so a mutator needs Ruby's
+nil arm), one asks for a name `SpStr` does not carry (`squeeze!`), two need
+`cr_value_is_spstr` to answer a call WITH arguments, and **three are a
+user-method parameter**. That is this iteration.
+
+They were already marked: `cr_scan_spstr_params` emits
+`def allowed?(s : String | SpStr)` for exactly these programs, because a call
+site hands the parameter a mutable String. Only the emitter's arm was missing —
+`cr_read_is_spstr`/`cr_value_is_spstr` answer locals and ivars, and the
+runtime-dispatch block's `sp_mut_upcase`/`sp_mut_shovel`/`sp_mut_concat` helpers
+are reached through `spstr_maybe`, which a parameter never joins because it has
+no write node. The new predicate `cr_read_is_spstr_param_slot` is
+`cr_read_is_spstr_param` plus the `lv->owner` walk of
+`cr_read_is_spstr_array_param`: a read inside the method's BLOCK is in the
+block's scope, not the parameter's, which is the shape two of the three have
+(`t.upcase!` inside a `scan` block).
+
+The discriminating probe decided the emission. Hand-rewriting
+`test/each_elem_into_mutated_param`'s `s.downcase!` to `s = s.downcase` — a
+value-equivalent spelling the emitter accepts — emits, builds, and prints
+**byte-identical to CRuby**: the whole program rests on that one call.
+Hand-patching the same file to the runtime dispatch the existing `upcase!` arm
+uses (`x.is_a?(SpStr) ? x.downcase! : nil`) then DIVERGED:
+
+```
+-[true, 0]     # CRuby: "HTTP://a".dup.downcase! mutates, so start_with? is true
++[false, 0]    # emitted: the plain-String arm is not written, slot unchanged
+```
+
+That is the difference between the mutable handle and a value. The `SpStr` arm
+carries the change in its own buffer, so every alias sees it and the receiver
+itself is Ruby's answer; a plain `String` is a VALUE in this model, so the only
+name that can see the change is the slot the call ran on — and writing the
+answer back into that slot IS Ruby's observable effect through the name. So the
+helper answers Ruby's answer (the mutated string when something changed, nil
+when nothing did: `" a".strip!` is `"a"`, `"a".strip!` is nil) and the arm
+emits, for the six zero-argument bangs `SpStr` already answers in place:
+
+```crystal
+(begin __spb0 = sp_rb_downcase_bang(s); s = __spb0 if __spb0; __spb0 ? s : nil)
+```
+
+The write-back is a no-op for the handle arm (the answer IS the receiver, so the
+shared handle stays live for every alias), and the `nil` for an unchanged value
+means it never invents a change — `p s.strip!` still prints nil, and `s` keeps
+its old content. The helpers (`sp_rb_strip_bang` … `sp_rb_reverse_bang`, one
+gated block behind `uses_rb_bang_mut`, not the unconditional prelude, whose
+2,128-program re-emission this must not trigger) use Crystal's own non-bang form
+for the plain arm; the six agree with Ruby there, `chomp` included, since both
+drop a trailing newline.
+
+Two landmines stay gated. A program that can `freeze` keeps its named refusal
+(`!g->has_freeze_call`): iterations 916/918 model the frozen bit only where
+`SpFrz.check` runs, and a bang that silently wrote a frozen String would be a
+hidden divergence. Aliases of a plain `String` are still the parked
+immutable-String model — the write-back fixes the name the call ran on, not
+every holder of it, which is what the 97-program immutable-`String` `<<` bucket
+is waiting for.
+
+Measured: the manifest delta is **exactly three** programs (emitted 2,125 ->
+2,128), each a `-` line turning into a hash — newly emitted from a `REFUSED`
+baseline row — and all three **PASS** through `scripts/crystal_corpus.sh`
+against live CRuby 4.0.9: `test_each_elem_into_mutated_param`,
+`test_scan_param_subject_helper_in_block`,
+`test_scan_param_subject_same_length_change`. The other 9,156 programs emit
+byte-identically, so nothing else could move: **0 regressions, 0 new DIFF**, the
+inventory untouched. Gate green: refusal gate, manifest, inventory (33
+classified rows), difference ledger (agree=115 refuse=17 diverge=2, with the two
+advisory `expect_agree` NOTEs of earlier iterations). Counts at HEAD: **PASS
+1,985 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 7,031** (the driver's next
+full run confirms).

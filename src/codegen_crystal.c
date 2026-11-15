@@ -993,6 +993,11 @@ typedef struct {
   int uses_str_swapcase_bang; /* String#swapcase! on a mutable SpStr was
                            emitted; the case-flipping in-place helper is
                            appended then. */
+  int uses_rb_bang_mut;  /* a Ruby bang mutator (strip!/upcase!/downcase!/
+                             capitalize!/chomp!/reverse!) ran on a user-method
+                             parameter emitted `String | SpStr`; the helpers
+                             that answer Ruby's changed-value-or-nil are
+                             appended then. */
   int uses_match_any;  /* match? on a poly receiver was emitted; the runtime
                           dispatch over String/Symbol/Regex/user objects is
                           appended then. */
@@ -4641,6 +4646,37 @@ static int cr_read_is_spstr_array_param(CrGen *g, int recv) {
   if (!lv || !lv->is_param || lv->owner < 1 || lv->owner >= g->c->nscopes)
     return 0;
   return cr_param_is_spstr_array(g, &g->c->scopes[lv->owner], n);
+}
+
+/* A read of a user-method parameter the emitter spells `String | SpStr`, found
+   through the local's OWNER scope so a read inside the method's block counts
+   too (cr_read_is_spstr_param asks the read's own scope, which for a read in a
+   block is the block's). */
+static int cr_read_is_spstr_param_slot(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!n || !sc) return 0;
+  if (cr_param_is_spstr(g, sc, n)) return 1;
+  LocalVar *lv = scope_local(sc, n);
+  if (!lv || !lv->is_param || lv->owner < 1 || lv->owner >= g->c->nscopes)
+    return 0;
+  return cr_param_is_spstr(g, &g->c->scopes[lv->owner], n);
+}
+
+/* The helper suffix for Ruby's zero-argument bang mutators, or NULL for any
+   other name. SpStr answers every one of these in place; the plain-String arm
+   of the helper uses Crystal's own non-bang form, which agrees with Ruby for
+   all six (`chomp` with no argument drops a trailing newline in both). */
+static const char *cr_rb_bang_suffix(const char *n) {
+  if (!n) return NULL;
+  if (sp_streq(n, "strip!")) return "strip";
+  if (sp_streq(n, "upcase!")) return "upcase";
+  if (sp_streq(n, "downcase!")) return "downcase";
+  if (sp_streq(n, "capitalize!")) return "capitalize";
+  if (sp_streq(n, "chomp!")) return "chomp";
+  if (sp_streq(n, "reverse!")) return "reverse";
+  return NULL;
 }
 
 /* Emit `id` as an SpValue, always through `sp_box`. The overloads make this
@@ -28587,6 +28623,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's zero-argument bang mutators on a user-method PARAMETER the emitter
+     spells `String | SpStr` (cr_scan_spstr_params marked it because a call site
+     hands it a mutable String). An SpStr carries the change in its own buffer,
+     so the handle stays live for every alias; a plain String is a VALUE in this
+     model, so the only name that can see the change is the slot itself -- and
+     writing the answer back into it is exactly Ruby's observable effect. The
+     helper answers Ruby's answer: the mutated string when something changed,
+     nil when nothing did (`" a".strip!` is "a", `"a".strip!` is nil), so the
+     write-back never invents a change and `p s.strip!` still prints nil. A
+     program that can freeze keeps the refusal: its frozen bit is modelled only
+     where SpFrz checks the write. */
+  if (recv >= 0 && argc == 0 && block < 0 && !g->has_freeze_call &&
+      cr_read_is_spstr_param_slot(g, recv) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    const char *bang = cr_rb_bang_suffix(name);
+    const char *slot = nt_str(g->nt, recv, "name");
+    if (bang && slot) {
+      int t = g->tmp_seq++;
+      g->uses_rb_bang_mut = 1;
+      buf_printf(b, "(begin __spb%d = sp_rb_%s_bang(", t, bang);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, "); %s = __spb%d if __spb%d; __spb%d ? %s : nil end)",
+                 slot, t, t, t, slot);
+      return 1;
+    }
+  }
   /* A value that may be an SpStr in a mixed union needs runtime dispatch for
      these mutators; a plain array/poly receiver must not take this path. */
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
@@ -47069,6 +47131,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return nil if n == old\n"
     "  s.replace(n)\n"
     "end\n\n");
+
+  if (g.uses_rb_bang_mut) {
+    /* Ruby's bang mutators on a `String | SpStr` slot (see the arm that sets
+       the flag). The SpStr arm mutates the buffer in place and answers Ruby's
+       answer, which SpStr's own bang already is; the plain-String arm computes
+       the change with Crystal's non-bang form and answers nil when it made no
+       difference. The caller writes the answer back into the slot, which is how
+       Ruby's in-place write is seen through that name. */
+    static const char *const bangs[] = {"strip", "upcase", "downcase",
+                                        "capitalize", "chomp", "reverse"};
+    for (size_t bi = 0; bi < sizeof bangs / sizeof bangs[0]; bi++)
+      buf_printf(&b,
+        "def sp_rb_%s_bang(x : String | SpStr) : SpStr | String | Nil\n"
+        "  if x.is_a?(SpStr)\n"
+        "    x.%s!\n"
+        "  else\n"
+        "    n = x.%s\n"
+        "    n == x ? nil : n\n"
+        "  end\n"
+        "end\n\n", bangs[bi], bangs[bi], bangs[bi]);
+  }
 
   if (g.uses_scan_nocap) buf_puts(&b,
     "def sp_scan_ruby_nocap(s : String, re : Regex, &)\n"    "  s.scan(re) { |m| yield SpStr.new(m[0].not_nil!) }\n"
