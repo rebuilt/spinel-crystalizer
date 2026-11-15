@@ -22470,3 +22470,52 @@ UTF-8 codepoints there would be a divergence, not a pass. Gate green (manifest
 2,115 emitted / 9,159, inventory clean at 33 rows, ledger
 agree=115/refuse=17/diverge=2). Counts at HEAD: **PASS 1,972 / DIFF 32 / EXITDIFF
 2 / BUILDFAIL 109 / REFUSED 7,044** (the driver's next full run confirms).
+
+## Iteration 11 (2026-11-14; driver iteration 2, resumed-loop iteration 12): `String#bytes` answers Ruby's Integers
+
+The codepoints rung left one seam behind, and named it: for the SAME value the
+analyzer decides **integer array** and the emitter writes **`Array(UInt8)`**.
+Two probes over HEAD's own emission showed both halves are real
+(`experiments/2026-11-14-string-bytes-int64.md`). The typed-slot half is
+`keep << "ab#{i}".bytes`: HEAD emits
+`sp_store_any(__spz0, "ab#{i}".bytes())` against the analyzer's own
+`keep : Array(Array(Int64))` pin, so the pin rejects the emitter's spelling —
+`no overload matches 'sp_store_any' with types Array(Array(Int64)),
+Array(UInt8)`. The arithmetic half is worse because it is not a build error:
+Crystal's `Array(UInt8)#sum` accumulates in the element type, so
+`("x" * 3500).bytes.sum` answers `Unhandled exception: Arithmetic overflow
+(OverflowError)` where CRuby 4.0.9 answers `3500`. That is
+`test/gc_str_arg_rooted`'s `total += b.sum` over a 3,500-byte row.
+
+`sp_str_bytes` already existed for the mutable `SpStr` receiver but answered
+`Array(Int32)` — rejected by the same pin and equally not Ruby's Integer. Both
+arms now answer `Array(Int64)` (`.map { |x| x.to_i64 }`) and the gate accepts a
+definite String receiver (`srt == TY_STRING`) beside the existing
+`cr_value_is_spstr` / `cr_read_is_spstr`, the shape the `codepoints` arm uses;
+`cr_user_method_ok(g, name, srt, 0)` still stands, so a program's own `bytes`
+keeps its dispatch. The two shapes the `UInt8` spelling served were checked, not
+assumed: `sp_pack` replaces the whole call with `a.map { |x| sp_box(x) }`, and
+`sp_box(Int64)` exists where the byte element needed the dedicated
+`sp_concat_any(…, Array(UInt8))` overload (`test_pack_utf8` holds); and
+iteration 715's `cr_fresh_call_push_lift` arm 2 detects the fresh `bytes` call by
+name and analyzer type, not by `UInt8`, so it still fires and `to_i64` on an
+Int64 element is a no-op (`test_push_onto_fresh_typed_array` holds).
+
+Measured: 155 corpus programs mention `.bytes`; the manifest delta is exactly
+**TWENTY-SEVEN** of them (emitted total unchanged at 2,115 / 9,159), and all 27
+went through `scripts/crystal_corpus.sh` — **26 PASS / 1 BUILDFAIL**, with the
+20 baselined PASSes held. Against HEAD's own emission (`before/` compiled and
+compared to live CRuby, because the committed baseline lags HEAD), the gain is
+`test_gc_str_arg_rooted` BUILDFAIL → **PASS**, byte-identical to CRuby 4.0.9;
+`test_bundle_file_a`, `test_scrub_bang_in_place`,
+`test_straight_line_append_accumulator` and `test_string_concat_value_snapshot`
+already passed at HEAD (the last three are iterations 917–918's uncounted
+gains), and `test_embedded_nul_promoted_handle` stays a BUILDFAIL on its own
+parked seam (`Error: Packed is not a class, it's a annotation`). No new DIFF, so
+nothing is owed in the inventory. Adding `TY_STRBUF` to the gate was built and
+measured to change ZERO programs beyond those 27 — every mutable-String receiver
+is already caught by the `spstr` predicates — so it was reverted rather than
+shipping an unmeasured arm. Gate green (manifest 2,115 emitted / 9,159,
+inventory clean at 33 rows, ledger agree=115/refuse=17/diverge=2). Counts at
+HEAD: **PASS 1,973 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,044** (the
+driver's next full run confirms).

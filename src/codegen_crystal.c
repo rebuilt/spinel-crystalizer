@@ -28421,9 +28421,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
-  /* `String#bytes` on a receiver that may be the shared-mutable SpStr. */
+  /* `String#bytes` on a receiver that may be the shared-mutable SpStr, and on
+     a definite immutable String. The analyzer types Ruby's `bytes` as an
+     INTEGER array, so emitting Crystal's `bytes` (Array(UInt8)) makes emitter
+     and analyzer disagree about the SAME value: an element read into a typed
+     slot fails to build (`keep << "ab#{i}".bytes` against the
+     `Array(Array(Int64))` pin) and `sum` raises Crystal's OverflowError where
+     Ruby answers an Integer. The helper answers Ruby's Int64. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "bytes") &&
-      (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv)) &&
+      (srt == TY_STRING || cr_value_is_spstr(g, recv) ||
+       cr_read_is_spstr(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_str_bytes = 1;
     buf_puts(b, "sp_str_bytes(");
@@ -41878,14 +41885,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise NoMethodError.new(\"undefined method 'step' for an instance of #{x.class}\")\n"
     "end\n\n");
 
-  /* Ruby's String#bytes answers the bytes as Integers; Crystal's SpStr has no
-     such method. Appended only when used. */
+  /* Ruby's String#bytes answers the bytes as Integers, which is what the
+     analyzer types the call as; Crystal's answer is Array(UInt8) and Crystal's
+     SpStr has no such method at all. Both arms widen to Ruby's Int64, so the
+     emitted value and the analyzer's type agree for every receiver kind.
+     Appended only when used. */
   if (g.uses_str_bytes) buf_puts(&b,
-    "def sp_str_bytes(s : SpStr) : Array(Int32)\n"
-    "  s.to_s.bytes.map { |x| x.to_i32 }\n"
+    "def sp_str_bytes(s : SpStr) : Array(Int64)\n"
+    "  s.to_s.bytes.map { |x| x.to_i64 }\n"
     "end\n"
-    "def sp_str_bytes(s : String) : Array(Int32)\n"
-    "  s.bytes.map { |x| x.to_i32 }\n"
+    "def sp_str_bytes(s : String) : Array(Int64)\n"
+    "  s.bytes.map { |x| x.to_i64 }\n"
     "end\n\n");
 
   /* Ruby's `sort` on a poly receiver: an Array sorts its elements, a Hash
