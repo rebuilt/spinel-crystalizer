@@ -1270,6 +1270,9 @@ static TyKind cr_arg_param_type(CrGen *g, int id);
 static void cr_scan_spstr_params(CrGen *g);
 static int cr_iter_returns_self(const char *n);
 static int cr_call_may_nil(CrGen *g, int call);
+static int cr_recv_is_spstr_slice(CrGen *g, int recv);
+static int cr_str_slice_bang_nil(CrGen *g, int id);
+static int cr_slice_nil_arg(CrGen *g, int id);
 static void cr_scan_nilable_params(CrGen *g);
 static void cr_scan_nilable_ivar_writes(CrGen *g);
 static void cr_scan_nil_default_params(CrGen *g);
@@ -3285,6 +3288,7 @@ static int cr_local_mutated_string(CrGen *g, Scope *sc, const char *name) {
     if (!(sp_streq(n, "<<") || sp_streq(n, "concat") || sp_streq(n, "[]=") ||
           sp_streq(n, "replace") || sp_streq(n, "insert") || sp_streq(n, "clear") ||
           sp_streq(n, "sub!") || sp_streq(n, "gsub!") || sp_streq(n, "delete") ||
+          sp_streq(n, "slice!") ||
           sp_streq(n, "squeeze!") || sp_streq(n, "tr!") || sp_streq(n, "strip!") ||
           sp_streq(n, "chomp!") || sp_streq(n, "chop!") || sp_streq(n, "upcase!") ||
           sp_streq(n, "downcase!") || sp_streq(n, "capitalize!") ||
@@ -4456,6 +4460,7 @@ static void cr_scan_nilable_params(CrGen *g) {
     for (int a = 0; a < argc && !any_nil; a++)
       if (nt_kind(g->nt, argv[a]) == NK_NilNode ||
           cr_is_seedless_sym_fold(g, argv[a]) ||
+          cr_slice_nil_arg(g, argv[a]) ||
           cr_call_may_nil(g, argv[a])) any_nil = 1;
     if (!any_nil) continue;
     int recv = nt_ref(g->nt, id, "receiver");
@@ -4478,8 +4483,9 @@ static void cr_scan_nilable_params(CrGen *g) {
     for (int a = 0; a < argc && a < callee->nparams; a++) {
       int lit_nil = nt_kind(g->nt, argv[a]) == NK_NilNode;
       int fold = !lit_nil && cr_is_seedless_sym_fold(g, argv[a]);
-      int maynil = !lit_nil && !fold && cr_call_may_nil(g, argv[a]);
-      if (!lit_nil && !fold && !maynil) continue;
+      int slice = !lit_nil && !fold && cr_slice_nil_arg(g, argv[a]);
+      int maynil = !lit_nil && !fold && !slice && cr_call_may_nil(g, argv[a]);
+      if (!lit_nil && !fold && !maynil && !slice) continue;
       const char *cpn = callee->pnames[a];
       if (!cpn) continue;
       /* A call that MAY answer nil (`maybe_string(true)`) is the same widening
@@ -4487,7 +4493,14 @@ static void cr_scan_nilable_params(CrGen *g) {
          nilable annotation (the guard narrows it). A parameter that uses the
          value unconditionally keeps its definite type and the CALL asserts
          instead (cr_emit_arg1), because Ruby's own use is what raises there. */
-      if (!lit_nil && !cr_body_tests_local(g, callee->body, cpn, 0)) continue;
+      if (!lit_nil && !cr_body_tests_local(g, callee->body, cpn, 0) &&
+          /* Ruby's String#slice! miss carries nil for a slice outside the
+             String; a body that only RENDERS the value answers Ruby's nil, so
+             the annotation widens (the same rule cr_scan_nil_default_params
+             uses: a body that USES it as a receiver keeps the definite type
+             and the assertion at the call). */
+          !(slice && !cr_body_uses_local_recv(g, callee->body, cpn, 0)))
+        continue;
       char ck[192];
       cr_pin_scope_key(ck, sizeof ck, callee, cpn);
       cr_ns_add_key(&g->nilable_params, ck, NULL);
@@ -4662,6 +4675,58 @@ static int cr_read_is_spstr_param_slot(CrGen *g, int recv) {
   if (!lv || !lv->is_param || lv->owner < 1 || lv->owner >= g->c->nscopes)
     return 0;
   return cr_param_is_spstr(g, &g->c->scopes[lv->owner], n);
+}
+
+/* The receiver of the `slice!` this emitter translates as the mutable-String
+   cut: the shared handle itself, the analyzer's mutable-String kind, and the
+   ivar or `String | SpStr` parameter slot that only ever holds one. */
+static int cr_recv_is_spstr_slice(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  return comp_ntype(g->c, recv) == TY_STRBUF || cr_value_is_spstr(g, recv) ||
+         cr_read_is_spstr_param_slot(g, recv) ||
+         cr_ivar_slot_is_spstr_only(g, recv);
+}
+
+/* Ruby's String#slice! answers nil when the slice falls outside the String, so
+   the emitted helper is `String?` whatever the analyzer typed the call. */
+static int cr_str_slice_bang_nil(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  return nm && sp_streq(nm, "slice!") &&
+         cr_recv_is_spstr_slice(g, nt_ref(g->nt, id, "receiver"));
+}
+
+/* An argument Ruby may hand over as NIL because it is String#slice!'s miss:
+   the call itself, or a local EVERY write of which (in its own scope) is such
+   a call -- `r = s.slice!(4, 0)`, which the analyzer typed a String while
+   Crystal types the slot `String | Nil`. */
+static int cr_slice_nil_arg(CrGen *g, int id) {
+  if (id < 0) return 0;
+  for (int h = 0; h < 4 && id >= 0; h++) {
+    if (cr_str_slice_bang_nil(g, id)) return 1;
+    if (nt_kind(g->nt, id) != NK_ParenthesesNode) break;
+    id = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+  }
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!n || !sc) return 0;
+  int nw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, n)) continue;
+    int v = nt_ref(g->nt, x, "value");
+    for (int h = 0; h < 4 && v >= 0; h++) {
+      if (nt_kind(g->nt, v) != NK_ParenthesesNode) break;
+      v = cr_single_expr(g->nt, nt_ref(g->nt, v, "body"));
+    }
+    if (!cr_str_slice_bang_nil(g, v)) return 0;
+    nw++;
+  }
+  return nw > 0;
 }
 
 /* The helper suffix for Ruby's zero-argument bang mutators, or NULL for any
@@ -10589,7 +10654,11 @@ static int cr_value_maybe_nil(CrGen *g, int id) {
                 sp_streq(nm, "rindex") || sp_streq(nm, "find_index") ||
                 sp_streq(nm, "find") || sp_streq(nm, "detect") ||
                 /* Ruby answers nil on timeout (see the IO arms). */
-                sp_streq(nm, "wait_readable") || sp_streq(nm, "select"));
+                sp_streq(nm, "wait_readable") || sp_streq(nm, "select") ||
+                /* Ruby's String#slice! answers nil when the slice falls outside
+                   the String; the emitted helper is `String?` whatever the
+                   analyzer typed the call. */
+                cr_str_slice_bang_nil(g, id));
 }
 /* The CallNode a local read's single write in the same scope is bound from
    (through parentheses), or -1: `x = maybe_array(b)` makes x's emitted value
@@ -18382,7 +18451,13 @@ static int cr_arg_needs_nn(CrGen *g, int a, Scope *callee, int idx, int call) {
   free(t.p);
   if (!definite) return 0;
   if (cr_body_tests_local(g, callee->body, pn, 0)) return 0;
-  return cr_call_may_nil(g, a);
+  if (cr_call_may_nil(g, a)) return 1;
+  /* Ruby's String#slice! answers nil for its miss (`show(label, s.slice!(4, 0),
+     s)`); a parameter whose body uses the value as a real receiver keeps its
+     definite type, and Ruby's own use is what raises there, so the call
+     asserts. A body that only renders it takes the nilable annotation instead
+     (cr_scan_nilable_params). */
+  return cr_slice_nil_arg(g, a);
 }
 
 /* Does a body USE the (parameter) local as a method RECEIVER (`r.size`,
@@ -25623,15 +25698,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ").clear");
     return 1;
   }
-  /* Ruby's String#slice! on a MUTABLE string (SpStr, `+"x"` / String.new):
+  /* Ruby's String#slice! on a MUTABLE string (SpStr, `+"x"` / String.new /
+     `"x".dup`, and the ivar or `String | SpStr` parameter slot that holds one):
      removes and answers the part (nil when out of range). A frozen literal
      keeps the refusal, since Ruby would raise FrozenError there. */
   if (recv >= 0 && block < 0 && sp_streq(name, "slice!") &&
-      (comp_ntype(g->c, recv) == TY_STRBUF || cr_value_is_spstr(g, recv)) &&
+      cr_recv_is_spstr_slice(g, recv) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
       (argc == 1 || argc == 2)) {
-    int sv4 = g->nil_ok;
     g->uses_str_slice_bang = 1;
+    g->uses_no_method_error = 1;
     TyKind a0 = comp_ntype(g->c, argv[0]);
     const char *fn = "sp_str_slice_bang2";
     if (argc == 2 &&
@@ -25656,14 +25732,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
     buf_printf(b, "%s(", fn);
-    cr_emit_recv(g, recv, b);
+    /* A MUTATING receiver needs the handle itself, not a nil-tolerant read. */
+    {
+      int svr = g->nil_ok;
+      g->nil_ok = 0;
+      cr_emit_recv(g, recv, b);
+      g->nil_ok = svr;
+    }
     for (int i = 0; i < argc; i++) {
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[i], b);
     }
     buf_puts(b, ")");
-    g->nil_ok = sv4;
-    if (!sv4) buf_puts(b, ".not_nil!");
     return 1;
   }
 
@@ -28596,6 +28676,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_expr(g, argv[1], b);
     buf_puts(b, ")");
     g->nil_ok = sav;
+    return 1;
+  }
+  /* The `slice!` shapes no arm above translates. Crystal defines no `slice!`
+     on String and none on Array, so the generic path would emit a call that
+     cannot compile: a frozen or computed String the mutable-String model does
+     not carry, a poly value whose arguments are not the (start, length) pair,
+     or a Regexp/String key. Name the shape at its Ruby line. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "slice!") &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      !cr_recv_is_spstr_slice(g, recv) &&
+      !((ty_is_array(srt) || srt == TY_POLY_ARRAY) &&
+        (argc == 2 || (argc == 1 && nt_kind(g->nt, argv[0]) == NK_RangeNode))) &&
+      !((srt == TY_POLY || srt == TY_UNKNOWN) && argc == 2)) {
+    cr_mark_unsupported(g, id,
+      "String#slice! on a receiver the mutable-String model does not carry "
+      "(Crystal defines no `slice!` on String or Array)");
+    buf_puts(b, "nil");
     return 1;
   }
   /* Ruby's String#setbyte(i, v) writes byte i of the receiver in place and
@@ -46847,9 +46944,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* `equal?`: identity. Crystal's `same?` is reference identity and its `==`
      on a value type is the value comparison, so one helper covers both and the
      class check keeps `1.equal?(1.0)` false, as Ruby answers. */
-  /* Ruby's String#slice!: cut [i, n) out of the mutable buffer and answer it. */
+  /* Ruby's String#slice!: cut [i, n) out of the mutable buffer and answer it.
+     The receiver is the `String | SpStr` slot an ivar or a marked parameter is
+     declared with; only the shared handle can be rewritten, and a value that
+     is not one is a Crystal String this model never mutates. */
   if (g.uses_str_slice_bang) buf_puts(&b,
-    "def sp_str_bang_cut(s : SpStr, i : Int64, n : Int64) : String?\n"
+    "def sp_str_bang_cut(s : String | SpStr, i : Int64, n : Int64) : String?\n"
+    "  unless s.is_a?(SpStr)\n"
+    "    raise NoMethodError.new(\"undefined method 'slice!' for an instance of String\")\n"
+    "  end\n"
     "  str = s.to_s\n"
     "  return nil if n < 0 || i < 0 || i > str.size\n"
     "  m = str.size - i\n"
@@ -46858,25 +46961,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  s.replace(str[0, i] + str[(i + n)..])\n"
     "  out\n"
     "end\n"
-    "def sp_str_slice_bang_i(s : SpStr, idx) : String?\n"
+    "def sp_str_slice_bang_i(s : String | SpStr, idx) : String?\n"
     "  str = s.to_s\n"
     "  i = idx.to_i64\n"
     "  i += str.size if i < 0\n"
     "  sp_str_bang_cut(s, i, 1_i64)\n"
     "end\n"
-    "def sp_str_slice_bang2(s : SpStr, start, len) : String?\n"
+    "def sp_str_slice_bang2(s : String | SpStr, start, len) : String?\n"
     "  str = s.to_s\n"
     "  i = start.to_i64\n"
     "  i += str.size if i < 0\n"
     "  sp_str_bang_cut(s, i, len.to_i64)\n"
     "end\n"
-    "def sp_str_slice_bang_s(s : SpStr, sub : String) : String?\n"
+    "def sp_str_slice_bang_s(s : String | SpStr, sub : String) : String?\n"
     "  str = s.to_s\n"
     "  i = str.index(sub)\n"
     "  return nil if i.nil?\n"
     "  sp_str_bang_cut(s, i.to_i64, sub.size.to_i64)\n"
     "end\n"
-    "def sp_str_slice_bang_r(s : SpStr, r : Range) : String?\n"
+    "def sp_str_slice_bang_r(s : String | SpStr, r : Range) : String?\n"
     "  str = s.to_s\n"
     "  from = r.begin.try(&.to_i64) || 0_i64\n"
     "  from += str.size if from < 0\n"

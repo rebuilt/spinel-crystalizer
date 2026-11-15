@@ -22739,3 +22739,68 @@ classified rows), difference ledger (agree=115 refuse=17 diverge=2, with the two
 advisory `expect_agree` NOTEs of earlier iterations). Counts at HEAD: **PASS
 1,985 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 7,031** (the driver's next
 full run confirms).
+
+## Iteration 16 (2026-11-15; driver iteration 8, resumed-loop iteration 17): `String#slice!` on every holder of the handle — and its nil
+
+`slice!` already had an arm and four gated helpers (`sp_str_slice_bang2/_i/_s/_r`,
+`uses_str_slice_bang`): it never went through `cr_spstr_mutator` or `SpStr`, so
+the frontier's "the name is simply absent" framing was wrong twice over. What
+was absent was the RECEIVER PREDICATE and, underneath it, Ruby's answer.
+
+The arm asked only `TY_STRBUF || cr_value_is_spstr`, so the two shapes whose
+handle arrives another way stayed refused: `d = "abc".dup` (emitted
+`SpStr.new("abc")` only when `cr_local_mutated_string` recognises the mutation —
+`slice!` was not in its name list) and the ivar slot `@s : String | SpStr`, which
+`cr_ivar_slot_is_spstr_only` answers and the helpers' `s : SpStr` signature could
+not accept. Both names are now in the arm's predicate, spelled through one
+helper `cr_recv_is_spstr_slice`, and the helpers take `String | SpStr`: the
+non-handle arm raises Ruby's `NoMethodError`, which no gated receiver can reach.
+
+Then the real bug. The arm appended `.not_nil!` unless `nil_ok` was set, and
+Ruby's `slice!` answers **nil for a slice outside the String** — so every
+out-of-range row raised `NilAssertionError` where CRuby prints `nil`. No corpus
+program had ever asked, so it stayed latent until the receivers lifted. The
+assertion is gone; the value is the `String?` the helper actually answers, and the
+receiver is read with `nil_ok` cleared because a mutating receiver needs the
+handle, not a nil-tolerant read.
+
+Dropping it exposed the nil-flow underneath, where the shipped rule ("a maybe-nil
+call at a definite parameter asserts at the call, because Ruby's own use is what
+raises") gives the wrong answer: `show("4, 0", r, s)` must PRINT nil. The split
+`cr_scan_nil_default_params` already uses decides it — **a body that only renders
+the parameter widens to `T?`; a body that uses it as a real receiver keeps the
+definite type and the assertion at the call.** `cr_scan_nilable_params` now takes
+a `slice!`-shaped argument (the call, or a local every write of which is one —
+`cr_slice_nil_arg`) as a nil source under exactly that split, and
+`cr_arg_needs_nn` asserts only for the receiver-using body.
+
+Closing the ring, an un-translated `slice!` that emits a call neither language
+has: with the receivers lifted, `b.slice!((3_i64..))` (receiver
+`b = ["abc".dup, 1][0]`: an analyzer POLY whose emitted value is a String copied
+out of the literal) fell through to the generic path, and Crystal defines no
+`slice!` on String **or** Array — REFUSED became BUILDFAIL. A build error is not
+a refusal, so every `slice!` shape no arm translates is now named at its Ruby
+line, which also converted the parked `test_float_range_index_boxed` (BUILDFAIL)
+into an honest REFUSED.
+
+Measured: the manifest delta is **exactly four** programs of 9,159, totals
+unchanged at 2,128 emitted / 7,031 refused (one program gained emission, one lost
+it to the named refusal), all four re-run through `scripts/crystal_corpus.sh`:
+`test_string_slice_bang_value_rooted` **REFUSED→PASS** (byte-identical, and its
+600,000 rounds of `slice!` under allocation are 0-bad), `test_issue_3084` and
+`test_string_slice_bang_value` hold PASS, `test_float_range_index_boxed`
+BUILDFAIL→REFUSED. The Array users `test_array_slice_bang` and
+`test_yield_receiver_builtin_star_plusat_prepend_slice_bang` are untouched in the
+manifest and re-ran PASS. **0 regressions, 0 new DIFF**, the inventory untouched.
+Gate green: refusal gate, manifest, inventory (33 classified rows), difference
+ledger (agree=115 refuse=17 diverge=2, the two advisory `expect_agree` NOTEs
+unchanged). Counts at HEAD: **PASS 1,986 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 /
+REFUSED 7,031** (the driver's next full run confirms).
+
+What stays refused, with its blocker named in `STATE.md`: the array-ELEMENT
+receiver (Ruby mutates the element in place; the emitted element is a copy — the
+parked mutable-ELEMENT model), `Array#slice!` with a BOXED or parenthesised index
+(the same run-time `is_a?(Range)` + `to_int` rung as `float_range_index_boxed`),
+and the frozen-literal receiver (`cr_str_fresh_value` does not claim a ternary
+between literals, so the `FrozenError` answer has no receiver to run on).
+`experiments/2026-11-15-string-slice-bang-spstr-receiver.md` has the probes.
