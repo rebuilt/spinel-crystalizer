@@ -33666,6 +33666,36 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* `each_byte` on a definite String or the mutable handle. Crystal defines no
+     such method on String, and its `bytes` answers UInt8s where Ruby yields an
+     Integer (iteration 12's lesson: an `Array(UInt8)#sum` accumulates IN THE
+     ELEMENT TYPE, so `("x" * 3500).bytes.sum` overflows where CRuby answers
+     3500). Both helpers are already in the prelude: `sp_each_byte` answers
+     Ruby's Int64 Array and `sp_each_byte_iter` yields `to_i64` and ANSWERS x,
+     which is exactly Ruby's each_byte value (a `break` in the block still
+     answers its value, because Crystal's break is the call's value), so the
+     whole rung is this arm. A bare blockless `each_byte` answers Ruby's
+     Enumerator, which is not modelled; it is claimed only in CHAIN position
+     (cr_cp_chain_value), where the materialized Array is what the chain reads. */
+  if (recv >= 0 && argc == 0 && sp_streq(name, "each_byte") &&
+      (comp_ntype(g->c, recv) == TY_STRING || cr_value_is_spstr(g, recv) ||
+       cr_read_is_spstr(g, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      (block >= 0 || cr_cp_chain_value(g, id))) {
+    g->uses_each_byte = 1;
+    g->uses_no_method_error = 1;
+    if (block >= 0) {
+      buf_puts(b, "sp_each_byte_iter(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
+    buf_puts(b, "sp_each_byte(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* zero? is numeric in Ruby and Number-side in Crystal, so the concrete
      numeric receivers pass through to Crystal's own zero?. Widened receivers
      keep the dynamic-dispatch model's answer; everything else is named. */

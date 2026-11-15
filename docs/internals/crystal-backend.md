@@ -22614,3 +22614,46 @@ emitted / 9,159), inventory (33 classified rows), difference ledger (agree=115
 refuse=17 diverge=2, unchanged, with the two advisory `expect_agree` NOTEs of
 earlier iterations). Counts at HEAD: **PASS 1,979 / DIFF 32 / EXITDIFF 2 /
 BUILDFAIL 109 / REFUSED 7,037** (the driver's next full run confirms).
+
+## Iteration 14 (2026-11-15; driver iteration 6, resumed-loop iteration 15): `String#each_byte` on a String receiver
+
+Ruby's `each_byte` yields each byte as an Integer and answers the RECEIVER;
+Crystal defines no such method on `String` at all, so every call fell through to
+the generic `method 'each_byte' is not in the Crystal subset` refusal. Both
+helpers it needs were already in the prelude, from iteration 13's
+`bytes`-with-a-block arm and the poly-dispatch arm: `sp_each_byte`, whose String
+arms answer `x.bytes.map(&.to_i64)` (iteration 12's `String#bytes` lesson — the
+element has to be Ruby's Int64, because `Array(UInt8)#sum` accumulates IN THE
+ELEMENT TYPE and `("x" * 3500).bytes.sum` overflows where CRuby answers 3500),
+and `sp_each_byte_iter`, which yields `to_i64` and answers `x`. So the whole rung
+is the emitter arm, placed beside the `codepoints`/`each_codepoint` one and
+gated the same way: a definite `TY_STRING` receiver or one that answers the
+mutable handle, no program-defined `each_byte` of the name, and either a block
+or CHAIN position (`cr_cp_chain_value`). No `tap` wrap is needed in value
+position, because the helper answers the receiver itself, and a `break` in the
+block still answers its value — Crystal's `break` is the value of the yielding
+call, exactly as Ruby's is.
+
+A BARE blockless `each_byte` keeps the refusal: Ruby's answer is an `Enumerator`
+value, which is the parked model, and the materialized Array is only claimed
+where a chain reads it back (`to_a`, `sum`, `reduce`, `map`, `with_index` all
+agree). A receiver that is not provably a String or the mutable handle stays
+with the poly-dispatch arm, which already owns those and raises Ruby's
+`NoMethodError` per kind.
+
+Measured: the manifest delta is **exactly three** programs (emitted 2,122 ->
+2,125), each a `-` line turning into a hash, i.e. each newly emitted from a
+`REFUSED` baseline row — `test_int_to_enum_times`,
+`test_string_iter_yield_inlined` and `test_container_loop_root` — and all three
+**PASS** through the corpus harness against live CRuby 4.0.9. The third is one
+the sizing missed: rebuilding the pre-change binary shows its why-set is also
+exactly `unsupported=1` with this single line, so "exactly two programs" was an
+undercount of the survey rather than a shallow reading
+(`.agent-loop/experiments/2026-11-14-each-byte-string-receiver.md`). The other
+9,156 programs emit byte-identically, so nothing else could move: **0
+regressions, 0 new DIFF**, the inventory untouched. Gate green: refusal gate,
+manifest (2,125 emitted / 9,159), inventory (33 classified rows), difference
+ledger (agree=115 refuse=17 diverge=2, unchanged, with the two advisory
+`expect_agree` NOTEs of earlier iterations). Counts at HEAD: **PASS 1,982 / DIFF
+32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 7,034** (the driver's next full run
+confirms).
