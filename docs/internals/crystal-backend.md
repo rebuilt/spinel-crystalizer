@@ -23126,3 +23126,62 @@ mutable-ELEMENT model (the block parameter over `split`/`lines`/`chars`), the
 frozen-literal mutator receiver, and every zero-argument bang on a `String |
 SpStr` union but `upcase!`. `experiments/2026-11-15-str-mutator-answers-receiver.md`
 has the probes.
+
+**Phase: the adoption — the baseline comes up to HEAD** (driver iteration 15,
+resumed-loop iteration 23, 2026-11-15). No emitter change. The corpus baseline
+had been written at `1384d042a` (1,846 PASS) while the tree measured 1,991: every
+rung since had been credited "against HEAD, not the committed baseline", so the
+corpus gate was guarding a bar 145 PASS below the tree's real state. The gate
+only stops a baselined PASS from falling; a baseline that lags stops being a
+regression test.
+
+*What the driver's runs are, and what may be adopted.* The newest run,
+`20261115-042058`, is a delta run: it re-ran 15 programs and inherited the rest
+of its 9,159 verdicts, chained back to the 2026-11-13 FULL re-run
+(`20261113-032829`, 2,060 re-runs). A delta reuses a verdict only while BOTH the
+emitted `.cr` hash and the test source are unchanged, and the anchor's and the
+newest run's `env.txt` agree (`ruby 4.0.9`, `Crystal 1.21.1`), so the inherited
+rows are still the oracle's answer. The run had been taken two commits back, so
+the honest adoption rule is: take the run's verdict for every program whose
+emission is byte-identical at HEAD, and MEASURE the ones that are not. Diffing
+HEAD's manifest against the run's `emit.tsv` names that set — **five programs**
+(`test_array_new_bare_receiver` re-emits and holds PASS; `test_shift_slice_values_at_recv_root`
+BUILDFAIL→**PASS**; `test_scan_param_subject_hash_keys` and
+`test_sub_block_value_operands` REFUSED→**PASS**; `test_inline_block_operands_not_held`
+REFUSED→BUILDFAIL at its two parked seams) — and re-running those through
+`scripts/crystal_corpus.sh` at HEAD gives **PASS 1,991 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 110 / REFUSED 7,024**, exactly the counts the handoff predicted and
+consistent with the manifest's `2135 emitted, 7024 refused`.
+
+*Written in place, and checked.* 9,159 rows, key order byte-identical, 155
+status rows changed: 103 REFUSED→PASS, 40 BUILDFAIL→PASS, 2 DIFF→PASS, 9
+REFUSED→BUILDFAIL (the exposures the recent rungs recorded), 1 BUILDFAIL→DIFF —
+and **zero** `PASS→` rows, so nothing baselined was lowered.
+`crystal_corpus_gate.sh` on the merged HEAD statuses:
+`PASS (1991 PASS baselined, 0 regressions)`.
+
+*The inventory debt, and the one real finding in it.* The run's inventory check
+was rc 1 for three reasons: `test_dir_entries_children` and
+`test_ivar_recv_before_boxed_index_user_brackets` are PASS today (iterations 546
+and 914; the second's removal was explicitly "owed at adoption") — both rows
+removed — and `test_comparator_block_arity` was an UNCLASSIFIED DIFF. That one is
+not an error-text bug: the line that diverges is
+`%w[bb a ccc].sort { |x| x.length }`, a one-parameter sort block whose Integer
+answer IS the comparison, so the comparator is always positive and its result is
+algorithm-DEFINED — CRuby `["ccc", "a", "bb"]` against Crystal's
+`["bb", "a", "ccc"]`. The consistent comparators on the same lines
+(`{ |x| 0 }`, `{ |a, b| b <=> a }`) agree, which localises it to the inconsistent
+case rather than to `sp_sort_cmp`; matching it would mean porting CRuby's
+`ruby_qsort` comparison order, so the row is `sort-order` / `structural`. The
+inventory is clean at 32 rows (26 structural, 6 environmental) against BOTH the
+re-baselined baseline and the run's results.
+
+Gate green: build, refusal gate, manifest (9,159 programs, 2,135 emitted — no
+program's bytes moved), inventory `PASS (32 DIFF programs classified)`,
+difference ledger (agree=115 refuse=17 diverge=2, the two advisory NOTEs
+unchanged). Counts at HEAD now EQUAL the adopted baseline: **PASS 1,991 / DIFF
+32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024**, nothing owed. What is still
+open is unchanged work: the mutable-ELEMENT model, the frozen-literal mutator
+receiver, the zero-argument bang on a `String | SpStr` union, and the eight
+definite-`SpStr` mutators `SpStr` does not answer yet.
+`experiments/2026-11-15-adopt-corpus-20261115-042058.md` has the probes.

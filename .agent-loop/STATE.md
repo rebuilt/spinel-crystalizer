@@ -1,6 +1,49 @@
 # Loop state
 
-Last updated: 2026-11-15 (iteration 22 of the resumed loop, the driver's
+Last updated: 2026-11-15 (iteration 23 of the resumed loop, the driver's
+fifteenth: **the adoption — the baseline comes up to HEAD, no source change**.
+`test/crystal_corpus_baseline.txt` had been written at `1384d042a` and still said
+**1,846 PASS** while the tree measured **1,991**: the corpus gate only stops a
+BASELINED PASS from falling, so a 145-PASS lag means it stopped guarding the
+tree's real state. The newest driver run, `20261115-042058`, is a DELTA run (it
+re-ran 15 programs and inherits the rest of its 9,159 verdicts back to the
+2026-11-13 FULL re-run `20261113-032829`), and a delta reuses a verdict only
+while BOTH the emitted `.cr` hash and the test source are unchanged — its
+`env.txt` and the anchor's agree (`ruby 4.0.9`, `Crystal 1.21.1`), so the
+inherited rows are still the oracle's answer. It was taken two commits back, so
+the honest rule is: take the run's verdict where the emission is byte-identical
+at HEAD, MEASURE the programs where it is not. `diff`ing HEAD's manifest against
+the run's `emit.tsv` named **five**: `test_array_new_bare_receiver` re-emits and
+holds PASS, `test_shift_slice_values_at_recv_root` BUILDFAIL→**PASS**,
+`test_scan_param_subject_hash_keys` and `test_sub_block_value_operands`
+REFUSED→**PASS**, `test_inline_block_operands_not_held` REFUSED→BUILDFAIL at its
+two parked seams; re-running those five through `scripts/crystal_corpus.sh` gave
+**PASS 1,991 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024**, exactly
+what the handoff predicted and consistent with the manifest leg's `2135 emitted,
+7024 refused`. The baseline was rewritten IN PLACE (its own key order, unchanged
+rows verbatim): 9,159 rows, key column byte-identical, 155 status rows changed —
+103 REFUSED→PASS, 40 BUILDFAIL→PASS, 2 DIFF→PASS, 9 REFUSED→BUILDFAIL (the
+exposures the recent rungs recorded), 1 BUILDFAIL→DIFF — and **zero** `PASS→`
+rows; `crystal_corpus_gate.sh` on the merged HEAD statuses reports
+`PASS (1991 PASS baselined, 0 regressions)`. The run's inventory check (rc 1)
+named three debts, all settled: `test_dir_entries_children` and
+`test_ivar_recv_before_boxed_index_user_brackets` are PASS today (rows removed),
+and `test_comparator_block_arity` gets a row, `sort-order`/`structural` — the
+divergence is `%w[bb a ccc].sort { |x| x.length }`, a one-parameter block whose
+Integer answer IS the comparison, so the comparator is inconsistent and the
+permutation is algorithm-DEFINED (CRuby `["ccc","a","bb"]`, Crystal
+`["bb","a","ccc"]`), while the consistent comparators on the same lines agree;
+matching CRuby means porting `ruby_qsort`'s comparison order, NOT changing
+`sp_sort_cmp`. Inventory clean at **32 rows (26 structural, 6 environmental, 0
+fixable)** against both the new baseline and the run's results. Gate green:
+build, refusal gate, manifest (9,159 programs, 2,135 emitted — no bytes moved),
+inventory, difference ledger (agree=115 refuse=17 diverge=2, the two advisory
+NOTEs unchanged). **HEAD now equals the committed baseline: PASS 1,991 / DIFF 32
+/ EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024, nothing owed.**
+`experiments/2026-11-15-adopt-corpus-20261115-042058.md` has the probes and the
+adoption recipe.
+
+Earlier — last updated: 2026-11-15 (iteration 22 of the resumed loop, the driver's
 fourteenth: **a Ruby String mutator answers its RECEIVER — the chain** —
 `id(u).upcase!.sub!("W") { |m| m + m }` (`test/sub_block_value_operands.rb`) was
 refused at `sub!`, and the missing fact was Ruby's, not the emitter's: an
@@ -2636,48 +2679,42 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Counts at HEAD (the commit this file's next edit describes is the **mutator
-answers-its-receiver chain rung: `cr_spstr_bang_answer` claims a zero-argument
-Ruby String bang whose EMITTED answer is `SpStr?`, `cr_emit_recv` narrows that
-receiver with the already-gated `sp_nil_recv`, and a gated `class SpStr` reopen
-gives the buffer Ruby's non-bang `sub`/`gsub` block form** — see the header
-above): **PASS 1,991 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024**
-EXPECTED at the next driver run (**+1 PASS, +1 BUILDFAIL, −2 REFUSED**: the
-manifest delta is EXACTLY the two lifted refusals — `test_sub_block_value_operands`
-`a635a8e2…` (was `-`), byte-identical to live CRuby 4.0.9, and its sibling
-`test_inline_block_operands_not_held` `ae81d128…` (was `-`) but BUILDFAIL at two PRE-EXISTING
-seams, both recorded in BLOCKERS.md with their unblocks). Manifest 2,135 emitted
-/ 9,159, inventory clean at 33 rows (26 structural, 7 environmental), NOTHING
-owed. A 71-program subset (every EMITTED program mentioning `sub`/`gsub`/a bang
-mutator) reports 65 PASS / 6 BUILDFAIL with zero PASS regressions.
-`test/crystal_corpus_baseline.txt` still lags HEAD by every uncounted gain of the
-recent iterations (this rung's one, iteration 21's one, iteration 20's one,
-iteration 10's two, iteration 17's one, iteration 16's three, iteration 15's
-three, iteration 14's three and the earlier `test_gc_str_arg_rooted`,
-`test_bundle_file_a`, `test_each_codepoint_block`,
-`test_each_codepoint_widened_receiver`, `test_scrub_bang_in_place`,
-`test_straight_line_append_accumulator`, `test_string_concat_value_snapshot`);
-re-baseline it only from a driver-owned FULL run.
+Counts at HEAD (this file's next edit describes the **adoption rung: the driver's
+corpus run `20261115-042058` is now the committed baseline** — see the header
+above): **PASS 1,991 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024** and
+`test/crystal_corpus_baseline.txt` **equals HEAD** (9,159 rows, key order
+preserved, 155 status rows changed, zero PASS lowered, `corpus-gate: PASS (1991
+PASS baselined, 0 regressions)`). Manifest 2,135 emitted / 9,159 (the adoption
+moved no program's bytes), inventory clean at **32 rows (26 structural, 6
+environmental, 0 fixable)**, NOTHING owed. The adoption added
+`test_comparator_block_arity` (`sort-order`/`structural`) and dropped the two
+rows the run named as stale; it also measured the five programs whose emission
+differed between the run and HEAD (`experiments/2026-11-15-adopt-corpus-20261115-042058.md`).
+The next driver run confirms these counts; a rung that lands after this one will
+be "credit against HEAD" again until the next adoption.
 
 Next, ranked by measured cost, cheapest first. Take ONE.
 
-(a) **Name the zero-argument bang on a `String | SpStr` UNION** — measured this
-turn while lifting `test/inline_block_operands_not_held`'s refusal:
+(a) **Name the zero-argument bang on a `String | SpStr` UNION** — measured at
+iteration 14 while lifting `test/inline_block_operands_not_held`'s refusal:
 `id(s).downcase!()` on a `String | SpStr` value emits NATIVELY and Crystal's
 `String` has NO `downcase!` — the union mutator block claims only
 `upcase!` (`sp_mut_upcase`) plus `<<`/`concat`/`prepend`/`insert` — so `downcase!`,
 `capitalize!`, `strip!`, `chomp!` and `reverse!` on a union receiver are a LATENT
 build error today, corpus-invisible only because such programs are refused for
-another reason. A named refusal on
+another reason (`test_inline_block_operands_not_held` is one of them, BUILDFAIL
+right now). A named refusal on
 `!cr_read_is_spstr && !cr_value_is_spstr && !cr_read_is_spstr_param_slot &&
 (cr_read_may_spstr || cr_value_may_spstr)` plus those five names returns that
 program to its honest REFUSED state and converts every other such BUILDFAIL;
 require the manifest delta to name ONLY union receivers. The PASS-shaped
 alternative is the `sp_mut_upcase` overload family for the other five names — but
 no corpus program has ever BUILT one, so hand-patch a `.cr` and prove the union
-answers Ruby before writing six helpers. `cr_spstr_bang_answer` (new this rung)
-is the sibling predicate and `cr_rb_bang_suffix`/`sp_rb_*_bang` is what the
-PARAMETER slot already claims.
+answers Ruby before writing six helpers. `cr_spstr_bang_answer` is the sibling
+predicate and `cr_rb_bang_suffix`/`sp_rb_*_bang` is what the PARAMETER slot
+already claims. That program's SECOND seam — `m + t` with a mutable-String
+operand — is the other BLOCKERS entry; do not re-try the `String#+` one-liner
+(measured, does not fire).
 
 (b) **The mutable-ELEMENT model** — `split`/`lines`/`chars` answering
 `Array(SpStr)` so the block parameter over them IS a handle. 7 single-obstacle
@@ -2723,37 +2760,49 @@ still refuses on: `cr_glob_spstr_recv` is the gate that claims only the all-SpSt
 slot), an `instance variable with
 a poly/unknown type` (164), the exception-class catch mapping (176 — PARKED,
 measured 14 PASS for 34 new divergences, do NOT re-run that probe; it is also why
-the new nil arm's text is only observable at top level), pattern
+the nil arm's text is only observable at top level), pattern
 matching (79), lambda/proc (84), a keyword-argument hash in a positional position
 (51), a call on a class value (30), and the emitted-union MEMBER LIST (one `case`
 arm per member) that every poly-dispatch rung keeps asking for.
 
-MEASUREMENT FACTS THIS RUNG ADDED, worth re-reading before the next one:
-**Ruby reads a String pattern in `sub`/`gsub` LITERALLY and so does Crystal** —
-`"axb".sub("a.") { }` matches NOTHING in either (measured on CRuby 4.0.9 and
-Crystal 1.21.1), so a pattern passes through unchanged and no Regexp conversion
-is needed. **`cr_emit_recv` already narrows ANY nilable receiver** through the
-gated `sp_nil_recv(v, name)` — it sets `uses_nil_recv` and `uses_no_method_error`
-itself — and skips the wrap whenever `g->nil_ok` is set, which the
-NilClass-surface names (`nil?`/`inspect`/`to_s`/`is_a?`/`kind_of?`/`instance_of?`/
-`equal?`/`eql?`/`hash`) and the print arguments already do; so teaching a
-nil-answering value to be a legal receiver is ONE `assert_nil` predicate in that
-chain, no new helper and no new flag. A predicate called from `cr_emit_recv`
-needs a FORWARD DECLARATION for `cr_any_method_named` (defined ~1,200 lines
-later). **`SpStr`'s bangs are already `SpStr?`** (`upcase!`, `downcase!`,
-`capitalize!`, `strip!`, `chomp!`, `reverse!`, `sub!`, `gsub!`) and so is
-`sp_mut_upcase`, so "the mutator answers its receiver" needed NO runtime change —
-only the receiver predicate, plus the gated `class SpStr` reopen for the NON-bang
-`sub`/`gsub` the lifted refusal exposed (Crystal defines them on `String`, not on
-the buffer; Ruby's answer is a new String while the receiver keeps its identity).
-**A refusal can hide TWO seams and the one-line fix for the other one may not
-fire**: `m + t` with a mutable-String operand is NOT claimed by the `String#+`
-arm when its `!= TY_STRBUF` exclusion is removed (that arm also demands
-`comp_ntype(recv) == TY_STRING`, and the block parameter answers otherwise) —
-measured and reverted, do not re-try that edit; find the arm that inlines a
-`sub!`/`gsub!` block's operands first. **The manifest is the regression test**:
-9,159 programs re-emit in ~35 s and this rung moved EXACTLY 2 rows, which is the
-proof that a change inside the shared `cr_emit_recv` touched no other program.
+MEASUREMENT FACTS THE ADOPTION ADDED, worth re-reading before the next one:
+**a delta-chained driver run CAN be adopted** — the newest run re-ran 15 programs
+and inherits the rest back to the 2026-11-13 FULL re-run, reusing a verdict only
+while BOTH the emitted `.cr` hash and the test source are unchanged (`env.txt` of
+anchor and newest agree: ruby 4.0.9, Crystal 1.21.1). The honest rule is "take
+the run's verdict for every program whose emission is byte-identical at HEAD,
+MEASURE the rest": `diff <(sort test/crystal_emission_manifest.txt)
+<(sort <run>/emit.tsv)` names that set in two seconds — five programs here, and
+their re-measure reproduced the handoff's predicted 1,991 exactly. **Re-baseline
+IN PLACE**: keep the baseline's key order, copy unchanged rows verbatim, then
+prove key order byte-identical, 9,159 rows, and ZERO `PASS->` transitions;
+`crystal_corpus_gate.sh` on the merged statuses reported
+`1991 PASS baselined, 0 regressions`. **The gate's inventory leg reads the
+BASELINE**, so a re-baseline changes the required row set — run
+`crystal_diff_inventory.sh` both with and without the run's `results.txt`.
+**`comm`/`join` on these files need `LC_ALL=C` and a key-only sort.**
+**`test_comparator_block_arity` is not an error-text bug**: a one-parameter sort
+block whose Integer answer IS the comparison is an inconsistent comparator, so
+the permutation is algorithm-DEFINED (CRuby `["ccc","a","bb"]`, Crystal
+`["bb","a","ccc"]`); the consistent comparators on the same lines agree, so the
+row is `sort-order`/`structural` — matching CRuby means porting `ruby_qsort`'s
+comparison order, do not "fix" it by touching `sp_sort_cmp`.
+
+MEASUREMENT FACTS from the mutator rungs, still paying: **Ruby reads a String
+pattern in `sub`/`gsub` LITERALLY and so does Crystal** (`"axb".sub("a.") { }`
+matches NOTHING in either); **`cr_emit_recv` already narrows ANY nilable
+receiver** through the gated `sp_nil_recv(v, name)` (it sets `uses_nil_recv` and
+`uses_no_method_error` itself) and skips the wrap when `g->nil_ok` is set, so
+teaching a nil-answering value to be a legal receiver is ONE `assert_nil`
+predicate in that chain — but a predicate called there needs a FORWARD
+DECLARATION for `cr_any_method_named`; **`SpStr`'s bangs are already `SpStr?`**
+(`upcase!`, `downcase!`, `capitalize!`, `strip!`, `chomp!`, `reverse!`, `sub!`,
+`gsub!`), so "the mutator answers its receiver" needed no runtime change; **a
+refusal can hide TWO seams and the one-line fix for the other one may not fire**
+(`m + t` with a mutable-String operand is NOT claimed by the `String#+` arm even
+with its `!= TY_STRBUF` exclusion removed — measured and reverted); **the
+manifest is the regression test**: 9,159 programs re-emit in ~35 s and a change
+inside the shared `cr_emit_recv` must move ONLY the programs it names.
 
 Still-measured facts from earlier rungs that keep paying: **`cr_user_method_ok`
 does NOT see a reopened builtin** — `class String; def prepend(a, b)` is invisible
@@ -2772,12 +2821,13 @@ not append `.not_nil!` just because the analyzer typed the call concretely**;
 **`cr_local_single_write_value` answers -1 for a multiply-written local**; **emit
 and build from the same path**; **`/tmp` is shared and not durable** — copy a
 results file out of its run directory the moment it appears (this turn worked in
-`/tmp/nix-shell.arlqqm/opencode/exp/rung14/`); **baseline and results.txt rows
-are `STATUS<spaces>name`**, so `grep -E "test_<name>$" | awk '{print $1}'`;
-**credit a gain against HEAD, not against the committed baseline**; **the
-why-set survey UNDERCOUNTS a rung's gains** — run the new arm over every program
-that MENTIONS the name and read the manifest delta; **`NoMethodError` is NOT a
-Crystal constant** — a raiser sets `g->uses_no_method_error = 1`; **a helper
-shared with a shipped rung belongs behind its OWN `uses_*` flag**; and the corpus
-oracle runs CRuby 4.0.9 WITHOUT `--enable-frozen-string-literal`, so a String
-literal there is MUTABLE and a pinned `.expected` can lag that drift.
+`/tmp/nix-shell.arlqqm/opencode/exp/adopt/`); **baseline and results.txt rows are
+`STATUS<spaces>name`**, so `grep -E "test_<name>$" | awk '{print $1}'`; **credit
+a gain against HEAD, not against the committed baseline** (now the same numbers,
+until a new rung lands); **the why-set survey UNDERCOUNTS a rung's gains** — run
+the new arm over every program that MENTIONS the name and read the manifest
+delta; **`NoMethodError` is NOT a Crystal constant** — a raiser sets
+`g->uses_no_method_error = 1`; **a helper shared with a shipped rung belongs
+behind its OWN `uses_*` flag**; and the corpus oracle runs CRuby 4.0.9 WITHOUT
+`--enable-frozen-string-literal`, so a String literal there is MUTABLE and a
+pinned `.expected` can lag that drift.
