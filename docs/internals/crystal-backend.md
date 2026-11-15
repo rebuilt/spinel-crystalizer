@@ -22567,3 +22567,50 @@ the inventory untouched. Gate green: refusal gate, manifest (2,118 emitted /
 refuse=17 diverge=2, unchanged, with the two advisory `expect_agree` NOTEs of
 earlier iterations). Counts at HEAD: **PASS 1,976 / DIFF 32 / EXITDIFF 2 /
 BUILDFAIL 108 / REFUSED 7,041** (the driver's next full run confirms).
+
+## Iteration 13 (2026-11-14; driver iteration 5, resumed-loop iteration 14): `String#each_line` with a separator and `chomp:`
+
+`each_line` is `lines` in block form, so the arguments of iteration 12's rung
+travel through the same `sp_rb_lines` helpers — and one new fact decided the
+shape of the `nil` separator. A probe over CRuby 4.0.9 that printed, for every
+`(separator, chomp:)` pair, each yielded piece **and whether it is the receiver**
+(`piece.equal?(receiver)`) answers three questions at once
+(`.agent-loop/experiments/2026-11-14-each-line-separator-chomp.md`): the pieces
+are exactly the `lines(sep, chomp:)` ones (so the measured splitter is shared
+and unchanged), the call answers the receiver for **every** shape (so no tap
+wrap is needed in value position), and **a nil separator yields the receiver
+itself** — the only row where `equal?` is true. `test/route_line_nil` is exactly
+that program: `u = +"whole"; u.each_line(nil) { |line| line << "+" }` prints
+`"whole+"`, where yielding `sp_rb_lines_split`' `[s]` copy would print `"whole"`.
+So the nil shape gets its own gated `sp_rb_lines_each_nil(x, &)`: yield the
+receiver, answer the receiver. It deliberately does *not* become a `sep.nil?`
+arm inside `sp_rb_lines_each`, because that would force every block reaching the
+helper to type its parameter as the union `SpStr | String` — the receiver is an
+`SpStr` for the mutable representation, and a block body asking a String-only
+method would then fail to compile. `chomp:` has nothing to drop when the
+separator is nil (`"a\n"` survives), which is what the splitter already does.
+
+A splat, a second positional argument, a non-String separator (including a
+`String | Nil` union and a boxed value: the separator's **kind** has to be
+provable, since Ruby raises `TypeError` for anything that is not a String, and
+a mutable-String separator would reach Crystal's `String?` parameter), a
+non-literal `chomp:` (a computed one needs Ruby's falsiness, not Crystal's) and
+a `break` in a *used* call all keep the named refusal; the arm also stands down
+when the program defines `each_line` on `Object`.
+
+Manifest delta is **exactly four** programs (emitted 2,118 -> 2,122), each
+newly emitted from a `REFUSED` baseline row: `test_route_line_nil`,
+`test_string_each_line_expr` and `test_string_each_line_separator` are **PASS**
+through the corpus harness with each built `.cr` separately diffed byte-for-byte
+against live CRuby 4.0.9, and `test_string_enum_arg_forms` is a measured
+**REFUSED -> BUILDFAIL** exposure whose real next seam is the blockless
+`"aaa".gsub(/a/)` — Ruby answers an Enumerator over the matches, Crystal's
+`String#gsub(Regex)` requires a block or a Hash. (Its "sole obstacle" reading
+was one layer shallow, as the ledger warns: a refusal never reaches the build,
+so an emitter why-set cannot see a build error behind it.) The other 9,156
+programs emit byte-identically, so nothing else could move: **0 regressions, 0
+new DIFF**, the inventory untouched. Gate green: refusal gate, manifest (2,122
+emitted / 9,159), inventory (33 classified rows), difference ledger (agree=115
+refuse=17 diverge=2, unchanged, with the two advisory `expect_agree` NOTEs of
+earlier iterations). Counts at HEAD: **PASS 1,979 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 109 / REFUSED 7,037** (the driver's next full run confirms).

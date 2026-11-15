@@ -879,6 +879,10 @@ typedef struct {
                            separator, paragraph and chomp rules (and the
                            receiver as the block form's answer) are appended
                            then. */
+  int uses_lines_nil;   /* `String#each_line(nil)` with a block was emitted; the
+                           one-value helper that yields THE RECEIVER itself --
+                           Ruby does not split, so the block's parameter and the
+                           receiver are one object -- is appended then. */
   int uses_sort_any;    /* `sort` on a poly/unknown receiver was emitted; the
                            Hash-pairs / Array dispatch is appended then. */
   int uses_mut_to_s;    /* a `to_s` handed to a `String | SpStr` parameter was
@@ -33326,14 +33330,106 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's String#each_line yields each line WITH its trailing terminator;
      Crystal's chomps by default (lines(["a","b"]-style both ways exist),
      chomp: false restores CRuby's exact answer, and the block form answers
-     the receiver. Ruby's separator-argument form shown as
-     `each_line(sep)` splits and KEEPS the separator; Crystal's each_line
-     takes no separator, so that shape stays refused. */
+     the receiver. Ruby's separator-argument form `each_line(sep[, chomp:])`
+     yields EXACTLY the pieces `lines(sep, chomp:)` answers (measured, plus the
+     block form's yielded value and its answer-the-receiver rule in
+     .agent-loop/experiments/2026-11-14-each-line-separator-chomp.md), so the
+     arguments travel through the same sp_rb_lines helpers the `lines` arm
+     chose -- including the nil separator, which does NOT split and yields THE
+     RECEIVER ITSELF (probed: `line.equal?(u)` is true only for the nil rows),
+     so that shape is `sp_rb_lines_each_nil` and not a copy. A splat, a second
+     positional argument, a non-String separator or a non-literal `chomp:`
+     keeps the named refusal: the separator's KIND has to be provable, because
+     Ruby raises TypeError for anything that is not a String, and a computed
+     `chomp:` has to reach Ruby's falsiness, not Crystal's. */
   if (recv >= 0 && comp_ntype(g->c, recv) == TY_STRING && sp_streq(name, "each_line")) {
     if (argc > 0) {
-      cr_mark_unsupported(g, id, "a String#each_line with a separator argument "
-                                 "(Crystal's each_line has no separator form)");
-      buf_puts(b, "nil");
+      if (cr_user_method_ok(g, name, TY_STRING, 0)) {
+        cr_mark_unsupported(g, id, "a String#each_line with a separator argument "
+                                   "(the program defines each_line on Object)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      int esep = -1, ekw = -1, ebadd = 0, echomp = 0;
+      for (int a = 0; a < argc; a++) {
+        NodeKind ak = nt_kind(g->nt, argv[a]);
+        if (ak == NK_KeywordHashNode) {
+          if (ekw >= 0) ebadd = 1;
+          ekw = argv[a];
+          continue;
+        }
+        if (esep >= 0 || ak == NK_SplatNode || ak == NK_BlockArgumentNode) {
+          ebadd = 1;
+          break;
+        }
+        esep = argv[a];
+      }
+      if (ekw >= 0) {
+        int kn = 0;
+        const int *kel = nt_arr(g->nt, ekw, "elements", &kn);
+        int vk = -1;
+        const char *ks = NULL;
+        if (kel && kn == 1) {
+          int key = nt_ref(g->nt, kel[0], "key");
+          ks = (key >= 0 && nt_kind(g->nt, key) == NK_SymbolNode)
+                   ? nt_str(g->nt, key, "value")
+                   : NULL;
+          int val = nt_ref(g->nt, kel[0], "value");
+          if (val >= 0) vk = nt_kind(g->nt, val);
+        }
+        if (ks && sp_streq(ks, "chomp") && (vk == NK_TrueNode || vk == NK_FalseNode))
+          echomp = (vk == NK_TrueNode);
+        else
+          ebadd = 1;
+      }
+      if (ebadd || (esep >= 0 && !(nt_kind(g->nt, esep) == NK_NilNode ||
+                                   comp_ntype(g->c, esep) == TY_NIL ||
+                                   (comp_ntype(g->c, esep) == TY_STRING &&
+                                    !cr_value_is_spstr(g, esep))))) {
+        cr_mark_unsupported(g, id, "a String#each_line with a separator argument "
+                                   "(Crystal's each_line has no separator form)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      if (block >= 0 && g->cur_ctx.value &&
+          cr_subtree_has_kind(g, block, NK_BreakNode)) {
+        cr_mark_unsupported(g, block, "a break in a used String#each_line (the helper "
+                                      "would lose the break value)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      int enil = esep >= 0 && (nt_kind(g->nt, esep) == NK_NilNode ||
+                               comp_ntype(g->c, esep) == TY_NIL);
+      if (enil && block >= 0) {
+        g->uses_lines_nil = 1;
+        buf_puts(b, "sp_rb_lines_each_nil(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ")");
+        cr_emit_block(b, g, block, 0, recv, name);
+        return 1;
+      }
+      /* The pieces are the `lines` answer; blockless the call is Ruby's
+         Enumerator over them, which the Array spelling answers as `to_a`
+         already does for `lines` above. */
+      int emut = block >= 0 && !g->reopens_string && cr_block_escapes_param(g, block);
+      g->uses_str_lines = 1;
+      g->uses_no_method_error = 1;
+      buf_printf(b, "%s(", emut ? "sp_rb_lines_each_mut"
+                                : (block >= 0 ? "sp_rb_lines_each" : "sp_rb_lines"));
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      if (enil) {
+        buf_puts(b, "nil"); /* Ruby's "do not split"; the piece is the receiver */
+      } else if (esep >= 0) {
+        int esv = g->nil_ok;
+        g->nil_ok = 1; /* Ruby's missing separator is nil, which means "no split" */
+        cr_emit_expr(g, esep, b);
+        g->nil_ok = esv;
+      } else {
+        buf_puts(b, "\"\\n\""); /* $/ is "\n"; no program in this corpus writes it */
+      }
+      buf_printf(b, ", %s)", echomp ? "true" : "false");
+      if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
       return 1;
     }
     /* A block that hands its line to a user object may keep and MUTATE that
@@ -42790,6 +42886,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_rb_lines_each_mut(x, sep : String?, chomp : Bool, &)\n"
     "  sp_rb_lines(x, sep, chomp).each { |piece| yield SpStr.new(piece) }\n"
+    "  x\n"
+    "end\n\n");
+
+  /* String#each_line with a separator the emitter proves is nil. Ruby does not
+     split at all there, and the ONE value it yields IS the receiver (probed:
+     `line.equal?(u)` is true only for a nil separator), so a block that
+     appends to its parameter appends to the receiver -- `sp_rb_lines`' `[s]`
+     would hand it a copy instead. `chomp:` has nothing to drop in that shape.
+     Appended only when used. */
+  if (g.uses_lines_nil) buf_puts(&b,
+    "def sp_rb_lines_each_nil(x, &)\n"
+    "  yield x\n"
     "  x\n"
     "end\n\n");
 
