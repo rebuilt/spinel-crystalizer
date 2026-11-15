@@ -22924,3 +22924,64 @@ program's emitted bytes changed). What stays refused: the `SpStr` zero-argument
 bang set, the block parameter over `split`/`lines`/`chars` (the mutable-ELEMENT
 model), and this program's three remaining seams.
 `experiments/2026-11-15-hash-values-at-on-boxed-hash.md` has the probes.
+
+**Phase: the three seams between `shift_slice_values_at_recv_root` and PASS**
+(driver iteration 12, resumed-loop iteration 20, 2026-11-15). The previous
+iteration hand-patched that program seam by seam and named the three that stood
+between it and a PASS; all three landed as one rung, and its
+multi-argument-`String#prepend` refusal went away with them.
+
+*A `dup` method TAIL answers the mutable buffer.* `def title = "abcdefghij".dup`
+emitted Crystal's immutable `String`, while every mutator CALL on its answer was
+already spelled through the buffer's helpers (`sp_mut_insert(title(), …)`,
+`sp_str_slice_bang_i(title(), …)`): `cr_scan_is_spstr` reads a `dup` tail as the
+buffer, registers the scope in `spstr_returns`, and `cr_value_is_spstr` consults
+that set for a bare call — body and call site disagreed. The emitter now spells
+the tail `SpStr.new(<recv>)` when the node is the tail of a def registered there
+(`cr_tail_dup_is_registered_spstr`), gated on a caller that MUTATES the answer
+(`cr_method_answer_mutated`, over the mutator-name list factored out of
+`cr_local_mutated_string` as `cr_name_is_str_mutator`). The gate is not
+cosmetic: the buffer's read surface is curated, so rewriting a tail nobody
+mutates turns `m.upcase` into a build error.
+
+*Multi-argument `String#prepend` folded, refusal removed.* CRuby measured:
+`s = "ab"; s.prepend(s, "c")` answers `"abcab"` — every argument is READ before
+the receiver mutates (an aliasing argument contributes its OLD contents, the
+same snapshot `sp_concat_n` needed) and they land in the order given. The
+buffer's one-value mutator therefore runs BACKWARDS: `sp_mut_prepend_n(s, *args)`
+snapshots `args.map { |x| x.to_s }`, prepends `d.reverse`, answers the receiver;
+three arms (SpStr, `String | SpStr`, raising generic) mirror `sp_mut_prepend`,
+and the guard stays `!cr_any_method_named` because `cr_user_method_ok` does not
+see `class String; def prepend(a, b)` — the baselined PASS
+`test_share_strings_prepend_override` depends on that.
+
+*`Array#shift(n)`/`#pop(n)` answer Ruby's error text.* Probed: Crystal raises
+`Can't shift negative count` / `Can't pop negative count` where Ruby answers
+`negative array size` for both names, and the two agree everywhere else —
+`shift(0)`/`pop(0)` are `[]`, a count past the end answers the whole array, and
+the returned elements match. Both names now go through a gated
+`sp_arr_shift_n`/`sp_arr_pop_n` that raises Ruby's text and otherwise answers
+Crystal's own; both operands are arguments, so the receiver and the count are
+evaluated before the check exactly as Ruby evaluates them. Gated to an array
+receiver kind with an INTEGER count and no program method of the name.
+
+Measured: the manifest delta for all three pieces at once is **exactly TWO rows**
+of 9,159 (2,131 → 2,132 emitted, 7,028 → 7,027 refused) —
+`test_shift_slice_values_at_recv_root` goes REFUSED→PASS, byte-identical to live
+CRuby 4.0.9, and `test_array_new_bare_receiver` (re-emitted by the shift helper)
+holds PASS; a 2-program run through `scripts/crystal_corpus.sh` reports `PASS 2`
+with the target the only status change. Nothing else can move: every other
+program's emitted bytes are identical. The four multi-argument-`prepend` programs
+the handoff listed are unchanged rows in the manifest — they refuse at an EARLIER
+obstacle, so the fold exposed nothing — and `test_share_strings_prepend_override`'s
+hash is untouched, its own reopen still winning. Gate green: build, refusal gate,
+manifest (9,159 programs, 2,132 emitted), inventory (33 classified rows, no new
+DIFF), difference ledger (agree=115 refuse=17 diverge=2, the two advisory NOTEs
+unchanged).
+
+Counts at HEAD: **PASS 1,989 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+7,027** expected (+1 PASS, −1 REFUSED). What stays refused: the `SpStr`
+zero-argument bang set, the block parameter over `split`/`lines`/`chars` (the
+mutable-ELEMENT model), a shift/pop count that is not an Integer (Ruby's
+`to_int`), and a `dup`-tail method whose answer only some callers mutate.
+`experiments/2026-11-15-three-seams-to-pass.md` has the probes.

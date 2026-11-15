@@ -569,6 +569,10 @@ typedef struct {
                            wrapper's gated class reopen (Ruby's Enumerable#count). */
   int uses_mut_prepend; /* `prepend` on a maybe-SpStr receiver went through
                            sp_mut_prepend (in place; NoMethodError otherwise). */
+  int uses_mut_prepend_n; /* multi-argument `prepend` on such a receiver went
+                           through sp_mut_prepend_n (Ruby prepends the
+                           arguments forward, so the in-place chain runs
+                           backwards over a snapshot). */
   int uses_to_str_any;  /* `to_str` on a receiver that may be a String went
                            through sp_to_str_any (Ruby answers the receiver). */
   int uses_class_new;   /* `.new(msg)` on a class VALUE: SpClassName gains a
@@ -862,6 +866,9 @@ typedef struct {
   int uses_arr_new_ruby; /* Array.new with a dynamic size was emitted; the
                            helper answering Ruby's "negative array size"
                            message is appended then. */
+  int uses_arr_count_n; /* Array#shift(n)/#pop(n) went through the helper that
+                           answers Ruby's ArgumentError text for a negative
+                           count; Crystal names its own. */
   int uses_str_chr_of;  /* `<<`/`concat` with an Integer argument on a mutable
                            String was emitted; the codepoint helper (Ruby's
                            char range, Ruby's RangeError text) is appended
@@ -3286,6 +3293,77 @@ static int cr_stored_spstr_key(CrGen *g, const char *varname, TyKind *key) {
   return 0;
 }
 
+/* Is `n` one of Ruby's String mutators -- the calls whose receiver the emitted
+   program must therefore hand out as the shared-mutable buffer? The list is
+   what decides whether a `dup` binding (a local, or a method's answer) reaches
+   the mutable-String model at all, so a name missing here means every receiver
+   predicate answers no for that mutation. */
+static int cr_name_is_str_mutator(const char *n) {
+  if (!n) return 0;
+  if (!(sp_streq(n, "<<") || sp_streq(n, "concat") || sp_streq(n, "[]=") ||
+        sp_streq(n, "replace") || sp_streq(n, "insert") || sp_streq(n, "clear") ||
+        sp_streq(n, "sub!") || sp_streq(n, "gsub!") || sp_streq(n, "delete") ||
+        sp_streq(n, "slice!") ||
+        sp_streq(n, "squeeze!") || sp_streq(n, "tr!") || sp_streq(n, "strip!") ||
+        sp_streq(n, "chomp!") || sp_streq(n, "chop!") || sp_streq(n, "upcase!") ||
+        sp_streq(n, "downcase!") || sp_streq(n, "capitalize!") ||
+        sp_streq(n, "reverse!") || sp_streq(n, "swapcase!") ||
+        sp_streq(n, "setbyte") || sp_streq(n, "prepend")))
+    return 0;
+  return 1;
+}
+
+/* Does some CALLER mutate what the zero-argument method `name` answers
+   (`title << "x"`, `title.slice!(2)`, `title.prepend("a", "b")`)? A method whose
+   tail is a String `dup` is read as the mutable buffer by cr_scan_is_spstr, so
+   its mutator calls were already chosen from the SpStr helpers; the body has to
+   answer the same value. A method nobody mutates keeps Crystal's plain String. */
+static int cr_method_answer_mutated(CrGen *g, const char *name) {
+  if (!name) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || !cr_name_is_str_mutator(n)) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_CallNode) continue;
+    int rac = 0;
+    call_args(g->nt, r, &rac);
+    const char *rn = nt_str(g->nt, r, "name");
+    if (rac == 0 && rn && sp_streq(rn, name)) return 1;
+  }
+  return 0;
+}
+
+/* Is this node a zero-argument `dup`/`clone` that is the TAIL of a user method
+   the SpStr scan registered as answering the mutable buffer? The registration
+   is what the mutator call sites chose their helpers from (cr_value_is_spstr
+   consults it for a bare call), so the body must answer the buffer too, or the
+   helper is handed a Crystal String it renders wrong. */
+static int cr_tail_dup_is_registered_spstr(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !(sp_streq(nm, "dup") || sp_streq(nm, "clone"))) return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (argc != 0 || nt_ref(g->nt, id, "block") >= 0) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!(rt == TY_STRING || rt == TY_STRBUF || rt == TY_POLY ||
+        cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv) ||
+        cr_value_may_spstr(g, recv)))
+    return 0;
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!sc || sc->def_node < 0 || sc->body < 0 || !sc->name) return 0;
+  int n = 0;
+  const int *body = nt_arr(g->nt, sc->body, "body", &n);
+  if (n <= 0 || body[n - 1] != id) return 0;
+  char key[192];
+  cr_pin_scope_key(key, sizeof key, sc, sc->name);
+  if (!nameset_has(&g->spstr_returns, key)) return 0;
+  return cr_method_answer_mutated(g, sc->name);
+}
+
 /* Does this hash local get a value-mutating block (`h.each_value { |x| x << ... }`)? */
 /* True when the local `name` in scope `sc` is the receiver of a String MUTATOR
    somewhere in that scope: the shape whose copy must be the shared-mutable
@@ -3295,16 +3373,7 @@ static int cr_local_mutated_string(CrGen *g, Scope *sc, const char *name) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *n = nt_str(g->nt, id, "name");
-    if (!n) continue;
-    if (!(sp_streq(n, "<<") || sp_streq(n, "concat") || sp_streq(n, "[]=") ||
-          sp_streq(n, "replace") || sp_streq(n, "insert") || sp_streq(n, "clear") ||
-          sp_streq(n, "sub!") || sp_streq(n, "gsub!") || sp_streq(n, "delete") ||
-          sp_streq(n, "slice!") ||
-          sp_streq(n, "squeeze!") || sp_streq(n, "tr!") || sp_streq(n, "strip!") ||
-          sp_streq(n, "chomp!") || sp_streq(n, "chop!") || sp_streq(n, "upcase!") ||
-          sp_streq(n, "downcase!") || sp_streq(n, "capitalize!") ||
-          sp_streq(n, "reverse!") || sp_streq(n, "swapcase!") ||
-          sp_streq(n, "setbyte") || sp_streq(n, "prepend")))
+    if (!n || !cr_name_is_str_mutator(n))
       continue;
     int r = nt_ref(g->nt, id, "receiver");
     if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
@@ -24899,23 +24968,6 @@ static void cr_emit_str_char_block(CrGen *g, int id, int recv, int block,
   cr_emit_block(b, g, block, 0, recv, name);
 }
 
-/* Ruby's String#prepend takes any number of strings and prepends them in the
-   order given (`s.prepend("a", "b")` answers "ab"+s); the mutable-String model's
-   mutator takes exactly one, and chaining it would have to run BACKWARDS to keep
-   that order. Named refusal — Array#prepend is the unshift rename, and a program
-   that defines `prepend` itself (a Module method or a String reopen) keeps its
-   own method (see the cr_any_method_named call site: cr_user_method_ok does not
-   see a reopened builtin). */
-static int cr_str_prepend_multi_refuse(CrGen *g, int id, int argc, Buf *b) {
-  char why[200];
-  snprintf(why, sizeof why,
-    "String#prepend with %d arguments (Ruby prepends each in order; the "
-    "mutable-String mutator takes one)", argc);
-  cr_mark_unsupported(g, id, why);
-  buf_puts(b, "nil");
-  return 1;
-}
-
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -25227,6 +25279,43 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  /* Ruby's Array#shift(n) and #pop(n) raise ArgumentError("negative array
+     size") for a negative count; Crystal names its own text ("Can't shift
+     negative count"), which a `rescue ArgumentError => e; puts e.message`
+     prints. The helper takes both operands, so the receiver and the count are
+     evaluated before the check exactly as Ruby evaluates them, and a
+     non-negative count answers precisely Crystal's own spelling: the two agree
+     on 0, on a count past the end, and on the elements returned. */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "shift") || sp_streq(name, "pop")) &&
+      (ty_is_array(srt) || ty_is_obj_array(srt) || srt == TY_POLY_ARRAY) &&
+      (comp_ntype(g->c, argv[0]) == TY_INT ||
+       comp_ntype(g->c, argv[0]) == TY_BIGINT) &&
+      !cr_user_method_ok(g, name, srt, 0) && !cr_any_method_named(g, name)) {
+    g->uses_arr_count_n = 1;
+    buf_puts(b, sp_streq(name, "shift") ? "sp_arr_shift_n(" : "sp_arr_pop_n(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* `def title = "abcdefghij".dup` answers Ruby's MUTABLE copy. The SpStr scan
+     read that tail as the buffer and registered the method (that is why every
+     mutator CALL on its answer was already chosen from the SpStr helpers), so
+     the body must answer the same value: Crystal's `dup` answers an immutable
+     String the helpers then render wrong. Spelled with the buffer's own
+     constructor, as the local-write statement arm spells it. */
+  if ((sp_streq(name, "dup") || sp_streq(name, "clone")) && argc == 0 &&
+      block < 0 && recv >= 0 && cr_tail_dup_is_registered_spstr(g, id)) {
+    int poly_recv = comp_ntype(g->c, recv) == TY_POLY;
+    buf_puts(b, "SpStr.new(");
+    if (poly_recv) buf_puts(b, "(");
+    cr_emit_expr(g, recv, b);
+    if (poly_recv) buf_puts(b, ").to_s");
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A mutable SpStr is the backend's Ruby String handle; its curated read
      surface lacks the prefix/suffix predicates. Mark the gated reopen, then
      let the ordinary call emit the Crystal spelling (`starts_with?`). The
@@ -28864,11 +28953,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ")");
       return 1;
     }
-    /* Ruby's String#prepend with two or more arguments is refused by name
-       (cr_str_prepend_multi_refuse); a program's own `prepend` keeps its method. */
+    /* Ruby's String#prepend takes any number of strings and prepends them in
+       the order given: `s.prepend("a", "b")` answers "ab"+s. The mutable
+       buffer prepends ONE value at a time, so the chain runs BACKWARDS, over a
+       snapshot of the arguments -- Ruby reads every argument before it mutates
+       the receiver, so an argument that aliases the receiver contributes its
+       OLD contents (`s = "ab"; s.prepend(s, "c")` is "abcab", measured). The
+       receiver is answered, as Ruby's mutator is. A program that defines
+       `prepend` itself keeps its own method: cr_user_method_ok does not see a
+       reopened builtin, so the guard is cr_any_method_named. */
     if (sp_streq(name, "prepend") && argc >= 2 && block < 0 &&
-        !cr_any_method_named(g, name))
-      return cr_str_prepend_multi_refuse(g, id, argc, b);
+        !cr_any_method_named(g, name)) {
+      g->uses_mut_prepend_n = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "sp_mut_prepend_n(");
+      cr_emit_recv(g, recv, b);
+      for (int i = 0; i < argc; i++) {
+        buf_puts(b, ", ");
+        cr_emit_str_append_arg(g, argv[i], b);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
     /* Ruby's String#prepend mutates in place; a plain array's prepend is the
        push arm below, so only the maybe-SpStr receiver takes this path. */
     if (sp_streq(name, "prepend") && argc == 1 && block < 0) {
@@ -44623,6 +44729,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "end\n\n");
   }
 
+  /* Ruby's multi-argument String#prepend: every argument is read BEFORE the
+     receiver is mutated (measured: `s = "ab"; s.prepend(s, "c")` answers
+     "abcab"), and they land in the order given, so the in-place one-value
+     chain runs BACKWARDS over that snapshot. Ruby answers the receiver. */
+  if (g.uses_mut_prepend_n) buf_puts(&b,
+    "def sp_mut_prepend_n(s : SpStr, *args) : SpStr\n"
+    "  d = args.map { |x| x.to_s }\n"
+    "  d.reverse.each { |x| s.prepend(x) }\n"
+    "  s\n"
+    "end\n"
+    "def sp_mut_prepend_n(s : String | SpStr, *args) : String | SpStr\n"
+    "  if s.is_a?(SpStr)\n"
+    "    d = args.map { |x| x.to_s }\n"
+    "    d.reverse.each { |x| s.prepend(x) }\n"
+    "    s\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'prepend' for an instance of String\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_mut_prepend_n(s, *args)\n"
+    "  raise NoMethodError.new(\"undefined method 'prepend' for an instance of #{sp_ruby_class_name(s)}\")\n"
+    "end\n\n");
+
   /* Ruby's `String#to_str` is the receiver itself. Appended only when used. */
   if (g.uses_to_str_any) buf_puts(&b,
     "def sp_to_str_any(v : String) : String\n"
@@ -46951,6 +47080,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_arr_new(n : Int, v : T) : Array(T) forall T\n"
     "  raise ArgumentError.new(\"negative array size\") if n < 0\n"
     "  Array(T).new(n, v)\n"
+    "end\n\n");
+
+  /* Ruby's Array#shift(n)/#pop(n) answer ArgumentError("negative array size")
+     for a negative count, where Crystal names the method ("Can't shift
+     negative count"). Both operands reach the helper as arguments, so they are
+     evaluated before the check, as Ruby evaluates them. */
+  if (g.uses_arr_count_n) buf_puts(&b,
+    "def sp_arr_shift_n(a, n)\n"
+    "  raise ArgumentError.new(\"negative array size\") if n < 0\n"
+    "  a.shift(n)\n"
+    "end\n"
+    "def sp_arr_pop_n(a, n)\n"
+    "  raise ArgumentError.new(\"negative array size\") if n < 0\n"
+    "  a.pop(n)\n"
     "end\n\n");
 
   /* The comparator sort/min/max over a poly array use: Ruby's `<=>` semantics,
