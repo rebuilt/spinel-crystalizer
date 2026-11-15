@@ -23185,3 +23185,35 @@ open is unchanged work: the mutable-ELEMENT model, the frozen-literal mutator
 receiver, the zero-argument bang on a `String | SpStr` union, and the eight
 definite-`SpStr` mutators `SpStr` does not answer yet.
 `experiments/2026-11-15-adopt-corpus-20261115-042058.md` has the probes.
+
+**Phase: the zero-argument bang on a union receiver — measured, closed** (driver
+iteration 16, resumed-loop iteration 24, 2026-11-15). No emitter change: the
+frontier's cheapest item was a false premise. The claim was that Crystal's
+`String` has no `downcase!`, so `id(s).downcase!()` emitted NATIVELY on a
+`String | SpStr` value was a latent build error for every zero-argument bang
+except `upcase!`, and that a named refusal should close it. Three measurements
+say otherwise. (1) A def whose parameter carries a type RESTRICTION is
+instantiated per call-site argument type — `typeof(id(f))` is `Foo`,
+`typeof(id("x"))` is `String` — so a forwarder called with an SpStr answers the
+SpStr and its native bang is `SpStr`'s own method; the union only appears when
+the ARGUMENT's compile-time type is already a union. (2) Rebuilding
+`test/inline_block_operands_not_held` fails at ONE line, `m__bp19 + t`
+(`expected argument #1 to 'String#+' to be Char or String, not SpStr`); its
+`id(s).downcase!()` builds, so only the parked `m + t` seam exists. (3) Across
+the newest run's 20,655 build logs, no BUILDFAIL names any of the six bangs, and
+the nineteen-name matrix on the three union holders (the user-method parameter
+slot, the global slot, a reader over an ivar slot) is already honest — the
+claimed names PASS, the other thirteen REFUSE by name. So the refusal would fire
+on nothing, and the alternative (an `sp_mut_upcase` overload family for five more
+names) would ADD a divergence: that helper's generic arm answers `nil` where Ruby
+answers the mutated String. What the survey did find is the real union build
+error in this family: a mixed-literal element read (`b = [s, 1][0]`, `h[:k]`) has
+compile-time type `(Int64 | SpStr)` with no String member and build-errors today
+on `strip!` — and `test_boxed_transform_poly_answer` is that shape on `x.strip()`.
+It belongs to the mutable-ELEMENT rung, which answers the element as a real
+`SpStr` rather than refusing it, so the BLOCKERS row was corrected and the shape
+handed to that item.
+
+Counts at HEAD unchanged: **PASS 1,991 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
+REFUSED 7,024**, baseline equals HEAD, inventory clean at 32 rows, nothing owed.
+`experiments/2026-11-15-union-zero-arg-bang-survey.md` has the five probes.

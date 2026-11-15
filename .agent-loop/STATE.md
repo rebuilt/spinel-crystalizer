@@ -1,6 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-15 (iteration 23 of the resumed loop, the driver's
+Last updated: 2026-11-15 (iteration 24 of the resumed loop, the driver's
+sixteenth: **`## NEXT` item (a) measured and CLOSED with no source change** —
+the zero-argument String bang on a `String | SpStr` union is NOT a latent build
+error. Crystal instantiates a def whose parameter carries a type RESTRICTION per
+call-site argument type (`typeof(id(f))` is `Foo`, `typeof(id("x"))` is
+`String`), so `id(s).downcase!()` with an SpStr argument is `SpStr`'s own method
+and BUILDS, and `test/inline_block_operands_not_held` fails only on its parked
+`m + t` seam. Over the newest run's 20,655 build logs NO BUILDFAIL names any of
+the six bangs, and the nineteen-name matrix on the parameter slot, the global
+slot and an ivar reader is already honest (the claimed names PASS, the other
+thirteen REFUSE by name), so the prescribed refusal fires on nothing and the
+six-helper alternative would ADD a divergence — `sp_mut_upcase`'s generic arm
+answers `nil` where Ruby answers the mutated String. Counts UNCHANGED at HEAD:
+**PASS 1,991 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024**, baseline
+equals HEAD, inventory clean at **32 rows (26 structural, 6 environmental, 0
+fixable)**, nothing owed.
+`experiments/2026-11-15-union-zero-arg-bang-survey.md` records the five probes,
+including the two shapes that DO build-error — `b = [s, 1][0]` and `h[:k]`,
+whose compile-time type is `(Int64 | SpStr)` with NO String member, the same
+shape `test_boxed_transform_poly_answer` is BUILDFAIL on today. That is item
+(b)'s family, and its answer is a real `SpStr` element, not a refusal.
+
+Earlier — last updated: 2026-11-15 (iteration 23 of the resumed loop, the driver's
 fifteenth: **the adoption — the baseline comes up to HEAD, no source change**.
 `test/crystal_corpus_baseline.txt` had been written at `1384d042a` and still said
 **1,846 PASS** while the tree measured **1,991**: the corpus gate only stops a
@@ -2679,9 +2701,10 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Counts at HEAD (this file's next edit describes the **adoption rung: the driver's
-corpus run `20261115-042058` is now the committed baseline** — see the header
-above): **PASS 1,991 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024** and
+Counts at HEAD (this file's next edit describes a **no-source-change iteration:
+`## NEXT` item (a) was measured and CLOSED as a false premise** — see the header
+above; counts are the adoption's and are UNCHANGED): **PASS 1,991 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024** and
 `test/crystal_corpus_baseline.txt` **equals HEAD** (9,159 rows, key order
 preserved, 155 status rows changed, zero PASS lowered, `corpus-gate: PASS (1991
 PASS baselined, 0 regressions)`). Manifest 2,135 emitted / 9,159 (the adoption
@@ -2695,26 +2718,28 @@ be "credit against HEAD" again until the next adoption.
 
 Next, ranked by measured cost, cheapest first. Take ONE.
 
-(a) **Name the zero-argument bang on a `String | SpStr` UNION** — measured at
-iteration 14 while lifting `test/inline_block_operands_not_held`'s refusal:
-`id(s).downcase!()` on a `String | SpStr` value emits NATIVELY and Crystal's
-`String` has NO `downcase!` — the union mutator block claims only
-`upcase!` (`sp_mut_upcase`) plus `<<`/`concat`/`prepend`/`insert` — so `downcase!`,
-`capitalize!`, `strip!`, `chomp!` and `reverse!` on a union receiver are a LATENT
-build error today, corpus-invisible only because such programs are refused for
-another reason (`test_inline_block_operands_not_held` is one of them, BUILDFAIL
-right now). A named refusal on
-`!cr_read_is_spstr && !cr_value_is_spstr && !cr_read_is_spstr_param_slot &&
-(cr_read_may_spstr || cr_value_may_spstr)` plus those five names returns that
-program to its honest REFUSED state and converts every other such BUILDFAIL;
-require the manifest delta to name ONLY union receivers. The PASS-shaped
-alternative is the `sp_mut_upcase` overload family for the other five names — but
-no corpus program has ever BUILT one, so hand-patch a `.cr` and prove the union
-answers Ruby before writing six helpers. `cr_spstr_bang_answer` is the sibling
-predicate and `cr_rb_bang_suffix`/`sp_rb_*_bang` is what the PARAMETER slot
-already claims. That program's SECOND seam — `m + t` with a mutable-String
-operand — is the other BLOCKERS entry; do not re-try the `String#+` one-liner
-(measured, does not fire).
+(a) **Promote the two stale ledger cases to `expect_agree`** — the gate prints
+the same two advisory NOTEs every run: `p25_diverge_hash_pair_is_array` (the
+Hash pair Tuple → Array, fixed by old-loop iteration 557) and
+`p25_diverge_bool_class_identity` (`TrueClass`/`FalseClass` exact tests, fixed by
+old-loop iteration 553) now AGREE with CRuby, but are still pinned
+`expect_diverge` at `scripts/crystal_difference_test.sh:728` and `:736`. Flip
+both entries (and their explanatory comments), then run
+`bash scripts/crystal_difference_test.sh --jobs "$(nproc)"` and require
+`diverge=0` for those two keys with the rest of the ledger unchanged (the
+ledger's counts are reported by the gate as `agree=N refuse=N diverge=N`).
+Do not touch the other three `expect_diverge` cases.
+
+**Closed at this iteration — the old item (a), the zero-argument bang on a
+`String | SpStr` union.** It was a false premise and there is nothing to land:
+Crystal instantiates a RESTRICTED def per call-site argument type, so
+`id(s).downcase!()` with an SpStr argument is `SpStr`'s own method and builds;
+no BUILDFAIL in the newest run's build logs names any of the six bangs; every
+union shape is already claimed or REFUSED by name; and `sp_mut_upcase`'s generic
+arm answers `nil` where Ruby answers the mutated String, so extending it to the
+other five names would ADD a divergence. The BLOCKERS row for
+`test/inline_block_operands_not_held` is corrected: its only seam is `m + t`.
+`experiments/2026-11-15-union-zero-arg-bang-survey.md` has the probes.
 
 (b) **The mutable-ELEMENT model** — `split`/`lines`/`chars` answering
 `Array(SpStr)` so the block parameter over them IS a handle. 7 single-obstacle
@@ -2728,6 +2753,18 @@ coherent rung left, and its blast radius is every program that calls
 `cr_name_is_str_mutator` is the ONE mutator-name list, and
 iteration 881's `sp_each_char_mut`/`sp_each_line_mut` (a fresh `SpStr` yielded per
 value when the block's parameter is handed to a user object) is the shape to copy.
+Measured this iteration and belonging HERE, not to the closed bang item: a
+mixed-literal element read into a local (`s = +"AB"; b = [s, 1][0]; b.strip!`)
+or a hash value read (`h = { :k => s, :j => 1 }; h[:k].strip!`) has compile-time
+type `(Int64 | SpStr)` — a union with NO String member — and today emits a call
+that build-errors with `undefined method 'strip!' for Int64`.
+`test_boxed_transform_poly_answer` is exactly that shape on `x.strip()` (a live
+BUILDFAIL: `[x.strip(), sp_center_s(x, 14_i64, "*"), x.b(), sp_case_op0(x,
+"swapcase"), sp_delete_any(x, "-"), x.squeeze(), x.tr_s("x", "y")]`), so the
+NON-bang names (`strip`, `squeeze`, `tr_s`, `center`, `b`) matter as much as the
+bangs, and iteration 640's/853's `sp_strx_any`/`sp_chars_any` kind dispatch is
+the sibling shape. Do NOT refuse these — a named refusal here would burn the
+PASSes this rung collects.
 
 (c) **A frozen literal as a mutator receiver** —
 `test_string_slice_bang_two_arg_nonvar_recv`, 3 sites: `"abc".slice!(1, 2)` must
@@ -2764,6 +2801,23 @@ the nil arm's text is only observable at top level), pattern
 matching (79), lambda/proc (84), a keyword-argument hash in a positional position
 (51), a call on a class value (30), and the emitted-union MEMBER LIST (one `case`
 arm per member) that every poly-dispatch rung keeps asking for.
+
+MEASUREMENT FACTS THIS ITERATION ADDED: **Crystal monomorphizes a def whose
+parameter carries a TYPE RESTRICTION, per call-site argument type** —
+`def id(v : String | SpStr); v; end` gives `typeof(id(spstr)) == SpStr` and
+`typeof(id("s")) == String`, so a forwarder never produces a union receiver; the
+union appears only when the ARGUMENT's compile-time type is already the union
+(a mixed-literal element read, a boxed hash value read, a global/ivar slot).
+**`.agent-loop/corpus/<stamp>/logs/*.build` is the durable copy of the driver's
+per-program build logs** (the newest run has 20,655 files; `/tmp` run dirs do not
+survive), so
+`grep -hoE "undefined method '[^']+' for [^ ]+" logs/*.build | sort | uniq -c | sort -rn`
+sizes any BUILDFAIL family in seconds and settles "is this shape actually live?"
+without a re-run. **The emission-manifest key is `test_<basename>`**, not the
+bare basename: a survey that looks a program up by basename matches NOTHING and
+reports a clean result — `key="test_$(basename "$f" .rb)"`. And: **a name-list
+refusal is only progress if a build error is reachable** — check the run's logs
+BEFORE writing the gate or the helper family.
 
 MEASUREMENT FACTS THE ADOPTION ADDED, worth re-reading before the next one:
 **a delta-chained driver run CAN be adopted** — the newest run re-ran 15 programs
