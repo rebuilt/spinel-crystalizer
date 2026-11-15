@@ -715,27 +715,27 @@ expect_refuse "Hash.new(default) in value position" 'def mk; Hash.new(0); end
 p mk'
 
 # ---- DIVERGE: emitted, but differs from CRuby on a known edge ----------------
-# Each of these was REFUSED before P25.0 (a valued return/next/break or a
-# value-position case/unless/while was the first obstacle) and now emits. Three
-# of them land on a pre-existing gap the backend has never modelled, so they are
-# pinned here as known divergences rather than left as silent wrong answers. If
-# one ever starts agreeing, the ledger says to promote it to expect_agree.
+# A case lands here when it emits and differs from CRuby on a gap the backend
+# has never modelled: it is pinned as a known divergence rather than left as a
+# silent wrong answer, and the ledger prints a NOTE when one starts agreeing,
+# telling us to promote it to expect_agree. Both cases this section pinned have
+# since been closed by a rung and promoted (measured byte-identical 2026-11-15),
+# so the ledger pins no divergence today; expect_diverge stays for the next one.
 
 # Ruby's Hash#each yields the pair as a two-element Array when the block takes a
 # single parameter (`h.map { |pair| pair }` -> ["x", 1]); Crystal's Hash#each
-# yields a Tuple ({"x", 1}). The pair is only observable when the block body
-# looks at it, which the emitter cannot prove, so the shape is left diverging.
-expect_diverge "p25_diverge_hash_pair_is_array" \
-  "Hash#each yields a Tuple in Crystal, an Array in Ruby, for a single block param" \
-  'h = { "x" => 1, "y" => 2 }
+# yields a Tuple ({"x", 1}). The pair-yielding iterators now destructure that
+# Tuple and rebuild the Ruby Array at the top of a one-parameter block, so the
+# pair renders Ruby's way. Pinned as a divergence at P25.0; measured agreeing
+# 2026-11-15; promoted.
+expect_agree "p25_hash_pair_is_array" 'h = { "x" => 1, "y" => 2 }
 p h.map { |pair| pair.inspect }'
 
-# Ruby has TrueClass and FalseClass; Crystal has one Bool. `TrueClass === false`
-# is false in Ruby and true in Crystal, so a `case`/`===` on a Bool class literal
-# cannot be translated. (The other lines of the same program agree.)
-expect_diverge "p25_diverge_bool_class_identity" \
-  "Crystal has one Bool where Ruby has TrueClass and FalseClass" \
-  'b = true
+# Ruby has TrueClass and FalseClass and Crystal has one Bool, so `TrueClass === x`
+# and `FalseClass === x` are emitted as the EXACT tests (`b == true`,
+# `f == false`) instead of Crystal's `Bool === x`, which is true for either.
+# Pinned as a divergence at P25.0; measured agreeing 2026-11-15; promoted.
+expect_agree "p25_bool_class_identity" 'b = true
 f = false
 p TrueClass === b
 p case b when TrueClass then :yes else :no end

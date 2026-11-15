@@ -1,6 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-15 (iteration 24 of the resumed loop, the driver's
+Last updated: 2026-11-15 (iteration 25 of the resumed loop, the driver's
+seventeenth: **the ledger's two stale DIVERGE pins are promoted** — a
+`scripts/crystal_difference_test.sh`-only change, no emitter or runtime edit, so
+no manifest, inventory or baseline move. Both cases the file pinned as
+`expect_diverge` had printed the advisory "now AGREES with CRuby — promote to
+expect_agree?" NOTE on every gate run. Each pinned source was emitted, built and
+run against CRuby 4.0.9 and each is byte-identical: the Hash pair is materialized
+as Ruby's `[key, value]` Array at the top of a one-parameter block
+(`h.map() do |k, v| pair = [k, v]; pair.inspect() end`, old-loop 557) and
+`TrueClass === x` / `FalseClass === x` are emitted as the EXACT tests
+(`p((b == true))`, `p((f == false))`, old-loop 553). They are now pinned with the
+STRICTER `expect_agree` — which FAILs on any difference, where the diverge pin
+only printed a NOTE — under labels that no longer say `diverge`:
+`p25_hash_pair_is_array`, `p25_bool_class_identity`, in the style of
+`string_index_char_closed` before them. The file held exactly TWO
+`expect_diverge` cases (the handoff's "other three" was a stale reading), so its
+DIVERGE section pins none today and the gate prints no NOTE; the helper and the
+section header stay for the next known divergence. Full gate green: build,
+refusal gate, manifest `PASS (9159 programs, 2135 emitted, 7024 refused)`,
+inventory `PASS (32 DIFF programs classified)`, difference ledger
+`agree=117 refuse=17 diverge=0`. Counts UNCHANGED at HEAD: **PASS 1,991 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024**, baseline equals HEAD,
+inventory clean at **32 rows (26 structural, 6 environmental, 0 fixable)**,
+nothing owed.
+`experiments/2026-11-15-ledger-diverge-promotions.md` records the probe.
+
+Earlier — last updated: 2026-11-15 (iteration 24 of the resumed loop, the driver's
 sixteenth: **`## NEXT` item (a) measured and CLOSED with no source change** —
 the zero-argument String bang on a `String | SpStr` union is NOT a latent build
 error. Crystal instantiates a def whose parameter carries a type RESTRICTION per
@@ -2701,10 +2727,10 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 
 ## NEXT
 
-Counts at HEAD (this file's next edit describes a **no-source-change iteration:
-`## NEXT` item (a) was measured and CLOSED as a false premise** — see the header
-above; counts are the adoption's and are UNCHANGED): **PASS 1,991 / DIFF 32 /
-EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024** and
+Counts at HEAD (this file's next edit describes a **ledger-only iteration:
+`## NEXT` item (a), the two stale DIVERGE pins, are promoted — no emitter or
+runtime change** — see the header above; counts are the adoption's and are
+UNCHANGED): **PASS 1,991 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024** and
 `test/crystal_corpus_baseline.txt` **equals HEAD** (9,159 rows, key order
 preserved, 155 status rows changed, zero PASS lowered, `corpus-gate: PASS (1991
 PASS baselined, 0 regressions)`). Manifest 2,135 emitted / 9,159 (the adoption
@@ -2718,19 +2744,20 @@ be "credit against HEAD" again until the next adoption.
 
 Next, ranked by measured cost, cheapest first. Take ONE.
 
-(a) **Promote the two stale ledger cases to `expect_agree`** — the gate prints
-the same two advisory NOTEs every run: `p25_diverge_hash_pair_is_array` (the
-Hash pair Tuple → Array, fixed by old-loop iteration 557) and
-`p25_diverge_bool_class_identity` (`TrueClass`/`FalseClass` exact tests, fixed by
-old-loop iteration 553) now AGREE with CRuby, but are still pinned
-`expect_diverge` at `scripts/crystal_difference_test.sh:728` and `:736`. Flip
-both entries (and their explanatory comments), then run
-`bash scripts/crystal_difference_test.sh --jobs "$(nproc)"` and require
-`diverge=0` for those two keys with the rest of the ledger unchanged (the
-ledger's counts are reported by the gate as `agree=N refuse=N diverge=N`).
-Do not touch the other three `expect_diverge` cases.
+**Closed at this iteration — the ledger's two stale DIVERGE pins are promoted.**
+`p25_diverge_hash_pair_is_array` and `p25_diverge_bool_class_identity` were each
+emitted, built and run against CRuby 4.0.9 and are byte-identical, so they are
+now `expect_agree` pins — the STRICTER pin, which FAILs on any difference —
+under labels that no longer say `diverge`: `p25_hash_pair_is_array` (a
+one-parameter block over a Hash destructures Crystal's Tuple into Ruby's
+`[key, value]` Array, old-loop 557) and `p25_bool_class_identity`
+(`TrueClass`/`FalseClass` exact tests, old-loop 553). The file held exactly TWO
+`expect_diverge` cases, so its DIVERGE section pins none today; the helper and
+the section header stay for the next known divergence. Nothing outside the
+script and this file named the old labels.
+`experiments/2026-11-15-ledger-diverge-promotions.md` has the probe.
 
-**Closed at this iteration — the old item (a), the zero-argument bang on a
+**Closed at the previous iteration — the zero-argument bang on a
 `String | SpStr` union.** It was a false premise and there is nothing to land:
 Crystal instantiates a RESTRICTED def per call-site argument type, so
 `id(s).downcase!()` with an SpStr argument is `SpStr`'s own method and builds;
@@ -2741,7 +2768,7 @@ other five names would ADD a divergence. The BLOCKERS row for
 `test/inline_block_operands_not_held` is corrected: its only seam is `m + t`.
 `experiments/2026-11-15-union-zero-arg-bang-survey.md` has the probes.
 
-(b) **The mutable-ELEMENT model** — `split`/`lines`/`chars` answering
+(a) **The mutable-ELEMENT model** — `split`/`lines`/`chars` answering
 `Array(SpStr)` so the block parameter over them IS a handle. 7 single-obstacle
 programs (`string_split_*` `strip!`/`chomp!`,
 `string_lines_element_alias_mutation`, `string_lines_local_each_mutation`); it is
@@ -2753,7 +2780,8 @@ coherent rung left, and its blast radius is every program that calls
 `cr_name_is_str_mutator` is the ONE mutator-name list, and
 iteration 881's `sp_each_char_mut`/`sp_each_line_mut` (a fresh `SpStr` yielded per
 value when the block's parameter is handed to a user object) is the shape to copy.
-Measured this iteration and belonging HERE, not to the closed bang item: a
+Measured at the previous iteration and belonging HERE, not to the closed bang
+item: a
 mixed-literal element read into a local (`s = +"AB"; b = [s, 1][0]; b.strip!`)
 or a hash value read (`h = { :k => s, :j => 1 }; h[:k].strip!`) has compile-time
 type `(Int64 | SpStr)` — a union with NO String member — and today emits a call
@@ -2766,7 +2794,7 @@ bangs, and iteration 640's/853's `sp_strx_any`/`sp_chars_any` kind dispatch is
 the sibling shape. Do NOT refuse these — a named refusal here would burn the
 PASSes this rung collects.
 
-(c) **A frozen literal as a mutator receiver** —
+(b) **A frozen literal as a mutator receiver** —
 `test_string_slice_bang_two_arg_nonvar_recv`, 3 sites: `"abc".slice!(1, 2)` must
 answer Ruby's `FrozenError` text, and `cr_str_fresh_value` claims neither a
 ternary between literals nor `"x".dup.concat("abc")`, so there is no receiver for
@@ -2775,7 +2803,7 @@ the answer to run on. Iteration 917's `cr_recv_is_frozen_string` (an inline
 pattern to widen; iteration 918's `SpFrz` registry is what a container element
 keyed by `object_id` already uses.
 
-(d) `squeeze!`/`lstrip!`/`rstrip!`/`delete!`/`tr!`/`tr_s!`/`delete_prefix!`/
+(c) `squeeze!`/`lstrip!`/`rstrip!`/`delete!`/`tr!`/`tr_s!`/`delete_prefix!`/
 `delete_suffix!` on a definite `SpStr` — only ONE single-obstacle program
 (`string_squeeze_empty_set`) and iteration 18 measured that Ruby's `squeeze("")`
 squeezes NOTHING (as Crystal's does), so its real need is MULTI-SET `squeeze`
@@ -2784,11 +2812,6 @@ needs its OWN `uses_*` flag — `SpStr` is in the UNCONDITIONAL prelude, so addi
 methods re-emits all 2,135 programs; the gated REOPEN
 (`if (g.uses_spstr_prefix)`, `if (g.uses_spstr_sub_block)`) is the cheap shape.
 (`swapcase!` is FREE: `sp_str_swapcase_bang` already exists.)
-
-Two cheap ledger debts, both advisory NOTEs the gate prints every run:
-`p25_diverge_hash_pair_is_array` and `p25_diverge_bool_class_identity` now AGREE
-with CRuby (old-loop iterations 553 and 557 fixed them) and could be promoted to
-`expect_agree`.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a
@@ -2802,7 +2825,21 @@ matching (79), lambda/proc (84), a keyword-argument hash in a positional positio
 (51), a call on a class value (30), and the emitted-union MEMBER LIST (one `case`
 arm per member) that every poly-dispatch rung keeps asking for.
 
-MEASUREMENT FACTS THIS ITERATION ADDED: **Crystal monomorphizes a def whose
+MEASUREMENT FACTS THIS ITERATION ADDED: **`expect_agree` is STRICTER than
+`expect_diverge`** — the diverge pin only prints an advisory NOTE when a case
+starts agreeing, the agree pin FAILs on any difference — so promoting a closed
+divergence tightens the net, and the ledger held exactly TWO `expect_diverge`
+cases (both now promoted, so `diverge=0` and the helper is unused until the next
+known divergence); **a background command started as `cmd &` from a shell tool
+call does not survive the call** — and backgrounding a `VAR=… && … && cmd &` list
+backgrounds the WHOLE list, so the parent never sees `VAR` — a long ledger/gate
+run belongs in the shell tool's own background mode, which streams to a durable
+file and notifies on completion; **the ledger aggregates its workers' output
+only after `xargs -P` finishes every case**, so a 0-byte log mid-run is normal;
+and **`pgrep -f PATTERN` counts the wrapper shell whose own command line contains
+PATTERN** — confirm a run is alive with `ps -eo pid,etime,args`.
+
+MEASUREMENT FACTS THE PREVIOUS ITERATION ADDED: **Crystal monomorphizes a def whose
 parameter carries a TYPE RESTRICTION, per call-site argument type** —
 `def id(v : String | SpStr); v; end` gives `typeof(id(spstr)) == SpStr` and
 `typeof(id("s")) == String`, so a forwarder never produces a union receiver; the

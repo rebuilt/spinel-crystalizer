@@ -23217,3 +23217,31 @@ handed to that item.
 Counts at HEAD unchanged: **PASS 1,991 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
 REFUSED 7,024**, baseline equals HEAD, inventory clean at 32 rows, nothing owed.
 `experiments/2026-11-15-union-zero-arg-bang-survey.md` has the five probes.
+
+**Phase: the ledger's two stale DIVERGE pins promoted** (driver iteration 17,
+resumed-loop iteration 25, 2026-11-15). A `scripts/crystal_difference_test.sh`-
+only step, the one the ledger itself had been asking for: both cases it pinned as
+`expect_diverge` printed `NOTE [diverge …]: now AGREES with CRuby — promote to
+expect_agree?` on every gate run. Each pinned source was emitted, built and run
+in its own directory against CRuby 4.0.9 and each is byte-identical, so both are
+now `expect_agree` pins — the STRICTER pin, since a divergence case only prints a
+NOTE when it starts agreeing while an AGREE case FAILs on any difference — and
+their labels no longer claim to be divergences: `p25_hash_pair_is_array` (a
+one-parameter block over a Hash destructures Crystal's Tuple and rebuilds Ruby's
+`[key, value]` Array, so `p h.map { |pair| pair.inspect }` prints
+`["[\"x\", 1]", "[\"y\", 2]"]`, old-loop iteration 557) and
+`p25_bool_class_identity` (`TrueClass === x` and `FalseClass === x` emit as the
+exact tests `x == true` / `x == false` rather than Crystal's `Bool === x`, which
+is true for either boolean, old-loop iteration 553). The style follows
+`string_index_char_closed`, promoted on the same signal before them.
+`grep -rn expect_diverge` finds exactly two calls in the file, so the ledger's
+DIVERGE section pins none today; the helper and its header stay for the next
+known divergence, and the section comment now says what closed the two. No PASS
+count moved: nothing outside the ledger script changed, so the manifest
+(`2135 emitted, 7024 refused`) and the 32-row inventory are untouched, and the
+gate prints no advisory NOTE for the first time in this loop. Gate green:
+build, refusal gate, emission manifest, DIFF inventory, difference ledger
+(`agree=117 refuse=17 diverge=0`). Counts at HEAD unchanged: **PASS 1,991 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,024**, baseline equals HEAD,
+nothing owed. `experiments/2026-11-15-ledger-diverge-promotions.md` has the
+probe.
