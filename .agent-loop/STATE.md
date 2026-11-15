@@ -1,6 +1,50 @@
 # Loop state
 
-Last updated: 2026-11-15 (iteration 17 of the resumed loop, the driver's eighth:
+Last updated: 2026-11-15 (iteration 18 of the resumed loop, the driver's ninth:
+**`Array#slice!` with a boxed or parenthesised index — Ruby's `to_int` and the
+run-time Range split** — the handoff named the AST test
+`nt_kind(argv[0]) == NK_RangeNode` as the miss, and it is one, but unwrapping the
+parentheses is not the fix: the analyzer's TYPE decides, and it says POLY for both
+shapes (`a.slice!(pick(n))` and `a.slice!((churn; 5))`). The single-index arm now
+picks its helper by that kind — a literal Range / `TY_RANGE` / `TY_FLOAT_RANGE`
+keeps the shipped `sp_slice_bang_r`, `TY_INT`/`TY_BIGINT` take the new scalar
+`sp_slice_bang_idx` (Ruby's `T?` element), everything else takes
+`sp_slice_bang_1`, which splits at run time on `idx.is_a?(Range)` and answers
+Ruby's own union `Array(T) | T | Nil` (a stand-alone Crystal probe confirmed the
+union and the narrowed `[]` arm render Ruby-style). The scalar path coerces through
+`sp_slice_bang_int`, because Ruby reads the index through `to_int`: an Integer or a
+Float (truncated) answers, a `to_int` object whose answer is not an Integer gets
+Ruby's SECOND TypeError, nil gets "no implicit conversion from nil to integer", a
+Bool names itself `true`/`false` — a helper, not `idx.to_i64` (whose String arm
+silently answers 0) and not the shipped `sp_to_int_arg` (sharing it would re-emit
+every `dig` program), so it rides its own `uses_arr_slice_idx` flag. The
+`.not_nil!` the arm appended is kept only for the pre-existing (start, len) and
+literal-Range spellings: for the newly claimed single-index forms Ruby's nil at
+`a.slice!(99)` IS the observable answer. Same mechanism, the read half:
+`[1, 2, 3, 4][pick(n)]` emits `sp_arr_at_1` (Ruby answers the ONE element for a
+scalar and the slice for a Range where Crystal's `[]` takes Int OR Range and a union
+holding a Float matches no overload), gated to a FRESH literal receiver and off the
+nested store (`cr_index_read_stored_through`) after a broad gate regressed three
+baselined PASSes. A `String#[]` named refusal for the same shape was written and
+REMOVED: five baselined PASSes turned BUILDFAIL and a debug probe printed identical
+kinds (receiver 6 STRING, index 50 POLY, call 6 STRING) at a site that compiles
+natively and one that does not — no sound gate without the parked emitted-union
+member list. Measured: manifest delta EXACTLY **6** programs (2,128 -> 2,132
+emitted, 7,031 -> 7,027 refused), all six re-run:
+`test_cycle_slice_delete_at_join_recv_hold` and `test_slice_bang_boxed_index_range`
+REFUSED->**PASS** byte-identically, `test_poly_index_range_forms` and
+`test_poly_index_range_read_local` hold PASS, `test_float_range_index_boxed` stays
+BUILDFAIL (its committed-baseline status) and `test_shift_slice_values_at_recv_root`
+REFUSED->BUILDFAIL — the honesty debt of lifting a refusal, now in BLOCKERS with its
+unblock (`Hash#values_at` over the boxed `Hash(SpValue, SpValue)` with an
+`Array(String)` key array; boxing the keys at the call site only moves the error to
+`KeyError#sp_key=`). Gate green: build, refusal gate, manifest (9,159 programs,
+2,132 emitted), inventory (33 classified rows), difference ledger (agree=115
+refuse=17 diverge=2, the two advisory NOTEs unchanged). Counts at HEAD: **PASS
+1,988 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,027**; the driver's next
+full run confirms, and the next adoption should read exactly that.
+
+Earlier — last updated: 2026-11-15 (iteration 17 of the resumed loop, the driver's eighth:
 **Ruby's `String#slice!` on every holder of the mutable-String handle — and the
 nil it answers** — the frontier's framing ("the name is absent from
 `cr_spstr_mutator` and from `SpStr`") was wrong twice: `slice!` has its OWN arm
@@ -2428,50 +2472,54 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 ## NEXT
 
 Counts at HEAD (the commit this file's next edit describes is the
-**`String#slice!` receiver + nil-answer** rung — see the header above): **PASS
-1,986 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 7,031**, manifest 2,128
+**`Array#slice!` boxed / parenthesised index** rung — see the header above): **PASS
+1,988 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,027**, manifest 2,132
 emitted / 9,159, inventory clean at 33 rows (26 structural, 7 environmental),
 NOTHING owed — the rung landed no DIFF, so no row was added.
-`test/crystal_corpus_baseline.txt` lags HEAD by every uncounted gain of the
-recent iterations (this rung's one, iteration 16's three, iteration 15's three,
-iteration 14's three and the earlier `test_gc_str_arg_rooted`,
+`test/crystal_corpus_baseline.txt` lags HEAD by every uncounted gain of the recent
+iterations (this rung's two, iteration 17's one, iteration 16's three, iteration
+15's three, iteration 14's three and the earlier `test_gc_str_arg_rooted`,
 `test_bundle_file_a`, `test_each_codepoint_block`,
 `test_each_codepoint_widened_receiver`, `test_scrub_bang_in_place`,
 `test_straight_line_append_accumulator`, `test_string_concat_value_snapshot`);
-re-baseline it only from a driver-owned FULL run. It also still lists
-`test_float_range_index_boxed` as BUILDFAIL where HEAD refuses it by name.
+re-baseline it only from a driver-owned FULL run. Of the four programs this rung
+emits for the first time, the baseline has two as REFUSED that now PASS, one
+(`test_float_range_index_boxed`) as the BUILDFAIL it still is, and
+`test_shift_slice_values_at_recv_root` as REFUSED where HEAD now BUILDFAILs — the
+one honesty debt below, so the next full run must read +2 PASS and +1 BUILDFAIL.
 
-Next: **`Array#slice!`'s boxed / parenthesised index** — the shape this turn
-closed with a named refusal, now the largest coherent `slice!` bucket:
-`test_slice_bang_boxed_index_range` (12 named sites, all `a.slice!(pick(n))`
-where `pick` answers Float | Range | Integer) and the read half of the parked
-`test_float_range_index_boxed`, plus the two single-index sites in
-`test_cycle_slice_delete_at_join_recv_hold` /
-`test_shift_slice_values_at_recv_root` (`strs.slice!((churn; 5))`, whose
-argument is a PARENTHESISED node, and `ints.slice!((churn; 5..7))`, a
-parenthesised Range on a CALL receiver — both make the current
-`nt_kind(argv[0]) == NK_RangeNode` test miss). What is already true: the typed
-arms `sp_slice_bang2`/`sp_slice_bang_r` and the two-argument poly
-`sp_slice_bang_any` (SpStr arm + Array(T) arm + NoMethodError catch-all) are
-shipped and hold PASS, and `[]`'s boxed-index handling
-(`sp_poly_slice`, `cr_recv_is_spstr_slice`-style gates) is the model for the run
--time `is_a?(Range)` split. What to measure FIRST, cheaply: CRuby's answer for
-`[1,2,3,4].slice!(1.5)` / `.slice!((..-2))` / `.slice!(-99)` (the program's own
-`.rb.expected` is CRuby 4.0.9's answer — read it rather than guess), then decide
-between one `sp_slice_bang_any1(a, idx)` that splits on `idx.is_a?(Range)` and
-Ruby's `to_int` coercion for the scalar path. Gate the arm so a receiver already
-claimed by the String arm (`cr_recv_is_spstr_slice`) keeps its helpers, and keep
-the new named refusal for whatever the helper still cannot answer — this bucket
-got BIGGER (9→12) when the leftover shapes were named, which is the honest
-direction.
+Next: **close this rung's own honesty debt — `Hash#values_at` on the BOXED hash**
+(`test_shift_slice_values_at_recv_root`, REFUSED→BUILDFAIL at this HEAD). The build
+error is `sp_hash_values_at(<the boxed hash>, ["a", "b"])` where the receiver is the
+`Hash(SpValue, SpValue)` that `to_h { |i| ["k#{i}", i*10] }` builds and the key array
+stays `Array(String)`: the shipped helper is `def sp_hash_values_at(h : Hash(K, V),
+ks : Array(K)) forall K, V` (codegen_crystal.c ~48,666), so K cannot be both kinds.
+Two routes, cheapest first — (a) a gated overload `sp_hash_values_at(h :
+Hash(SpValue, SpValue), ks : Array)` that boxes each key ITSELF and fills
+`KeyError#sp_key` through `sp_hash_key_field` (~43,495, the function the
+`sp_hash_fetch_any` miss arm already uses); boxing the keys at the CALL SITE was
+tried at iteration 18 and only moved the error to `e.sp_key = k` — "expected
+argument #1 to 'KeyError#sp_key=' to be (Bool | Float64 | Int64 | String | Symbol |
+Nil), not SpValue"; (b) if that still will not build, name it at the Ruby line: the
+receiver pin `cr_recv_pin_kind` reports `TY_POLY_POLY_HASH`, so a refusal gated on
+that plus a key array whose element kind is not the key kind costs no emission
+elsewhere. Its `ints.slice!((churn; 5..7))` seam is ALREADY fixed by this rung, so
+(a) is all that stands between that program and PASS. Measure first by hand-patching
+the emitted `.cr` and diffing against
+`test/shift_slice_values_at_recv_root.rb.expected` — same file, `sp_hash_fetch_values`
+(~48,676) and `sp_hash_values_at_present` share the signature and will need the same
+arm. The generic shape (a boxed container met by a typed operation on it) is what the
+parked `Hash#[]=` cluster and `test_float_range_index_boxed` keep asking for: read the
+boxed-container rows in `BLOCKERS.md` before writing a third hand-rolled overload.
 
 Its SIBLING, same file and same missing-name mechanism, is the zero-argument bang
-set `SpStr` does not carry — `squeeze!` (1 program,
-`string_squeeze_empty_set`, 2 sites; verify first that Ruby's `squeeze("")`
-squeezes NOTHING, as Crystal's also does), `lstrip!`, `rstrip!`, `delete!`,
+set `SpStr` does not carry — `squeeze!` (1 program, `string_squeeze_empty_set`, 2
+sites; measured at iteration 18: Ruby's `squeeze("")` squeezes NOTHING, as
+Crystal's also does, so that program's real need is MULTI-set `squeeze` semantics —
+verify there before widening `SpStr#squeeze`), `lstrip!`, `rstrip!`, `delete!`,
 `tr!`, `tr_s!`, `delete_prefix!`, `delete_suffix!`. Put any new `SpStr` method
 behind its OWN `uses_*` flag: `SpStr` is in the UNCONDITIONAL prelude, so adding
-methods to it re-emits all 2,128 programs. (`swapcase!` is FREE —
+methods to it re-emits all 2,132 programs. (`swapcase!` is FREE —
 `sp_str_swapcase_bang` already exists; no single-obstacle program asks for it.)
 
 Also measured, ranked after those, all from the 212-program bang-family

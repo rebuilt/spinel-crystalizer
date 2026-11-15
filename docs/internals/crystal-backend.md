@@ -22804,3 +22804,70 @@ parked mutable-ELEMENT model), `Array#slice!` with a BOXED or parenthesised inde
 and the frozen-literal receiver (`cr_str_fresh_value` does not claim a ternary
 between literals, so the `FrozenError` answer has no receiver to run on).
 `experiments/2026-11-15-string-slice-bang-spstr-receiver.md` has the probes.
+
+## Iteration 17 (2026-11-15; resumed-loop iteration 18): `Array#slice!` with a boxed or parenthesised index
+
+The parked `slice!` bucket: twelve named sites in `test/slice_bang_boxed_index_range`
+plus the single-index sites of three more programs, all ONE shape — an index whose
+kind the analyzer cannot decide (`a.slice!(pick(n))`, `pick` answering a Float, a
+Range or an Integer), or a PARENTHESISED argument the AST test
+`nt_kind(argv[0]) == NK_RangeNode` misses (`strs.slice!((churn; 5))`,
+`ints.slice!((churn; 5..7))`). Unwrapping the parentheses is not the fix: the
+analyzer's TYPE decides, and it says POLY for both.
+
+The single-index arm now picks its helper by that kind. A literal `NK_RangeNode`,
+`TY_RANGE` or `TY_FLOAT_RANGE` keeps the shipped `sp_slice_bang_r`; `TY_INT` /
+`TY_BIGINT` take the new scalar `sp_slice_bang_idx`, which answers Ruby's `T?`
+element; everything else takes `sp_slice_bang_1`, which splits at run time on
+`idx.is_a?(Range)` and answers Ruby's own union `Array(T) | T | Nil` — verified in
+a stand-alone Crystal program that the union and the narrowed `[]` arm both render
+Ruby-style. The scalar path coerces through `sp_slice_bang_int`, because Ruby
+reads the index through `to_int`: an Integer or a Float (truncated) answers, a
+`to_int` object whose answer is not an Integer gets Ruby's SECOND TypeError, nil
+gets "no implicit conversion from nil to integer", and a Bool names itself
+`true`/`false`. It is a helper rather than `idx.to_i64`, whose String arm silently
+answers 0, and rather than the shipped `sp_to_int_arg`, because sharing that one
+would re-emit every `dig` program — so it rides its own `uses_arr_slice_idx` flag.
+
+The `.not_nil!` the arm used to append is kept only for the pre-existing (start,
+len) and literal-Range spellings: for the newly claimed single-index forms Ruby's
+nil at `a.slice!(99)` IS the observable answer (measured from the programs' own
+CRuby oracles — `[1,2,3,4].slice!(1.5)` removes `2`; `(1..)` answers `[2,3,4]` and
+leaves `[1]`; `99` and `-99` answer nil and leave the array unchanged).
+
+Same mechanism, the READ half: `[1, 2, 3, 4][pick(n)]` emits `sp_arr_at_1`, because
+Ruby answers the ONE element for a scalar and the slice for a Range where Crystal's
+`[]` takes Int OR Range and a union holding a Float matches no overload. Gated to a
+FRESH literal Array receiver with an undecided index whose value nothing types —
+`cr_index_read_stored_through` excludes the nested store (`g[r][c] = v` assigns
+through the value the desugar holds) and, after a first version regressed three
+baselined PASSes, the arm stays off every other receiver.
+
+Measured dead end, recorded rather than shipped: a named REFUSAL for `String#[]`
+with an undecided index. Five baselined PASSes turned BUILDFAIL, and a debug probe
+printed identical kinds (receiver 6 STRING, index 50 POLY, call 6 STRING) at a site
+that compiles natively and one that does not — the emitter cannot tell a
+`String | SpStr` union from a `String | Int64` one, which is the parked
+emitted-union member list, so the refusal was removed again.
+
+Measured: the manifest delta is **exactly six** programs of 9,159 (2,128 → 2,132
+emitted, 7,031 → 7,027 refused), all six re-run through `scripts/crystal_corpus.sh`:
+`test_cycle_slice_delete_at_join_recv_hold` and `test_slice_bang_boxed_index_range`
+**REFUSED→PASS** byte-identically, `test_poly_index_range_forms` and
+`test_poly_index_range_read_local` hold PASS, `test_float_range_index_boxed` stays
+a build error (its committed-baseline status: the Float `String#[]` reads and the
+boxed Range splice it wants are the parked boxed-container model), and
+`test_shift_slice_values_at_recv_root` **REFUSED→BUILDFAIL** — the honesty debt of
+lifting a refusal, now in `BLOCKERS.md` with its unblock: `Hash#values_at` over the
+boxed `Hash(SpValue, SpValue)` with an `Array(String)` key array, where boxing the
+keys at the call site only moves the error to `KeyError#sp_key=`. **0 PASS
+regressions, 0 new DIFF**, the inventory untouched at 33 rows. Gate green: build,
+refusal gate, manifest (9,159 programs, 2,132 emitted), inventory (33 classified
+rows), difference ledger (agree=115 refuse=17 diverge=2, the two advisory
+`expect_agree` NOTEs unchanged).
+
+Counts at HEAD: **PASS 1,988 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+7,027** (the driver's next full run confirms). What stays refused: the Array
+ELEMENT receiver (Ruby mutates the element in place; the emitted element is a copy
+— the parked mutable-ELEMENT model) and the frozen-literal mutator receiver.
+`experiments/2026-11-15-array-slice-bang-boxed-index.md` has the probes.

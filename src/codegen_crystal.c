@@ -908,6 +908,11 @@ typedef struct {
                            appended then. */
   int uses_slice_bang; /* Array#slice! was emitted; the in-place helpers are
                            appended then. */
+  int uses_arr_slice_idx; /* Array#slice!(index) with an index that is not
+                             statically a Range was emitted; Ruby's `to_int`
+                             coercion, the scalar form that answers the single
+                             element, and the run-time Range split are appended
+                             then. */
   int uses_str_slice_bang; /* String#slice! (mutable receiver) was emitted; the
                               SpStr in-place helpers are appended then. */
   int uses_str_scrub_bang; /* String#scrub! was translated; the Ruby-faithful
@@ -22208,6 +22213,22 @@ static int cr_program_defines_aref(CrGen *g) {
   return 0;
 }
 
+/* The index read is the inner step of a nested store (`g[r][c] = v`): the
+   store's desugar holds this value in a temp and assigns through it, so its
+   emitted type must stay the concrete Array. */
+static int cr_index_read_stored_through(CrGen *g, int id) {
+  const int *par = g->parent;
+  int p = par && id >= 0 ? par[id] : -1;
+  for (int h = 0; h < 3 && p >= 0; h++) {
+    if (nt_kind(g->nt, p) == NK_CallNode) {
+      const char *nm = nt_str(g->nt, p, "name");
+      if (nm && (sp_streq(nm, "[]=") || sp_streq(nm, "slice="))) return 1;
+    }
+    p = par[p];
+  }
+  return 0;
+}
+
 static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
 
   int id = c->id; const char *name = c->name; int recv = c->recv;
@@ -22262,6 +22283,31 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
     g->nil_ok = sov;
+    return 1;
+  }
+
+  /* A TYPED Array read with an index whose kind the analyzer cannot decide
+     (`[1, 2, 3, 4][pick(n)]`, where `pick` answers a Float, a Range or an
+     Integer): Crystal's `[]` takes Int OR Range, so a union holding a Float
+     matches no overload, while Ruby reads the index through `to_int` and answers
+     the ONE element for a scalar and the slice for a Range -- the same run-time
+     split as Array#slice!(index), without the removal. Gated to a FRESH literal
+     whose value nothing types: elsewhere the native read compiles (a union of
+     Integer and Range resolves) and the answer's concrete type is load-bearing,
+     as a nested store's desugar assigns through the value it holds. */
+  if (recv >= 0 && (sp_streq(name, "[]") || sp_streq(name, "slice")) &&
+      argc == 1 && nt_kind(g->nt, recv) == NK_ArrayNode &&
+      ty_is_array(comp_ntype(g->c, recv)) &&
+      !cr_index_read_stored_through(g, id) &&
+      (comp_ntype(g->c, argv[0]) == TY_POLY ||
+       comp_ntype(g->c, argv[0]) == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_arr_slice_idx = 1;
+    buf_puts(b, "sp_arr_at_1(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
     return 1;
   }
 
@@ -26005,30 +26051,43 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
 
   /* Ruby's Array#slice!(start, len) / (range) removes the slice in place and
      answers it (nil when the start is out of range or the length is negative).
-     Crystal's Array has no slice!, so the helpers do both halves. */
+     Crystal's Array has no slice!, so the helpers do both halves. The
+     single-index form answers the ELEMENT rather than an Array, so which helper
+     answers it depends on the argument's kind: where the analyzer cannot say,
+     the run-time split does, and Ruby's answer type is the union of both. */
   if (recv >= 0 && block < 0 && sp_streq(name, "slice!") &&
       (ty_is_array(srt) || srt == TY_POLY_ARRAY) &&
       !cr_user_method_ok(g, name, srt, 0) &&
-      (argc == 2 || (argc == 1 && nt_kind(g->nt, argv[0]) == NK_RangeNode))) {
+      (argc == 1 || argc == 2)) {
     int sv3 = g->nil_ok;
-    g->uses_slice_bang = 1;
+    const char *fn = "sp_slice_bang2";
     if (argc == 1) {
-      buf_puts(b, "sp_slice_bang_r(");
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, ", ");
-      cr_emit_expr(g, argv[0], b);
-      buf_puts(b, ")");
-    } else {
-      buf_puts(b, "sp_slice_bang2(");
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, ", ");
-      cr_emit_expr(g, argv[0], b);
+      TyKind a0 = comp_ntype(g->c, argv[0]);
+      fn = "sp_slice_bang_r";
+      if (nt_kind(g->nt, argv[0]) != NK_RangeNode &&
+          a0 != TY_RANGE && a0 != TY_FLOAT_RANGE) {
+        fn = (a0 == TY_INT || a0 == TY_BIGINT) ?
+                 "sp_slice_bang_idx" : "sp_slice_bang_1";
+        g->uses_arr_slice_idx = 1;
+      }
+    }
+    g->uses_slice_bang = 1;
+    buf_printf(b, "%s(", fn);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    if (argc == 2) {
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[1], b);
-      buf_puts(b, ")");
     }
+    buf_puts(b, ")");
     g->nil_ok = sv3;
-    if (!sv3) buf_puts(b, ".not_nil!");
+    /* Ruby's nil for a slice outside the Array is the observable answer, so the
+       forms this rung newly claims do not assert: `v = a.slice!(99)` must print
+       nil, not raise NilAssertionError. The (start, len) and literal-Range
+       spellings keep the assertion the shipped programs are typed with. */
+    if (!sv3 && (argc == 2 || nt_kind(g->nt, argv[0]) == NK_RangeNode))
+      buf_puts(b, ".not_nil!");
     return 1;
   }
 
@@ -28687,7 +28746,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, srt, 0) &&
       !cr_recv_is_spstr_slice(g, recv) &&
       !((ty_is_array(srt) || srt == TY_POLY_ARRAY) &&
-        (argc == 2 || (argc == 1 && nt_kind(g->nt, argv[0]) == NK_RangeNode))) &&
+        (argc == 1 || argc == 2)) &&
       !((srt == TY_POLY || srt == TY_UNKNOWN) && argc == 2)) {
     cr_mark_unsupported(g, id,
       "String#slice! on a receiver the mutable-String model does not carry "
@@ -47136,6 +47195,54 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  r2\n"
     "end\n\n");
+
+  /* Ruby's Array#slice!(index) removes and answers the ONE element (nil when
+     the index falls outside [-size, size]), where the Range form answers an
+     Array, so a boxed index that may be either decides at run time. Ruby reads
+     the index through `to_int`: an Integer or a Float (truncated) answers, a
+     Symbol, a Bool or nil raises TypeError -- which is why the coercion is a
+     helper and not `idx.to_i64`, whose String arm silently answers 0. Appended
+     only when used. */
+  if (g.uses_arr_slice_idx) {
+    if (comp_class_index(g.c, "TypeError") < 0)
+      buf_puts(&b, "class TypeError < Exception\nend\n");
+    buf_puts(&b,
+    "def sp_slice_bang_int(k) : Int64\n"
+    "  return k.to_i64 if k.is_a?(Int)\n"
+    "  return k.to_i64 if k.is_a?(Float)\n"
+    "  if k.responds_to?(:to_int)\n"
+    "    v = k.to_int\n"
+    "    raise TypeError.new(\"can't convert #{k.class} to Integer (#{k.class}#to_int gives #{v.class})\") unless v.is_a?(Int)\n"
+    "    return v.to_i64\n"
+    "  end\n"
+    "  raise TypeError.new(\"no implicit conversion from nil to integer\") if k.nil?\n"
+    "  cn = k.is_a?(Bool) ? (k ? \"true\" : \"false\") : k.class.to_s\n"
+    "  raise TypeError.new(\"no implicit conversion of #{cn} into Integer\")\n"
+    "end\n"
+    "def sp_slice_bang_idx(a : Array(T), idx) : T? forall T\n"
+    "  i = sp_slice_bang_int(idx)\n"
+    "  j = i < 0 ? a.size + i : i\n"
+    "  return nil if j < 0 || j >= a.size\n"
+    "  a.delete_at(j)\n"
+    "end\n"
+    "def sp_arr_at_1(a : Array(T), idx) : (Array(T) | T | Nil) forall T\n"
+    "  if idx.is_a?(Range)\n"
+    "    a[idx]?\n"
+    "  else\n"
+    "    i = sp_slice_bang_int(idx)\n"
+    "    j = i < 0 ? a.size + i : i\n"
+    "    return nil if j < 0 || j >= a.size\n"
+    "    a[j]\n"
+    "  end\n"
+    "end\n"
+    "def sp_slice_bang_1(a : Array(T), idx) : (Array(T) | T | Nil) forall T\n"
+    "  if idx.is_a?(Range)\n"
+    "    sp_slice_bang_r(a, idx)\n"
+    "  else\n"
+    "    sp_slice_bang_idx(a, idx)\n"
+    "  end\n"
+    "end\n\n");
+  }
 
   /* `then`/`yield_self`: yield the receiver, answer the block's value. */
   /* A String#scan with a block and a no-capture literal pattern: every entry
