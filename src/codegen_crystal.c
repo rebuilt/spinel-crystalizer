@@ -1301,6 +1301,9 @@ static void cr_scan_spstr_params(CrGen *g);
 static int cr_iter_returns_self(const char *n);
 static int cr_call_may_nil(CrGen *g, int call);
 static int cr_recv_is_spstr_slice(CrGen *g, int recv);
+static int cr_str_value_is_fresh(CrGen *g, int id, int depth);
+static int cr_recv_is_frozen_str_value(CrGen *g, int id, int depth);
+static int cr_recv_is_fresh_str_slice(CrGen *g, int recv);
 static int cr_str_slice_bang_nil(CrGen *g, int id);
 static int cr_slice_nil_arg(CrGen *g, int id);
 static void cr_scan_nilable_params(CrGen *g);
@@ -4955,14 +4958,23 @@ static int cr_recv_is_spstr_slice(CrGen *g, int recv) {
          cr_ivar_slot_is_spstr_only(g, recv);
 }
 
+/* The `slice!` receiver that is a FRESH String VALUE rather than the shared
+   handle: nothing else holds the object, so the emitter wraps the value in the
+   buffer the helper mutates and Ruby's in-place change stays unobservable (see
+   cr_str_value_is_fresh). */
+static int cr_recv_is_fresh_str_slice(CrGen *g, int recv) {
+  return cr_str_value_is_fresh(g, recv, 0);
+}
+
 /* Ruby's String#slice! answers nil when the slice falls outside the String, so
    the emitted helper is `String?` whatever the analyzer typed the call. */
 static int cr_str_slice_bang_nil(CrGen *g, int id) {
   if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
   if (nt_ref(g->nt, id, "block") >= 0) return 0;
   const char *nm = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
   return nm && sp_streq(nm, "slice!") &&
-         cr_recv_is_spstr_slice(g, nt_ref(g->nt, id, "receiver"));
+         (cr_recv_is_spstr_slice(g, recv) || cr_recv_is_fresh_str_slice(g, recv));
 }
 
 /* Ruby answers an in-place String mutator with its RECEIVER, or with nil when
@@ -26202,10 +26214,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   }
   /* Ruby's String#slice! on a MUTABLE string (SpStr, `+"x"` / String.new /
      `"x".dup`, and the ivar or `String | SpStr` parameter slot that holds one):
-     removes and answers the part (nil when out of range). A frozen literal
-     keeps the refusal, since Ruby would raise FrozenError there. */
+     removes and answers the part (nil when out of range). A receiver that is a
+     FRESH String VALUE (a mutable literal, a `dup`, a chain of mutators over
+     one) takes the same helper with the value wrapped in the buffer: nothing
+     else holds that object, so the in-place change shows only in the answer --
+     which is all Ruby's caller can see. A frozen literal takes the arm below. */
   if (recv >= 0 && block < 0 && sp_streq(name, "slice!") &&
-      cr_recv_is_spstr_slice(g, recv) &&
+      (cr_recv_is_spstr_slice(g, recv) || cr_recv_is_fresh_str_slice(g, recv)) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
       (argc == 1 || argc == 2)) {
     g->uses_str_slice_bang = 1;
@@ -26234,11 +26249,15 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
     buf_printf(b, "%s(", fn);
-    /* A MUTATING receiver needs the handle itself, not a nil-tolerant read. */
+    /* A MUTATING receiver needs the handle itself, not a nil-tolerant read; a
+       fresh VALUE is wrapped, and the helper mutates the buffer it wraps. */
     {
       int svr = g->nil_ok;
+      int fresh = !cr_recv_is_spstr_slice(g, recv);
       g->nil_ok = 0;
+      if (fresh) buf_puts(b, "SpStr.wrap(");
       cr_emit_recv(g, recv, b);
+      if (fresh) buf_puts(b, ")");
       g->nil_ok = svr;
     }
     for (int i = 0; i < argc; i++) {
@@ -26246,6 +26265,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_expr(g, argv[i], b);
     }
     buf_puts(b, ")");
+    return 1;
+  }
+
+  /* `slice!` on a String `cr_recv_is_frozen_str_value` PROVES frozen. Ruby's
+     mutability check runs BEFORE any index validation: probed over every
+     argument kind (Integer, String, Regexp, Range) and every out-of-range or
+     negative index, each answers the same FrozenError naming the receiver's
+     inspect, so the shape needs no argument analysis -- but the arguments are
+     still evaluated, in Ruby's order, before the raise. */
+  if (recv >= 0 && block < 0 && argc >= 1 && argc <= 2 &&
+      sp_streq(name, "slice!") && srt == TY_STRING &&
+      cr_recv_is_frozen_str_value(g, recv, 0) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_frozen_error = 1;
+    int fz = g->tmp_seq++;
+    buf_printf(b, "(begin; __spfz%d = ", fz);
+    cr_emit_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      int sv = g->nil_ok;
+      g->nil_ok = 1;
+      buf_printf(b, "; __spfz%da%d = ", fz, i);
+      cr_emit_expr(g, argv[i], b);
+      g->nil_ok = sv;
+    }
+    buf_printf(b, "; raise FrozenError.new(\"can't modify frozen String: "
+                  "#{__spfz%d.inspect}\"); end)", fz);
     return 1;
   }
 
@@ -28935,6 +28980,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, "; raise FrozenError.new(\"can't modify frozen String: "
                   "#{__spfz%d.inspect}\"); end)", fz);
     return 1;
+  }
+
+  /* `concat` on a FRESH String value: Ruby appends to that object and answers
+     it, and nothing else holds it, so the value the chain answers is all the
+     program can observe -- which is `recv + arg + ...`. Crystal 1.21 removed
+     `String#concat`, so the plain spelling that reaches here does not build;
+     the frozen and shared-handle receivers are claimed by the arms above, and a
+     String argument of another kind (`concat(:sym)`, `concat(65)`) keeps the
+     ordinary path. */
+  if (recv >= 0 && argc >= 1 && block < 0 && sp_streq(name, "concat") &&
+      srt == TY_STRING && !cr_any_method_named(g, name) &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      cr_str_value_is_fresh(g, recv, 0)) {
+    int all_str = 1;
+    for (int i = 0; i < argc; i++)
+      if (comp_ntype(g->c, argv[i]) != TY_STRING) all_str = 0;
+    if (all_str) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, recv, b);
+      for (int i = 0; i < argc; i++) {
+        buf_puts(b, " + ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
   }
 
   /* `concat` on the boxed value of an ivar read inside the core Object's own
@@ -35102,6 +35173,94 @@ static int cr_str_frozen_static(CrGen *g, int id, int depth) {
     }
   }
   return -1;
+}
+
+/* Is this String value PROVEN frozen, for the mutators whose answer is Ruby's
+   FrozenError? `cr_str_frozen_static` already claims the literal (the `fzl`
+   flag Prism records for `# frozen_string_literal: true`), a local whose only
+   write is one of these, `freeze`, `-@`, `MatchData#string` and a bare call's
+   proven tail; this adds the conditional whose EVERY String branch is proven
+   (Ruby's message names the branch taken, so both must be frozen Strings). An
+   `if` with no `else` answers nil on the untaken path and `nil.slice!` is a
+   NoMethodError there, so a missing ElseNode keeps the refusal. */
+static int cr_recv_is_frozen_str_value(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 6) return 0;
+  if (cr_str_frozen_static(g, id, 0) == 1) return 1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_recv_is_frozen_str_value(
+        g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")), depth + 1);
+  if (k != NK_IfNode && k != NK_UnlessNode) return 0;
+  if (!cr_recv_is_frozen_str_value(
+          g, cr_tail_stmt(g, nt_ref(g->nt, id, "statements")), depth + 1))
+    return 0;
+  int sub = nt_ref(g->nt, id, "subsequent");
+  if (sub < 0) return 0;
+  NodeKind sk = nt_kind(g->nt, sub);
+  if (sk == NK_ElseNode)
+    return cr_recv_is_frozen_str_value(
+        g, cr_tail_stmt(g, nt_ref(g->nt, sub, "statements")), depth + 1);
+  if (sk == NK_IfNode || sk == NK_UnlessNode)
+    return cr_recv_is_frozen_str_value(g, sub, depth + 1);
+  return 0;
+}
+
+/* Does this expression BUILD a fresh Ruby String -- an object no other name
+   holds, so that mutating it is observable only through the value the mutating
+   call answers? Claiming it lets a mutator Crystal's immutable String does not
+   define be spelled as the value Ruby's answer holds. Shapes: a String literal
+   the magic comment left mutable (`String#dup` of any String, and `#clone` of
+   one not proven frozen, since `clone` copies the frozen bit), a conditional
+   whose every branch is fresh, and a Ruby mutator that answers its own receiver
+   over a fresh value. NEVER a local: another name holds the object, and that is
+   the shared-handle model. Every node of the chain must be typed TY_STRING, so
+   the emitted spelling is one Crystal String and never a `String | SpStr` union
+   `SpStr.wrap` has no overload for. */
+static int cr_str_value_is_fresh(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 6) return 0;
+  if (cr_value_is_spstr(g, id) || cr_read_is_spstr(g, id)) return 0;
+  if (comp_ntype(g->c, id) != TY_STRING) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_str_value_is_fresh(g,
+        cr_single_expr(g->nt, nt_ref(g->nt, id, "body")), depth + 1);
+  /* A literal the `fzl` flag left mutable: Ruby's literal is a fresh object
+     per evaluation, and CRuby's oracle runs without the frozen-string flag. A
+     frozen one answers Ruby's FrozenError, and that arm claims it first. */
+  if (k == NK_StringNode) return nt_int(g->nt, id, "fzl", 0) ? 0 : 1;
+  if (k == NK_IfNode || k == NK_UnlessNode) {
+    if (!cr_str_value_is_fresh(
+            g, cr_tail_stmt(g, nt_ref(g->nt, id, "statements")), depth + 1))
+      return 0;
+    int sub = nt_ref(g->nt, id, "subsequent");
+    if (sub < 0) return 0;
+    NodeKind sk = nt_kind(g->nt, sub);
+    if (sk == NK_ElseNode)
+      return cr_str_value_is_fresh(
+          g, cr_tail_stmt(g, nt_ref(g->nt, sub, "statements")), depth + 1);
+    if (sk == NK_IfNode || sk == NK_UnlessNode)
+      return cr_str_value_is_fresh(g, sub, depth + 1);
+    return 0;
+  }
+  if (k != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || nt_ref(g->nt, id, "block") >= 0) return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  int r = nt_ref(g->nt, id, "receiver");
+  if (argc == 0 && r >= 0 &&
+      (sp_streq(nm, "dup") || sp_streq(nm, "clone"))) {
+    if (comp_ntype(g->c, r) != TY_STRING) return 0;
+    if (sp_streq(nm, "clone") && cr_str_frozen_static(g, r, 1) == 1) return 0;
+    return 1;
+  }
+  /* A Ruby String mutator answers its RECEIVER, so the chain is still the one
+     fresh object. Only a spelling whose plain translation compiles is claimed:
+     Crystal's String has no `<<`. */
+  if (sp_streq(nm, "concat") && argc >= 1 && r >= 0 &&
+      !cr_any_method_named(g, nm) && cr_str_value_is_fresh(g, r, depth + 1))
+    return 1;
+  return 0;
 }
 
 /* One argument of a `Data#with` call: append its literal `key: value` pairs to

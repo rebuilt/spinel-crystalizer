@@ -23278,3 +23278,42 @@ emission manifest, DIFF inventory (32 rows), difference ledger
 EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,015**; the baseline still equals the
 1,991 adoption until the next driver-owned full run.
 `experiments/2026-11-15-mutable-string-elements.md` has the probes and traps.
+
+**Phase: a frozen or FRESH String receiver for `String#slice!`** (driver
+iteration 2, 2026-11-15). `test_string_slice_bang_two_arg_nonvar_recv` was
+refused at three sites: `"abc".slice!(1, 2)`,
+`(true ? "abc" : "def").slice!(1, 2)` and `"x".dup.concat("abc").slice!(1, 2)` —
+neither a conditional between literals nor a mutator chain over a `dup` was a
+receiver the mutable-String model carried. Probed first (CRuby 4.0.9): the
+mutability check runs **before** any index validation, so a frozen receiver
+answers `FrozenError: can't modify frozen String: "abc"` for every argument kind
+(Integer, String, Regexp, Range) and every out-of-range or negative index, while
+a `dup`/`+` value mutates normally. `cr_recv_is_frozen_str_value` answers the
+proof — `cr_str_frozen_static` already claims the literal (the `fzl` flag Prism
+records for `# frozen_string_literal: true`), a single-write local, `freeze`,
+`-@`, `MatchData#string` and a bare call's proven tail — and the new function
+adds the conditional whose EVERY String branch is proven (an `if` with no `else`
+answers nil, and `nil.slice!` is a NoMethodError, so it keeps its refusal); the
+arm evaluates the receiver and the arguments in Ruby's order and then raises.
+`cr_str_value_is_fresh` answers the other half: an expression that builds a
+String object no other name holds (a literal the magic comment left mutable, a
+`dup`, a `clone` of a value not proven frozen since `clone` copies the frozen
+bit, a conditional over fresh values, a `concat` over one — never a local, that
+is the shared-handle model; every node must be analyzer-typed `TY_STRING` so the
+spelling is one Crystal String and never a `String | SpStr` union `SpStr.wrap`
+has no overload for). `slice!` on such a value takes the existing
+`sp_str_slice_bang*` helper with the value wrapped: mutating a buffer around a
+value nothing else holds is observable only through the answer, which is exactly
+what Ruby's caller sees. The hand-patched probe found the second seam — **Crystal
+1.21 removed `String#concat`**, so the `concat`-on-a-Crystal-String spelling that
+reaches here today does not build (a latent build error of the parked
+immutable-String model); for a fresh value Ruby's `concat` IS the value
+`recv + arg + …`, so that is what the new arm spells when every argument is a
+String. Measured: manifest delta exactly **one** program — 2,144 → 2,145 emitted
+— so no baselined PASS re-emits, and that program goes **REFUSED→PASS**,
+byte-identical to CRuby. 0 new DIFF. Gate green: build, refusal gate, emission
+manifest, DIFF inventory (32 rows), difference ledger
+(`agree=117 refuse=17 diverge=0`). Counts at HEAD: **PASS 2,001 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,014**; the baseline still equals the
+1,991 adoption until the next driver-owned full run.
+`experiments/2026-11-15-frozen-and-fresh-string-recv.md` has the probes.
