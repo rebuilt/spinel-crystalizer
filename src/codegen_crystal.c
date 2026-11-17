@@ -9207,6 +9207,42 @@ static int cr_local_binds_nonempty_array(CrGen *g, int id) {
   return 1;
 }
 
+/* True when the expression is statically a NON-EMPTY Array: an array literal
+   with elements, a local whose only write is one, or a count-preserving
+   iterator (`map`/`collect`/`sort`/`sort_by`/...) over such a value. Ruby's
+   `first`/`last` on a non-empty array answers the element itself, so
+   Crystal's nil-answering `first?`/`last?` is not the exact spelling there
+   (and in an index position its `T?` answer does not compile). A `map` block
+   that can `break` may shorten the result, so it is not claimed. */
+static int cr_expr_nonempty_array(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 4) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ArrayNode) {
+    int en = 0;
+    nt_arr(g->nt, id, "elements", &en);
+    return en > 0;
+  }
+  if (k == NK_LocalVariableReadNode) return cr_local_binds_nonempty_array(g, id);
+  if (k != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  int block = nt_ref(g->nt, id, "block");
+  if (recv < 0 || argc != 0) return 0;
+  if (sp_streq(nm, "map") || sp_streq(nm, "collect")) {
+    if (block < 0 || cr_subtree_has_kind(g, block, NK_BreakNode)) return 0;
+    return cr_expr_nonempty_array(g, recv, depth + 1);
+  }
+  if (block >= 0) return 0;
+  if (sp_streq(nm, "sort") || sp_streq(nm, "sort_by") ||
+      sp_streq(nm, "reverse") || sp_streq(nm, "rotate") ||
+      sp_streq(nm, "dup") || sp_streq(nm, "clone") || sp_streq(nm, "to_a"))
+    return cr_expr_nonempty_array(g, recv, depth + 1);
+  return 0;
+}
+
 /* Handle one nil-tolerant slot. A bare local read in the slot is a safe read of
    that name; anything else is an ordinary expression whose own subexpressions
    are not in a nil-tolerant position, so recurse with safe=0. In either case
@@ -21859,7 +21895,10 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
        ((sp_streq(name, "min") || sp_streq(name, "max")) && block < 0))) {
     if (sp_streq(name, "first") || sp_streq(name, "last")) {
       cr_emit_recv(g, recv, b);
-      buf_printf(b, ".%s?", name);
+      /* A statically non-empty producer answers the element itself in Ruby,
+         so the `?` form is not needed (and its `T?` answer is useless in an
+         index position). */
+      buf_printf(b, cr_expr_nonempty_array(g, recv, 0) ? ".%s" : ".%s?", name);
       return 1;
     }
     /* A CONCRETE, NON-EMPTY typed array takes the `T?` helper: Ruby's pop/shift

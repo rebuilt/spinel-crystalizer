@@ -1,6 +1,24 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 8 of this loop run — the
+Last updated: 2026-11-17 (driver iteration 9 of this loop run — the
+**union-INDEX slice** of the emitted-union item). One status change:
+`test/index_store_stmt_receiver_first` BUILDFAIL -> **PASS**, byte-identical to
+CRuby. The store index `[i].map { |k| swap(k) }.first` is the element itself in
+Ruby (the map's source literal is non-empty), but the `CR_POLY_CONTAINERS` arm
+spelled every Array `first`/`last` as Crystal's nil-answering `first?`/`last?`,
+so the index was `Int64 | Nil` and `Array(String)#[]=` rejected it. The new
+depth-bounded `cr_expr_nonempty_array` proves a statically non-empty producer
+(an array literal with elements, a local whose only write is one, a
+count-preserving iterator over such a value: a `map`/`collect` block that cannot
+`break`, or `sort`/`sort_by`/`reverse`/`rotate`/`dup`/`clone`/`to_a` with no
+block), and the arm emits the element-typed `.first`/`.last` there. Manifest
+delta is EXACTLY that one program. Counts at HEAD: **PASS 2,033 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,984**, manifest 2,175 emitted / 9,159,
+inventory 32 rows. Gate green (build, refusal gate, manifest, inventory, ledger
+agree=118 refuse=17 diverge=0). Recorded in
+`experiments/2026-11-17-nonempty-first-no-q.md`.
+
+Earlier — last updated: 2026-11-17 (driver iteration 8 of this loop run — the
 **emitted-union member dispatch** item, first slice). One status change:
 `test/poly_gsub_str_str_hash` BUILDFAIL -> **PASS**, byte-identical to CRuby
 (`a&amp;b&lt;c&gt;`). The item's own `map`/`each` slice was measured FIRST and
@@ -3171,7 +3189,7 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD: **PASS 2,032 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+Counts at HEAD: **PASS 2,033 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
 6,984**, manifest **2,175 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
@@ -3189,26 +3207,25 @@ oracle agrees with) without a reproducible failing case.
 
 Next, in this order. Take ONE.
 
-**The emitted-union member dispatch item continues — the union-INDEX slice.**
-Iteration 8 landed its first slice (`sub`/`gsub` with a Hash replacement on a
-union/poly receiver, `test/poly_gsub_str_str_hash` BUILDFAIL->PASS, manifest
-delta exactly that one program) and MEASURED its `map`/`each` slice as
-**CORPUS-DEAD** (`experiments/2026-11-17-union-member-dispatch.md`): zero
-BUILDFAIL logs mention `map`/`each`, none of the 11 mixed-literal-then-iterate
-programs is still refused, and all six programs BLOCKERS named are PASS. **Do
-not build the general member-list engine for the map/each shape again** without
-a new program that needs it.
+**The emitted-union member dispatch item continues.** Iteration 8 landed its
+first slice (`sub`/`gsub` with a Hash replacement on a union/poly receiver,
+`test/poly_gsub_str_str_hash` BUILDFAIL->PASS) and MEASURED its `map`/`each`
+slice as **CORPUS-DEAD** (`experiments/2026-11-17-union-member-dispatch.md`):
+zero BUILDFAIL logs mention `map`/`each`, none of the 11 mixed-literal-then-
+iterate programs is still refused, and all six programs BLOCKERS named are PASS.
+**Do not build the general member-list engine for the map/each shape again**
+without a new program that needs it. Iteration 9 landed the union-INDEX slice
+(`first`/`last` on a statically non-empty producer:
+`test/index_store_stmt_receiver_first` BUILDFAIL->PASS,
+`experiments/2026-11-17-nonempty-first-no-q.md`). Its sibling
+`test/dup_untyped_index_write_shape` was measured the same turn and is NOT this
+family: its single error is `undefined method '[]' for Int64` on
+`(node[0_i64]).not_nil!`, i.e. a block parameter Crystal monomorphized narrow
+(the parked poly-parameter model), so leave it for that rung.
 
-What is left of the item, each with its measured single error (all three are
+What is left of the item, each with its measured single error (both are
 BUILDFAIL with exactly ONE `Error:` in their `.build` log):
 
-- `test_index_store_stmt_receiver_first`: `@data[[i].map { |k| swap(k) }.first] = "b"`
-  emits an index of `Int64 | Nil` (Crystal's `Array#first` is `T?`) where Ruby's
-  `first` on a ONE-element literal is the value itself. The cheapest slice is a
-  nil-assert on a maybe-nil INDEX whose producer is a statically NON-EMPTY array
-  literal (`[i].map { }.first`) — not a member list. Check the sibling
-  `test_dups_untyped...` shapes (`test_dup_untyped_index_write_shape`, also ONE
-  error) before designing.
 - `test_float_range_index_boxed`: one error at `Array#[]?` with Range ends of
   `(Float64 | Int32)` — Ruby converts each end with `to_int`. The read half is a
   range-end normaliser; the STORE half (`c[x] = [9]`) needs the parked

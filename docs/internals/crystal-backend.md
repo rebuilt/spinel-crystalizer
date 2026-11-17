@@ -23672,3 +23672,21 @@ baseline still equals the 1,991 adoption until the next driver-owned full run.
 The `map`/`each` slice of the same item was measured to be corpus-dead (no build
 failure names it and none of its programs is still refused):
 `experiments/2026-11-17-union-member-dispatch.md`.
+
+## Phase n4b: `first`/`last` on a statically non-empty array (2026-11-17)
+
+Item: the union-INDEX slice of the emitted-union item. The target's store index
+is `[i].map { |k| swap(k) }.first`: Ruby answers the element itself for a
+non-empty producer, while the `CR_POLY_CONTAINERS` arm spelled every Array
+`first`/`last` with Crystal's nil-answering `first?`/`last?`, so the index was
+`Int64 | Nil` and `Array(String)#[]=` rejected it. The new depth-bounded
+`cr_expr_nonempty_array` recognises an array literal with elements, a local
+whose only write is one, and a count-preserving iterator over such a value (a
+`map`/`collect` block that cannot `break`, or one of `sort`/`sort_by`/
+`reverse`/`rotate`/`dup`/`clone`/`to_a` with no block); the arm then emits the
+element-typed `.first`/`.last`. `test/index_store_stmt_receiver_first`
+BUILDFAIL -> **PASS**, byte-identical to CRuby, and the manifest delta is
+exactly that one program. Counts at HEAD: **PASS 2,033 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 108 / REFUSED 6,984**; the baseline still equals the 1,991 adoption
+until the next driver-owned full run.
+`experiments/2026-11-17-nonempty-first-no-q.md` has the measurement.
