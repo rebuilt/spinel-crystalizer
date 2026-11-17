@@ -1,6 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 4 of this loop run — item (n2): the
+Last updated: 2026-11-17 (driver iteration 5 of this loop run — item (n3): the
+frozen-container refusal census, and its one self-contained rung,
+**`Regexp#freeze` is a no-op**). The census
+(`scripts/crystal_obstacle_survey.sh` over the 534 `*frozen*`/`*freeze*`
+programs) reports two clean sole-obstacle buckets: the `TY_REGEX` table row
+`Crystal has no freeze` (5 first / 4 sole) and `Crystal has no freeze; a Hash is
+not frozen at runtime` (10 first / 4 sole). A Regexp has no mutator in Ruby and
+`freeze` answers the receiver itself (probed: `r.freeze.equal?(r)` is true,
+`/a/.frozen?` is true, `Regexp.new("a").frozen?` is false), and `frozen?` on a
+Regexp receiver is already a hard refusal through `cr_missing_method`'s "gone"
+table — so the table row is removed and the immutable-freeze no-op arm accepts a
+`TY_REGEX` receiver. Manifest delta is exactly 5 modified rows (2,169 emitted
+either way): four REFUSED→**PASS** (`test_gsub_with_hash_replacement`,
+`test_regex_const_freeze`, `test_regex_namespaced_const`,
+`test_regex_pattern_through_a_name`) and one REFUSED→BUILDFAIL exposure at its
+real next seam (`test_poly_gsub_str_str_hash`: `gsub` on an `Int64 | String`
+receiver, the parked emitted-union member list), 0 PASS regressions, no new
+DIFF. Counts at HEAD: **PASS 2,030 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
+REFUSED 6,985**, manifest **2,169 emitted / 9,159**, inventory **32 rows as
+committed**. Gate green (build, refusal gate, manifest, inventory, ledger
+agree=118 refuse=17 diverge=0). The Hash half of the census is the `## NEXT`
+item; `experiments/2026-11-17-regexp-freeze-noop.md` has the histogram and the
+probe.
+
+Earlier — last updated: 2026-11-17 (driver iteration 4 of this loop run — item (n2): the
 `const_get(:LITERAL)` fold on a NAMED program module). `cr_const_get_recv_class`
 resolves a one-argument `const_get` receiver that is a constant read/path to a
 program class/module (with `Object` as the top-level pseudo-receiver),
@@ -3078,12 +3102,12 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD (the top block describes **the `const_get(:LITERAL)` fold on a
-named program module**): **PASS 2,026 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 /
-REFUSED 6,990**, manifest **2,169 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD (the top block describes **`Regexp#freeze` as a no-op**, item
+(n3)'s first rung): **PASS 2,030 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
+REFUSED 6,985**, manifest **2,169 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
-`20261115-042058`); the 35 uncounted gains since it are "credit against HEAD"
+`20261115-042058`); the 39 uncounted gains since it are "credit against HEAD"
 and only a driver-owned full run may re-baseline.
 
 The driver's full run `20261117-054040` (which reports **PASS 2,018 / DIFF 35**
@@ -3097,11 +3121,32 @@ oracle agrees with) without a reproducible failing case.
 
 Next, in this order. Take ONE.
 
-(n3) Re-run the frozen-container refusal census (`scripts/crystal_obstacle_survey.sh`
-restricted to `*frozen*`/`*freeze*` programs) and take the largest coherent rung
-it names; the survey has not been rebuilt since iteration 480. The naming survey
-(n2) is CLOSED for now: besides this iteration's `const_get` fold, every
-remaining `test/{compact_path,nested,const}_*` refusal lands on a PARKED model —
+(n3b) The HASH half of the frozen census — the bucket
+`Crystal has no freeze; a Hash is not frozen at runtime` (10 first / 4 sole),
+the only sizeable coherent rung the census still names. Its four sole programs
+are `test_hash_dup_recursive_poly_param` (freezes `{ "k" => 1 }` at a local, then
+asks `cl(f).frozen?`), `test_merge_boxed_source_block_through_param` (freezes a
+hash literal handed to a callee that does `o.merge!(evaluated(s)) { … }` and
+rescues FrozenError), `test_rbs_hash_return_box` and
+`test_struct_block_constant_init` (read-only `{…}.freeze` constants). MEASURED
+FIRST, before writing any code: `cr_scan_container_freeze`'s veto is
+PROGRAM-WIDE (`unchecked` is one flag for the whole program), so any `[]=`, any
+unchecked mutator or any `frozen?` read ANYWHERE disables every container
+freeze — `test_rbs_hash_return_box` contains an unrelated
+`BOXED_KEYS[...] = "boxed"`, which alone is enough. Measure per program which
+veto fires (grep the program for `[]=`/`frozen?`/mutator names; the why line
+only names the `freeze` call), then decide between (a) narrowing the scan to the
+frozen RECEIVER (a per-receiver proof: every write of the local is
+`<container>.freeze`, plus every mutator of that same local is checkable) and
+(b) the two smaller pieces (`frozen?` answering true for a literal whose only
+write is `«hash literal».freeze`, and a `merge!` arm accepting a block/impure
+argument in Ruby's order). Do not weaken the existing `frozen?` refusal: the
+scan's `unchecked` rule for a container `frozen?` read exists because the bit is
+not modelled per value.
+
+(n2) The naming survey is CLOSED for now: besides iteration 4's `const_get`
+fold, every remaining `test/{compact_path,nested,const}_*` refusal lands on a
+PARKED model —
 exception catch mapping (12), class-value / Struct-factory (10), poly ivar (5),
 `::` on a runtime value (4), constant writes (8, and `test_bare_const_alias_reopen`
 also needs the alias-reopen naming fix while `test_root_scoped_constant_in_method`
@@ -3118,7 +3163,10 @@ type` (164), the exception-class catch mapping (176 — PARKED, measured 14 PASS
 for 34 new divergences, do NOT re-run that probe), pattern matching (79),
 lambda/proc (84), a keyword-argument hash in a positional position (51), a call
 on a class value (30), and the emitted-union MEMBER LIST (one `case` arm per
-member) that every poly-dispatch rung keeps asking for.
+member) that every poly-dispatch rung keeps asking for — iteration 5's single
+exposure `test_poly_gsub_str_str_hash` (`gsub` on `Int64 | String`) is one of
+those.
+
 
 MEASUREMENT FACTS CARRIED: **`expect_agree` is STRICTER than
 `expect_diverge`** — the diverge pin only prints an advisory NOTE when a case

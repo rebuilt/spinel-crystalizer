@@ -13873,7 +13873,6 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     { TY_REGEX, "match?",  "Crystal spells it on the String (str.matches?(re))" },
     { TY_REGEX, "eql?",    "Crystal compares Regex with ==" },
     { TY_REGEX, "names",   "Crystal exposes named captures lazily, not as a name list" },
-    { TY_REGEX, "freeze",  "Crystal has no freeze" },
     { TY_IO,     "winsize", "Crystal exposes the terminal size only through io/console's ioctl; there is no IO#winsize" },
     { TY_STRING, "[]=",    "Crystal's String is immutable and has no []=; a Ruby index-assign needs a mutable buffer" },
     { TY_STRING, "sum",    "Crystal's String has no sum (Ruby's byte checksum)" },
@@ -26270,7 +26269,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
-  /* `x.freeze` on an IMMUTABLE String (or another immediate kind) is a no-op
+  /* `x.freeze` on an IMMUTABLE String, a Regexp (no mutator exists in Ruby, and
+     `freeze` answers the receiver itself) or another immediate kind is a no-op
      in this model: the value cannot be mutated in place (mutation goes through
      the mutable SpStr handle or is refused), so the frozen bit is unobservable
      except through `frozen?`, which a program containing a freeze call already
@@ -26279,7 +26279,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "freeze")) {
     TyKind frz = comp_ntype(g->c, recv);
     if ((frz == TY_STRING || frz == TY_INT || frz == TY_FLOAT ||
-         frz == TY_SYMBOL) &&
+         frz == TY_SYMBOL || frz == TY_REGEX) &&
         !cr_value_is_spstr(g, recv) && !cr_read_is_spstr(g, recv) &&
         !cr_user_method_ok(g, name, frz, 0)) {
       /* A String's frozen bit IS observable: Ruby raises FrozenError when the

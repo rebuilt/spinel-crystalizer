@@ -23602,3 +23602,24 @@ through the corpus harness, 0 regressions, no new DIFF. Counts at HEAD:
 next driver-owned full run. The difference ledger gains one `expect_agree` case
 (`const_get_literal_named_module`, agree=118).
 `experiments/2026-11-17-const-get-literal-named-module.md` has the survey.
+
+**Phase: Regexp#freeze is a no-op (frozen-container census, item n3).** The
+refusal census over the 534 `*frozen*`/`*freeze*` programs names two clean
+sole-obstacle buckets: `Crystal has no freeze; a Hash is not frozen at runtime`
+(10 first / 4 sole) and the `TY_REGEX` table row `Crystal has no freeze` (5
+first / 4 sole). The Regexp bucket is self-contained: a Regexp has no mutator in
+Ruby, `freeze` answers the receiver itself (`r.freeze.equal?(r)` is true), and
+the only observable route -- `frozen?` on a Regexp receiver -- is already a hard
+refusal through `cr_missing_method`'s "gone" table. So the `TY_REGEX` `freeze`
+row is gone and the immutable-freeze no-op arm in `cr_emit_call_special` accepts
+a `TY_REGEX` receiver, emitting it unchanged exactly as it does for
+Integer/Float/Symbol. Manifest delta is exactly 5 programs (2,169 emitted
+either way; 5 modified rows): four REFUSED -> **PASS**
+(`test_gsub_with_hash_replacement`, `test_regex_const_freeze`,
+`test_regex_namespaced_const`, `test_regex_pattern_through_a_name`) and one
+REFUSED -> BUILDFAIL exposed at its next seam
+(`test_poly_gsub_str_str_hash`, a `(Int64 | String)` `gsub` receiver -- the
+parked emitted-union member list). Counts at HEAD: **PASS 2,030 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,985**; the baseline still equals the
+1,991 adoption until the next driver-owned full run.
+`experiments/2026-11-17-regexp-freeze-noop.md` has the census and the probe.
