@@ -23651,3 +23651,24 @@ Counts at HEAD: **PASS 2,031 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
 6,984**; the baseline still equals the 1,991 adoption until the next
 driver-owned full run. `experiments/2026-11-17-frozen-store-receiver.md` has the
 hand-patch measurement.
+
+## Phase n4: emitted-union member dispatch, first slice (2026-11-17)
+
+Item: carry the emitted union's MEMBER LIST so a method is spelled per member in
+a run-time `case`. The first slice is `sub`/`gsub` with a HASH replacement on a
+union/poly receiver (`s.gsub(PATTERN, ESCAPES)` where `s` is `Int64 | String`
+because the caller passes a poly `body`). Only the String arm has the method, so
+the arm binds receiver/pattern/hash once, in Ruby's order, and emits
+`case` String -> `sp_gsub_hash` (Ruby's key-miss-is-"" rule and the `SpLM`
+backref, reused from the typed arm), SpStr -> the same on `.to_s`, else Ruby's
+own `NoMethodError` through `sp_ruby_class_name`. Gates: the receiver is not a
+definite String (the typed arm at `cr_emit_call_inner` owns that), the receiver
+is poly/unknown/an emitted union, the replacement is a Hash, the pattern is a
+Regexp/String, and no program method of the name exists. `test/poly_gsub_str_str_hash`
+goes BUILDFAIL -> **PASS**, byte-identical to CRuby, and the manifest delta is
+exactly that one program (so no other emitted text can move). Counts at HEAD:
+**PASS 2,032 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,984**; the
+baseline still equals the 1,991 adoption until the next driver-owned full run.
+The `map`/`each` slice of the same item was measured to be corpus-dead (no build
+failure names it and none of its programs is still refused):
+`experiments/2026-11-17-union-member-dispatch.md`.

@@ -1,6 +1,27 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 7 of this loop run — item (n3c), the
+Last updated: 2026-11-17 (driver iteration 8 of this loop run — the
+**emitted-union member dispatch** item, first slice). One status change:
+`test/poly_gsub_str_str_hash` BUILDFAIL -> **PASS**, byte-identical to CRuby
+(`a&amp;b&lt;c&gt;`). The item's own `map`/`each` slice was measured FIRST and
+found **corpus-dead**: zero BUILDFAIL logs mention `map`/`each`, the 11 programs
+that read a mixed-literal element and then iterate contain no refused program,
+and all six programs BLOCKERS named are already PASS. So the slice landed is the
+union/poly `sub`/`gsub` with a HASH replacement: a run-time `case` binding
+receiver/pattern/hash once in Ruby's order, `when String` ->
+`sp_gsub_hash` (the Ruby-faithful key-miss-is-"" helper the typed arm uses),
+`when SpStr` -> the same on `.to_s`, `else` Ruby's `NoMethodError` through
+`sp_ruby_class_name`. Gated on a non-definite-String receiver that is
+poly/unknown/an emitted union, a Hash replacement, a Regexp/String pattern, and
+`!cr_any_method_named`. Manifest delta is exactly **one** program (the target),
+so no other emitted text can move; the 1-program corpus harness run is PASS.
+Counts at HEAD: **PASS 2,032 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+6,984**, manifest 2,175 emitted / 9,159, inventory 32 rows as committed. Gate
+green (build, refusal gate, manifest, inventory, ledger agree=118 refuse=17
+diverge=0). Recorded in
+`experiments/2026-11-17-union-member-dispatch.md`.
+
+Earlier — last updated: 2026-11-17 (driver iteration 7 of this loop run — item (n3c), the
 **frozen-container store + `FrozenError#receiver`** rung). One status change:
 `test/issue_3119` REFUSED -> **PASS**, byte-identical to CRuby (`{a: 1}` /
 `true` / `true`). Three pieces landed: `cr_frz_hash_store` (one predicate read by
@@ -3150,10 +3171,9 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD (the top block describes **the frozen-container store +
-`FrozenError#receiver`** rung, item (n3c)): **PASS 2,031 / DIFF 32 / EXITDIFF 2 /
-BUILDFAIL 110 / REFUSED 6,984**, manifest **2,175 emitted / 9,159**, inventory
-at **32 rows as committed (26 structural, 6 environmental, 0 fixable)**.
+Counts at HEAD: **PASS 2,032 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+6,984**, manifest **2,175 emitted / 9,159**, inventory at **32 rows as
+committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
 only a driver-owned full run may re-baseline.
@@ -3169,38 +3189,33 @@ oracle agrees with) without a reproducible failing case.
 
 Next, in this order. Take ONE.
 
-(n3c) is CLOSED: the frozen-container store + `FrozenError#receiver` rung landed
-`test/issue_3119` REFUSED->PASS (see the top block and
-`experiments/2026-11-17-frozen-store-receiver.md`). (n3b) is CLOSED BY
-MEASUREMENT (no PASS in the Hash-freeze bucket; each sole program is a different
-parked seam) and (n2) is CLOSED for now (every remaining naming refusal is a
-parked model).
+**The emitted-union member dispatch item continues — the union-INDEX slice.**
+Iteration 8 landed its first slice (`sub`/`gsub` with a Hash replacement on a
+union/poly receiver, `test/poly_gsub_str_str_hash` BUILDFAIL->PASS, manifest
+delta exactly that one program) and MEASURED its `map`/`each` slice as
+**CORPUS-DEAD** (`experiments/2026-11-17-union-member-dispatch.md`): zero
+BUILDFAIL logs mention `map`/`each`, none of the 11 mixed-literal-then-iterate
+programs is still refused, and all six programs BLOCKERS named are PASS. **Do
+not build the general member-list engine for the map/each shape again** without
+a new program that needs it.
 
-THE NEXT ITEM: **the emitted-union MEMBER LIST** — carry the members of every
-union the emitter spells (not just the boolean `cr_value_emitted_union`) and
-emit one runtime `case` arm per member with that member's own method spelling.
-This is the root blocker named by four separate parked rungs, each with its own
-measured failure:
+What is left of the item, each with its measured single error (all three are
+BUILDFAIL with exactly ONE `Error:` in their `.build` log):
 
-- `map`/`each` on a union receiver (`map_each_union`): a catch-all helper moved
-  29 programs with a PASS regression and Crystal cannot type a `forall` block
-  restriction; a call-site `case` over Array/Range gave 9 DIFFs because a union
-  containing a HASH fell into `else` (BLOCKERS row 2026-11-02).
-- `sub`/`split` on a union receiver (`test_boxed_split_regexp_limit`,
-  `test_poly_recv_string_shortcut_beside_class_method`, `test_cmp_two_elem_reads`):
-  a `sp_str_send2` helper keyed on the ANALYZER type never fired
-  (BLOCKERS row 2026-10-27).
-- `Hash#[]=` / a range-or-index store on a union receiver
-  (`test_float_range_index_boxed`, `test_index_store_stmt_receiver_first`):
-  the store needs one spelling per member kind (BLOCKERS row 2026-11-11).
-- a String-transform dispatch on a poly/union receiver (iteration 670): every
-  boolean gate tried either regressed two baselines or moved nothing.
-
-Cheapest first slice (choose ONE and measure before landing): carry the member
-list for a MIXED-LITERAL index read (`[+"a1b", 1][0]` is `Int64 | SpStr`) and a
-union-returning call, then route `map`/`each` through a call-site `case` with the
-Hash arm included, measuring the same 29-program set and requiring 0 DIFF / 0
-PASS regression. The boolean `cr_value_emitted_union` stays as the gate.
+- `test_index_store_stmt_receiver_first`: `@data[[i].map { |k| swap(k) }.first] = "b"`
+  emits an index of `Int64 | Nil` (Crystal's `Array#first` is `T?`) where Ruby's
+  `first` on a ONE-element literal is the value itself. The cheapest slice is a
+  nil-assert on a maybe-nil INDEX whose producer is a statically NON-EMPTY array
+  literal (`[i].map { }.first`) — not a member list. Check the sibling
+  `test_dups_untyped...` shapes (`test_dup_untyped_index_write_shape`, also ONE
+  error) before designing.
+- `test_float_range_index_boxed`: one error at `Array#[]?` with Range ends of
+  `(Float64 | Int32)` — Ruby converts each end with `to_int`. The read half is a
+  range-end normaliser; the STORE half (`c[x] = [9]`) needs the parked
+  boxed-container model, so treat the read half as a no-gain prerequisite unless
+  a measurement proves the store can share the spelling.
+- `test_range_cover_boxed_range_arg`: `>=` on a range-or-scalar union — the
+  `sp_rel_any` family already exists; measure whether an arm costs a regression.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a

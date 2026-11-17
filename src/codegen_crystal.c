@@ -26741,6 +26741,46 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* `sub`/`gsub` with a HASH replacement on a union/poly receiver: only the
+     String arm has the method (Ruby raises NoMethodError on any other kind),
+     and that arm must use Ruby's key-miss-is-"" rule, so dispatch on the
+     run-time kind. The receiver, pattern and hash are evaluated once, in
+     Ruby's order. A program method of the name keeps its own dispatch. */
+  if (recv >= 0 && block < 0 && argc == 2 &&
+      (sp_streq(name, "gsub") || sp_streq(name, "sub")) &&
+      comp_ntype(g->c, recv) != TY_STRING &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      (cr_str_keyed_hash(comp_ntype(g->c, argv[1])) ||
+       nt_kind(g->nt, argv[1]) == NK_HashNode) &&
+      (comp_ntype(g->c, argv[0]) == TY_REGEX ||
+       comp_ntype(g->c, argv[0]) == TY_STRING ||
+       comp_ntype(g->c, argv[0]) == TY_STRBUF ||
+       nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode ||
+       nt_kind(g->nt, argv[0]) == NK_StringNode) &&
+      !cr_any_method_named(g, name)) {
+    int ut = g->tmp_seq++;
+    char us[32], ps[32], hs[32];
+    const char *sub_only = sp_streq(name, "sub") ? "true" : "false";
+    snprintf(us, sizeof us, "__sp_ghu%d", ut);
+    snprintf(ps, sizeof ps, "__sp_ghp%d", ut);
+    snprintf(hs, sizeof hs, "__sp_ghh%d", ut);
+    g->uses_gsub_hash = 1;
+    g->uses_named_error = 1;
+    buf_printf(b, "(%s = ", us);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\n%s = ", ps);
+    cr_emit_expr(g, argv[0], b);
+    buf_printf(b, "\n%s = ", hs);
+    cr_emit_expr(g, argv[1], b);
+    buf_printf(b, "\ncase %s\nwhen String then sp_gsub_hash(%s, %s, %s, %s)",
+               us, us, ps, hs, sub_only);
+    buf_printf(b, "\nwhen SpStr then sp_gsub_hash(%s.to_s, %s, %s, %s)",
+               us, ps, hs, sub_only);
+    buf_printf(b, "\nelse raise(SpNamedError.new(\"NoMethodError\", "
+                  "\"undefined method '%s' for \" + sp_ruby_class_name(%s)))\nend)",
+               name, us);
+    return 1;
+  }
   /* IO#readpartial(length): Ruby checks a negative length FIRST (before any
      read or stream check) and answers "" for 0; otherwise it returns the bytes
      available up to the length (EOFError when the stream is at EOF). Crystal's

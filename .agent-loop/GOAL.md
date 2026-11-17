@@ -3940,7 +3940,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       manifest delta, 0 regressions, so HEAD reads **PASS 2,026 / DIFF 32 /
       BUILDFAIL 109 / REFUSED 6,990**; the rest of the naming space is measured
       as parked (class-value / Struct factory, exception catch mapping, the
-      analyzer's `__spinel_cg_*` lowering).
+      analyzer's `__spinel_cg_*` lowering). Iteration 8 of the 2026-11-17 run
+      lands the first slice of the emitted-union member dispatch: `sub`/`gsub`
+      with a HASH replacement on a union/poly receiver emits a run-time `case`
+      (String -> `sp_gsub_hash`, SpStr -> the same on `.to_s`, else Ruby's
+      `NoMethodError`), `test/poly_gsub_str_str_hash` BUILDFAIL→PASS with a
+      one-program manifest delta, so HEAD reads **PASS 2,032 / DIFF 32 /
+      BUILDFAIL 109 / REFUSED 6,984**; the item's `map`/`each` slice is
+      measured CORPUS-DEAD (`experiments/2026-11-17-union-member-dispatch.md`).
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
