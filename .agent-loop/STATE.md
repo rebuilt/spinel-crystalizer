@@ -1,7 +1,36 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 12 of this loop run — a **Range
-count argument** Ruby rejects). One status change:
+Last updated: 2026-11-17 (driver iteration 13 of this loop run — `<<` on a
+**mutable-String global slot**). Three status changes:
+`test/scan_global_subject_mutated_in_block`,
+`test/scan_subject_interp_to_s_in_block` and
+`test/scan_subject_join_to_s_in_block` REFUSED -> **PASS**, byte-identical to
+CRuby, plus one REFUSED -> BUILDFAIL exposure
+(`test/scan_subject_coerce_in_block`, whose next seam is `1 + <user object>`
+coercing through the object's `coerce`). `cr_emit_glob_str_mutator` claimed
+only the eight zero-argument String mutators for a user global whose `SpGlob`
+slot `cr_glob_spstr_recv` proves is always the shared `SpStr` handle; `<<` was
+missing, so `$s = +"a"; $s << "b"` refused at the missing-method table. The new
+arm emits `sp_str_shovel(sp_glob_spstr(<read>, "<<"), <arg>)` (the
+`String | SpStr` parameter arm's pair: an Integer argument is Ruby's CODEPOINT,
+the answer is the receiver). The assigned item — the READ half of
+`test/float_range_index_boxed` — was re-measured first: emission succeeds and
+the first build error is the read, but hand-patching the five read spellings
+moves the error to the `c[x] = [9]` STORE and then to a THIRD read seam (the
+poly-receiver `sp_nil_recv(y, "[]")[r]` with a Float range), so the read half is
+a no-gain prerequisite and the program stays PARKED on its 2026-11-11 row. The
+handoff's named fallback slice (a `cr_glob_spstr_recv` widening for a global
+written `||=`/`op=` or holding a plain String) was measured and is
+corpus-dead/unsound: `||=` on a String global has one corpus hit and it refuses
+earlier on a LOCAL `||=`; a plain-String slot needs the parked write-back value
+model. Manifest delta is EXACTLY the four programs above. Counts at HEAD:
+**PASS 2,042 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,976**, manifest
+2,180 emitted / 9,159, inventory 32 rows. Gate green (agree=118 refuse=17
+diverge=0). Recorded in
+`experiments/2026-11-17-global-string-shovel.md`.
+
+Earlier — last updated: 2026-11-17 (driver iteration 12 of this loop run — a
+**Range count argument** Ruby rejects). One status change:
 `test/range_bad_literal_argument` BUILDFAIL -> **PASS**, byte-identical to
 CRuby. Ruby's Range count argument (`first(n)`, `last(n)`, `take(n)`,
 `each_slice(n)`, `each_cons(n)`) goes through `NUM2LONG`, so a String, Symbol,
@@ -3262,8 +3291,8 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD: **PASS 2,039 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED
-6,980**, manifest **2,179 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,042 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+6,976**, manifest **2,180 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3278,44 +3307,54 @@ at `-1.0/-2.0/-3.0/-4.0/-0.0`, +1 at `0.0`, parity elsewhere). **Do not flip
 that polarity a third time** (826 and 886 already flipped it; 886 is the one the
 oracle agrees with) without a reproducible failing case.
 
-Next, in this order. Take ONE.
+Next. Take ONE item.
 
-**Iteration 12 closed the Range count-argument rung, so
-`test/range_bad_literal_argument` is PASS and the emitted-union ARGUMENT slice
-has nothing measured left. The next bounded item is the emitted-union item's
-remaining member: `test/float_range_index_boxed`, whose single error is
-`Array#[]?` with Range ends of `(Float64 | Int32)`.** Ruby converts each end
-with `to_int` (`(1..3)[1.0..2.9]` is `[2]`), which is a run-time range-end
-normaliser (a `case` on each end: Int -> itself, Float -> `.to_i64`, else
-Ruby's TypeError). Take the READ half and measure the PROGRAM again: if its next
-seam is the `c[x] = [9]` STORE (an `Int | Range` index), then the read half is a
-no-gain prerequisite and the item should be parked in BLOCKERS with that
-measurement instead of forced — do not spend the iteration on a half that moves
-no status.
+**Item A (the frontier's largest, 97 refusals): the immutable-String mutator
+model.** Iteration 13 landed its `$g << x` slice (the `SpGlob` slot that
+`cr_glob_spstr_recv` proves is always the shared `SpStr` handle now shovels
+through `sp_str_shovel(sp_glob_spstr(...))`), which moved four programs
+(3 PASS, 1 exposure). The next bounded slice to MEASURE (do not assume it is one
+seam) is the **ARRAY/HASH-ELEMENT shovel family**: `a[0] << "!"` where the
+element is an immutable String. The 67 programs whose SOLE obstacle is
+`method '<<' is not available on this receiver` are listed in
+`experiments/2026-11-17-global-string-shovel.md`; the element sub-family is
+`test/strh_array_returned_{implicit_begin,parens_body,rescue,return_parens,
+return_sequence}`, `test/string_array_reader_value`,
+`test/string_self_reader_push`, `test/string_callee_reader_store`,
+`test/dispatched_yield_element`, `test/array_concat_capture_identity`,
+`test/route_object_ivar`, `test/route_dispatch_instance_exec`,
+`test/string_handle_iter_elements`. Cheapest discriminator: for one of them
+emit the `.cr` by hand-lifting only the refusal (or grep the emitted source of a
+sibling) and check whether the array's element pin is `String` where Ruby's
+element is a MUTABLE match String; if the array is a METHOD's return, the fix is
+the `cr_ret_*`/array-literal pin (`Array(SpStr)`), and the whole family must be
+measured together (the pinned element changes every read site).
+If that family turns out multi-seam, the fallback slices of the same item, in
+this order: (i) `test/string_bang_result_mutation` /
+`test/string_bang_result_second_name` (`r << "Z"` where `r` is a bang result
+that may be nil), (ii) the ivar-append family (`@out << i.to_s`,
+`test/ivar_append_accumulator`, `test/hash_value_into_appended_ivar`), (iii) the
+block-parameter borrow family (`test/str_param_borrow_beside`,
+`test/str_param_borrow_forward`, `test/share_strings_borrow`,
+`test/share_box_attr_reader_beside_def_reader`).
 
-If that measure shows no reachable status, the fallback item (largest measured
-frontier, 97 refusals) is the immutable-String mutator model; its first bounded
-slice is the `cr_glob_spstr_recv` gate widening (a `spstr_globs` global that may
-hold a plain String, or is written by `||=`/`op=`), measured over the programs
-that mention a String global mutation.
+**Item B (measured and PARKED this iteration, do not re-attempt without the
+model): `test/float_range_index_boxed`.** Its READ half is not one seam (the
+typed-array read, four slice helpers and the poly/union receiver
+`sp_nil_recv(y, "[]")[r]` all need a Float-range-end normaliser) and it is a
+no-gain prerequisite: the program also needs the `c[x] = [9]` STORE with an
+`Int | Range` index (heterogeneous element slot). Its BLOCKERS row
+(`2026-11-11`) already names the boxed-container / emitted-union-member model.
 
-Also still open in the emitted-union item:
-
-- the item above (`test_float_range_index_boxed`) is the only measured member
-  left; its STORE half (`c[x] = [9]` with an `Int | Range` index) needs the
-  parked boxed-container model.
+Also open in the emitted-union item: nothing measured is left besides Item B.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
-BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a
-`spstr_globs` global that can hold a plain String, or one written by `||=`/`op=`,
-still refuses on: `cr_glob_spstr_recv` is the gate that claims only the all-SpStr
-slot, AND what `test_string_slice_bang_frozen`'s `s = "hello"` half needs: CRuby
-4.0.9 without the pragma mutates a literal, so its declaration and every later
-read must agree on the mutated value), an `instance variable with a poly/unknown
-type` (164), the exception-class catch mapping (176 — PARKED, measured 14 PASS
-for 34 new divergences, do NOT re-run that probe), pattern matching (79),
-lambda/proc (84), a keyword-argument hash in a positional position (51), and a
-call on a class value (30).
+BLOCKERS.md: the immutable-String mutator model (97 — its remaining shapes are
+the ones Item A above names), an `instance variable with a poly/unknown type`
+(164), the exception-class catch mapping (176 — PARKED, measured 14 PASS for 34
+new divergences, do NOT re-run that probe), pattern matching (79), lambda/proc
+(84), a keyword-argument hash in a positional position (51), and a call on a
+class value (30).
 
 MEASUREMENT FACTS CARRIED: **`expect_agree` is STRICTER than
 `expect_diverge`** — the diverge pin only prints an advisory NOTE when a case
@@ -3348,4 +3387,8 @@ MUTABLE unless the FILE carries the pragma — `fzl` is NOT that fact**; **a
 boxed (`SpValue.new(SpBox.new(o))`); and a frozen raise must go through
 `SpFrz.raise_frz` so `FrozenError#receiver` is recorded at every site**; and **a
 container `freeze` inside a `Struct.new`/`Data.define` block is NOT claimed — its
-constant scoping diverges from CRuby**.
+constant scoping diverges from CRuby**; and **a global written `||=`/`op=` is
+NOT claimed by `cr_glob_spstr_recv` (it vetoes those node kinds), and that
+widening is corpus-dead: `||=` on a String global has one corpus hit and it
+refuses earlier on a LOCAL `||=`; a plain-String global slot mutated in place
+needs a write-back, which is only sound when no other name aliases the String**.

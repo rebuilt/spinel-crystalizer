@@ -23770,3 +23770,25 @@ value). 0 PASS regressions, 0 new DIFF; the manifest delta is exactly that one
 program. Counts at HEAD: **PASS 2,039 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 106 /
 REFUSED 6,980**; `experiments/2026-11-17-range-count-arg-typeerror.md` has the
 probe matrix.
+
+## Phase n4g: `<<` on a mutable-String global slot (2026-11-17)
+
+`cr_emit_glob_str_mutator` already claimed the eight zero-argument Ruby String
+mutators (`upcase!`, `downcase!`, `capitalize!`, `strip!`, `chomp!`, `reverse!`,
+`succ!`, `clear`) for a user global whose `SpGlob` slot
+`cr_glob_spstr_recv` proves is always the shared `SpStr` handle, but not `<<`.
+So `$s = +"a"; $s << "b"` was refused by the missing-method table even though
+the slot can only hold the mutable buffer. The new arm emits
+`sp_str_shovel(sp_glob_spstr(<read>, "<<"), <arg>)` — the pair the
+`String | SpStr` parameter arm uses, which spells an Integer argument as Ruby's
+CODEPOINT rather than its decimal text and answers the receiver, as Ruby's
+mutator does. Three **PASS** gains in the `scan`-subject family
+(`test/scan_global_subject_mutated_in_block`,
+`test/scan_subject_interp_to_s_in_block`,
+`test/scan_subject_join_to_s_in_block`), byte-identical to CRuby, and one
+REFUSED->BUILDFAIL exposure (`test/scan_subject_coerce_in_block`, whose next
+seam is `1 + <user object>` coercing through an object) recorded in BLOCKERS.
+0 PASS regressions, 0 new DIFF; the manifest delta is exactly those four
+programs. Counts at HEAD: **PASS 2,042 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 /
+REFUSED 6,976**; `experiments/2026-11-17-global-string-shovel.md` also carries
+the re-measurement that keeps `test/float_range_index_boxed` parked.

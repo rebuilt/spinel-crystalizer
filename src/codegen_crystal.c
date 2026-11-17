@@ -25947,11 +25947,28 @@ static void cr_emit_str_char_block(CrGen *g, int id, int recv, int block,
    `undefined method 'upcase!' for nil` where Crystal's `.not_nil!` would raise
    a NilAssertionError with another class and message. */
 static int cr_emit_glob_str_mutator(CrGen *g, int recv, const char *name,
-                                    int argc, int block, Buf *b) {
-  if (recv < 0 || argc != 0 || block >= 0 || !cr_spstr_zero_arg_mutator(name) ||
-      !cr_glob_spstr_recv(g, recv) || cr_any_method_named(g, name) ||
+                                    int argc, const int *argv, int block,
+                                    Buf *b) {
+  if (recv < 0 || block >= 0 || !cr_glob_spstr_recv(g, recv) ||
+      cr_any_method_named(g, name) ||
       cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0))
     return 0;
+  /* `$g << x` on the same slot: the read is the shared mutable buffer, so
+     Ruby's in-place append is SpStr's own method. It goes through the shovel
+     the String|SpStr parameter arm uses, which spells an Integer argument as
+     Ruby's CODEPOINT (Crystal's `SpStr#<<` would append its decimal text) and
+     answers the receiver, as Ruby's mutator does. */
+  if (sp_streq(name, "<<") && argc == 1) {
+    g->uses_glob_spstr = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_str_shovel(sp_glob_spstr(");
+    cr_emit_recv_nilok(g, recv, b);
+    buf_puts(b, ", \"<<\"), ");
+    cr_emit_str_append_arg(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  if (argc != 0 || !cr_spstr_zero_arg_mutator(name)) return 0;
   g->uses_glob_spstr = 1;
   g->uses_no_method_error = 1;
   buf_puts(b, "sp_glob_spstr(");
@@ -30546,7 +30563,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   }
 
   /* A Ruby String mutator on a global's mutable-String slot (see the helper). */
-  if (cr_emit_glob_str_mutator(g, recv, name, argc, block, b)) return 1;
+  if (cr_emit_glob_str_mutator(g, recv, name, argc, argv, block, b)) return 1;
 
   /* An in-place String mutator on an array ELEMENT whose array is not tracked
      as SpStr-holding: Ruby mutates the element in place, while the emitted
