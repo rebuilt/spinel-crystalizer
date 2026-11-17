@@ -6708,24 +6708,29 @@ static TyKind cr_frz_hash_key_kind(TyKind ht) {
   }
 }
 
-/* The Hash mutators the frozen model can CHECK: the receiver and every
+/* The container mutators the frozen model can CHECK: the receiver and every
    argument are evaluated first (Ruby's order), then SpFrz.check asks whether
    the receiver is frozen and raises Ruby's FrozenError before the mutation.
    Only a shape whose Crystal form is exactly Ruby's answer is claimed -- a
    concrete Hash(K, V) receiver with no user method of that name, no block, and
    an argument of the receiver's own kind: `clear` takes none, `delete` one KEY,
-   `replace`/`merge!`/`update` one hash of the receiver's kind. Anything else
-   keeps the program's refusal (see cr_scan_container_freeze). The scan and the
-   emitter both read this one predicate, so a claimed program can never let a
-   mutation through unchecked. */
+   `replace`/`merge!`/`update` one hash of the receiver's kind. An Array
+   receiver claims only `clear` (Crystal's `Array#clear` answers exactly
+   Ruby's nil and empties in place). Anything else keeps the program's refusal
+   (see cr_scan_container_freeze). The scan and the emitter both read this one
+   predicate, so a claimed program can never let a mutation through unchecked. */
 static int cr_frz_hash_mutator(CrGen *g, int id) {
   const char *n = nt_str(g->nt, id, "name");
   int recv = nt_ref(g->nt, id, "receiver");
   if (!n || recv < 0) return 0;
   if (nt_ref(g->nt, id, "block") >= 0) return 0;
   TyKind rt = comp_ntype(g->c, recv);
-  if (!ty_is_hash(rt)) return 0;
-  if (cr_recv_pin_kind(g, recv) != 0) return 0;
+  int is_h = ty_is_hash(rt);
+  int is_a = ty_is_array(rt) || ty_is_obj_array(rt);
+  if (!is_h && !is_a) return 0;
+  /* A Hash pinned to the boxed singleton carrier is not a concrete Hash(K, V);
+     an Array pinned to `Array(SpValue)` still has `clear`. */
+  if (cr_recv_pin_kind(g, recv) != 0 && !is_a) return 0;
   if (cr_user_method_ok(g, n, rt, 0)) return 0;
   /* The emitted form reads the receiver twice (once for the check, once for
      the call), so only a plain local/ivar read is claimed: re-reading either is
@@ -6736,6 +6741,7 @@ static int cr_frz_hash_mutator(CrGen *g, int id) {
   int argc = 0;
   const int *argv = call_args(g->nt, id, &argc);
   if (sp_streq(n, "clear")) return argc == 0;
+  if (!is_h) return 0;   /* an Array claims only `clear` */
   if (argc != 1 || !argv) return 0;
   /* The frozen check runs BEFORE the argument is emitted, one step earlier than
      Ruby's in-method check; that is unobservable only when evaluating the
