@@ -575,6 +575,10 @@ typedef struct {
   int uses_ivar_get_shovel; /* `<<` on a boxed ivar-reflection value went
                                through sp_ivar_get_shovel (in-place append /
                                Ruby's FrozenError, TypeError, NoMethodError). */
+  int uses_boxed_elem_shovel; /* `<<` on a container element whose emitted
+                                 union is `SpValue | SpStr` went through
+                                 sp_boxed_elem_shovel (the boxed arm plus the
+                                 raw handle). */
   int uses_ivar_get_concat; /* `concat` on a boxed ivar read inside the core
                                Object's own body went through
                                sp_ivar_get_concat (the multi-argument twin of
@@ -1408,6 +1412,9 @@ static int cr_node_is_spvalue(CrGen *g, int id);
 static int cr_int_bit_range_ok(CrGen *g, int id);
 static int cr_recv_boxed_global(CrGen *g, int id);
 static int cr_getter_answers_boxed_ivar(CrGen *g, int recv);
+static int cr_call_answers_boxed_obj_ivar(CrGen *g, int id);
+static int cr_shovel_recv_boxed_elem(CrGen *g, int recv);
+static int cr_local_literal_array(CrGen *g, int id, int *out);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
 static const char *cr_scope_name(Scope *s);
 static int cr_local_default_hash(CrGen *g, int recv);
@@ -14036,6 +14043,11 @@ static int cr_pack_fmt_ok(const char *fmt, int unpack) {
 static const char *cr_missing_method(CrGen *g, int id, int recv, const char *name) {
   if (!name) return NULL;
   if (recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name)) return NULL;
+  /* `a[i] << x` where the element union is `SpValue | SpStr` (a boxed
+     Object-method ivar read beside a String-ish element): the arm below emits
+     the carrier dispatch, so the type table's TY_STRING row must not refuse. */
+  if (recv >= 0 && sp_streq(name, "<<") && cr_shovel_recv_boxed_elem(g, recv))
+    return NULL;
   /* Ruby's Array#slice / Hash#slice / String#slice / Symbol#slice have no
      Crystal method at all -- Crystal's Array and Hash have `[]` but not `slice`
      (verified against Crystal 1.21). A user class defining `slice` is matched
@@ -15056,6 +15068,115 @@ static int cr_expr_is_dyn_ivar_get_read(CrGen *g, int id, int depth) {
   if (nt_kind(g->nt, id) == NK_ParenthesesNode)
     return cr_expr_is_dyn_ivar_get_read(g, nt_ref(g->nt, id, "body"), depth + 1);
   return cr_call_is_obj_ivar_get(g, id);
+}
+
+/* The STATIC class of a constant-index read out of a mixed array literal whose
+   element is a user object (`[Labelled.new(s), OtherLabel.new, 5][0]`): the
+   element the index emitter casts to. -1 when the read is not that shape. */
+static int cr_mixed_elem_class(CrGen *g, int id) {
+  id = cr_peek(g, id);
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return -1;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "[]")) return -1;
+  int r = cr_peek(g, nt_ref(g->nt, id, "receiver"));
+  if (r < 0) return -1;
+  int arr = -1;
+  if (nt_kind(g->nt, r) == NK_ArrayNode) arr = r;
+  else if (!cr_local_literal_array(g, r, &arr)) return -1;
+  if (arr < 0) return -1;
+  int argc = 0; const int *av = call_args(g->nt, id, &argc);
+  if (argc != 1 || !av || nt_kind(g->nt, av[0]) != NK_IntegerNode) return -1;
+  int n = 0; const int *els = nt_arr(g->nt, arr, "elements", &n);
+  long long v = nt_int(g->nt, av[0], "value", 0);
+  if (v < 0) v += n;
+  if (v < 0 || v >= n) return -1;
+  TyKind et = comp_ntype(g->c, els[(int)v]);
+  return ty_is_object(et) ? ty_object_class(et) : -1;
+}
+
+/* A zero-argument call to a method the program defines in its own `class
+   Object` whose body is a bare ivar read (`class Object; def label = @label;
+   end`). The analyzer rewrites that read to `instance_variable_get(:@x)` on
+   self (BIV_OBJECT), so the call emits `sp_ivar_get_dyn(...)` -- a BOXED SpValue
+   whatever the concrete class's slot holds, though the analyzer still types the
+   call String. */
+static int cr_call_answers_boxed_obj_ivar(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  int r = nt_ref(g->nt, id, "receiver");
+  if (!nm || r < 0) return 0;
+  int argc = 0; call_args(g->nt, id, &argc);
+  if (argc != 0 || nt_ref(g->nt, id, "block") >= 0) return 0;
+  int oci = comp_core_class(g->c, CORE_OBJECT);
+  if (oci < 0) return 0;
+  /* The receiver's static type is POLY when it is an element of a mixed
+     literal, so resolve the ELEMENT's class first (the index emitter casts the
+     same read to it) and walk its chain to the method that actually answers.
+     Without a class, accept the program's own `class Object` method of the name
+     only when no other class defines it, which would win the dispatch. */
+  Scope *cs = NULL;
+  int cid = cr_mixed_elem_class(g, r);
+  if (cid >= 0) {
+    cs = cr_method_scope_in_chain(g, nm, cid);
+    /* An implicit superclass is not linked in the class table, so a chain that
+       finds nothing falls through to the core Object (Ruby's root). */
+    if (!cs) {
+      for (int s = 1; s < g->c->nscopes; s++) {
+        Scope *sc = &g->c->scopes[s];
+        if (sc->name && sp_streq(sc->name, nm) && !sc->is_cmethod &&
+            sc->class_id == oci) { cs = sc; break; }
+      }
+    }
+    if (!cs || cs->class_id != oci) return 0;
+  } else {
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *sc = &g->c->scopes[s];
+      if (!sc->name || !sp_streq(sc->name, nm) || sc->is_cmethod) continue;
+      if (sc->class_id != oci) return 0;
+      cs = sc;
+    }
+    if (!cs) return 0;
+  }
+  if (cs->body < 0) return 0;
+  int tail = nt_kind(g->nt, cs->body) == NK_StatementsNode
+                 ? cr_tail_stmt(g, cs->body) : cs->body;
+  return tail >= 0 && cr_call_is_obj_ivar_get(g, tail);
+}
+
+/* `<<`'s receiver is an ELEMENT of a local's array literal that mixes a BOXED
+   value (a dynamic `Object`-method ivar read above) with String-ish elements:
+   the emitted element union is `SpValue | SpStr`, which has no Crystal `<<`.
+   Ruby appends through whichever arm the element is. Gated on every OTHER
+   element being a String-ish kind, because a scalar element (`[box, 1]`) would
+   make `<<` a SHIFT. */
+static int cr_shovel_recv_boxed_elem(CrGen *g, int recv) {
+  recv = cr_peek(g, recv);
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int r = cr_peek(g, nt_ref(g->nt, recv, "receiver"));
+  if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
+  int wv = cr_local_single_write_value(g, r);
+  if (wv < 0 || nt_kind(g->nt, wv) != NK_ArrayNode) return 0;
+  int n = 0; const int *els = nt_arr(g->nt, wv, "elements", &n);
+  int boxed = 0;
+  for (int i = 0; i < n; i++) {
+    int e = els[i];
+    for (int d = 0; d < 8 && e >= 0; d++) {
+      NodeKind ek = nt_kind(g->nt, e);
+      if (ek == NK_ParenthesesNode) { e = nt_ref(g->nt, e, "body"); continue; }
+      if (ek == NK_StatementsNode) {
+        int sn = 0; const int *sb = nt_arr(g->nt, e, "body", &sn);
+        if (sn == 1) { e = sb[0]; continue; }
+      }
+      break;
+    }
+    if (e < 0) continue;
+    if (cr_call_answers_boxed_obj_ivar(g, e)) { boxed = 1; continue; }
+    TyKind et = comp_ntype(g->c, e);
+    if (!(et == TY_STRING || et == TY_STRBUF || et == TY_NIL)) return 0;
+  }
+  return boxed;
 }
 
 /* Emit a constant path (C::CONST, A::B::C) by walking the parent chain. */
@@ -21009,6 +21130,25 @@ static void cr_scan_ivar_get_shovel(CrGen *g) {
     if (r9 < 0 || !cr_expr_is_dyn_ivar_get_read(g, r9, 0)) continue;
     if (cr_user_method_ok(g, nm, comp_ntype(g->c, r9), 0)) continue;
     g->uses_ivar_get_concat = 1;
+    g->uses_no_method_error = 1;
+    g->uses_frozen_error = 1;
+    g->uses_str_append_any = 1;
+    g->uses_str_chr_of = 1;
+  }
+  /* `a[i] << x` on a container element whose emitted union is `SpValue | SpStr`
+     (see cr_shovel_recv_boxed_elem): the dispatch helper and the flags its
+     arms need must be known before the helper section is written. */
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm || !sp_streq(nm, "<<")) continue;
+    int ac = 0;
+    const int *av = call_args(nt, id, &ac);
+    if (ac != 1 || !av || nt_ref(nt, id, "block") >= 0) continue;
+    int r9 = nt_ref(nt, id, "receiver");
+    if (r9 < 0 || !cr_shovel_recv_boxed_elem(g, r9)) continue;
+    if (cr_user_method_ok(g, nm, comp_ntype(g->c, r9), 0)) continue;
+    g->uses_boxed_elem_shovel = 1;
     g->uses_no_method_error = 1;
     g->uses_frozen_error = 1;
     g->uses_str_append_any = 1;
@@ -30365,6 +30505,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ", sp_box(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, "))");
+    return 1;
+  }
+
+  /* `a[i] << x` where `a`'s literal mixes a BOXED value (a dynamic Object-method
+     ivar read, which emits sp_ivar_get_dyn) with String-ish elements: the emitted
+     element union is `SpValue | SpStr` and has no Crystal `<<`. Ruby appends
+     through whichever arm the element is, so one helper dispatches: the box's
+     mutable-String arm appends in place through the shared handle and answers the
+     box, a raw SpStr answers itself, a plain String is this model's frozen String
+     (the same rule the boxed ivar-reflection shovel uses), and a nil element
+     raises Ruby's NoMethodError. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      cr_shovel_recv_boxed_elem(g, recv)) {
+    g->uses_boxed_elem_shovel = 1;
+    g->uses_no_method_error = 1;
+    g->uses_frozen_error = 1;
+    g->uses_str_append_any = 1;
+    g->uses_str_chr_of = 1;
+    buf_puts(b, "sp_boxed_elem_shovel(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_str_append_arg(g, argv[0], b);
+    buf_puts(b, ")");
     return 1;
   }
 
@@ -46607,6 +46771,33 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_ivar_get_shovel(v, x) : SpValue\n"
     "  raise NoMethodError.new(\"undefined method '<<' for \" +\n"
     "                          (v.nil? ? \"nil\" : \"an instance of \#{sp_ruby_class_name(v)}\"))\n"
+    "end\n\n");
+  /* `<<` on a container element whose emitted union is `SpValue | SpStr` (a
+     boxed Object-method ivar read beside a String-ish element). Ruby appends
+     through whichever arm the element is; the box's mutable-String arm appends
+     in place through the shared handle and answers the box, a raw handle answers
+     itself, a plain String is this model's frozen String (the same rule
+     sp_ivar_get_shovel uses), and a nil element is Ruby's NoMethodError.
+     Appended only when used. */
+  if (g.uses_boxed_elem_shovel) buf_puts(&b,
+    "def sp_boxed_elem_shovel(v, x) : SpValue | SpStr\n"
+    "  if v.is_a?(SpValue)\n"
+    "    case r = v.raw\n"
+    "    when SpStr\n"
+    "      r << sp_str_append_any(x)\n"
+    "      v\n"
+    "    when String\n"
+    "      SpFrz.raise_frz(r, \"can't modify frozen String: \#{r.inspect}\")\n"
+    "    else\n"
+    "      raise NoMethodError.new(\"undefined method '<<' for \" +\n"
+    "                              (r.nil? ? \"nil\" : \"an instance of \#{sp_ruby_class_name(r)}\"))\n"
+    "    end\n"
+    "  elsif v.is_a?(SpStr)\n"
+    "    v << sp_str_append_any(x)\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method '<<' for \" +\n"
+    "                            (v.nil? ? \"nil\" : \"an instance of \#{sp_ruby_class_name(v)}\"))\n"
+    "  end\n"
     "end\n\n");
   /* The multi-argument twin: `@x.concat(s, "!")`. Ruby's String#concat appends
      every argument (a String's text, an Integer's codepoint) and answers the

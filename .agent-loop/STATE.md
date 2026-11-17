@@ -1,6 +1,31 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 17 of this loop run — the
+Last updated: 2026-11-17 (driver iteration 18 of this loop run — the
+**boxed-element carrier** (Item C, first slice): `test/route_object_ivar`
+REFUSED -> **PASS**, byte-identical to CRuby). The program's `labels` literal
+is `Array(SpValue | SpStr)` at the Crystal level — `objects[0].label` is a boxed
+`sp_ivar_get_dyn` read (the analyzer's BIV_OBJECT lowering of `class Object`'s
+`@label`) beside OtherLabel's `SpStr` — while the analyzer types both elements
+String, so `labels[0] << "!"` hit the `TY_STRING`/`<<` refusal. Four pieces:
+`cr_call_answers_boxed_obj_ivar` (resolves the mixed literal's constant-index
+element class via the new `cr_mixed_elem_class`, walks the chain, falls through
+to the core Object because an implicit superclass is not linked in the class
+table), `cr_shovel_recv_boxed_elem` (the carrier literal gate: every other
+element String-ish, so a scalar cannot make `<<` a shift), a NULL return in
+`cr_missing_method`, and the gated `sp_boxed_elem_shovel` runtime dispatch (box
+-> in-place append through the handle, answering the box; raw SpStr -> itself;
+plain String -> this model's frozen String like `sp_ivar_get_shovel`; nil ->
+Ruby's NoMethodError). Hand-patched the emitted `.cr` FIRST (one generic
+helper; a union receiver does NOT distribute over overloads), per the handoff.
+Name collision: `uses_elem_shovel`/`sp_elem_shovel` already exist for the
+`Array(SpStr)` element, so the new pair is
+`uses_boxed_elem_shovel`/`sp_boxed_elem_shovel`. Manifest delta is EXACTLY that
+one program (2,196 -> 2,197 emitted); the one-program corpus run is 1 PASS; gate
+green (agree=118 refuse=17 diverge=0). Recorded in
+`experiments/2026-11-17-boxed-element-carrier.md`. Counts at HEAD: **PASS 2,056
+/ DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,962**.
+
+Earlier — last updated: 2026-11-17 (driver iteration 17 of this loop run — the
 **ivar-append family**, landed in four measured pieces). Two REFUSED ->
 **PASS**, byte-identical to CRuby: `test/ivar_append_accumulator` and
 `test/hash_value_into_appended_ivar`. (1) `cr_str_append_chain_recv` claims
@@ -3380,8 +3405,8 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD: **PASS 2,055 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
-6,963**, manifest **2,196 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,056 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+6,962**, manifest **2,197 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3393,21 +3418,25 @@ re-ran PASS here and the `sp_lgamma_sign` table matches `ruby 4.0.9` exactly at
 every pole. **Do not flip that polarity a third time** without a reproducible
 failing case.
 
+
 Next. Take ONE item.
 
-**Item C (the immutable-String mutator CARRIER decision — do not start without
-a hand-patched emitted `.cr` that builds and matches CRuby in one piece):**
-`route_object_ivar` emits `labels = [<SpValue box>, <SpStr>]` (a boxed dynamic
-poly-ivar read beside an `SpStr`, i.e. `Array(SpValue | SpStr)`);
-`dispatched_yield_element` (`a = Base.new.go(s)` whose callee tail is
-`[bc { s }]`), `route_dispatch_instance_exec` (a mixed literal over two
-`instance_exec` answers) and `array_concat_capture_identity` (`$strings =
-[+"a"]`, a GLOBAL array slot) each need that same decision. None is an
-element-arm widening: they are one container-element model (an element that may
-be a boxed `SpValue` or the `SpStr` handle). Start from `route_object_ivar`.
+**Item C, next slice (the same container-element carrier, a different
+PRODUCER of the boxed element). Start from `test/dispatched_yield_element`,
+hand-patched `.cr` first as always:** that program refuses at `a[0] << "!"`
+where `a = Base.new.go(s)` and the callee tail is `[bc { s }]` — the element is
+a `yield` inside a dispatched base method, so the question is whether the
+literal's element is the mutable handle or a boxed value. The two siblings,
+`test/route_dispatch_instance_exec` (a mixed literal over two `instance_exec`
+answers) and `test/array_concat_capture_identity` (`$strings = [+"a"]`, a GLOBAL
+array slot, plus a `concat` of two `to_ary` objects), are the same decision with
+their own producers; measure each before assuming one arm covers them. The
+carrier helper (`sp_boxed_elem_shovel`, `uses_boxed_elem_shovel`) and the
+`cr_shovel_recv_boxed_elem` gate already exist — a new producer only has to be
+recognised as a member of the union, NOT a second dispatch spelling.
 
-**Item D (the block-parameter borrow family, only after C or if C proves
-larger):** `test/str_param_borrow_beside`, `test/str_param_borrow_forward`,
+**Item D (the block-parameter borrow family, only if C stalls):**
+`test/str_param_borrow_beside`, `test/str_param_borrow_forward`,
 `test/share_strings_borrow`, `test/share_box_attr_reader_beside_def_reader` —
 all four refuse on the same `<<` line today, but each program also reads
 `getbyte`/`bytesize`/`=~` through the borrowed handle, so measure with a
@@ -3464,4 +3493,14 @@ declaration and the callee's parameter disagree**; and **a global written
 `||=`/`op=` is NOT claimed by `cr_glob_spstr_recv` (it vetoes those node kinds),
 and that widening is corpus-dead**; and **a String TRANSFORM's answer is a fresh
 MUTABLE String — when a slot the program appends to takes one, the store must
-wrap it (`cr_str_transform_value` + `cr_ivar_write_spstr_slot`)**.
+wrap it (`cr_str_transform_value` + `cr_ivar_write_spstr_slot`)**; and **a
+UNION receiver does NOT distribute over Crystal overloads** (a `(SpStr, x)` and
+a `(SpValue, x)` overload plus a generic resolves to the GENERIC for
+`SpStr | SpValue`, so the carrier helper is one generic function with
+`is_a?` arms); and **an implicit superclass is NOT linked in the class table**
+(`cr_emitted_parent` answers -1 for a class with no written parent), so a
+`cr_method_scope_in_chain` walk that finds nothing must fall through to the core
+Object explicitly; and **a mixed-literal element read is typed POLY by the
+analyzer even when the index is a constant and the read is cast**, so a
+predicate about an element's OWNER must resolve the element's class from the
+literal (`cr_mixed_elem_class`), not from `comp_ntype` of the receiver.

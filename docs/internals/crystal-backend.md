@@ -23910,3 +23910,22 @@ corpus-dead (0 programs), recorded in
 `experiments/2026-11-17-ivar-append-and-chain.md`. Counts at HEAD:
 **PASS 2,055 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,963**,
 manifest 2,196 emitted / 9,159.
+
+Phase (2026-11-17, iteration 18 — the boxed-element carrier, n5a):
+`test/route_object_ivar` refused at `labels[0] << "!"` because the emitted
+element union is `SpValue | SpStr` — a boxed `Object`-method ivar read
+(`sp_ivar_get_dyn`, the analyzer's BIV_OBJECT lowering of `@label`) beside the
+mutable-String handle — while the analyzer types both literal elements String.
+`cr_call_answers_boxed_obj_ivar` recognises that read (resolving the mixed
+literal's constant-index element class through `cr_mixed_elem_class`, then the
+chain, falling through to the core Object for an implicit superclass),
+`cr_shovel_recv_boxed_elem` gates `<<` on the carrier literal (every other
+element String-ish, so a scalar cannot make `<<` a shift), `cr_missing_method`
+stops refusing that shape, and the gated `sp_boxed_elem_shovel` dispatches at
+run time (box -> in-place append through the shared handle, answering the box;
+raw `SpStr` -> itself; plain String -> this model's frozen String; nil ->
+Ruby's NoMethodError). One REFUSED -> **PASS**, byte-identical to CRuby; the
+manifest delta is exactly that program (2,196 -> 2,197 emitted), the one-program
+corpus run is 1 PASS, 0 PASS regressions and 0 new DIFF. Gate green
+(agree=118 refuse=17 diverge=0). Counts at HEAD: PASS 2,056 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,962.
