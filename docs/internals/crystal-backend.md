@@ -23744,3 +23744,29 @@ regressions; the manifest delta is exactly those six programs (the other two,
 `test_issue_2868`/`test_issue_3221`, re-emit and held PASS). Counts at HEAD:
 **PASS 2,038 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,980**;
 `experiments/2026-11-17-range-include-any.md` has the probe matrix.
+
+## Phase n4f: a Range count argument Ruby rejects (2026-11-17)
+
+Ruby's Range count argument (`first(n)`, `last(n)`, `take(n)`,
+`each_slice(n)`, `each_cons(n)`) goes through `NUM2LONG`, so a value it cannot
+coerce raises `TypeError` — `no implicit conversion of <Class> into Integer`,
+with nil spelling `no implicit conversion from nil to integer`, probed on
+CRuby 4.0.9 — and `step(n)` renders its own `String can't be coerced into
+Integer`. Crystal's `Range#first(count : Int)` has no overload for such an
+argument, so such a program did not build at all.
+`cr_range_count_arg_raise()` (at the top of `cr_emit_call_special`) claims the
+six names on a definite Range receiver with one argument whose Ruby class is
+statically known (node kind first — nil/true/false/String/Symbol/Array/Hash
+literal — then the analyzer type: String/Symbol/Time/Regexp/Range/Array/Hash)
+and whose evaluation is side-effect free (`cr_num_pure`, since the fold drops
+the argument's emission), and emits the inline raise through the existing
+`uses_class_render_type_error` flag. Non-numeric kinds only: a Float count
+TRUNCATES in Ruby (`first(2.9)` is `[1, 2]`) and stays on the call path.
+One **PASS** gain (`test/range_bad_literal_argument` BUILDFAIL->PASS,
+byte-identical to CRuby, including its two later seams which needed no change:
+`eql?` across `Int`/`Float` ranges is false through the existing `sp_eql`, and
+`==` across them is true because Crystal's `Range#==` compares endpoints by
+value). 0 PASS regressions, 0 new DIFF; the manifest delta is exactly that one
+program. Counts at HEAD: **PASS 2,039 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 106 /
+REFUSED 6,980**; `experiments/2026-11-17-range-count-arg-typeerror.md` has the
+probe matrix.

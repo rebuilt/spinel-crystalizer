@@ -26118,9 +26118,76 @@ static int cr_includes_needs_any(CrGen *g, int recv, int arg, int eqq) {
   return 1;
 }
 
+/* Ruby's Range COUNT argument (`first(n)`, `last(n)`, `take(n)`,
+   `each_slice(n)`, `each_cons(n)`) goes through NUM2LONG, so a value that
+   cannot be coerced raises TypeError -- `no implicit conversion of <Class>
+   into Integer`, with nil spelling `no implicit conversion from nil to
+   integer` (probed on CRuby 4.0.9). `step(n)` renders its own text (`String
+   can't be coerced into Integer`). Crystal's `Range#first(count : Int)` has no
+   overload for such an argument at all, so the program did not build. Only an
+   argument whose Ruby class is statically known (and whose evaluation has no
+   observable side effect) is claimed: the fold drops the argument's emission,
+   so it may not print. */
+static int cr_range_count_arg_raise(CrGen *g, const char *name, int recv,
+                                    int argc, const int *argv, Buf *b) {
+  if (recv < 0 || argc != 1) return 0;
+  int count_form = sp_streq(name, "first") || sp_streq(name, "last") ||
+                   sp_streq(name, "take") || sp_streq(name, "each_slice") ||
+                   sp_streq(name, "each_cons");
+  int step_form = sp_streq(name, "step");
+  if (!count_form && !step_form) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (rt != TY_RANGE && rt != TY_FLOAT_RANGE && rt != TY_STR_RANGE) return 0;
+  if (cr_user_method_ok(g, name, rt, 0)) return 0;
+  int a = argv[0];
+  if (!cr_num_pure(g, a)) return 0;
+  const char *cls = NULL;   /* Ruby's class name; NULL with isnil */
+  int isnil = 0;
+  switch (nt_kind(g->nt, a)) {
+    case NK_NilNode: isnil = 1; break;
+    case NK_TrueNode: cls = "true"; break;
+    case NK_FalseNode: cls = "false"; break;
+    case NK_StringNode: cls = "String"; break;
+    case NK_SymbolNode: cls = "Symbol"; break;
+    case NK_ArrayNode: cls = "Array"; break;
+    case NK_HashNode: cls = "Hash"; break;
+    default: {
+      TyKind at = comp_ntype(g->c, a);
+      if (at == TY_STRING || at == TY_STRBUF) cls = "String";
+      else if (at == TY_SYMBOL) cls = "Symbol";
+      else if (at == TY_TIME) cls = "Time";
+      else if (at == TY_REGEX) cls = "Regexp";
+      else if (at == TY_RANGE || at == TY_FLOAT_RANGE || at == TY_STR_RANGE)
+        cls = "Range";
+      else if (ty_is_array(at) || ty_is_obj_array(at)) cls = "Array";
+      else if (ty_is_hash(at)) cls = "Hash";
+      break;
+    }
+  }
+  if (!isnil && !cls) return 0;
+  /* `step` renders a Symbol by VALUE (`:a`) and its nil form differently, so
+     only the class names both spellings agree on are claimed there. */
+  if (step_form && !isnil && !sp_streq(cls, "String") &&
+      !sp_streq(cls, "Array") && !sp_streq(cls, "true") &&
+      !sp_streq(cls, "false"))
+    return 0;
+  g->uses_class_render_type_error = 1;
+  if (step_form) {
+    if (isnil) buf_puts(b, "raise TypeError.new(\"nil can't be coerced into Integer\")");
+    else buf_printf(b, "raise TypeError.new(\"%s can't be coerced into Integer\")", cls);
+  } else if (isnil) {
+    buf_puts(b, "raise TypeError.new(\"no implicit conversion from nil to integer\")");
+  } else {
+    buf_printf(b, "raise TypeError.new(\"no implicit conversion of %s into Integer\")", cls);
+  }
+  return 1;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
+  if (cr_range_count_arg_raise(g, name, recv, argc, argv, b)) return 1;
   /* A String transform READ on a receiver the emitter spells as a scalar|String
      union (`x = ARGV.size > 0 ? 1 : s` over a mutable String): the union has no
      single Crystal String method, so each form dispatches on the run-time kind

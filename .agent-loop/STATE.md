@@ -1,6 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 11 of this loop run — the
+Last updated: 2026-11-17 (driver iteration 12 of this loop run — a **Range
+count argument** Ruby rejects). One status change:
+`test/range_bad_literal_argument` BUILDFAIL -> **PASS**, byte-identical to
+CRuby. Ruby's Range count argument (`first(n)`, `last(n)`, `take(n)`,
+`each_slice(n)`, `each_cons(n)`) goes through `NUM2LONG`, so a String, Symbol,
+Array, Hash, Range, Time, Regexp, true/false or nil raises `TypeError` —
+`no implicit conversion of <Class> into Integer`, with nil spelling
+`no implicit conversion from nil to integer` — and `step(n)` says
+`<C> can't be coerced into Integer`; Crystal has no overload at all, so the
+program did not build. `cr_range_count_arg_raise()` at the top of
+`cr_emit_call_special` claims the six names on a definite Range receiver with
+one side-effect-free argument whose Ruby class is statically known (node kind
+first, then the analyzer type) and emits the inline raise through the existing
+`uses_class_render_type_error` flag. Non-numeric kinds only: a FLOAT count
+TRUNCATES in Ruby (`first(2.9)` is `[1, 2]`) and stays on the call path; so does
+`sum(seed)`, whose foreign seed is a Float conversion. The program's two later
+seams needed no change and were probed: `(1..5).eql?(1.0..5.0)` is false through
+the existing `sp_eql`, and `(1..5) == (1.0..5.0)` is TRUE because Crystal's
+`Range#==` compares endpoints by value across Int64/Float64. Manifest delta is
+EXACTLY that one program. Counts at HEAD: **PASS 2,039 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 106 / REFUSED 6,980**, manifest 2,179 emitted / 9,159, inventory 32
+rows. Gate green (agree=118 refuse=17 diverge=0). Recorded in
+`experiments/2026-11-17-range-count-arg-typeerror.md`.
+
+Earlier — last updated: 2026-11-17 (driver iteration 11 of this loop run — the
 **union-ARGUMENT slice** continues: `Range#include?`/`#member?`/`#===`).
 Three status changes: `test/range_cover_range_boxed` (iteration 10's
 exposure) BUILDFAIL -> **PASS**, and `test/range_case_eq_range` and
@@ -3238,7 +3262,7 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD: **PASS 2,038 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+Counts at HEAD: **PASS 2,039 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED
 6,980**, manifest **2,179 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
@@ -3256,31 +3280,30 @@ oracle agrees with) without a reproducible failing case.
 
 Next, in this order. Take ONE.
 
-**The emitted-union ARGUMENT slice has now covered `cover?`, `include?`,
-`member?` and `===`. The next bounded item is iteration 11's exposure,
-`test/range_bad_literal_argument`, which is a real rung: a Range COUNT argument
-Crystal cannot type.** After the include?/member?/=== lines it stops at
-`(1..5).first("x")`: `Error: expected argument #1 to 'Range(Int64, Int64)#first'
-to be Int, not String`. Ruby raises `TypeError: no implicit conversion of String
-into Integer` for that argument on `Range#first`, `#last`, `#take`,
-`#each_slice`, `#each_cons`, `#step` and `#sum` (the count argument goes through
-`NUM2LONG`); probed on CRuby 4.0.9: `(1..5).first("x")` and
-`(1..5).each_slice("x") { }` both raise that exact text. The same program's
-later seams are `(1..5).eql?(1.0..5.0)` (Ruby false) and
-`(1..5) == (1.0..5.0)` (Ruby TRUE -- Range#== compares the endpoints by value,
-while Crystal's `==` compares the types too), so measure those two alongside: a
-probe of the emitted shape decides whether the equality needs a helper or
-already agrees. Take the count-argument TypeError first (a gated inline raise
-naming the argument's Ruby class, like the existing
-`no implicit conversion of ... into <T>` arms) and measure the program again.
+**Iteration 12 closed the Range count-argument rung, so
+`test/range_bad_literal_argument` is PASS and the emitted-union ARGUMENT slice
+has nothing measured left. The next bounded item is the emitted-union item's
+remaining member: `test/float_range_index_boxed`, whose single error is
+`Array#[]?` with Range ends of `(Float64 | Int32)`.** Ruby converts each end
+with `to_int` (`(1..3)[1.0..2.9]` is `[2]`), which is a run-time range-end
+normaliser (a `case` on each end: Int -> itself, Float -> `.to_i64`, else
+Ruby's TypeError). Take the READ half and measure the PROGRAM again: if its next
+seam is the `c[x] = [9]` STORE (an `Int | Range` index), then the read half is a
+no-gain prerequisite and the item should be parked in BLOCKERS with that
+measurement instead of forced — do not spend the iteration on a half that moves
+no status.
 
-Also still open in the emitted-union item, with its measured single error:
+If that measure shows no reachable status, the fallback item (largest measured
+frontier, 97 refusals) is the immutable-String mutator model; its first bounded
+slice is the `cr_glob_spstr_recv` gate widening (a `spstr_globs` global that may
+hold a plain String, or is written by `||=`/`op=`), measured over the programs
+that mention a String global mutation.
 
-- `test_float_range_index_boxed`: one error at `Array#[]?` with Range ends of
-  `(Float64 | Int32)` — Ruby converts each end with `to_int`. The read half is a
-  range-end normaliser; the STORE half (`c[x] = [9]`) needs the parked
-  boxed-container model, so treat the read half as a no-gain prerequisite unless
-  a measurement proves the store can share the spelling.
+Also still open in the emitted-union item:
+
+- the item above (`test_float_range_index_boxed`) is the only measured member
+  left; its STORE half (`c[x] = [9]` with an `Int | Range` index) needs the
+  parked boxed-container model.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a
