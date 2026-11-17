@@ -1,6 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 4 — item (n1): **`freeze` on a
+Last updated: 2026-11-17 (driver iteration 5 — item (n1): the frozen
+**container MUTATORS**, the other half of iteration 4's rung). The scan used to
+keep the whole-program refusal for any container mutator beside a container
+`freeze`, so `test/issue_3001` (freeze a hash, then `delete`/`clear`/`merge!`/
+`replace` under `rescue FrozenError`) never translated. One predicate,
+`cr_frz_hash_mutator`, is now read by BOTH `cr_scan_container_freeze` and the
+emitter, so a claimed program can never let a mutation through unchecked: a
+concrete `Hash(K, V)` receiver with no user method of that name, no block, a
+plain local/ivar receiver (the emitted form reads it twice), an effect-free
+argument (`cr_frz_operand_pure`), and an argument of the receiver's own key/hash
+kind (`cr_frz_hash_key_kind`). Such a call is spelled
+`(SpFrz.check(recv); recv.mutator(...))`, which raises Ruby's FrozenError before
+the mutation and leaves the unfrozen case exactly as it was. The arm is gated on
+`g->uses_container_freeze`: the first version omitted that gate and re-emitted
+14 unrelated hash-mutator programs — the manifest delta caught it before
+anything landed. Manifest delta is EXACTLY one program, `test/issue_3001`
+(REFUSED→**PASS**, byte-identical to CRuby); five neighbouring hash-mutator /
+freeze PASSes re-ran PASS. Counts at HEAD: **PASS 2,020 / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 110 / REFUSED 6,994**, manifest **2,165 emitted / 9,159**, inventory
+at **32 rows as committed (26 structural, 6 environmental, 0 fixable)** with
+**ONE row still OWED at the next adoption** (`test_hash_poly_key_tag_check`,
+family `hash-key-kind`, structural — adding it now fails the inventory check
+against the still-1,991 baseline, so it waits for the run that adopts it). Gate
+green (build, refusal gate, manifest, inventory, ledger agree=117 refuse=17
+diverge=0). `experiments/2026-11-17-frozen-container-mutators.md` has the
+measurements.
+
+Earlier — last updated: 2026-11-17 (driver iteration 4 — item (n1): **`freeze` on a
 Hash/Array**, plus the store sites that must then raise). The old refusal was
 program-wide (Crystal has no `freeze` on a container), so every program that
 froze one stopped before anything after the freeze. The new pre-scan
@@ -2964,45 +2991,37 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Counts at HEAD (this file's top block describes **`freeze` on a Hash/Array
-plus the checked compound store**): **PASS 2,019 / DIFF 33 / EXITDIFF 2 /
-BUILDFAIL 110 / REFUSED 6,995**, manifest **2,164 emitted / 9,159**, inventory
-at **32 rows as committed (26 structural, 6 environmental, 0 fixable)** with
-**ONE row OWED at the next adoption** (`test_hash_poly_key_tag_check`, family
-`hash-key-kind`, structural: a typed Hash read whose run-time key raises
-Crystal's `KeyError` where Ruby answers nil). `test/crystal_corpus_baseline.txt`
-still equals the 1,991 adoption (run `20261115-042058`), so the uncounted gains
-since it are "credit against HEAD" until the next driver-owned run confirms
-2,019; do NOT re-baseline from a subset.
+Counts at HEAD (the top block describes **the frozen container mutators**):
+**PASS 2,020 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,994**, manifest
+**2,165 emitted / 9,159**, inventory at **32 rows as committed (26 structural,
+6 environmental, 0 fixable)** with **ONE row OWED at the next adoption**
+(`test_hash_poly_key_tag_check`, family `hash-key-kind`, structural: a typed
+Hash read whose run-time key raises Crystal's `KeyError` where Ruby answers
+nil). `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
+`20261115-042058`), so the uncounted gains since it are "credit against HEAD"
+until the next driver-owned run confirms 2,020; do NOT re-baseline from a subset.
 
 Next, ranked by measured cost, cheapest first. Take ONE.
 
-(n1) **The frozen CONTAINER MUTATORS, the other half of this rung.**
-`test/issue_3001` freezes `{a: 1, b: 2}` and then calls `delete`/`clear`/
-`merge!`/`replace`, rescuing FrozenError and printing `$!.class`; it is still
-refused only because the scan treats those as unchecked. The same scan is what
-must change: a container mutator whose receiver may be frozen can go through a
-gated helper that `SpFrz.check`s the receiver (the arguments are evaluated
-first, as Ruby does), so `issue_3001` becomes PASS; `test/array_clear_frozen_guard`,
-`test/poly_array_clear_stmt_frozen`, `test/array_concat_frozen_misfit_fallback`
-and `test/hash_merge_bang_boxed_argument` are the same shape on Arrays/Hashes.
-Measure the manifest delta first (each mutator name is a separate helper: the
-answer is the receiver for `clear`/`merge!`/`replace` and the removed value for
-`delete`). Cheapest first slice: `Hash#delete`/`clear`/`replace`/`merge!`.
-(n2) **The nested-class emitted name** that
-`test/compact_path_builtin_parent_const_reads` now exposes:
-`p Regexp::Syntax::Token::Syntax__Token__All` emits exactly that doubled path,
-and the declared class is `Regexp::Syntax::Token::All` — the flattening/demangle
-rules do not agree for a class under a BUILTIN-named ancestor path. One program,
-a clear message, likely a small `cr_class_type_name`/const-path fix.
+(n2) **The nested-class emitted name.** `test/compact_path_builtin_parent_const_reads`
+(now a BUILDFAIL, exposed by iteration 4) reads
+`p Regexp::Syntax::Token::Syntax__Token__All`: the emitted constant path spells
+the flattened leaf under the already-fully-qualified ancestor, so it names
+nothing — the declared class is `Regexp::Syntax::Token::All`, i.e. the
+`__`-demangling and the const-path emission disagree for a class under a
+BUILTIN-named ancestor path. One program. Likely small: `cr_class_type_name` /
+the constant-path spelling, and the same question the iteration-729 compact-path
+naming model answered for user classes. Confirm the declared name first, then
+that the emitted path is `<ancestor path>::<leaf>`.
 (n3) **The typed-Hash read with a run-time key** (`test/hash_poly_key_tag_check`,
-the new DIFF this rung exposed): Ruby's `Hash#[]` answers nil for a miss of ANY
-key, Crystal's raises `KeyError`. `[]?` answers the same on every probed kind,
-but emitting it unconditionally makes the read `T?`; the emitter's nil-use
-analysis must decide, as it already does for `cr_maybe_missing`. A narrow arm
-(key static kind cannot equal the hash's key kind => nil, or `[]?` when the use
-is nil-tolerant) would close it. Measure over all typed-Hash reads before
-widening.
+the DIFF iteration 4 exposed, whose inventory row is owed): Ruby's `Hash#[]`
+answers nil for a miss of ANY key, Crystal's raises `KeyError`. `[]?` answers
+the same on every probed kind, but emitting it unconditionally makes the read
+`T?`; the emitter's nil-use analysis must decide, as it already does for
+`cr_maybe_missing` (`cr_hash_key_needs_any` is the existing key-kind gate). A
+narrow arm (key static kind cannot equal the hash's key kind => nil, or `[]?`
+when the use is nil-tolerant) would close it. Measure over all typed-Hash reads
+before widening.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a
@@ -3015,34 +3034,40 @@ type` (164), the exception-class catch mapping (176 — PARKED, measured 14 PASS
 for 34 new divergences, do NOT re-run that probe), pattern matching (79),
 lambda/proc (84), a keyword-argument hash in a positional position (51), a call
 on a class value (30), and the emitted-union MEMBER LIST (one `case` arm per
-member) that every poly-dispatch rung keeps asking for.
+member) that every poly-dispatch rung keeps asking for. The ARRAY half of the
+frozen container mutators (`array_clear_frozen_guard`,
+`poly_array_clear_stmt_frozen`, `array_concat_frozen_misfit_fallback`) is NOT
+done: those receivers are Arrays, and `concat` needs the `to_ary`/argument-order
+misfit route, so each keeps its refusal — a later rung.
 
 MEASUREMENT FACTS CARRIED: **`expect_agree` is STRICTER than
 `expect_diverge`** — the diverge pin only prints an advisory NOTE when a case
 starts agreeing, the agree pin FAILs on any difference — so promoting a closed
 divergence means switching the pin, not deleting it; **the manifest delta of
 exactly N programs IS the regression proof** — run those N through
-`scripts/crystal_corpus.sh` and nothing else can move; **baseline and
-results.txt rows are `STATUS<spaces>name`** (space-padded, NOT tab-separated);
-**credit a gain against HEAD, not against the committed baseline** — the baseline
-lags HEAD by every uncounted gain; **emit and build from the same path**; the
-per-site refusal lines are `spinel-crystal-why: <text>` while the summary line is
-`unsupported=N`; the node-table `"parent"` REF is only a
-ConstantPath/`class`-style link (use `g->parent` / `an_parent_map`); an operator
-assignment's target reads like a plain receiver, so a single-write walk must
-exclude `foo=` messages; an answer that REPLACES a call drops the receiver
-subtree from `SPINEL_CRYSTAL_WHYS`, so a "sole obstacle" reading can be one
-layer shallow; a StringNode keeps its bytes under `"content"`, not `"value"`;
-**a helper shared with a shipped rung belongs behind its OWN `uses_*` flag**;
-**`NoMethodError` is NOT a Crystal constant** — a raiser sets
-`g->uses_no_method_error = 1`; **a node walk over a local's single write must be
-depth-bounded** (`str = str` points the pair at itself and -O2 turns the
-recursion into an endless loop, not a stack overflow); **`CRuby 4.0.9`'s `tr!`/
-`tr_s!` answer nil only when no character was TRANSLATED, and `delete!`
-intersects its selectors** (this iteration's probe tables); and the corpus oracle
-runs CRuby 4.0.9 WITHOUT `--enable-frozen-string-literal`, so a String literal
-there is MUTABLE unless the FILE carries the pragma — `fzl` is NOT that fact.
-Also carried: the pre-existing `uses_spstr_prefix` reopen defines
-`SpStr#delete(*others)` as a UNION over the selectors where Ruby INTERSECTS
-them; no corpus program reaches a two-selector non-bang `delete` on an `SpStr`
-(the manifest delta of a fix would prove it), so it is left as is.
+`scripts/crystal_corpus.sh` and nothing else can move; **a new emitter arm must
+be gated on the scan flag it depends on** (this iteration's first version
+changed 14 programs because the arm fired in programs with no container
+`freeze`); **baseline and results.txt rows are `STATUS<spaces>name`**
+(space-padded, NOT tab-separated); **credit a gain against HEAD, not against the
+committed baseline** — the baseline lags HEAD by every uncounted gain; **emit
+and build from the same path**; the per-site refusal lines are
+`spinel-crystal-why: <text>` while the summary line is `unsupported=N`; the
+node-table `"parent"` REF is only a ConstantPath/`class`-style link (use
+`g->parent` / `an_parent_map`); an operator assignment's target reads like a
+plain receiver, so a single-write walk must exclude `foo=` messages; an answer
+that REPLACES a call drops the receiver subtree from `SPINEL_CRYSTAL_WHYS`, so a
+"sole obstacle" reading can be one layer shallow; a StringNode keeps its bytes
+under `"content"`, not `"value"`; **a helper shared with a shipped rung belongs
+behind its OWN `uses_*` flag**; **`NoMethodError` is NOT a Crystal constant** — a
+raiser sets `g->uses_no_method_error = 1`; **a node walk over a local's single
+write must be depth-bounded** (`str = str` points the pair at itself and -O2
+turns the recursion into an endless loop, not a stack overflow); **`CRuby
+4.0.9`'s `tr!`/`tr_s!` answer nil only when no character was TRANSLATED, and
+`delete!` intersects its selectors**; and the corpus oracle runs CRuby 4.0.9
+WITHOUT `--enable-frozen-string-literal`, so a String literal there is MUTABLE
+unless the FILE carries the pragma — `fzl` is NOT that fact. Also carried: the
+pre-existing `uses_spstr_prefix` reopen defines `SpStr#delete(*others)` as a
+UNION over the selectors where Ruby INTERSECTS them; no corpus program reaches a
+two-selector non-bang `delete` on an `SpStr` (the manifest delta of a fix would
+prove it), so it is left as is.

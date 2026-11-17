@@ -23473,3 +23473,25 @@ EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,995**; the baseline still equals the
 1,991 adoption until the next driver-owned full run. `make test` not run: only
 `src/codegen_crystal.c` changed, which the C backend never reads.
 `experiments/2026-11-17-container-freeze.md` has the measurements.
+
+The other half of that rung is landing the frozen container MUTATORS:
+`test/issue_3001` freezes a hash and then calls `delete`/`clear`/`merge!`/
+`replace` under `rescue FrozenError`, and the scan used to refuse every one of
+them. One predicate, `cr_frz_hash_mutator`, is now read by BOTH the scan and
+the emitter, so a claimed program can never let a mutation through unchecked:
+a concrete `Hash(K, V)` receiver with no user method of that name, no block, a
+plain local/ivar receiver (the emitted form reads it twice), an effect-free
+argument, and an argument of the receiver's own key/hash kind. Such a call is
+spelled `(SpFrz.check(recv); recv.mutator(...))`, which raises Ruby's
+FrozenError before the mutation and leaves the unfrozen case exactly as it was
+(`delete` answers the removed value, the other three the receiver). The arm is
+gated on `g->uses_container_freeze`: the first version omitted that gate and
+re-emitted 14 unrelated hash-mutator programs, which the manifest delta caught.
+Manifest delta is EXACTLY one program, `test/issue_3001` (REFUSED -> PASS,
+byte-identical to CRuby); five neighbouring hash-mutator / freeze PASSes
+re-ran PASS. 0 PASS regressions, no new DIFF. Counts at HEAD: **PASS 2,020 /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,994**; the baseline still
+equals the 1,991 adoption, and the `test/hash_poly_key_tag_check` inventory row
+is still OWED at the next adoption. `make test` not run: only
+`src/codegen_crystal.c` changed, which the C backend never reads.
+`experiments/2026-11-17-frozen-container-mutators.md` has the measurements.

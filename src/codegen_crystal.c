@@ -6672,6 +6672,87 @@ static int cr_container_mutator_name(const char *n) {
   return 0;
 }
 
+/* True when evaluating the node has no observable effect, so the frozen check
+   (Ruby runs it inside the method, after the arguments) may be spelled before
+   it. Literals, plain reads and container literals of those qualify. */
+static int cr_frz_operand_pure(CrGen *g, int id) {
+  if (id < 0) return 1;
+  if (cr_node_is_pure_read(g, id)) return 1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k != NK_HashNode && k != NK_KeywordHashNode && k != NK_ArrayNode)
+    return 0;
+  int n = 0;
+  const int *el = nt_arr(g->nt, id, "elements", &n);
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, el[i]) == NK_AssocNode) {
+      if (!cr_frz_operand_pure(g, nt_ref(g->nt, el[i], "key")) ||
+          !cr_frz_operand_pure(g, nt_ref(g->nt, el[i], "value")))
+        return 0;
+    } else if (!cr_frz_operand_pure(g, el[i])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* The KEY kind a typed hash kind is looked up with, or TY_UNKNOWN when the
+   kind is boxed/heterogeneous (its key is an SpValue and the store helpers
+   already take any key). */
+static TyKind cr_frz_hash_key_kind(TyKind ht) {
+  switch (ht) {
+    case TY_STR_INT_HASH: case TY_STR_STR_HASH: case TY_STR_POLY_HASH:
+      return TY_STRING;
+    case TY_INT_INT_HASH: case TY_INT_STR_HASH: return TY_INT;
+    case TY_SYM_POLY_HASH: return TY_SYMBOL;
+    default: return TY_UNKNOWN;
+  }
+}
+
+/* The Hash mutators the frozen model can CHECK: the receiver and every
+   argument are evaluated first (Ruby's order), then SpFrz.check asks whether
+   the receiver is frozen and raises Ruby's FrozenError before the mutation.
+   Only a shape whose Crystal form is exactly Ruby's answer is claimed -- a
+   concrete Hash(K, V) receiver with no user method of that name, no block, and
+   an argument of the receiver's own kind: `clear` takes none, `delete` one KEY,
+   `replace`/`merge!`/`update` one hash of the receiver's kind. Anything else
+   keeps the program's refusal (see cr_scan_container_freeze). The scan and the
+   emitter both read this one predicate, so a claimed program can never let a
+   mutation through unchecked. */
+static int cr_frz_hash_mutator(CrGen *g, int id) {
+  const char *n = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (!n || recv < 0) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!ty_is_hash(rt)) return 0;
+  if (cr_recv_pin_kind(g, recv) != 0) return 0;
+  if (cr_user_method_ok(g, n, rt, 0)) return 0;
+  /* The emitted form reads the receiver twice (once for the check, once for
+     the call), so only a plain local/ivar read is claimed: re-reading either is
+     free of observable effect. */
+  if (nt_kind(g->nt, recv) != NK_LocalVariableReadNode &&
+      nt_kind(g->nt, recv) != NK_InstanceVariableReadNode)
+    return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  if (sp_streq(n, "clear")) return argc == 0;
+  if (argc != 1 || !argv) return 0;
+  /* The frozen check runs BEFORE the argument is emitted, one step earlier than
+     Ruby's in-method check; that is unobservable only when evaluating the
+     argument has no side effect. */
+  if (!cr_frz_operand_pure(g, argv[0])) return 0;
+  if (sp_streq(n, "delete")) {
+    TyKind kk = cr_frz_hash_key_kind(rt);
+    TyKind kt = comp_ntype(g->c, argv[0]);
+    return kk != TY_UNKNOWN &&
+           (kt == kk || (kk == TY_STRING && kt == TY_STRBUF));
+  }
+  if (!(sp_streq(n, "replace") || sp_streq(n, "merge!") ||
+        sp_streq(n, "update")))
+    return 0;
+  return comp_ntype(g->c, argv[0]) == rt;
+}
+
 static void cr_scan_container_freeze(CrGen *g) {
   const NodeTable *nt = g->nt;
   int has = 0, unchecked = 0;
@@ -6705,7 +6786,9 @@ static void cr_scan_container_freeze(CrGen *g) {
       unchecked = 1;
     } else if (cr_container_mutator_name(n) &&
                !cr_user_method_ok(g, n, rt, 0)) {
-      unchecked = 1;
+      /* A mutator is checked only when the emitter wraps its call in a frozen
+         check; anything else would mutate a frozen container silently. */
+      if (!cr_frz_hash_mutator(g, i)) unchecked = 1;
     }
   }
   if (has && !unchecked) g->uses_container_freeze = 1;
@@ -37449,6 +37532,25 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
   const char *nm = nt_str(g->nt, id, "name");
   const char *saved = g->recv_call_name;
   g->recv_call_name = nm;
+  /* A Hash mutation whose receiver may be frozen (the program contains a
+     container `freeze`) is spelled `(SpFrz.check(recv); recv.mutator(...))`:
+     the check asks the runtime registry and raises Ruby's FrozenError before
+     the mutation. The scan cr_scan_container_freeze claims such a program only
+     because this arm exists, so a claimed program can never mutate a frozen
+     Hash silently. cr_frz_hash_mutator proves the receiver is re-readable and
+     the argument effect-free, so this earlier check cannot reorder anything
+     Ruby's in-method check would run after. */
+  if (g->uses_container_freeze && cr_frz_hash_mutator(g, id)) {
+    g->uses_frozen_model = 1;
+    g->uses_frozen_error = 1;
+    buf_puts(b, "(SpFrz.check(");
+    cr_emit_recv(g, nt_ref(g->nt, id, "receiver"), b);
+    buf_puts(b, "); ");
+    cr_emit_call_inner(g, id, b);
+    buf_puts(b, ")");
+    g->recv_call_name = saved;
+    return;
+  }
   /* Ruby's String#split and String#lines answer FRESH String objects, and a
      program that mutates one of them in place (`a.each { |s| s.strip! }`; `p a`
      prints the change) reads it back through the Array. Crystal's Array(String)
