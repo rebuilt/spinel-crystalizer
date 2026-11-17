@@ -1,6 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 5 of this loop run — item (n3): the
+Last updated: 2026-11-17 (driver iteration 6 of this loop run — item (n3b), the
+HASH half of the frozen-container census, was **measured and DISPROVED**: it has
+no PASS in it, so no source change was landed). The instrumented scan
+(`SPINEL_CRYSTAL_FRZDBG`, reverted) showed each of the four sole-obstacle
+programs vetoed for a different reason — a `frozen?` read on a `poly` receiver
+(`hash_dup_recursive_poly_param`), a `merge!` WITH A BLOCK on a `poly_poly_hash`
+(`merge_boxed_source_block_through_param`), an unrelated `[]=` on
+`BOXED_KEYS` (`rbs_hash_return_box`), and a SYNTHESISED `<<` on an internal
+`int_array` node (`struct_block_constant_init`) — and each program then lands on
+a different parked seam: the boxed `dup` is typed as an `SpStr` (`Str#[]=`
+rejects the Symbol key), Crystal's `merge!` block must answer the receiver's
+value kind, `rbs_hash_return_box`'s next why is the parked lambda/proc rung, and
+`struct_block_constant_init` builds but CRuby's oracle answer is a `NameError`
+(no `.expected`), so it is a divergence candidate, not a gain. The wider family
+is 36 programs (`grep -l freeze test/*.rb`, 360 programs) each showing `freeze`
+plus one parked rung; the `2`-why ones are `.class` (class values), the
+TypeError catch, poly ivars, the boxed hash store and `Hash#reject!`. The only
+coherent sub-rung the bucket names is the three-piece
+**frozen-container store + `FrozenError#receiver`** rung (target
+`test/issue_3119`), parked in `BLOCKERS.md` with its measured pieces:
+`experiments/2026-11-17-frozen-hash-census.md` has every number. Counts are
+UNCHANGED at **PASS 2,030 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,985**, manifest **2,169 emitted / 9,159**, inventory **32 rows as committed**.
+
+Earlier — last updated: 2026-11-17 (driver iteration 5 of this loop run — item (n3): the
 frozen-container refusal census, and its one self-contained rung,
 **`Regexp#freeze` is a no-op**). The census
 (`scripts/crystal_obstacle_survey.sh` over the 534 `*frozen*`/`*freeze*`
@@ -3121,28 +3145,38 @@ oracle agrees with) without a reproducible failing case.
 
 Next, in this order. Take ONE.
 
-(n3b) The HASH half of the frozen census — the bucket
-`Crystal has no freeze; a Hash is not frozen at runtime` (10 first / 4 sole),
-the only sizeable coherent rung the census still names. Its four sole programs
-are `test_hash_dup_recursive_poly_param` (freezes `{ "k" => 1 }` at a local, then
-asks `cl(f).frozen?`), `test_merge_boxed_source_block_through_param` (freezes a
-hash literal handed to a callee that does `o.merge!(evaluated(s)) { … }` and
-rescues FrozenError), `test_rbs_hash_return_box` and
-`test_struct_block_constant_init` (read-only `{…}.freeze` constants). MEASURED
-FIRST, before writing any code: `cr_scan_container_freeze`'s veto is
-PROGRAM-WIDE (`unchecked` is one flag for the whole program), so any `[]=`, any
-unchecked mutator or any `frozen?` read ANYWHERE disables every container
-freeze — `test_rbs_hash_return_box` contains an unrelated
-`BOXED_KEYS[...] = "boxed"`, which alone is enough. Measure per program which
-veto fires (grep the program for `[]=`/`frozen?`/mutator names; the why line
-only names the `freeze` call), then decide between (a) narrowing the scan to the
-frozen RECEIVER (a per-receiver proof: every write of the local is
-`<container>.freeze`, plus every mutator of that same local is checkable) and
-(b) the two smaller pieces (`frozen?` answering true for a literal whose only
-write is `«hash literal».freeze`, and a `merge!` arm accepting a block/impure
-argument in Ruby's order). Do not weaken the existing `frozen?` refusal: the
-scan's `unchecked` rule for a container `frozen?` read exists because the bit is
-not modelled per value.
+(n3b) is CLOSED BY MEASUREMENT — the Hash half of the frozen census has no PASS
+in it. The full numbers are in
+`experiments/2026-11-17-frozen-hash-census.md`; the summary: the bucket is 3
+first-obstacle programs today over the 360 programs that mention `freeze`, and
+each of the four sole programs lands on a DIFFERENT parked seam (a boxed `dup`
+typed as an `SpStr` whose `[]=` rejects the Symbol key; Crystal's `merge!` block
+answering the receiver's value kind; the lambda/proc rung; a CRuby `NameError`
+oracle). Binding the census's four programs to one "container freeze" rung is
+what made it look like a rung. Do NOT re-open it expecting PASS.
+
+(n3c) The frozen-container STORE + `FrozenError#receiver` rung —
+`test/issue_3119` is the only program in that family whose whys are the Hash
+freeze twice and nothing else, and CRuby answers `{a: 1}` / `true` / `true` for
+`h = {a: 1}.freeze; h[:b] = 2` (rescue, `e.receiver`), `h2.delete("k")` and
+`S.new(1).freeze; s.a = 2`. Three measured pieces: (i) a plain `[]=` frozen
+check — the scan vetoes every `[]=`, the emitter's index-write arm has no
+`SpFrz.check`, and Ruby's check runs after the key and value are evaluated so
+only an effect-free key/value can be claimed (a `cr_frz_hash_store` predicate
+read by BOTH the scan and the emitter, like `cr_frz_hash_mutator`); (ii)
+`FrozenError#receiver` — today `e.receiver` emits a call to a nonexistent method
+(measured on a minimal program: `undefined method 'receiver' for FrozenError`,
+a BUILDFAIL, not a refusal), so the raised object must be recorded at EVERY
+raise site (`SpFrz.check`, the statically frozen Array raise,
+`sp_str_shovel_frz`, the generated user writers) and answered by a gated
+accessor — note that piece alone moves NO corpus program (all 14 programs that
+freeze and read `.receiver` are REFUSED earlier for other reasons), so measure
+`test/issue_3119` end to end before landing; the `delete` and the Struct-member
+write are already modelled (`cr_frz_hash_mutator`, iteration 916's
+`SpFrz.check(self)`), and the store/`[]=` pieces are necessary but not
+sufficient together. If it does not converge in one turn, revert and take the
+carried parked frontier instead (they are listed below with their measured
+unblocks).
 
 (n2) The naming survey is CLOSED for now: besides iteration 4's `const_get`
 fold, every remaining `test/{compact_path,nested,const}_*` refusal lands on a
