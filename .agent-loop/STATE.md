@@ -1,6 +1,41 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 3 — a RECONCILIATION turn that validates
+Last updated: 2026-11-17 (driver iteration 1 of the resumed loop — item (c): **the
+remaining mutable-String in-place mutators**. Crystal's `String` has no `chop!`,
+`squeeze!`, `lstrip!`, `rstrip!`, `delete!`, `delete_prefix!`, `delete_suffix!`,
+`tr!` or `tr_s!`, so all nine were named refusals even on a mutable `SpStr`. A
+gated `if (g->uses_spstr_bang_more)` reopen now gives the buffer Ruby's in-place
+forms, and `if (g->uses_spstr_tr)` appends the `SpTr` charset translator.
+Measured on CRuby 4.0.9 first (42 tr/tr_s cases, 0 mismatches against a Ruby
+transcription, then the Crystal implementation against 43 in-place operations):
+a leading `^` in a from-set is a COMPLEMENT (a lone `^` is a literal caret), the
+from-set maps POSITIONALLY onto the to-set, `tr_s!` squeezes runs of characters
+that CAME FROM THE TRANSLATION (`"abca".tr_s("a","b")` is `bbcb`), `delete!`
+takes the INTERSECTION of its selectors, `tr!`/`tr_s!` answer nil only when no
+character was TRANSLATED (`"aab".tr!("a","a")` is `"aab"`), and the other seven
+answer nil when the text did not change (`delete_prefix!("")` included). The
+emitter claims the nine names only on `cr_value_is_spstr` receivers with literal
+charset arguments, so a definite immutable String keeps its named refusal.
+Measured: manifest delta EXACTLY **6 programs** (2,148 → 2,154 emitted) — **5
+REFUSED→PASS** (`test_string_squeeze_empty_set`,
+`test_string_delete_prefix_suffix_bang`,
+`test_range_begin_end_polyarr_include_delete_bang`,
+`test_issue_3227_bang_mutators`, `test_string_bang_mutators`) and one honest
+REFUSED→BUILDFAIL exposure (`test_loop_size_hoist_mutators`, whose next seam is a
+Range index READ on an `SpStr`, `s[1..]`). The 28-program name subset through
+`scripts/crystal_corpus.sh` shows exactly those six transitions and 0
+regressions; 0 new DIFF, nothing owed. The same turn measured and recorded the
+handoff's worry as a dead end: multi-SET and empty-set `squeeze` already agree
+with CRuby (the non-bang half of `string_squeeze_empty_set` runs byte-identically
+at HEAD with the `squeeze!` lines deleted). Gate green (build, refusal gate,
+manifest 2,154 emitted / 9,159, inventory clean at 32 rows, difference ledger
+agree=117/refuse=17/diverge=0). Counts at HEAD: **PASS 2,009 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 111 / REFUSED 7,005**; the baseline still equals the 1,991
+adoption until the next driver-owned full run. `make test` not run: only
+`src/codegen_crystal.c` changed, which the C backend never reads.
+`experiments/2026-11-17-spstr-bang-mutator-family.md` has the tables.
+
+Earlier — last updated: 2026-11-17 (driver iteration 3 — a RECONCILIATION turn that validates
 and lands the in-flight `## NEXT` item (b2): **the OTHER String mutators on a
 proven-frozen receiver answer Ruby's `FrozenError`**, together with the
 per-FILE `# frozen_string_literal: true` fact the rung needs to be honest. The
@@ -2846,77 +2881,64 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-
-Counts at HEAD (this file's top block describes **the other frozen-String
-mutators plus the per-file `# frozen_string_literal: true` fact** — see the header
-above): **PASS 2,004 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,011**,
-manifest **2,148 emitted / 9,159**, inventory clean at **32 rows (26 structural,
-6 environmental, 0 fixable)**, NOTHING owed. `test/crystal_corpus_baseline.txt`
-still equals the 1,991 adoption (run `20261115-042058`), so the uncounted gains
-since it are "credit against HEAD" until the next driver-owned run confirms
-2,004; do NOT re-baseline from a subset.
+Counts at HEAD (this file's top block describes **the remaining mutable-String
+in-place mutators**): **PASS 2,009 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 111 /
+REFUSED 7,005**, manifest **2,154 emitted / 9,159**, inventory clean at **32
+rows (26 structural, 6 environmental, 0 fixable)**, NOTHING owed.
+`test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
+`20261115-042058`), so the uncounted gains since it are "credit against HEAD"
+until the next driver-owned run confirms 2,009; do NOT re-baseline from a subset.
 
 Next, ranked by measured cost, cheapest first. Take ONE.
 
-(a2) **A poly/union ELEMENT read as a mutator receiver** — a mixed-literal
-element read into a local (`s = +"AB"; b = [s, 1][0]; b.strip!`) or a hash value
-read (`h = { :k => s, :j => 1 }; h[:k].strip!`) has compile-time type
-`(Int64 | SpStr)` — a union with NO String member — and today emits a call that
-build-errors with `undefined method 'strip!' for Int64`.
-`test_boxed_transform_poly_answer` is exactly that shape (a live BUILDFAIL:
-`[x.strip(), sp_center_s(x, 14_i64, "*"), x.b(), sp_case_op0(x, "swapcase"),
-sp_delete_any(x, "-"), x.squeeze(), x.tr_s("x", "y")]`), so the NON-bang names
-(`strip`, `squeeze`, `tr_s`, `center`, `b`) matter as much as the bangs, and
-iteration 640's/853's `sp_strx_any`/`sp_chars_any` kind dispatch is the sibling
-shape. Do NOT refuse these — a named refusal here would burn the PASSes this
-rung collects.
+(n1) **A Range index READ on a mutable `SpStr`** (`s = +"abcd"; s.replace(s[1..])`).
+`SpStr#[]` exists only as `[](i : Int)` (`src/crystal_runtime.h:528`, returning
+`to_s[i, 1]?`), so a range read emits `s[1..]` and build-errors with `expected
+argument #1 to 'SpStr#[]' to be Int, not Range(Int64, Nil)`. This is the exact
+next seam of `test_loop_size_hoist_mutators` (this iteration's one exposure) and
+it is a two-line gated reopen: `def [](r : Range) : String?; @io.to_s[r]?; end`
+plus the `[](start, len)` pair form, both spelled with `[]?` because iteration
+549 already probed that Crystal's `String#[]?` range answers agree with Ruby's
+nil for a start outside `[-len, len]`. The flag must be a NEW `uses_spstr_index`
+set by an emitter arm on `[]`/`slice` with a Range (or two-integer) argument and
+a `cr_value_is_spstr` receiver — `SpStr` is in the UNCONDITIONAL prelude, so
+adding the overload there would re-emit all 2,154 programs. Measure the affected
+set (`.replace(`/`.slice(` on SpStr locals) before landing.
 
-(c) `squeeze!`/`lstrip!`/`rstrip!`/`delete!`/`tr!`/`tr_s!`/`delete_prefix!`/
-`delete_suffix!` on a definite `SpStr` — only ONE single-obstacle program
-(`string_squeeze_empty_set`) and an earlier iteration measured that Ruby's
-`squeeze("")` squeezes NOTHING (as Crystal's does), so its real need is
-MULTI-SET `squeeze` semantics: verify there before widening `SpStr#squeeze`. Any
-new `SpStr` method needs its OWN `uses_*` flag — `SpStr` is in the
-UNCONDITIONAL prelude, so adding methods re-emits all 2,148 programs; the gated
-REOPEN (`if (g.uses_spstr_prefix)`, `if (g.uses_spstr_sub_block)`) is the cheap
-shape. (`swapcase!` is FREE: `sp_str_swapcase_bang` already exists.)
+(n2) **A poly/union ELEMENT read as a transform receiver** (the old (a2)) —
+`test_boxed_transform_poly_answer` is a live BUILDFAIL whose `x` is
+`(Int64 | SpStr)` (a ternary of `+1` and an SpStr): `x.strip`, `x.b`,
+`x.squeeze`, `x.tr_s("x","y")` have no union form, and the three helpers that
+already fire (`sp_center_s`, `sp_case_op0`, `sp_delete_any`) pick their GENERIC
+raising arm for a union argument, so the program would raise even when the
+runtime value is the SpStr. The cheapest honest shape is one gated
+`case`-dispatch helper per arity (0/1/2 args) with String/SpStr/else arms, reusing
+this iteration's `SpTr` for `tr_s` (only emitted with `uses_spstr_tr`); truncating
+`tr_s` or refusing the shape would cost the program.
 
-(d) **The frozen-mutator leftovers** measured with (b2) and still refused:
+(n3) **The frozen-mutator leftovers** measured with (b2): `[]=`/`setbyte`/
+`encode!` are NOT in the raise table because Ruby validates the index (or a
+keyword hash) BEFORE the frozen bit, so each needs its own index-range model;
 `test_frozen_mutation_arg_eval_order` stops on a Hash that `freeze`s its VALUE
-(the frozen bit does not flow into a container element yet — the `SpFrz`
-registry keys a Reference by `object_id`, so the element arm is the unblock);
-`[]=`/`setbyte`/`encode!` are NOT claimed by the raise table because the INDEX
-(or a keyword hash) is validated before the frozen bit, so each needs its own
-index-range model; `scrub!` stays with the shipped scrub arm (a clean frozen
-String answers the receiver untouched).
+(the `SpFrz` registry keys a Reference by `object_id`, so the container-element
+arm is the unblock); `scrub!` stays with the shipped scrub arm.
 
-**Closed at this iteration — (b2) the other mutators on a proven-frozen String**,
-together with the per-file pragma the rung needed to be honest. `concat`,
-`prepend`, `replace`, `force_encoding`, `<<`, `insert`, `delete_prefix!`,
-`delete_suffix!`, the zero-argument bang family, `chomp!`, `squeeze!`,
-`delete!`, `tr!`, `tr_s!`, `gsub!` and `sub!` now answer Ruby's `FrozenError`
-(when nothing converts or validates first, per the measured table in
-`experiments/2026-11-15-frozen-string-mutator-raises.md`), and the receiver and
-arguments are evaluated in Ruby's order before the raise. 3 REFUSED→PASS,
-manifest delta exactly 5 programs, 0 new DIFF. The rung also fixed two latent
-divergences: `"lit".frozen?` answered `true` in a file with NO pragma (CRuby:
-`false`), because the `fzl` node flag is Spinel's own always-freeze policy — the
-parser now records the PRAGMA per file (`nt_file_frozen_lit`) and both literal
-arms ask it — and a `cr_is_dir_path_call` walk over `str = str`'s self-pointing
-single write spun the emitter (now depth-bounded, with the single-write question
-answered from a once-built `(scope, name)` index).
+(n4) **`String#slice!` on a mutable `SpStr`** — `test_string_slice_bang_frozen`
+is refused at twelve sites, all `String#slice! on a receiver the mutable-String
+model does not carry` (its `t = +"hello world"; t.slice!(0)` half), so the
+`cr_recv_is_spstr_slice` gate needs the plain SpStr local arm (iteration 2 landed
+only the frozen/fresh shapes).
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a
 `spstr_globs` global that can hold a plain String, or one written by `||=`/`op=`,
 still refuses on: `cr_glob_spstr_recv` is the gate that claims only the all-SpStr
-slot), an `instance variable with
-a poly/unknown type` (164), the exception-class catch mapping (176 — PARKED,
-measured 14 PASS for 34 new divergences, do NOT re-run that probe; it is also why
-the nil arm's text is only observable at top level), pattern
-matching (79), lambda/proc (84), a keyword-argument hash in a positional position
-(51), a call on a class value (30), and the emitted-union MEMBER LIST (one `case`
-arm per member) that every poly-dispatch rung keeps asking for.
+slot), an `instance variable with a poly/unknown type` (164), the exception-class
+catch mapping (176 — PARKED, measured 14 PASS for 34 new divergences, do NOT
+re-run that probe), pattern matching (79), lambda/proc (84), a keyword-argument
+hash in a positional position (51), a call on a class value (30), and the
+emitted-union MEMBER LIST (one `case` arm per member) that every poly-dispatch
+rung keeps asking for.
 
 MEASUREMENT FACTS CARRIED: **`expect_agree` is STRICTER than
 `expect_diverge`** — the diverge pin only prints an advisory NOTE when a case
@@ -2938,6 +2960,12 @@ layer shallow; a StringNode keeps its bytes under `"content"`, not `"value"`;
 **`NoMethodError` is NOT a Crystal constant** — a raiser sets
 `g->uses_no_method_error = 1`; **a node walk over a local's single write must be
 depth-bounded** (`str = str` points the pair at itself and -O2 turns the
-recursion into an endless loop, not a stack overflow); and the corpus oracle runs
-CRuby 4.0.9 WITHOUT `--enable-frozen-string-literal`, so a String literal there
-is MUTABLE unless the FILE carries the pragma — `fzl` is NOT that fact.
+recursion into an endless loop, not a stack overflow); **`CRuby 4.0.9`'s `tr!`/
+`tr_s!` answer nil only when no character was TRANSLATED, and `delete!`
+intersects its selectors** (this iteration's probe tables); and the corpus oracle
+runs CRuby 4.0.9 WITHOUT `--enable-frozen-string-literal`, so a String literal
+there is MUTABLE unless the FILE carries the pragma — `fzl` is NOT that fact.
+Also carried: the pre-existing `uses_spstr_prefix` reopen defines
+`SpStr#delete(*others)` as a UNION over the selectors where Ruby INTERSECTS
+them; no corpus program reaches a two-selector non-bang `delete` on an `SpStr`
+(the manifest delta of a fix would prove it), so it is left as is.

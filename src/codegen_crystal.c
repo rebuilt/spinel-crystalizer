@@ -619,6 +619,15 @@ typedef struct {
   int uses_spstr_sub_block; /* sub/gsub with a block on a mutable SpStr: Ruby's
                            non-bang substitution answers a NEW String, and
                            Crystal defines it on String, not on the buffer. */
+  int uses_spstr_bang_more; /* chop!/squeeze!/lstrip!/rstrip!/delete!/
+                           delete_prefix!/delete_suffix! on a mutable SpStr:
+                           Crystal's String has none of them, so the gated
+                           reopen adds Ruby's in-place forms (nil when nothing
+                           changed). */
+  int uses_spstr_tr;    /* tr!/tr_s! (and a multi-selector delete!) on a
+                           mutable SpStr: the Ruby-faithful charset translator
+                           (charset ranges, `^` negation, positional mapping,
+                           tr_s' translation-region squeeze) is appended. */
   int uses_prefix_re;   /* start_with? with a Regexp candidate on a mutable
                            String/Symbol/poly receiver: the SpLM prefix
                            helpers are appended only then. */
@@ -29383,6 +29392,69 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "nil");
     return 1;
   }
+  /* Ruby's remaining in-place String mutators on a MUTABLE SpStr: Crystal's
+     String has no chop!/squeeze!/lstrip!/rstrip!/delete!/delete_prefix!/
+     delete_suffix!/tr!/tr_s! at all, and a plain String is immutable here. The
+     gated SpStr reopen supplies Ruby's answer (the receiver, or nil when nothing
+     changed — for tr!/tr_s! it is nil when no character was TRANSLATED, not
+     when the text happens to be equal). Only literal charset arguments are
+     claimed, so the emitted text is exactly what SpTr's parser reads, and only
+     a receiver the mutable-String model carries: a definite immutable String
+     keeps its named refusal (Crystal's literal is frozen while the corpus
+     oracle's is mutable, so guessing would be a divergence). */
+  if (recv >= 0 && block < 0 && !cr_user_method_ok(g, name, srt, 0) &&
+      cr_value_is_spstr(g, recv) &&
+      (sp_streq(name, "chop!") || sp_streq(name, "squeeze!") ||
+       sp_streq(name, "lstrip!") || sp_streq(name, "rstrip!") ||
+       sp_streq(name, "delete!") || sp_streq(name, "delete_prefix!") ||
+       sp_streq(name, "delete_suffix!") || sp_streq(name, "tr!") ||
+       sp_streq(name, "tr_s!"))) {
+    int ok = 1;
+    if (sp_streq(name, "chop!") || sp_streq(name, "lstrip!") ||
+        sp_streq(name, "rstrip!"))
+      ok = argc == 0;
+    else if (sp_streq(name, "squeeze!") || sp_streq(name, "delete!"))
+      ok = sp_streq(name, "squeeze!") ? 1 : argc >= 1;
+    else if (sp_streq(name, "delete_prefix!") || sp_streq(name, "delete_suffix!"))
+      ok = argc == 1 && comp_ntype(g->c, argv[0]) == TY_STRING &&
+           !cr_value_is_spstr(g, argv[0]) && !cr_read_is_spstr(g, argv[0]);
+    else
+      ok = argc == 2;
+    /* Every charset argument must be a LITERAL: SpTr parses the Ruby charset
+       text (ranges, `^`, escapes), which a computed value cannot be checked
+       against here, and Crystal's own squeeze needs the lone-`^` rewrite. */
+    for (int i = 0; i < argc && ok; i++) {
+      if (sp_streq(name, "delete_prefix!") || sp_streq(name, "delete_suffix!"))
+        continue;
+      const char *cs = nt_kind(g->nt, argv[i]) == NK_StringNode
+                       ? nt_str(g->nt, argv[i], "content") : NULL;
+      if (!cs) ok = 0;
+    }
+    if (ok) {
+      g->uses_spstr_bang_more = 1;
+      if (sp_streq(name, "delete!") || sp_streq(name, "tr!") ||
+          sp_streq(name, "tr_s!"))
+        g->uses_spstr_tr = 1;
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ".%s(", name);
+      for (int i = 0; i < argc; i++) {
+        if (i) buf_puts(b, ", ");
+        if (sp_streq(name, "delete_prefix!") || sp_streq(name, "delete_suffix!")) {
+          cr_emit_expr(g, argv[i], b);
+          continue;
+        }
+        const char *cs = nt_str(g->nt, argv[i], "content");
+        /* A lone "^" is a literal caret in Ruby's charsets; Crystal's own
+           squeeze reads it as the negation of the empty set. */
+        if (sp_streq(name, "squeeze!") && cs && sp_streq(cs, "^"))
+          cr_emit_charset_literal(b, "\\^", 0);
+        else
+          cr_emit_charset_literal(b, cs, 0);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's String#setbyte(i, v) writes byte i of the receiver in place and
      answers the VALUE (not the byte). Crystal has no setbyte, so the gated
      helper seeks in the mutable SpStr's buffer. A receiver the emitter types
@@ -46028,6 +46100,198 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  def gsub(pat, &block : String -> String) : String\n"
     "    to_s.gsub(pat) { |m| block.call(m) }\n"
+    "  end\n"
+    "end\n\n");
+
+  /* Ruby's remaining in-place String mutators on a MUTABLE SpStr. Crystal's
+     String has no chop!/squeeze!/lstrip!/rstrip!/delete!/delete_prefix!/
+     delete_suffix! at all, and a plain String cannot be mutated here, so the
+     buffer gets them. Ruby's answer is the receiver, or nil when nothing
+     changed (`delete_prefix!("")` included). Ruby's `delete` takes the
+     INTERSECTION of its selectors and treats `^` as a complement (measured on
+     CRuby 4.0.9), which Crystal's delete cannot express. Reopened only when
+     such a call was emitted. */
+  if (g.uses_spstr_bang_more) buf_puts(&b,
+    "class SpStr\n"
+    "  def chop! : SpStr?\n"
+    "    old = @io.to_s\n"
+    "    n = old.ends_with?(\"\\r\\n\") ? old[0, old.size - 2] : (old.empty? ? old : old[0, old.size - 1])\n"
+    "    return nil if n == old\n"
+    "    @io.clear; @io << n\n"
+    "    self\n"
+    "  end\n"
+    "  def squeeze! : SpStr?\n"
+    "    old = @io.to_s\n"
+    "    n = old.squeeze\n"
+    "    return nil if n == old\n"
+    "    @io.clear; @io << n\n"
+    "    self\n"
+    "  end\n"
+    "  def squeeze!(*sets : String) : SpStr?\n"
+    "    old = @io.to_s\n"
+    "    n = old.squeeze(*sets)\n"
+    "    return nil if n == old\n"
+    "    @io.clear; @io << n\n"
+    "    self\n"
+    "  end\n"
+    "  def lstrip! : SpStr?\n"
+    "    old = @io.to_s\n"
+    "    n = old.lstrip\n"
+    "    return nil if n == old\n"
+    "    @io.clear; @io << n\n"
+    "    self\n"
+    "  end\n"
+    "  def rstrip! : SpStr?\n"
+    "    old = @io.to_s\n"
+    "    n = old.rstrip\n"
+    "    return nil if n == old\n"
+    "    @io.clear; @io << n\n"
+    "    self\n"
+    "  end\n"
+    "  def delete!(*sets : String) : SpStr?\n"
+    "    old = @io.to_s\n"
+    "    n = String.build { |io| old.each_char { |c| io << c unless SpTr.match_all?(sets, c) } }\n"
+    "    return nil if n == old\n"
+    "    @io.clear; @io << n\n"
+    "    self\n"
+    "  end\n"
+    "  def delete_prefix!(p : String) : SpStr?\n"
+    "    old = @io.to_s\n"
+    "    n = old.lchop(p)\n"
+    "    return nil if n == old\n"
+    "    @io.clear; @io << n\n"
+    "    self\n"
+    "  end\n"
+    "  def delete_suffix!(p : String) : SpStr?\n"
+    "    old = @io.to_s\n"
+    "    n = old.rchop(p)\n"
+    "    return nil if n == old\n"
+    "    @io.clear; @io << n\n"
+    "    self\n"
+    "  end\n"
+    "  def tr!(from : String, to : String) : SpStr?\n"
+    "    old = @io.to_s\n"
+    "    return nil unless SpTr.any?(old, from)\n"
+    "    n = SpTr.translate(old, from, to)\n"
+    "    @io.clear; @io << n\n"
+    "    self\n"
+    "  end\n"
+    "  def tr_s!(from : String, to : String) : SpStr?\n"
+    "    old = @io.to_s\n"
+    "    return nil unless SpTr.any?(old, from)\n"
+    "    n = SpTr.translate_squeeze(old, from, to)\n"
+    "    @io.clear; @io << n\n"
+    "    self\n"
+    "  end\n"
+    "end\n\n");
+
+  /* Ruby's charset translation for a mutable String (tr!/tr_s!/delete!). Ruby
+     expands `X-Y` ranges and backslash escapes in both sets, treats a leading
+     `^` as the complement (a lone `^` is a literal caret), maps the from-set
+     POSITIONALLY onto the to-set (a shorter to-set repeats its last char, an
+     empty one deletes), and `tr_s!` additionally squeezes runs of characters
+     that CAME FROM THE TRANSLATION (`"abca".tr_s("a","b")` is "bbcb"). Neither
+     negation nor positional mapping exists in Crystal's own `tr`, so the
+     emitted helper is the translated text; the in-place nil rule (nil when no
+     character was translated) lives in SpStr's tr!/tr_s!. Appended only when
+     used. */
+  if (g.uses_spstr_tr) buf_puts(&b,
+    "module SpTr\n"
+    "  def self.expand(s : String) : Array(Char)\n"
+    "    out = [] of Char\n"
+    "    cs = s.chars\n"
+    "    i = 0\n"
+    "    while i < cs.size\n"
+    "      c = cs[i]\n"
+    "      if c == '\\\\' && i + 1 < cs.size\n"
+    "        i += 1\n"
+    "        e = cs[i]\n"
+    "        out << case e\n"
+    "               when 'n' then '\\n'\n"
+    "               when 't' then '\\t'\n"
+    "               when 'r' then '\\r'\n"
+    "               when 'f' then '\\f'\n"
+    "               when 'v' then '\\v'\n"
+    "               when 's' then ' '\n"
+    "               else e\n"
+    "               end\n"
+    "        i += 1\n"
+    "        next\n"
+    "      end\n"
+    "      if i + 2 < cs.size && cs[i + 1] == '-'\n"
+    "        a = cs[i]\n"
+    "        z = cs[i + 2]\n"
+    "        if a <= z\n"
+    "          (a..z).each { |ch| out << ch }\n"
+    "          i += 3\n"
+    "          next\n"
+    "        end\n"
+    "      end\n"
+    "      out << c\n"
+    "      i += 1\n"
+    "    end\n"
+    "    out\n"
+    "  end\n"
+    "  def self.comp?(from : String) : Bool\n"
+    "    from.size > 1 && from[0] == '^'\n"
+    "  end\n"
+    "  def self.matches?(sel : String, c : Char) : Bool\n"
+    "    comp?(sel) ? !expand(sel[1..]).includes?(c) : expand(sel).includes?(c)\n"
+    "  end\n"
+    "  def self.match_all?(sets, c : Char) : Bool\n"
+    "    return false if sets.size == 0\n"
+    "    sets.all? { |sel| matches?(sel, c) }\n"
+    "  end\n"
+    "  def self.any?(s : String, from : String) : Bool\n"
+    "    fset = expand(comp?(from) ? from[1..] : from)\n"
+    "    s.each_char.any? { |c| fset.includes?(c) != comp?(from) }\n"
+    "  end\n"
+    "  def self.translate(s : String, from : String, to : String) : String\n"
+    "    comp = comp?(from)\n"
+    "    fset = expand(comp ? from[1..] : from)\n"
+    "    tset = expand(to)\n"
+    "    out = String::Builder.new\n"
+    "    s.each_char do |c|\n"
+    "      if comp\n"
+    "        if fset.includes?(c)\n"
+    "          out << c\n"
+    "        elsif !tset.empty?\n"
+    "          out << tset[-1]\n"
+    "        end\n"
+    "      else\n"
+    "        idx = fset.index(c)\n"
+    "        if idx\n"
+    "          out << tset[Math.min(idx, tset.size - 1)] unless tset.empty?\n"
+    "        else\n"
+    "          out << c\n"
+    "        end\n"
+    "      end\n"
+    "    end\n"
+    "    out.to_s\n"
+    "  end\n"
+    "  def self.translate_squeeze(s : String, from : String, to : String) : String\n"
+    "    comp = comp?(from)\n"
+    "    fset = expand(comp ? from[1..] : from)\n"
+    "    tset = expand(to)\n"
+    "    out = String::Builder.new\n"
+    "    last : Char? = nil\n"
+    "    prev_aff = false\n"
+    "    s.each_char do |c|\n"
+    "      aff = comp ? !fset.includes?(c) : fset.includes?(c)\n"
+    "      mapped : Char? = nil\n"
+    "      if aff\n"
+    "        mapped = tset.empty? ? nil : (comp ? tset[-1] : tset[Math.min(fset.index(c).not_nil!, tset.size - 1)])\n"
+    "      else\n"
+    "        mapped = c\n"
+    "      end\n"
+    "      next if mapped.nil?\n"
+    "      m = mapped.not_nil!\n"
+    "      next if aff && prev_aff && last == m\n"
+    "      out << m\n"
+    "      last = m\n"
+    "      prev_aff = aff\n"
+    "    end\n"
+    "    out.to_s\n"
     "  end\n"
     "end\n\n");
 

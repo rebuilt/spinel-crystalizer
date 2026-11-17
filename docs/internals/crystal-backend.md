@@ -23352,3 +23352,41 @@ adoption until the next driver-owned full run. `make test` ran for the
 shared-code change (parser + node table): every suite that ran passed, and its
 one `rbs-seed` failure is the pre-existing environmental `crypt` EINVAL,
 reproduced at HEAD with byte-identical C emission.
+
+**Phase: the remaining mutable-String in-place mutators** (driver iteration 1,
+2026-11-17). Crystal's `String` has no `chop!`, `squeeze!`, `lstrip!`,
+`rstrip!`, `delete!`, `delete_prefix!`, `delete_suffix!`, `tr!` or `tr_s!` at
+all, so every one of them was a named refusal even on a mutable `SpStr`. The
+gated reopen `if (g->uses_spstr_bang_more)` now gives the buffer Ruby's in-place
+forms, and `if (g->uses_spstr_tr)` appends the `SpTr` charset translator that
+`delete!`/`tr!`/`tr_s!` need. Three measured rules drive that translator, none
+of them Crystal's own behaviour: a leading `^` in the from-set is a COMPLEMENT
+(a lone `^` is a literal caret), the from-set maps POSITIONALLY onto the to-set
+(a shorter to-set repeats its last char, an empty one deletes), and `tr_s!`
+squeezes runs of characters that came from the translation (`"abca".tr_s("a",
+"b")` is `bbcb`, not `bbc`). `delete!` takes the INTERSECTION of its selectors
+(Ruby's `"hello".delete!("lo","o")` is `"hell"`; Crystal's own `delete(a,b)`
+ignores the extra arguments), and `tr!`/`tr_s!` answer nil only when no
+character was TRANSLATED — `"aab".tr!("a","a")` is `"aab"`, not nil — while
+the other seven answer nil when the text did not change. The emitter claims the
+nine names only on a receiver the mutable-String model carries
+(`cr_value_is_spstr`) and only with literal charset arguments, so the text
+`SpTr` parses is exactly what the source wrote; a definite immutable String
+keeps its named refusal (Crystal's literal is frozen, the corpus oracle's is
+mutable). Measured: manifest delta exactly 6 programs (2,148 → 2,154 emitted) —
+**5 REFUSED→PASS** (`test_string_squeeze_empty_set`,
+`test_string_delete_prefix_suffix_bang`,
+`test_range_begin_end_polyarr_include_delete_bang`,
+`test_issue_3227_bang_mutators`, `test_string_bang_mutators`) and one honest
+REFUSED→BUILDFAIL exposure (`test_loop_size_hoist_mutators`, whose next seam is
+a Range index read on an `SpStr`, `s[1..]`, which no SpStr arm carries); 0 new
+DIFF. The same turn measured and recorded that the multi-SET and empty-set
+`squeeze` the handoff worried about already agree with CRuby, so no `String`
+behaviour was re-implemented. Gate green: build, refusal gate, emission
+manifest, DIFF inventory (32 rows), difference ledger
+(`agree=117 refuse=17 diverge=0`). Counts at HEAD: **PASS 2,009 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 111 / REFUSED 7,005**; the baseline still equals the 1,991
+adoption until the next driver-owned full run. `make test` not run: only
+`src/codegen_crystal.c` changed, which the C backend never reads.
+`experiments/2026-11-17-spstr-bang-mutator-family.md` has the probe tables and
+the CRuby-validated model.
