@@ -1,6 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 1 of the resumed loop — item (c): **the
+Last updated: 2026-11-17 (driver iteration 2 — item (n1): **a Range index READ
+on a mutable `SpStr`**, the one exposure the bang-mutator rung left.
+`SpStr#[]` existed only as `[](i : Int)`, so `s.replace(s[1..])` emitted
+`s[(1_i64..)]` and failed to build. A gated `if (g->uses_str_range)` helper
+(`sp_str_range` with String / SpStr / `String | SpStr` overloads over Crystal's
+`String#[]?`) now answers Ruby's slice, and the pair form keeps `sp_mut_slice`,
+whose negative-length nil is already Ruby's rule (Crystal raises
+`ArgumentError`). Measured on CRuby 4.0.9 first: 24 range shapes and 13 pair
+shapes, 0 mismatches. The claim lives in `cr_emit_call_special`'s mutable-SpStr
+mutator block — a first arm placed in `cr_emit_index_call` never fired, because
+that block answers `[]` first (DBG-confirmed: zero index calls for the node) —
+plus a second arm in `cr_emit_index_call` for the `slice(1..2)` alias, which
+builds an `[]` call directly. Manifest delta is EXACTLY **one program**
+(`test_loop_size_hoist_mutators`, hash-only), which goes **BUILDFAIL→PASS**
+byte-identical to CRuby; the one-program subset through
+`scripts/crystal_corpus.sh` reports PASS, so nothing else can move; 0 new DIFF,
+nothing owed. Gate green (build, refusal gate, manifest 2,154 emitted / 9,159,
+inventory clean at 32 rows, ledger agree=117/refuse=17/diverge=0). Counts at
+HEAD: **PASS 2,010 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,005**;
+the baseline still equals the 1,991 adoption until the next driver-owned full
+run. `make test` not run: only `src/codegen_crystal.c` changed, which the C
+backend never reads. `experiments/2026-11-17-spstr-range-index.md` has the
+probes and the dead-end arm.
+
+Earlier — last updated: 2026-11-17 (driver iteration 1 of the resumed loop — item (c): **the
 remaining mutable-String in-place mutators**. Crystal's `String` has no `chop!`,
 `squeeze!`, `lstrip!`, `rstrip!`, `delete!`, `delete_prefix!`, `delete_suffix!`,
 `tr!` or `tr_s!`, so all nine were named refusals even on a mutable `SpStr`. A
@@ -2881,40 +2905,35 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Counts at HEAD (this file's top block describes **the remaining mutable-String
-in-place mutators**): **PASS 2,009 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 111 /
+Counts at HEAD (this file's top block describes **a Range index read on a
+mutable `SpStr`**): **PASS 2,010 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
 REFUSED 7,005**, manifest **2,154 emitted / 9,159**, inventory clean at **32
 rows (26 structural, 6 environmental, 0 fixable)**, NOTHING owed.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`), so the uncounted gains since it are "credit against HEAD"
-until the next driver-owned run confirms 2,009; do NOT re-baseline from a subset.
+until the next driver-owned run confirms 2,010; do NOT re-baseline from a subset.
 
 Next, ranked by measured cost, cheapest first. Take ONE.
 
-(n1) **A Range index READ on a mutable `SpStr`** (`s = +"abcd"; s.replace(s[1..])`).
-`SpStr#[]` exists only as `[](i : Int)` (`src/crystal_runtime.h:528`, returning
-`to_s[i, 1]?`), so a range read emits `s[1..]` and build-errors with `expected
-argument #1 to 'SpStr#[]' to be Int, not Range(Int64, Nil)`. This is the exact
-next seam of `test_loop_size_hoist_mutators` (this iteration's one exposure) and
-it is a two-line gated reopen: `def [](r : Range) : String?; @io.to_s[r]?; end`
-plus the `[](start, len)` pair form, both spelled with `[]?` because iteration
-549 already probed that Crystal's `String#[]?` range answers agree with Ruby's
-nil for a start outside `[-len, len]`. The flag must be a NEW `uses_spstr_index`
-set by an emitter arm on `[]`/`slice` with a Range (or two-integer) argument and
-a `cr_value_is_spstr` receiver — `SpStr` is in the UNCONDITIONAL prelude, so
-adding the overload there would re-emit all 2,154 programs. Measure the affected
-set (`.replace(`/`.slice(` on SpStr locals) before landing.
+(n1) **`String#slice!` on a plain mutable `SpStr`** — `test_string_slice_bang_frozen`
+is refused at twelve sites, all `String#slice! on a receiver the mutable-String
+model does not carry` (its `t = +"hello world"; t.slice!(0)` half), so
+`cr_recv_is_spstr_slice` (`src/codegen_crystal.c:5029`) needs the plain SpStr
+local arm (`cr_value_is_spstr` / `cr_read_is_spstr`) — the frozen and fresh
+shapes are already there, the `sp_str_slice_bang*` helpers already handle the
+argument kinds (Integer / Range / String). Measure the affected set
+(`.slice!(` programs) and check the twelve sites are the same program's.
 
-(n2) **A poly/union ELEMENT read as a transform receiver** (the old (a2)) —
-`test_boxed_transform_poly_answer` is a live BUILDFAIL whose `x` is
-`(Int64 | SpStr)` (a ternary of `+1` and an SpStr): `x.strip`, `x.b`,
-`x.squeeze`, `x.tr_s("x","y")` have no union form, and the three helpers that
-already fire (`sp_center_s`, `sp_case_op0`, `sp_delete_any`) pick their GENERIC
-raising arm for a union argument, so the program would raise even when the
-runtime value is the SpStr. The cheapest honest shape is one gated
-`case`-dispatch helper per arity (0/1/2 args) with String/SpStr/else arms, reusing
-this iteration's `SpTr` for `tr_s` (only emitted with `uses_spstr_tr`); truncating
-`tr_s` or refusing the shape would cost the program.
+(n2) **A poly/union ELEMENT read as a transform receiver** — `test_boxed_transform_poly_answer`
+is a live BUILDFAIL whose `x` is `(Int64 | SpStr)` (a ternary of `+1` and an
+SpStr): `x.strip`, `x.b`, `x.squeeze`, `x.tr_s("x","y")` have no union form, and
+the three helpers that already fire (`sp_center_s`, `sp_case_op0`,
+`sp_delete_any`) pick their GENERIC raising arm for a union argument, so the
+program would raise even when the runtime value is the SpStr. The cheapest
+honest shape is one gated `case`-dispatch helper per arity (0/1/2 args) with
+String/SpStr/else arms, reusing the `SpTr` charset translator for `tr_s` (only
+emitted with `uses_spstr_tr`); truncating `tr_s` or refusing the shape would
+cost the program.
 
 (n3) **The frozen-mutator leftovers** measured with (b2): `[]=`/`setbyte`/
 `encode!` are NOT in the raise table because Ruby validates the index (or a
@@ -2922,12 +2941,6 @@ keyword hash) BEFORE the frozen bit, so each needs its own index-range model;
 `test_frozen_mutation_arg_eval_order` stops on a Hash that `freeze`s its VALUE
 (the `SpFrz` registry keys a Reference by `object_id`, so the container-element
 arm is the unblock); `scrub!` stays with the shipped scrub arm.
-
-(n4) **`String#slice!` on a mutable `SpStr`** — `test_string_slice_bang_frozen`
-is refused at twelve sites, all `String#slice! on a receiver the mutable-String
-model does not carry` (its `t = +"hello world"; t.slice!(0)` half), so the
-`cr_recv_is_spstr_slice` gate needs the plain SpStr local arm (iteration 2 landed
-only the frozen/fresh shapes).
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a

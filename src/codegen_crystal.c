@@ -864,6 +864,8 @@ typedef struct {
   int uses_unpack;      /* String#unpack1 likewise. */
   int uses_str_tail;    /* String#[i..] in a nil-tolerant spot was emitted;
                            the nil-answering tail helper is appended. */
+  int uses_str_range;   /* `s[range]` on a MUTABLE SpStr was emitted; the
+                           String#[]? range helper is appended only then. */
   int uses_str_strip;   /* String#strip/lstrip/rstrip was emitted; the Ruby
                            conformant (NUL-aware) trim helpers are appended
                            only then. */
@@ -23152,6 +23154,28 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+    /* Ruby's `s[range]` on a MUTABLE String: Crystal's SpStr has only an
+       integer index, so the slice goes through sp_str_range, which answers
+       Ruby's nil for a range starting outside [-len, len] and the slice
+       otherwise (Crystal's String#[]? agrees on every probed shape). A
+       nil-intolerant read asserts, the answer its out-of-range Crystal
+       spelling has today. */
+    if (argc == 1 &&
+        (rt == TY_STRBUF || cr_value_is_spstr(g, recv) ||
+         cr_read_is_spstr_param(g, recv)) &&
+        nt_kind(g->nt, argv[0]) == NK_RangeNode &&
+        !cr_user_method_ok(g, name, rt, 0)) {
+      int svr2 = g->nil_ok; g->nil_ok = 0;
+      g->uses_str_range = 1;
+      buf_puts(b, "sp_str_range(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      if (!svr2) buf_puts(b, ".not_nil!");
+      g->nil_ok = svr2;
+      return 1;
+    }
     /* Ruby's `s[i..]` answers nil when i is past the end (and "" exactly at
        it); Crystal's open-Range read raises IndexError. In a nil-tolerant
        context the read goes through the helper, which answers Ruby's nil or
@@ -29646,6 +29670,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         (cr_str_keyed_hash(comp_ntype(g->c, argv[1])) ||
          nt_kind(g->nt, argv[1]) == NK_HashNode))) {
     if (sp_streq(name, "[]") && argc == 1) {
+      /* Ruby's `s[range]`: SpStr has only an integer index, so the slice goes
+         through sp_str_range, which answers Ruby's nil for a range starting
+         outside [-len, len] and the slice otherwise (Crystal's String#[]?
+         agrees on every probed shape). */
+      if (nt_kind(g->nt, argv[0]) == NK_RangeNode ||
+          comp_ntype(g->c, argv[0]) == TY_RANGE) {
+        g->uses_str_range = 1;
+        buf_puts(b, "sp_str_range(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        return 1;
+      }
       cr_emit_recv(g, recv, b);
       buf_puts(b, "[");
       cr_emit_expr(g, argv[0], b);
@@ -47692,6 +47730,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_str_tail(s : SpStr, i : Int) : String?\n"
     "  sp_str_tail(s.to_s, i)\n"
+    "end\n\n");
+
+  /* Ruby's `s[range]` slice on a MUTABLE String (see the Range arm in
+     cr_emit_call): Crystal's SpStr has only an integer index, and Crystal's
+     String#[]? range form agrees with Ruby over every probed shape (a start
+     outside [-len, len] answers nil, a begin past the end of the range "" or
+     the clamped slice). Appended only when used. */
+  if (g.uses_str_range) buf_puts(&b,
+    "def sp_str_range(s : String, r : Range) : String?\n"
+    "  s[r]?\n"
+    "end\n"
+    "def sp_str_range(s : SpStr, r : Range) : String?\n"
+    "  s.to_s[r]?\n"
+    "end\n"
+    "def sp_str_range(s : String | SpStr, r : Range) : String?\n"
+    "  s.is_a?(SpStr) ? s.to_s[r]? : s[r]?\n"
     "end\n\n");
 
   /* Ruby-conformant String trims (see the strip arm in cr_emit_call). Ruby

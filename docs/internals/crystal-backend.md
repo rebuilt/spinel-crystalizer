@@ -23390,3 +23390,26 @@ adoption until the next driver-owned full run. `make test` not run: only
 `src/codegen_crystal.c` changed, which the C backend never reads.
 `experiments/2026-11-17-spstr-bang-mutator-family.md` has the probe tables and
 the CRuby-validated model.
+
+*2026-11-17 (phase: mutable-String range reads).* `SpStr` had only
+`[](i : Int)`, so a Range read on a mutable String (`s.replace(s[1..])`, the
+one exposure the bang-mutator rung left) emitted `s[(1_i64..)]` and failed to
+build. A gated `if (g->uses_str_range)` helper (`sp_str_range`, String / SpStr /
+`String | SpStr` overloads over Crystal's `String#[]?`) now answers Ruby's
+slice; the pair form keeps the existing `sp_mut_slice`, whose negative-length
+nil (Crystal raises `ArgumentError`) is already Ruby's rule. Measured on CRuby
+4.0.9 first: 24 range shapes and 13 pair shapes, 0 mismatches. The claim lives
+in the mutable-SpStr mutator block of `cr_emit_call_special` (a first arm in
+`cr_emit_index_call` never fired — that block answers `[]` first) plus a second
+arm in `cr_emit_index_call` for the `slice(1..2)` alias, which builds an `[]`
+call directly. Manifest delta is EXACTLY one program
+(`test_loop_size_hoist_mutators`, hash-only), which goes **BUILDFAIL→PASS**
+byte-identical to CRuby; that one-program subset through
+`scripts/crystal_corpus.sh` reports PASS, so no other program can move. 0 new
+DIFF. Gate green (build, refusal gate, manifest 2,154 emitted / 9,159,
+inventory clean at 32 rows, ledger `agree=117 refuse=17 diverge=0`). Counts at
+HEAD: **PASS 2,010 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,005**;
+the baseline still equals the 1,991 adoption until the next driver-owned full
+run. `make test` not run: only `src/codegen_crystal.c` and
+`src/crystal_runtime.h`-free emitter code changed, which the C backend never
+reads. `experiments/2026-11-17-spstr-range-index.md` has the probe tables.
