@@ -454,6 +454,12 @@ typedef struct {
                            kind) or on a poly receiver went through
                            sp_covers_any (Ruby's endpoint walk and its false
                            for an incomparable value). */
+  int uses_includes_any; /* Range#include?/#member? on a non-String range with
+                            an argument Crystal's includes? cannot type (and
+                            Range#=== with such an operand) went through
+                            sp_includes_any/sp_eqq_any: Ruby's r_cover_p value
+                            test, and false for a non-String argument against
+                            a String range. */
   int reopens_string; /* the program declares `class String` (a reopened
                          builtin). Redefining one of its methods breaks Crystal's
                          own stdlib uses of it, so the String-iterator arms keep
@@ -26054,6 +26060,64 @@ static int cr_cover_needs_any(CrGen *g, int recv, int arg) {
   return 0;
 }
 
+/* The array-literal node behind an element read (`[...][i]`), directly or
+   through a local whose only write is that read. -1 when the value is not
+   statically an element of a fresh array literal. */
+static int cr_elem_read_literal(CrGen *g, int id) {
+  int r = id;
+  for (int d = 0; d < 4 && r >= 0 && nt_kind(g->nt, r) == NK_ParenthesesNode; d++)
+    r = nt_ref(g->nt, r, "body");
+  int v = cr_local_single_write_value(g, r);
+  if (v >= 0) r = v;
+  for (int d = 0; d < 4 && r >= 0 && nt_kind(g->nt, r) == NK_ParenthesesNode; d++)
+    r = nt_ref(g->nt, r, "body");
+  if (r < 0 || nt_kind(g->nt, r) != NK_CallNode) return -1;
+  const char *nm = nt_str(g->nt, r, "name");
+  if (!nm || !sp_streq(nm, "[]")) return -1;
+  int argc = 0;
+  call_args(g->nt, r, &argc);
+  if (argc != 1) return -1;
+  int base = nt_ref(g->nt, r, "receiver");
+  if (base < 0 || nt_kind(g->nt, base) != NK_ArrayNode) return -1;
+  return base;
+}
+
+/* Ruby's Range#include?/#member? on a NON-String range is the VALUE test
+   (r_cover_p), and Range#=== is `cover?` semantics; Crystal's Range#includes?
+   is that value test already for a comparable argument, but it cannot even
+   TYPE a Range, a container or another scalar kind. Those shapes go through
+   sp_includes_any/sp_eqq_any. A definite numeric argument against a numeric
+   range keeps Crystal's own spelling; an include?/member? on a STRING range
+   keeps its own path (the String#upto walk), while `===` on a String range is
+   the value test and may take the helper. */
+static int cr_includes_needs_any(CrGen *g, int recv, int arg, int eqq) {
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  TyKind at = arg >= 0 ? comp_ntype(g->c, arg) : TY_UNKNOWN;
+  if (rt == TY_RANGE)
+    return !(at == TY_INT || at == TY_FLOAT || at == TY_BIGINT);
+  if (eqq && rt == TY_STR_RANGE)
+    return !(at == TY_STRING || at == TY_STRBUF || at == TY_INT ||
+             at == TY_FLOAT || at == TY_BIGINT);
+  if (rt != TY_POLY && rt != TY_UNKNOWN) return 0;
+  /* A poly receiver can be any builtin (or a user object with its own
+     method, which the caller excludes). Claim only an argument Crystal cannot
+     type on every arm and never a String-ish one: the helper's String arms
+     and a String-range receiver would need Ruby's String#upto walk. */
+  if (at == TY_RANGE || at == TY_STR_RANGE) return 1;
+  if (at != TY_POLY && at != TY_UNKNOWN) return 0;
+  int lit = cr_elem_read_literal(g, arg);
+  if (lit < 0) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, lit, "elements", &n);
+  if (!els || n <= 0) return 0;
+  for (int i = 0; i < n; i++) {
+    TyKind t = comp_ntype(g->c, els[i]);
+    if (t == TY_STRING || t == TY_STRBUF || t == TY_POLY || t == TY_UNKNOWN)
+      return 0;
+  }
+  return 1;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -26864,6 +26928,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's Range#include?/#member? on a NON-String range is the VALUE test
+     (r_cover_p), not the String#upto walk, and Crystal's `includes?` cannot
+     type a Range/container/poly argument. Those go through sp_includes_any,
+     a run-time kind dispatch whose Range arm is the same value test (a Range
+     argument compares with an endpoint like any incomparable value: false,
+     probed). A program method of the name keeps its own dispatch. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      (sp_streq(name, "include?") || sp_streq(name, "member?")) &&
+      !cr_any_method_named(g, name) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      cr_includes_needs_any(g, recv, argv[0], 0)) {
+    g->uses_includes_any = 1;
+    g->uses_cover_any = 1;
+    g->uses_cmp_any = 1;
+    g->uses_eql = 1;
+    g->uses_no_method_error = 1;
+    g->uses_class_render_type_error = 1;
+    buf_puts(b, "sp_includes_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_printf(b, ", \"%s\")", name);
     return 1;
   }
   /* IO#readpartial(length): Ruby checks a negative length FIRST (before any
@@ -35744,6 +35832,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       TyKind aty = comp_ntype(g->c, argv[0]);
       int ok = et == TY_RANGE ? (aty == TY_INT || aty == TY_FLOAT || aty == TY_BIGINT)
                               : (aty == TY_STRING || aty == TY_STRBUF);
+      /* Ruby's Range#=== is `cover?` semantics (r_cover_p), NOT include?'s
+         String#upto walk, so the operand only needs an endpoint comparison;
+         an operand Crystal cannot type takes the Ruby-faithful helper. */
+      if (!ok && cr_includes_needs_any(g, recv, argv[0], 1)) {
+        g->uses_includes_any = 1;
+        g->uses_cover_any = 1;
+        g->uses_cmp_any = 1;
+        g->uses_no_method_error = 1;
+        buf_puts(b, "sp_eqq_any(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        return 1;
+      }
       if (!ok) {
         cr_mark_unsupported(g, id, "=== against a Range with a foreign-typed operand "
                                    "(Crystal compares it to the endpoints)");
@@ -35756,6 +35859,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "===") &&
       cr_emit_eqq_poly(g, recv, argv[0], b))
     return 1;
+
+  /* A POLY/UNION receiver's `===` whose operand is a Range (or a non-String
+     mixed-literal element, which may be one): Crystal's `===` on the union
+     includes Range#===, and THAT cannot type such an operand. sp_eqq_any
+     dispatches at run time -- a Range receiver is Ruby's Range#=== (cover?
+     semantics), every other kind keeps Crystal's `===` (Ruby's Object#===,
+     `==`). */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "===") &&
+      !cr_any_method_named(g, "===") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      cr_includes_needs_any(g, recv, argv[0], 1)) {
+    g->uses_includes_any = 1;
+    g->uses_cover_any = 1;
+    g->uses_cmp_any = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_eqq_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
 
   /* Ruby's INSTANCE `===` is rb_equal: object identity first, THEN the
      program's own `==`, its answer tested for truthiness. Crystal's Object#===
@@ -48469,6 +48594,48 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    raise NoMethodError.new(\"undefined method 'cover?' for \" +\n"
     "                            (r.nil? ? \"nil\" : \"an instance of \" + sp_ruby_class_name(r)))\n"
+    "  end\n"
+    "end\n\n");
+
+  if (g.uses_includes_any) buf_puts(&b,
+    /* Ruby's Range#include?/#member? on a NON-String range is the VALUE test
+       (r_cover_p), and Range#=== is `cover?` semantics; Crystal's includes?
+       is that test but cannot type a Range/container/poly argument. A
+       String-range receiver answers Ruby's `false` for a non-String argument
+       (probed); a String-ish one never reaches here (the emitter keeps it on
+       its own path), so the arm is the non-String rule. */
+    "def sp_incl_range(r, x) : Bool\n"
+    "  return false if r.begin.is_a?(String)\n"
+    "  return false if x.is_a?(Range)\n"
+    "  sp_cover_value(r.begin, r.end, r.excludes_end?, x)\n"
+    "end\n\n"
+    "def sp_includes_any(r, x, mname : String) : Bool\n"
+    "  case r\n"
+    "  when Range\n"
+    "    sp_incl_range(r, x)\n"
+    "  when Array\n"
+    "    r.includes?(x)\n"
+    "  when Hash\n"
+    "    r.each_key.any? { |k| sp_eql(k, x) }\n"
+    "  when String\n"
+    "    if x.is_a?(String)\n"
+    "      r.includes?(x)\n"
+    "    else\n"
+    "      raise TypeError.new(\"no implicit conversion of \" +\n"
+    "                          (x.nil? ? \"nil\" : sp_ruby_class_name(x)) +\n"
+    "                          \" into String\")\n"
+    "    end\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method '\" + mname + \"' for \" +\n"
+    "                            (r.nil? ? \"nil\" : \"an instance of \" + sp_ruby_class_name(r)))\n"
+    "  end\n"
+    "end\n\n"
+    "def sp_eqq_any(r, x) : Bool\n"
+    "  case r\n"
+    "  when Range\n"
+    "    x.is_a?(Range) ? false : sp_cover_value(r.begin, r.end, r.excludes_end?, x)\n"
+    "  else\n"
+    "    r === x\n"
     "  end\n"
     "end\n\n");
 

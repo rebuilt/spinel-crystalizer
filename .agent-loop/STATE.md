@@ -1,6 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 10 of this loop run — the
+Last updated: 2026-11-17 (driver iteration 11 of this loop run — the
+**union-ARGUMENT slice** continues: `Range#include?`/`#member?`/`#===`).
+Three status changes: `test/range_cover_range_boxed` (iteration 10's
+exposure) BUILDFAIL -> **PASS**, and `test/range_case_eq_range` and
+`test/range_predicate_typed_argument` REFUSED -> **PASS**, all byte-identical
+to CRuby. Ruby's `Range#include?`/`#member?` on a NON-String range is the VALUE
+test (`r_cover_p`), and `Range#===` is `cover?` semantics for EVERY range
+(probed: `("a".."c") === "bb"` is TRUE while its `include?("bb")` is false --
+the latter is the `String#upto` walk), while Crystal's `includes?`/`===` cannot
+type a Range or container operand. The new gated `sp_includes_any(r, x, mname)`
+is a run-time kind dispatch (Range -> the value test, plus Ruby's false for a
+non-String argument against a String range; Array -> `includes?`; Hash -> the
+`sp_eql` key scan; String -> the substring test or Ruby's `TypeError`; else
+Ruby's `NoMethodError` naming `mname`), and `sp_eqq_any(r, x)` gives a Range
+receiver `cover?` semantics while every other kind keeps Crystal's own `===`.
+`cr_includes_needs_any` claims the call for a definite numeric Range receiver
+with an argument Crystal cannot compare, for `===` with a foreign operand on a
+String range, and for a poly/unknown receiver taking a definite Range or a
+mixed-literal element whose elements are never String-ish. One REFUSED ->
+BUILDFAIL exposure (`test/range_bad_literal_argument`, whose next seam is
+`Range#first("x")`: Ruby's TypeError, Crystal's build error); the two baselined
+PASSes that re-emit (`test_issue_2868`, `test_issue_3221`) held PASS.
+Counts at HEAD: **PASS 2,038 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+6,980**, manifest 2,179 emitted / 9,159, inventory 32 rows. Gate green
+(agree=118 refuse=17 diverge=0). Recorded in
+`experiments/2026-11-17-range-include-any.md`.
+
+Earlier — last updated: 2026-11-17 (driver iteration 10 of this loop run — the
 **union-ARGUMENT slice** of the emitted-union item). Two status changes:
 `test/range_cover_boxed_range_arg` and `test/range_cover_boxed_other_class`
 BUILDFAIL -> **PASS**, both byte-identical to CRuby. Crystal's `covers?`
@@ -3211,14 +3238,14 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD: **PASS 2,035 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
-6,983**, manifest **2,176 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,038 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+6,980**, manifest **2,179 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
 only a driver-owned full run may re-baseline.
 
-The driver's full run `20261117-054040` (which reports **PASS 2,018 / DIFF 35**
+The driver's full run `20261117-054040` (which reported **PASS 2,018 / DIFF 35**
 and gate rc 1 on `test_issue_3016`/`test_issue_3116`) is **NOT adoptable and its
 two regressions are UNREPRODUCED here**: both programs re-ran **PASS** through
 `scripts/crystal_corpus.sh` at this HEAD, and the emitted `sp_lgamma_sign` sign
@@ -3229,33 +3256,25 @@ oracle agrees with) without a reproducible failing case.
 
 Next, in this order. Take ONE.
 
-**The emitted-union ARGUMENT slice continues.** Iteration 8 landed the union/poly
-`sub`/`gsub` Hash replacement (`test/poly_gsub_str_str_hash`), iteration 9 the
-union-INDEX slice (`first`/`last` on a statically non-empty producer), and
-iteration 10 the union-ARGUMENT slice of `Range#cover?`: the gated `sp_covers_any`
-implements CRuby's `range.c` rule (a Range argument's endpoint walk, an
-incomparable/nil comparison counting as "greater", Ruby's `NoMethodError` for a
-non-Range receiver), claimed by `cr_cover_needs_any`; that is **2
-BUILDFAIL->PASS** (`test/range_cover_boxed_range_arg`,
-`test/range_cover_boxed_other_class`) plus one REFUSED->BUILDFAIL exposure
-(`test/range_cover_range_boxed`). `experiments/2026-11-17-range-cover-any.md`
-has the probe matrix; the broader gate was measured and REJECTED because
-`test_issue_3064` would have become a DIFF on two unrelated rungs
-(`("a".."e").size` is nil in Ruby, and a String-range splat expands).
+**The emitted-union ARGUMENT slice has now covered `cover?`, `include?`,
+`member?` and `===`. The next bounded item is iteration 11's exposure,
+`test/range_bad_literal_argument`, which is a real rung: a Range COUNT argument
+Crystal cannot type.** After the include?/member?/=== lines it stops at
+`(1..5).first("x")`: `Error: expected argument #1 to 'Range(Int64, Int64)#first'
+to be Int, not String`. Ruby raises `TypeError: no implicit conversion of String
+into Integer` for that argument on `Range#first`, `#last`, `#take`,
+`#each_slice`, `#each_cons`, `#step` and `#sum` (the count argument goes through
+`NUM2LONG`); probed on CRuby 4.0.9: `(1..5).first("x")` and
+`(1..5).each_slice("x") { }` both raise that exact text. The same program's
+later seams are `(1..5).eql?(1.0..5.0)` (Ruby false) and
+`(1..5) == (1.0..5.0)` (Ruby TRUE -- Range#== compares the endpoints by value,
+while Crystal's `==` compares the types too), so measure those two alongside: a
+probe of the emitted shape decides whether the equality needs a helper or
+already agrees. Take the count-argument TypeError first (a gated inline raise
+naming the argument's Ruby class, like the existing
+`no implicit conversion of ... into <T>` arms) and measure the program again.
 
-The next concrete step is that exposure's seam, which is a real rung:
-
-- `test_range_cover_range_boxed` now stops at `x.include?(2..3)` — Crystal's
-  `includes?` compares the Range argument with an Integer endpoint. Ruby's
-  `include?`/`member?` on a NON-String range is the VALUE test (`r_cover_p`), not
-  `cover?`'s Range walk: probed `(1..10).include?(2..3)` false,
-  `(1..10).include?(2.5)` true, `(1..10).include?(2)` true. So the arm is
-  `sp_cover_value(r.begin, r.end, r.excludes_end?, arg)` gated on a definite
-  numeric Range receiver (or poly) whose argument Crystal cannot type, leaving
-  the String-range `include?` walk (its existing named refusal) alone; measure
-  the `===`/`when` case-op path too.
-
-Also still open in this item, with its measured single error:
+Also still open in the emitted-union item, with its measured single error:
 
 - `test_float_range_index_boxed`: one error at `Array#[]?` with Range ends of
   `(Float64 | Int32)` — Ruby converts each end with `to_int`. The read half is a
@@ -3274,8 +3293,6 @@ type` (164), the exception-class catch mapping (176 — PARKED, measured 14 PASS
 for 34 new divergences, do NOT re-run that probe), pattern matching (79),
 lambda/proc (84), a keyword-argument hash in a positional position (51), and a
 call on a class value (30).
-
-
 
 MEASUREMENT FACTS CARRIED: **`expect_agree` is STRICTER than
 `expect_diverge`** — the diverge pin only prints an advisory NOTE when a case

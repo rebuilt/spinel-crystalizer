@@ -23718,3 +23718,29 @@ baseline still equals the 1,991 adoption until the next driver-owned full run.
 `experiments/2026-11-17-range-cover-any.md` has the probe matrix and the
 rejected broader gate (`test/issue_3064` would have become a DIFF on two
 unrelated rungs).
+
+## Phase n4d: `Range#include?`/`#member?`/`#===` through a runtime dispatch (2026-11-17)
+
+Item: the union-ARGUMENT slice continues, closing phase n4c's exposure. Ruby's
+`Range#include?`/`#member?` on a NON-String range is the VALUE test
+(`r_cover_p`), and `Range#===` is `cover?` semantics for every range (probed:
+`("a".."c") === "bb"` is true while its `include?("bb")` is false — the latter
+is the `String#upto` walk), while Crystal's `includes?`/`===` cannot type a
+Range or container operand. The new gated `sp_includes_any(r, x, mname)` is a
+run-time kind dispatch (Range -> the value test, and Ruby's false for a
+non-String argument against a String range; Array -> `includes?`; Hash -> the
+`sp_eql` key scan; String -> the substring test or Ruby's `TypeError`; else
+Ruby's `NoMethodError` naming `mname`), and `sp_eqq_any(r, x)` gives a Range
+receiver `cover?` semantics while every other kind keeps Crystal's own `===`.
+`cr_includes_needs_any` claims the call for a definite numeric Range receiver
+with an argument Crystal cannot compare, for `===` with a foreign operand on a
+String range, and for a poly/unknown receiver taking a definite Range or a
+never-String-ish mixed-literal element. Three **PASS** gains
+(`test/range_cover_range_boxed` BUILDFAIL->PASS,
+`test/range_case_eq_range` and `test_range_predicate_typed_argument`
+REFUSED->PASS, byte-identical to CRuby), one REFUSED -> BUILDFAIL exposure
+(`test/range_bad_literal_argument`, next seam `Range#first("x")`), 0 PASS
+regressions; the manifest delta is exactly those six programs (the other two,
+`test_issue_2868`/`test_issue_3221`, re-emit and held PASS). Counts at HEAD:
+**PASS 2,038 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,980**;
+`experiments/2026-11-17-range-include-any.md` has the probe matrix.
