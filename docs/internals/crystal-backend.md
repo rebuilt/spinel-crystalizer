@@ -23878,3 +23878,35 @@ the `TY_STRING`/`<<` row of the missing-method table is consulted before any
 emission arm, and only the definite set has the escape hatch there). Counts at
 HEAD: **PASS 2,053 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,965**,
 manifest 2,194 emitted / 9,159.
+
+Phase n4k (2026-11-17): the **ivar-append family**. Two REFUSED programs,
+`test/ivar_append_accumulator` and `test/hash_value_into_appended_ivar`, both
+stopped on a `<<` that the analyzer typed String while the slot really holds
+the mutable handle. Four measured pieces:
+
+1. `cr_str_append_chain_recv` recognises `a << b << c` (and
+   `a.concat(b).concat(c)`): the outer append's receiver is the inner append's
+   answer, which the emitter spells `sp_mut_shovel`/`sp_mut_concat` and
+   Crystal types `SpStr?`, so the read is narrowed through `sp_nil_recv` (the
+   nil arm is Ruby's `NoMethodError: undefined method '<<' for nil`).
+2. A String TRANSFORM's answer is a fresh MUTABLE String in Ruby
+   (`s.upcase` hands out a new String `<<` may extend). Storing one into a
+   `String | SpStr` ivar now wraps it, `@tail = SpStr.wrap(v.upcase())`, so the
+   appends are no longer silently dropped; the value is fresh, so nothing
+   aliases it.
+3. `sp_strx_any`'s gate accepts a receiver whose emitted type may be an SpStr
+   (`cr_read_may_spstr`, `cr_call_returns_spstr_ivar`,
+   `cr_ivar_read_is_spstr`) and the helper gained `SpStr` arms delegating to
+   the String arm on `.to_s`, so `d.out.sub("0", "X")` on `String | SpStr`
+   compiles.
+4. `cr_scan_hash_value_param` answers the VALUE parameter of a block over a
+   hash LITERAL whose values are the handle, so a callee storing it keeps
+   `String | SpStr` (the ivar included).
+
+Two **PASS** gains, byte-identical to CRuby; 0 PASS regressions and 0 new DIFF
+(the manifest delta is 18 programs, all 18 re-run PASS). The same turn measured
+the Item-A premise — a bare StringNode receiver/argument — and found it
+corpus-dead (0 programs), recorded in
+`experiments/2026-11-17-ivar-append-and-chain.md`. Counts at HEAD:
+**PASS 2,055 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,963**,
+manifest 2,196 emitted / 9,159.

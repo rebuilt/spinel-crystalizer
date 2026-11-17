@@ -4117,6 +4117,57 @@ static int cr_read_is_spstr_elem_param(CrGen *g, int id, const char *name) {
   return cr_value_is_spstr_array_lit(g, recv);
 }
 
+/* The VALUE parameter of a block over a Hash whose values are the mutable
+   String handle (`{ "label" => +"Ada" }.each do |k, v| store(v) end`): `v` IS
+   the Hash's own String, so a callee that stores or appends it keeps the
+   handle and the Hash sees the change. Only a hash LITERAL (directly, behind a
+   parenthesised sequence, or through a local's single write) is claimed; a
+   Hash whose value kind comes from elsewhere has no static answer here. */
+static int cr_scan_hash_value_param(CrGen *g, int id, const char *name,
+                                    NameSet *locals, int depth) {
+  if (!name || depth > CR_SCAN_DEPTH) return 0;
+  int p = g->parent ? g->parent[id] : -1;
+  int blk = -1;
+  for (int guard = 0; guard < 256 && p >= 0; guard++) {
+    if (nt_kind(g->nt, p) == NK_BlockNode) { blk = p; break; }
+    p = g->parent[p];
+  }
+  if (blk < 0) return 0;
+  int bps = nt_ref(g->nt, blk, "parameters");
+  int inner = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+  int pn = 0;
+  const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+  if (!preq || pn < 2) return 0;
+  const char *vname = nt_str(g->nt, preq[1], "name");
+  if (!vname || !sp_streq(vname, name)) return 0;
+  int call = g->parent ? g->parent[blk] : -1;
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, call, "block") != blk) return 0;
+  int recv = nt_ref(g->nt, call, "receiver");
+  for (int hop = 0; hop < 8 && recv >= 0; hop++) {
+    NodeKind k = nt_kind(g->nt, recv);
+    if (k == NK_ParenthesesNode) { recv = nt_ref(g->nt, recv, "body"); continue; }
+    if (k == NK_LocalVariableReadNode) {
+      int wv = cr_local_single_write_value(g, recv);
+      if (wv < 0) return 0;
+      recv = wv;
+      continue;
+    }
+    break;
+  }
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_HashNode) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, recv, "elements", &n);
+  if (n <= 0) return 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) != NK_AssocNode) return 0;
+    if (!cr_scan_is_spstr_d(g, nt_ref(g->nt, els[i], "value"), locals,
+                            depth + 1))
+      return 0;
+  }
+  return 1;
+}
+
 static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
   if (id < 0 || depth > CR_SCAN_DEPTH) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -4144,7 +4195,9 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
     if (cr_read_is_escaping_str_iter_param(g, id, n)) return 1;
     /* The element parameter of a block over an Array of mutable Strings holds
        the handle itself. */
-    return cr_read_is_spstr_elem_param(g, id, n);
+    if (cr_read_is_spstr_elem_param(g, id, n)) return 1;
+    /* The VALUE parameter of a block over a Hash of mutable Strings likewise. */
+    return cr_scan_hash_value_param(g, id, n, locals, depth + 1);
   }
   /* A global whose SLOT is the String-or-SpStr union (collected by the
      cr_scan_globals pre-pass, which runs before this scan) hands a mutable
@@ -5171,6 +5224,31 @@ static int cr_spstr_mutator_recv(CrGen *g, int recv) {
     if (n && cr_read_is_spstr_elem_param(g, recv, n)) return 1;
   }
   return 0;
+}
+
+/* `a << b << c`: the OUTER append's receiver is the inner append's ANSWER.
+   Ruby's in-place mutator hands out its receiver, while the emitter's
+   `sp_mut_shovel`/`sp_mut_concat` answer `SpStr?` (the handle, or nil when the
+   receiver was not a mutable String), so the chained read is narrowed through
+   sp_nil_recv -- Ruby's NoMethodError for the nil. */
+static int cr_str_append_chain_recv_d(CrGen *g, int recv, int depth) {
+  if (recv < 0 || depth > 8) return 0;
+  if (nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm || !(sp_streq(nm, "<<") || sp_streq(nm, "concat"))) return 0;
+  if (nt_ref(g->nt, recv, "block") >= 0) return 0;
+  int ac = 0;
+  call_args(g->nt, recv, &ac);
+  if (ac != 1) return 0;
+  int inner = nt_ref(g->nt, recv, "receiver");
+  if (inner < 0) return 0;
+  if (cr_spstr_mutator_recv(g, inner)) return 1;
+  if (cr_read_may_spstr(g, inner) || cr_value_may_spstr(g, inner)) return 1;
+  return cr_str_append_chain_recv_d(g, inner, depth + 1);
+}
+
+static int cr_str_append_chain_recv(CrGen *g, int recv) {
+  return cr_str_append_chain_recv_d(g, recv, 0);
 }
 
 /* An argument Ruby may hand over as NIL because it is String#slice!'s miss:
@@ -27040,7 +27118,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      String arm uses Crystal's own spellings (delete_prefix is `lchop`); any
      other receiver raises Ruby's NoMethodError. */
   if (recv >= 0 && block < 0 &&
-      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv) ||
+       cr_read_may_spstr(g, recv) || cr_call_returns_spstr_ivar(g, recv) ||
+       cr_ivar_read_is_spstr(g, recv)) &&
       (argc == 1 || argc == 2) &&
       (sp_streq(name, "sub") || sp_streq(name, "gsub") || sp_streq(name, "tr") ||
        sp_streq(name, "squeeze") || sp_streq(name, "delete_prefix")) &&
@@ -30330,6 +30410,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, "sp_str_shovel(sp_nil_recv(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", \"<<\"), ");
+    cr_emit_str_append_arg(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* `a << b << c` (or `a.concat(b).concat(c)`): the outer append's receiver is
+     the inner append's ANSWER, which the emitter spells `sp_mut_shovel`/
+     `sp_mut_concat` and Crystal types `SpStr?` -- so the read is narrowed
+     through sp_nil_recv (Ruby's NoMethodError for the nil) and the outer
+     append runs on the handle Ruby's mutator handed out. */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "<<") || sp_streq(name, "concat")) &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      cr_str_append_chain_recv(g, recv)) {
+    g->uses_nil_recv = 1;
+    g->uses_no_method_error = 1;
+    buf_printf(b, "%s(sp_nil_recv(",
+               sp_streq(name, "<<") ? "sp_mut_shovel" : "sp_mut_concat");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ", \"%s\"), ", name);
     cr_emit_str_append_arg(g, argv[0], b);
     buf_puts(b, ")");
     return 1;
@@ -38767,6 +38867,43 @@ static int cr_const_only_write(CrGen *g, const char *name) {
   return writes == 1 && reads == 0;
 }
 
+/* A String TRANSFORM's answer is a fresh MUTABLE String in Ruby (`s.upcase`
+   hands out a new String that `<<` may extend; the corpus oracle runs CRuby
+   without `--enable-frozen-string-literal`), while the emitter spells it as an
+   immutable Crystal String. Storing such an answer into a slot the program
+   mutates would silently DROP the appends, so the store wraps it in the
+   mutable buffer. The value is fresh, so nothing can alias it and the wrap is
+   unobservable elsewhere. */
+static int cr_str_transform_value(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  static const char *const tr[] = {
+    "upcase", "downcase", "capitalize", "swapcase", "strip", "lstrip",
+    "rstrip", "chomp", "chop", "reverse", "squeeze", "succ", "next", "sub",
+    "gsub", "tr", "delete", "center", "ljust", "rjust", "slice", NULL };
+  int hit = 0;
+  for (int i = 0; tr[i]; i++)
+    if (sp_streq(nm, tr[i])) { hit = 1; break; }
+  if (!hit) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (rt != TY_STRING && rt != TY_STRBUF) return 0;
+  return !cr_user_method_ok(g, nm, rt, 0);
+}
+
+/* Is the ivar this write targets declared `String | SpStr` (the slot the
+   program holds a mutable String in)? */
+static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name);
+
+static int cr_ivar_write_spstr_slot(CrGen *g, int id, const char *name) {
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!sc || sc->class_id < 0 || sc->class_id >= g->c->nclasses) return 0;
+  return cr_ivar_is_spstr(g, &g->c->classes[sc->class_id], name);
+}
+
 static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
   NodeKind k = nt_kind(g->nt, id);
   switch (k) {
@@ -40046,7 +40183,15 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       if ((CR_POLY_BOXED || CR_POLY_IVARS) && !klit &&
           cr_is_poly(cr_ivar_type(g, name)))
         cr_emit_boxed(g, val, b);
-      else {
+      else if (name && cr_str_transform_value(g, val) &&
+               !cr_value_is_spstr(g, val) &&
+               cr_ivar_write_spstr_slot(g, id, name)) {
+        /* A transform's fresh answer stored into a slot the program appends
+           to: the wrap keeps Ruby's mutability (see cr_str_transform_value). */
+        buf_puts(b, "SpStr.wrap(");
+        cr_emit_expr(g, val, b);
+        buf_puts(b, ")");
+      } else {
         cr_emit_expr(g, val, b);
         TyKind it0 = cr_ivar_type(g, name);
         if ((it0 == TY_INT || it0 == TY_BIGINT) && val >= 0 &&
@@ -47133,6 +47278,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when \"gsub\" then x.gsub(a, b.to_s)\n"
     "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of String\")\n"
     "  end\n"
+    "end\n"
+    "def sp_strx_any(x : SpStr, name : String, a : String, b : String? = nil) : String\n"
+    "  sp_strx_any(x.to_s, name, a, b)\n"
+    "end\n"
+    "def sp_strx_any(x : SpStr, name : String, a : Regex, b : String? = nil) : String\n"
+    "  sp_strx_any(x.to_s, name, a, b)\n"
     "end\n"
     "def sp_strx_any(x, name : String, a : String, b : String? = nil) : String\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{x.class}\")\n"

@@ -1,6 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 16 of this loop run — `"lit".tap {
+Last updated: 2026-11-17 (driver iteration 17 of this loop run — the
+**ivar-append family**, landed in four measured pieces). Two REFUSED ->
+**PASS**, byte-identical to CRuby: `test/ivar_append_accumulator` and
+`test/hash_value_into_appended_ivar`. (1) `cr_str_append_chain_recv` claims
+`a << b << c` (`cr_str_append_chain_recv_d` walks `<<`/`concat` chains,
+depth-bounded): the outer append's receiver is the inner append's answer, which
+the emitter spells `sp_mut_shovel`/`sp_mut_concat` and Crystal types `SpStr?`,
+so the arm emits `sp_mut_shovel(sp_nil_recv(<inner>, "<<"), <arg>)` (the nil
+arm is Ruby's NoMethodError) — `uses_nil_recv`/`uses_no_method_error`.
+(2) `cr_str_transform_value` + `cr_ivar_write_spstr_slot`: a String transform's
+answer is a fresh MUTABLE String in Ruby, so storing `v.upcase` into a
+`cr_ivar_is_spstr` slot now emits `SpStr.wrap(...)` and the later appends are
+no longer silently dropped. (3) the `sp_strx_any` gate also accepts a receiver
+whose emitted type may be an SpStr and the helper gained `SpStr` arms
+(delegating on `.to_s`), so `d.out.sub("0","X")` on `String | SpStr` compiles.
+(4) `cr_scan_hash_value_param` answers the VALUE parameter of a block over a
+hash LITERAL whose values are the handle, so the callee's `String | SpStr`
+parameter (and the ivar it lands in) agree. Manifest delta is EXACTLY 18
+programs; the 18-program corpus run is 18 PASS (2 gains, 16 held). Gate green
+(agree=118 refuse=17 diverge=0). Recorded in
+`experiments/2026-11-17-ivar-append-and-chain.md`. The same turn MEASURED the
+Item-A premise and found it corpus-dead: a Prism walk over all 9,199 programs
+finds 14 literal-receiver mutator sites in 9 programs, none of them refused
+SOLELY on that mutator, and the literal-argument variant of
+`cr_scan_is_spstr` changed the manifest by ZERO programs (both reverted, no
+source change). Counts at HEAD: **PASS 2,055 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 107 / REFUSED 6,963**, manifest 2,196 emitted / 9,159, inventory 32
+rows.
+
+Earlier — last updated: 2026-11-17 (driver iteration 16 of this loop run — `"lit".tap {
 |x| … }`, a **String-literal receiver**). One REFUSED -> **PASS**, byte-identical
 to CRuby: `test/string_handle_iter_elements`. The corpus oracle runs CRuby
 without `--enable-frozen-string-literal`, so `"t"` is a FRESH MUTABLE String and
@@ -3351,8 +3380,8 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD: **PASS 2,053 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
-6,965**, manifest **2,194 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,055 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+6,963**, manifest **2,196 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3366,54 +3395,27 @@ failing case.
 
 Next. Take ONE item.
 
-**Item A (this run's continuation — the direct String-LITERAL mutator
-receiver).** Iteration 16 landed `"lit".tap { |x| … }` by wrapping the literal
-in the mutable buffer; the same measured fact ("a String literal evaluated at a
-site is a fresh mutable String under the corpus oracle, and nothing can alias
-it") applies to every other mutator whose RECEIVER is a bare `NK_StringNode`:
-`"a" << x`, `"a".concat(x, y)`, `" a ".strip!`, `"a".upcase!`, and `"a"`
-handed to a parameter the emitter spells `String | SpStr` (`cr_scan_is_spstr`
-already answers `+"a"`, so this is the bare-literal counterpart). FIRST
-measure how many currently-REFUSED programs have their `<<`/mutator refusal on a
-StringNode receiver (`SPINEL_CRYSTAL_WHYS=1 … -S` over the `<<`-named subset,
-then check the receiver node kind in the `.rb` line) — if the answer is zero,
-say so in the experiment note and fall through to Item B. Reuse the iteration-16
-shape: a dedicated arm in `cr_emit_call_inner` that emits `SpStr.wrap(<lit>)`
-and a NAME mark only when `cr_local_name_never_written` holds; keep the
-manifest delta as the regression proof.
+**Item C (the immutable-String mutator CARRIER decision — do not start without
+a hand-patched emitted `.cr` that builds and matches CRuby in one piece):**
+`route_object_ivar` emits `labels = [<SpValue box>, <SpStr>]` (a boxed dynamic
+poly-ivar read beside an `SpStr`, i.e. `Array(SpValue | SpStr)`);
+`dispatched_yield_element` (`a = Base.new.go(s)` whose callee tail is
+`[bc { s }]`), `route_dispatch_instance_exec` (a mixed literal over two
+`instance_exec` answers) and `array_concat_capture_identity` (`$strings =
+[+"a"]`, a GLOBAL array slot) each need that same decision. None is an
+element-arm widening: they are one container-element model (an element that may
+be a boxed `SpValue` or the `SpStr` handle). Start from `route_object_ivar`.
 
-**Item B (measured multi-seam — do not re-land the pieces separately):** (i) the
-ivar-append family (`@out << i.to_s`, `test/ivar_append_accumulator`,
-`test/hash_value_into_appended_ivar`) needs THREE pieces: the `<<` chain arm
-(`a << b << c`; the outer `<<`'s receiver is the inner call, whose Crystal
-answer for `sp_mut_shovel`/`sp_mut_concat` is `SpStr?` — not `SpStr` — so the
-chain needs a non-nil narrowing such as `sp_nil_recv`, note that `sp_mut_shovel`
-has a `SpStr` overload answering `SpStr` and a generic one answering `SpStr?`),
-"a String transform's result is a fresh mutable String" (`@tail = v.upcase;
-@tail << "!"` silently drops the appends today), and the reader union
-(`d.out.sub("0","X")` on `String | SpStr` does not compile).
-`hash_value_into_appended_ivar` additionally needs the hash-VALUE
-mutable-String carrier (measured at iteration 16: the literal DOES emit
-`{ "label" => SpStr.wrap("Ada") }`, but `cr_scan_is_spstr` does not answer for
-the `each` block's value parameter, so the setter's parameter stays `String`
-and the ivar `String?`).
+**Item D (the block-parameter borrow family, only after C or if C proves
+larger):** `test/str_param_borrow_beside`, `test/str_param_borrow_forward`,
+`test/share_strings_borrow`, `test/share_box_attr_reader_beside_def_reader` —
+all four refuse on the same `<<` line today, but each program also reads
+`getbyte`/`bytesize`/`=~` through the borrowed handle, so measure with a
+hand-patched `.cr` before designing.
 
-**Item C (the immutable-String mutator model, Item A's remaining four — all one
-CARRIER decision, none is an element-arm widening):** `route_object_ivar` emits
-`labels = [<SpValue box>, <SpStr>]` (a boxed dynamic poly-ivar read beside an
-`SpStr`, so `Array(SpValue | SpStr)`); `dispatched_yield_element`
-(`a = Base.new.go(s)` whose callee tail is `[bc { s }]`),
-`route_dispatch_instance_exec` (a mixed literal over two `instance_exec`
-answers) and `array_concat_capture_identity` (`$strings = [+"a"]`, a GLOBAL
-array slot) each need that same decision. Do not start one of these without a
-hand-patched emitted `.cr` that proves the program builds and matches CRuby in
-one piece.
-
-**Item D (the block-parameter borrow family):** `test/str_param_borrow_beside`,
-`test/str_param_borrow_forward`, `test/share_strings_borrow`,
-`test/share_box_attr_reader_beside_def_reader` — all four refuse on the same
-`<<` line today, but each program also reads `getbyte`/`bytesize`/`=~` through
-the borrowed handle, so measure with a hand-patched `.cr` before designing.
+Do NOT re-attempt the literal-receiver / literal-argument String mutator arm
+(measured corpus-dead at iteration 17: 14 sites, 0 programs refused solely on
+it; the argument variant changed the manifest by zero programs).
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: an `instance variable with a poly/unknown type` (164), the
@@ -3432,9 +3434,9 @@ exactly N programs IS the regression proof** — run those N through
 be gated on the scan flag it depends on**; **a prelude helper is unconditional**,
 so its manifest delta is the whole corpus and only a targeted re-run proves it;
 **baseline and results.txt rows are `STATUS<spaces>name`** (space-padded, NOT
-tab-separated, and the KEY has no `.rb`; the FILE for key `test_foo` is
-`test/foo.rb`); **credit a gain against HEAD, not against the committed
-baseline**; **emit and build from the same path**; the per-site refusal lines are
+tab-separated, and the KEY is `test_<name>` while the FILE is `test/<name>.rb`);
+**credit a gain against HEAD, not against the committed baseline**; **emit and
+build from the same path**; the per-site refusal lines are
 `spinel-crystal-why: <text>` while the summary line is `unsupported=N`; the
 node-table `"parent"` REF is only a ConstantPath/`class`-style link (use
 `g->parent` / `an_parent_map`); an operator assignment's target reads like a
@@ -3460,7 +3462,6 @@ the emission-order `cr_value_is_spstr` cannot answer for an `attr_reader`
 before the class body has been emitted, which is what made the caller's
 declaration and the callee's parameter disagree**; and **a global written
 `||=`/`op=` is NOT claimed by `cr_glob_spstr_recv` (it vetoes those node kinds),
-and that widening is corpus-dead: `||=` on a String global has one corpus hit
-and it refuses earlier on a LOCAL `||=`; a plain-String global slot mutated in
-place needs a write-back, which is only sound when no other name aliases the
-String**.
+and that widening is corpus-dead**; and **a String TRANSFORM's answer is a fresh
+MUTABLE String — when a slot the program appends to takes one, the store must
+wrap it (`cr_str_transform_value` + `cr_ivar_write_spstr_slot`)**.
