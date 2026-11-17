@@ -1,6 +1,39 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 2 — item (n1): **a Range index READ
+Last updated: 2026-11-17 (driver iteration 3 — item (n2), after measuring (n1)
+as INERT and recording it as disproved). Item (n1) claimed
+`test_string_slice_bang_frozen`'s twelve refusals were one text fixable by
+adding `cr_read_is_spstr` to `cr_recv_is_spstr_slice`; measured, the `+`-produced
+mutable locals of that file already emit (`awk` blocks `t2.rb`/`u2.rb` both give
+`unsupported=0`), `cr_read_is_spstr` IS `nameset_has(&g->spstr_locals, n)` (the
+same test `cr_value_is_spstr` already makes for a local read), so the arm is a
+no-op; the ten remaining sites are `s = "hello"`, and CRuby 4.0.9 without
+`--enable-frozen-string-literal` mutates that literal, so they belong to the
+parked immutable-String mutator model. Then (n2): a receiver the emitter spells
+as a scalar|String UNION (`x = ARGV.size > 0 ? 1 : s` over a mutable `SpStr`)
+had no form for `strip`/`squeeze`/`b`/`swapcase`/`delete`/`center`/`tr_s`
+(three helpers picked their generic raising arm for a union argument; Crystal's
+String has no `b`/`tr_s`, an `SpStr` has no read `squeeze`). Ruby's transforms
+answer FRESH Strings and this program appends to each answer, so the new gated
+`sp_strxr*` family answers `SpStr` (uniform `Array(SpStr)`). The claim needs the
+receiver's two arms to be a String-ish one and a non-String SCALAR, so no
+container can hide in the union and the run-time `case` dispatch stays honest;
+`delete` takes one one-byte literal selector without `^`, `center` an
+(Int, String) pair, `tr_s` two Strings reusing `SpTr.translate_squeeze`, and any
+other run-time kind raises Ruby's NoMethodError. Manifest delta is EXACTLY one
+program (`test_boxed_transform_poly_answer`, hash-only) which goes
+**BUILDFAIL→PASS** byte-identical to CRuby; a 49-program check of every non-PASS
+program mentioning `squeeze`/`swapcase`/`tr_s` shows that as the only new
+transition (the two other differences are gains the committed 1,991 baseline has
+not counted yet). Gate green (build, refusal gate, manifest 2,154 emitted /
+9,159, inventory clean at 32 rows, ledger agree=117/refuse=17/diverge=0). Counts
+at HEAD: **PASS 2,011 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 7,005**;
+the baseline still equals the 1,991 adoption until the next driver-owned full
+run. `make test` not run: only `src/codegen_crystal.c` changed, which the C
+backend never reads. `experiments/2026-11-17-poly-union-string-transform.md` has
+both measurements.
+
+Earlier — last updated: 2026-11-17 (driver iteration 2 — item (n1): **a Range index READ
 on a mutable `SpStr`**, the one exposure the bang-mutator rung left.
 `SpStr#[]` existed only as `[](i : Int)`, so `s.replace(s[1..])` emitted
 `s[(1_i64..)]` and failed to build. A gated `if (g->uses_str_range)` helper
@@ -2905,53 +2938,48 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Counts at HEAD (this file's top block describes **a Range index read on a
-mutable `SpStr`**): **PASS 2,010 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
-REFUSED 7,005**, manifest **2,154 emitted / 9,159**, inventory clean at **32
-rows (26 structural, 6 environmental, 0 fixable)**, NOTHING owed.
+Counts at HEAD (this file's top block describes **a scalar|String union
+receiver's transform reads**): **PASS 2,011 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+109 / REFUSED 7,005**, manifest **2,154 emitted / 9,159**, inventory clean at
+**32 rows (26 structural, 6 environmental, 0 fixable)**, NOTHING owed.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`), so the uncounted gains since it are "credit against HEAD"
-until the next driver-owned run confirms 2,010; do NOT re-baseline from a subset.
+until the next driver-owned run confirms 2,011; do NOT re-baseline from a subset.
 
 Next, ranked by measured cost, cheapest first. Take ONE.
 
-(n1) **`String#slice!` on a plain mutable `SpStr`** — `test_string_slice_bang_frozen`
-is refused at twelve sites, all `String#slice! on a receiver the mutable-String
-model does not carry` (its `t = +"hello world"; t.slice!(0)` half), so
-`cr_recv_is_spstr_slice` (`src/codegen_crystal.c:5029`) needs the plain SpStr
-local arm (`cr_value_is_spstr` / `cr_read_is_spstr`) — the frozen and fresh
-shapes are already there, the `sp_str_slice_bang*` helpers already handle the
-argument kinds (Integer / Range / String). Measure the affected set
-(`.slice!(` programs) and check the twelve sites are the same program's.
-
-(n2) **A poly/union ELEMENT read as a transform receiver** — `test_boxed_transform_poly_answer`
-is a live BUILDFAIL whose `x` is `(Int64 | SpStr)` (a ternary of `+1` and an
-SpStr): `x.strip`, `x.b`, `x.squeeze`, `x.tr_s("x","y")` have no union form, and
-the three helpers that already fire (`sp_center_s`, `sp_case_op0`,
-`sp_delete_any`) pick their GENERIC raising arm for a union argument, so the
-program would raise even when the runtime value is the SpStr. The cheapest
-honest shape is one gated `case`-dispatch helper per arity (0/1/2 args) with
-String/SpStr/else arms, reusing the `SpTr` charset translator for `tr_s` (only
-emitted with `uses_spstr_tr`); truncating `tr_s` or refusing the shape would
-cost the program.
-
-(n3) **The frozen-mutator leftovers** measured with (b2): `[]=`/`setbyte`/
-`encode!` are NOT in the raise table because Ruby validates the index (or a
-keyword hash) BEFORE the frozen bit, so each needs its own index-range model;
-`test_frozen_mutation_arg_eval_order` stops on a Hash that `freeze`s its VALUE
-(the `SpFrz` registry keys a Reference by `object_id`, so the container-element
-arm is the unblock); `scrub!` stays with the shipped scrub arm.
+(n1) **`freeze` on a container, and the store sites that must then raise.** The
+remaining half of the old (n3): `test_frozen_mutation_arg_eval_order` is refused
+at exactly one site, `h = {n: 1}.freeze` — `method 'freeze' is not available on
+this receiver (Crystal has no freeze; a Hash is not frozen at runtime)` — and its
+next lines are `h[:n] += note(9)` inside a `rescue FrozenError`, so the program
+needs (a) `freeze` on a literal Hash/Array to register the VALUE in `SpFrz`
+(the registry keys a Reference by `object_id`, so a Hash is registrable — only
+the call arm is missing) and (b) the Hash/Array STORE sites to check it and raise
+Ruby's `FrozenError: can't modify frozen Hash: <inspect>` text. Ruby validates
+nothing before the frozen bit for `[]=` on a Hash with an existing key, but the
+arg is still evaluated first (that is what the program prints). Measure which
+corpus programs freeze a container and which of their stores are in view before
+choosing the gate; the emitter already has a pre-pass style for this
+(`g->has_freeze_call`).
+(n2) **The rest of the transform-read surface on the same union gate** (cheap,
+probably corpus-dead: measure the manifest delta first): `lstrip`/`rstrip`/
+`upcase`/`downcase`/`capitalize`/`reverse`/`chomp`/`tr`/`sub`/`gsub` on a
+scalar|String union receiver still build-error, and `sp_strxr*` already has the
+shape. Only worth landing if the delta is non-empty.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a
 `spstr_globs` global that can hold a plain String, or one written by `||=`/`op=`,
 still refuses on: `cr_glob_spstr_recv` is the gate that claims only the all-SpStr
-slot), an `instance variable with a poly/unknown type` (164), the exception-class
-catch mapping (176 — PARKED, measured 14 PASS for 34 new divergences, do NOT
-re-run that probe), pattern matching (79), lambda/proc (84), a keyword-argument
-hash in a positional position (51), a call on a class value (30), and the
-emitted-union MEMBER LIST (one `case` arm per member) that every poly-dispatch
-rung keeps asking for.
+slot, AND what `test_string_slice_bang_frozen`'s `s = "hello"` half needs: CRuby
+4.0.9 without the pragma mutates a literal, so its declaration and every later
+read must agree on the mutated value), an `instance variable with a poly/unknown
+type` (164), the exception-class catch mapping (176 — PARKED, measured 14 PASS
+for 34 new divergences, do NOT re-run that probe), pattern matching (79),
+lambda/proc (84), a keyword-argument hash in a positional position (51), a call
+on a class value (30), and the emitted-union MEMBER LIST (one `case` arm per
+member) that every poly-dispatch rung keeps asking for.
 
 MEASUREMENT FACTS CARRIED: **`expect_agree` is STRICTER than
 `expect_diverge`** — the diverge pin only prints an advisory NOTE when a case

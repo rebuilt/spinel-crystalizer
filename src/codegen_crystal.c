@@ -869,6 +869,10 @@ typedef struct {
   int uses_str_strip;   /* String#strip/lstrip/rstrip was emitted; the Ruby
                            conformant (NUL-aware) trim helpers are appended
                            only then. */
+  int uses_strxr;       /* a String transform READ on a receiver the emitter
+                           spells as a scalar|String union went through the
+                           sp_strxr* family (each answers a FRESH mutable
+                           String, and Ruby's NoMethodError for another kind). */
   int uses_str_chomp;   /* String#chomp was emitted; the CRuby-conformant
                            separator helpers (one- and two-argument) are
                            appended only then. */
@@ -25433,9 +25437,114 @@ static int cr_emit_spstr_sub_block(CrGen *g, const CrCall *c, Buf *b) {
   return 1;
 }
 
+/* One arm of a scalar|String union: a String-ish value (a String, the mutable
+   handle, or a value that may be either) or a scalar kind that is not a
+   container (`1`, `2.5`, `:s`, nil, true). */
+static int cr_xr_branch_scalar_or_str(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (cr_value_is_spstr(g, id) || cr_value_may_spstr(g, id) ||
+      cr_read_may_spstr(g, id))
+    return 1;
+  switch (comp_ntype(g->c, id)) {
+    case TY_STRING: case TY_INT: case TY_FLOAT: case TY_SYMBOL:
+    case TY_NIL: case TY_BOOL:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+/* Is this a String-ish arm (as opposed to one of the scalars)? */
+static int cr_xr_branch_is_str(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (cr_value_is_spstr(g, id) || cr_value_may_spstr(g, id) ||
+      cr_read_may_spstr(g, id))
+    return 1;
+  return comp_ntype(g->c, id) == TY_STRING;
+}
+
+/* A receiver the emitter spells as a UNION of a String-ish arm and scalar
+   kinds only: `x = cond ? 1 : s` over a mutable String. Such a union has no
+   single Crystal String method, and no container arm can hide in it, so a
+   String transform READ can dispatch on the run-time kind honestly. The shape
+   is an `if`/ternary (or a local whose only write is one) with a String-ish
+   arm beside a non-String scalar arm. */
+static int cr_recv_scalar_str_union(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  int v = recv;
+  if (nt_kind(g->nt, v) == NK_LocalVariableReadNode) {
+    int w = cr_local_single_write_value(g, v);
+    if (w < 0) return 0;
+    v = w;
+  }
+  for (int d = 0; d < 8 && nt_kind(g->nt, v) == NK_ParenthesesNode; d++)
+    v = nt_ref(g->nt, v, "body");
+  if (nt_kind(g->nt, v) != NK_IfNode) return 0;
+  int sub = nt_ref(g->nt, v, "subsequent");
+  if (sub < 0 || nt_kind(g->nt, sub) != NK_ElseNode) return 0;
+  int tv = cr_tail_stmt(g, nt_ref(g->nt, v, "statements"));
+  int ev = cr_tail_stmt(g, nt_ref(g->nt, sub, "statements"));
+  if (tv < 0 || ev < 0) return 0;
+  if (!cr_xr_branch_scalar_or_str(g, tv) || !cr_xr_branch_scalar_or_str(g, ev))
+    return 0;
+  /* Both arms String-ish is not a union (and would change a definite-
+     String read's spelling), so require exactly the mixed shape. */
+  return cr_xr_branch_is_str(g, tv) != cr_xr_branch_is_str(g, ev);
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* A String transform READ on a receiver the emitter spells as a scalar|String
+     union (`x = ARGV.size > 0 ? 1 : s` over a mutable String): the union has no
+     single Crystal String method, so each form dispatches on the run-time kind
+     in a helper. Every answer is a FRESH mutable String -- Ruby's transforms
+     answer new Strings, which the program may then mutate in place, so the
+     helper answers SpStr -- and another kind raises Ruby's NoMethodError.
+     Deliberately narrow: `delete` takes one single-byte literal selector and
+     `tr_s`/`center` the argument shapes whose Crystal spelling agrees with
+     Ruby's. */
+  if (recv >= 0 && block < 0 && cr_recv_scalar_str_union(g, recv) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    const char *xr = NULL;
+    int xr_name = 1;
+    if (argc == 0 && (sp_streq(name, "strip") || sp_streq(name, "squeeze") ||
+                      sp_streq(name, "b") || sp_streq(name, "swapcase")))
+      xr = "sp_strxr0";
+    else if (argc == 1 && sp_streq(name, "delete") &&
+             nt_kind(g->nt, argv[0]) == NK_StringNode) {
+      const char *ds = nt_str(g->nt, argv[0], "content");
+      size_t dl = nt_str_len(g->nt, argv[0], "content");
+      if (ds && dl == 1 && ds[0] != '^') xr = "sp_strxr1";
+    } else if (argc == 2 && sp_streq(name, "tr_s") &&
+               comp_ntype(g->c, argv[0]) == TY_STRING &&
+               comp_ntype(g->c, argv[1]) == TY_STRING) {
+      xr = "sp_strxr_tr_s";
+      xr_name = 0;
+    } else if (argc == 2 && sp_streq(name, "center") &&
+               comp_ntype(g->c, argv[0]) == TY_INT &&
+               comp_ntype(g->c, argv[1]) == TY_STRING) {
+      xr = "sp_strxr_center";
+      xr_name = 0;
+    }
+    if (xr) {
+      g->uses_strxr = 1;
+      g->uses_str_strip = 1;
+      g->uses_str_swapcase = 1;
+      g->uses_str_pad = 1;
+      g->uses_spstr_tr = 1;
+      g->uses_no_method_error = 1;
+      buf_printf(b, "%s(", xr);
+      cr_emit_recv(g, recv, b);
+      if (xr_name) buf_printf(b, ", \"%s\"", name);
+      for (int i = 0; i < argc; i++) {
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's String padding methods take a PAD STRING, which Ruby repeats and
      truncates to fill the width, while Crystal's `ljust`/`rjust`/`center` take
      a single Char. A two-argument call with a STRING pad therefore goes through
@@ -47786,6 +47895,59 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_str_strip(s : SpStr) : String; sp_str_strip(s.to_s); end\n"
     "def sp_str_lstrip(s : SpStr) : String; sp_str_lstrip(s.to_s); end\n"
     "def sp_str_rstrip(s : SpStr) : String; sp_str_rstrip(s.to_s); end\n\n");
+
+  /* A String transform READ on a receiver the emitter spells as a scalar|String
+     union (see the emitter arm): each form dispatches on the run-time kind and
+     answers a FRESH mutable String, because Ruby's transforms answer new
+     Strings that the program may then mutate in place; any other kind raises
+     Ruby's NoMethodError. Appended only when used. */
+  if (g.uses_strxr) buf_puts(&b,
+    "def sp_strxr0(x, name : String) : SpStr\n"
+    "  case x\n"
+    "  when SpStr then sp_strxr0s(x.to_s, name)\n"
+    "  when String then sp_strxr0s(x, name)\n"
+    "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_strxr0s(s : String, name : String) : SpStr\n"
+    "  case name\n"
+    "  when \"strip\" then SpStr.wrap(sp_str_strip(s))\n"
+    "  when \"squeeze\" then SpStr.wrap(s.squeeze)\n"
+    "  when \"b\" then SpStr.wrap(s)\n"
+    "  when \"swapcase\" then SpStr.wrap(sp_str_swapcase(s))\n"
+    "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of String\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_strxr1(x, name : String, a : String) : SpStr\n"
+    "  case x\n"
+    "  when SpStr then sp_strxr1s(x.to_s, name, a)\n"
+    "  when String then sp_strxr1s(x, name, a)\n"
+    "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_strxr1s(s : String, name : String, a : String) : SpStr\n"
+    "  case name\n"
+    "  when \"delete\" then SpStr.wrap(s.delete(a))\n"
+    "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of String\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_strxr_center(x, w : Int, pad : String) : SpStr\n"
+    "  case x\n"
+    "  when SpStr then SpStr.wrap(sp_center_s(x.to_s, w, pad))\n"
+    "  when String then SpStr.wrap(sp_center_s(x, w, pad))\n"
+    "  else raise NoMethodError.new(\"undefined method 'center' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_strxr_tr_s(x, from : String, to : String) : SpStr\n"
+    "  case x\n"
+    "  when SpStr\n"
+    "    y = x.to_s\n"
+    "    SpStr.wrap(SpTr.any?(y, from) ? SpTr.translate_squeeze(y, from, to) : y)\n"
+    "  when String\n"
+    "    SpStr.wrap(SpTr.any?(x, from) ? SpTr.translate_squeeze(x, from, to) : x)\n"
+    "  else raise NoMethodError.new(\"undefined method 'tr_s' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  end\n"
+    "end\n\n");
 
   /* IO#write with several arguments (see the multi-arg write arm). */
   if (g.uses_io_write_many) buf_puts(&b,

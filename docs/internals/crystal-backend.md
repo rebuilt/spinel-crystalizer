@@ -23413,3 +23413,33 @@ the baseline still equals the 1,991 adoption until the next driver-owned full
 run. `make test` not run: only `src/codegen_crystal.c` and
 `src/crystal_runtime.h`-free emitter code changed, which the C backend never
 reads. `experiments/2026-11-17-spstr-range-index.md` has the probe tables.
+
+*2026-11-17 (phase: scalar|String union transform reads).* A receiver the
+emitter spells as a UNION of a String-ish arm and non-String scalars
+(`x = ARGV.size > 0 ? 1 : s` over a mutable `SpStr`) had no form for
+`strip`/`squeeze`/`b`/`swapcase`/`delete`/`center`/`tr_s`: three of them
+(`sp_center_s`, `sp_case_op0`, `sp_delete_any`) pick their generic arm for a
+union argument and raise even when the run-time value is the String, and the
+other four have no helper (Crystal's `String` has no `b`/`tr_s`, and an
+`SpStr` has no read `squeeze`). Every Ruby transform answers a FRESH String,
+and this program then appends to each answer (`e << "."`), which an immutable
+Crystal `String` cannot do — so the new gated `sp_strxr*` family answers `SpStr`
+and the array is emitted uniformly `Array(SpStr)`. The emitter arm at the top of
+`cr_emit_call_special` claims the shape only when the receiver's two arms are a
+String-ish one and a non-String scalar, so no container arm can hide in the
+union (the run-time `case` dispatch stays honest) and a definite-String read
+keeps its old spelling; `delete` takes one one-byte literal selector without
+`^`, `center` an `(Int, String)` pair, `tr_s` two String arguments and reuses
+the existing `SpTr.translate_squeeze`. Any other run-time kind raises Ruby's
+`NoMethodError`. Manifest delta is EXACTLY one program
+(`test_boxed_transform_poly_answer`, hash-only), which goes **BUILDFAIL→PASS**
+byte-identical to CRuby; a 49-program check of every non-PASS program that
+mentions `squeeze`/`swapcase`/`tr_s` shows the target as the only new
+transition. 0 new DIFF. Gate green (build, refusal gate, manifest 2,154 emitted
+/ 9,159, inventory clean at 32 rows, ledger `agree=117 refuse=17 diverge=0`).
+Counts at HEAD: **PASS 2,011 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+7,005**; the baseline still equals the 1,991 adoption until the next
+driver-owned full run. `make test` not run: only `src/codegen_crystal.c`
+changed, which the C backend never reads.
+`experiments/2026-11-17-poly-union-string-transform.md` has both measurements,
+including the disproved (n1).
