@@ -18567,6 +18567,39 @@ static void cr_emit_block_locals_reset(Buf *b, CrGen *g, int block, int indent) 
   }
 }
 
+/* The name of a block's single required parameter, or NULL when the block has
+   any other shape (no parameter, several, or optional/rest/post parameters). */
+static const char *cr_block_only_param(CrGen *g, int block) {
+  if (block < 0) return NULL;
+  int params = nt_ref(g->nt, block, "parameters");
+  if (params < 0) return NULL;
+  const char *pty = nt_type(g->nt, params);
+  if (!pty || !sp_streq(pty, "BlockParametersNode")) return NULL;
+  int inner = nt_ref(g->nt, params, "parameters");
+  if (inner < 0) return NULL;
+  int pn = 0; const int *preqs = nt_arr(g->nt, inner, "requireds", &pn);
+  int on = 0, post = 0;
+  nt_arr(g->nt, inner, "optionals", &on);
+  nt_arr(g->nt, inner, "posts", &post);
+  if (pn != 1 || on > 0 || post > 0 || nt_ref(g->nt, inner, "rest") >= 0)
+    return NULL;
+  return nt_str(g->nt, preqs[0], "name");
+}
+
+/* True when no local assignment in the program writes `name`, so the name is
+   only ever a block parameter (or a read of one). The mutable-String sets are
+   NAME-keyed, so a mark for a block parameter is only safe when the name does
+   not also name an ordinary local. */
+static int cr_local_name_never_written(CrGen *g, const char *name) {
+  if (!name || !*name) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, id, "name");
+    if (wn && sp_streq(wn, name)) return 0;
+  }
+  return 1;
+}
+
 static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                           const char *meth) {
   /* A hash whose own default block has to answer an SpValue (the boxed carrier)
@@ -36827,6 +36860,29 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   int argc  = 0; const int *argv = call_args(g->nt, id, &argc);
   int block = nt_ref(g->nt, id, "block");
   if (!name) { g->unsupported++; buf_puts(b, "nil"); return; }
+  /* `"lit".tap { |x| … }`: the corpus oracle runs CRuby WITHOUT
+     `--enable-frozen-string-literal`, so a String literal is a FRESH MUTABLE
+     String and `tap` hands that very String to its block. Wrapping the literal
+     in the mutable buffer makes the block parameter the handle -- its in-place
+     mutators dispatch (the name is marked in spstr_locals by the tap arm
+     below) and the appended text shows in tap's answer. Nothing can alias a
+     literal evaluated here, so the wrap is unobservable elsewhere. Gated on the
+     block having exactly one parameter and on the name never being written as
+     a local (the mutable-String sets are name-keyed). */
+  if (recv >= 0 && block >= 0 && argc == 0 && sp_streq(name, "tap") &&
+      nt_kind(g->nt, recv) == NK_StringNode &&
+      !cr_any_method_named(g, name) &&
+      !cr_user_method_ok(g, name, TY_STRING, 0)) {
+    const char *bp = cr_block_only_param(g, block);
+    if (bp && cr_local_name_never_written(g, bp)) {
+      nameset_add(&g->spstr_locals, bp);
+      buf_puts(b, "SpStr.wrap(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").tap()");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return;
+    }
+  }
   /* Crystal inlines a block that itself contains a `yield` into the callee at
      every call site. Handing such a block back to the SAME self-recursive
      yielding method (which the analyzer already marks is_lowered_yield) makes

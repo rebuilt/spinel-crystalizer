@@ -23854,3 +23854,27 @@ mutable String" and a reader-union dispatch, and
 `hash_value_into_appended_ivar` needs the hash-value mutable-String carrier.
 Counts at HEAD: **PASS 2,052 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 /
 REFUSED 6,966**.
+
+## Phase n4j: `"lit".tap { |x| … }` -- a String-literal receiver (2026-11-17)
+
+Item A's fifth shape is not a container carrier: the receiver of the append is a
+String LITERAL. The corpus oracle runs CRuby without
+`--enable-frozen-string-literal`, so `"t"` is a FRESH MUTABLE String and
+`"t".tap { |x| x << "!" }` mutates it through the block's parameter. The
+emitter had refused the `<<` as an immutable-String append. `cr_emit_call_inner`
+now claims `"lit".tap { |p| … }` (a StringNode receiver, no arguments, a block
+with exactly one required parameter, and no program method named `tap`) and
+emits `SpStr.wrap(<lit>).tap() do |p| … end`, marking `p` in `spstr_locals` so
+the existing SpStr arms (`cr_spstr_mutator_recv`, and `cr_missing_method`'s
+SpStr escape) see the handle. Nothing can alias a literal evaluated at that
+site, so the wrap is unobservable elsewhere; the mark is gated on
+`cr_local_name_never_written` because those sets are NAME-keyed.
+
+One **PASS** gain, byte-identical to CRuby (`test/string_handle_iter_elements`);
+0 PASS regressions, 0 new DIFF and the manifest delta is exactly that one
+program. `experiments/2026-11-17-string-literal-tap.md` records the
+hand-patched `.cr` and the measured trap (marking `spstr_maybe` does not work:
+the `TY_STRING`/`<<` row of the missing-method table is consulted before any
+emission arm, and only the definite set has the escape hatch there). Counts at
+HEAD: **PASS 2,053 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,965**,
+manifest 2,194 emitted / 9,159.
