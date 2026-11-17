@@ -449,6 +449,11 @@ typedef struct {
   int uses_clamp_any;   /* Comparable#clamp with a bound that is not the
                            receiver's own static kind went through sp_clamp_any
                            (sp_cmp_any compares, Ruby's nil-bound rule). */
+  int uses_cover_any;   /* Range#cover? with an argument Crystal's covers?
+                           cannot type (a Range, a container, another scalar
+                           kind) or on a poly receiver went through
+                           sp_covers_any (Ruby's endpoint walk and its false
+                           for an incomparable value). */
   int reopens_string; /* the program declares `class String` (a reopened
                          builtin). Redefining one of its methods breaks Crystal's
                          own stdlib uses of it, so the String-iterator arms keep
@@ -26028,6 +26033,27 @@ static int cr_recv_scalar_str_union(CrGen *g, int recv) {
   return cr_xr_branch_is_str(g, tv) != cr_xr_branch_is_str(g, ev);
 }
 
+/* Crystal's `Range#covers?` compares the argument with the receiver's own
+   endpoints, so it cannot type an argument that is a Range, a container, or a
+   value of another scalar kind (a String against an integer endpoint), while
+   Ruby answers false for an incomparable value and walks a Range argument's
+   endpoints. Those shapes go through the Ruby-faithful sp_covers_any. A
+   definite numeric argument against a numeric range (and a String against a
+   String range) keeps Crystal's own spelling. A definite integer/Float
+   argument against a STRING range keeps the existing build error: the program
+   behind it reaches unrelated rungs (Range#size on a String range answers nil,
+   and a String range splat expands), so claiming it would only expose those. */
+static int cr_cover_needs_any(CrGen *g, int recv, int arg) {
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  TyKind at = arg >= 0 ? comp_ntype(g->c, arg) : TY_UNKNOWN;
+  if (rt == TY_POLY || rt == TY_UNKNOWN) return 1;
+  if (at == TY_RANGE || at == TY_STR_RANGE) return 1;
+  if (rt == TY_STR_RANGE)
+    return !(at == TY_STRING || at == TY_INT || at == TY_FLOAT);
+  if (rt == TY_RANGE) return !(at == TY_INT || at == TY_FLOAT);
+  return 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -26818,6 +26844,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, "\nelse raise(SpNamedError.new(\"NoMethodError\", "
                   "\"undefined method '%s' for \" + sp_ruby_class_name(%s)))\nend)",
                name, us);
+    return 1;
+  }
+  /* Ruby's Range#cover? answers false for a value it cannot compare and walks
+     a Range argument's endpoints; Crystal's `covers?` cannot type either
+     shape (its stdlib compares the argument with the endpoints, so a Range, a
+     container or another scalar kind fails to build). Those go through the
+     Ruby-faithful sp_covers_any: a run-time Range dispatch, sp_cmp_any
+     comparisons, and Ruby's NoMethodError for a receiver that is not a Range.
+     A program method of the name keeps its own dispatch. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "cover?") &&
+      !cr_any_method_named(g, "cover?") &&
+      cr_cover_needs_any(g, recv, argv[0])) {
+    g->uses_cover_any = 1;
+    g->uses_cmp_any = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_covers_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
     return 1;
   }
   /* IO#readpartial(length): Ruby checks a negative length FIRST (before any
@@ -48357,6 +48403,72 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    sp_cmp_any(x, y)\n"
     "  rescue ArgumentError\n"
     "    nil\n"
+    "  end\n"
+    "end\n\n");
+
+  /* Ruby's Range#cover? (see cr_cover_needs_any and the call-site arm): a
+     run-time Range dispatch, sp_cmp_any comparisons (a nil comparison counts
+     as "greater", as Ruby's OPTIMIZED_CMP does in r_less), the endpoint walk
+     of a Range argument, and Ruby's NoMethodError for a non-Range receiver.
+     Appended only when used. */
+  if (g.uses_cover_any) buf_puts(&b,
+    "def sp_cmp_may(a, b) : Int32?\n"
+    "  begin\n"
+    "    sp_cmp_any(a, b)\n"
+    "  rescue ArgumentError\n"
+    "    nil\n"
+    "  end\n"
+    "end\n\n"
+    "def sp_cmp_less(a, b) : Int32\n"
+    "  sp_cmp_may(a, b) || 1\n"
+    "end\n\n"
+    "def sp_cover_value(beg, e, excl : Bool, val) : Bool\n"
+    "  if beg.nil? || sp_cmp_less(beg, val) <= 0\n"
+    "    if e.nil? || sp_cmp_less(val, e) <= (excl ? -1 : 0)\n"
+    "      return true\n"
+    "    end\n"
+    "  end\n"
+    "  false\n"
+    "end\n\n"
+    "def sp_cover_range_arg(beg, e, rexcl : Bool, vb, ve, vexcl : Bool) : Bool\n"
+    "  return false if !e.nil? && ve.nil?\n"
+    "  return false if !beg.nil? && vb.nil?\n"
+    "  if !vb.nil? && !ve.nil? && sp_cmp_less(vb, ve) > (vexcl ? -1 : 0)\n"
+    "    return false\n"
+    "  end\n"
+    "  return false if !vb.nil? && !sp_cover_value(beg, e, rexcl, vb)\n"
+    "  ce = 0\n"
+    "  if !ve.nil? && !e.nil?\n"
+    "    m = sp_cmp_may(e, ve)\n"
+    "    return false if m.nil?\n"
+    "    ce = m\n"
+    "  else\n"
+    "    ce = sp_cmp_less(e, ve)\n"
+    "  end\n"
+    "  if rexcl == vexcl\n"
+    "    return ce >= 0\n"
+    "  elsif rexcl\n"
+    "    return ce > 0\n"
+    "  elsif ce >= 0\n"
+    "    return true\n"
+    "  end\n"
+    /* Ruby falls back to the value range's max (an exclusive Integer end
+       answers end - 1; any other shape raises TypeError, which it rescues
+       into false). */
+    "  return false if vb.nil? || ve.nil? || !ve.is_a?(Int)\n"
+    "  sp_cmp_less(e, ve.to_i64 - 1) >= 0\n"
+    "end\n\n"
+    "def sp_covers_any(r, x)\n"
+    "  case r\n"
+    "  when Range\n"
+    "    if x.is_a?(Range)\n"
+    "      sp_cover_range_arg(r.begin, r.end, r.excludes_end?, x.begin, x.end, x.excludes_end?)\n"
+    "    else\n"
+    "      sp_cover_value(r.begin, r.end, r.excludes_end?, x)\n"
+    "    end\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'cover?' for \" +\n"
+    "                            (r.nil? ? \"nil\" : \"an instance of \" + sp_ruby_class_name(r)))\n"
     "  end\n"
     "end\n\n");
 

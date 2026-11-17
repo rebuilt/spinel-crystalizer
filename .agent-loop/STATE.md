@@ -1,6 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 9 of this loop run — the
+Last updated: 2026-11-17 (driver iteration 10 of this loop run — the
+**union-ARGUMENT slice** of the emitted-union item). Two status changes:
+`test/range_cover_boxed_range_arg` and `test/range_cover_boxed_other_class`
+BUILDFAIL -> **PASS**, both byte-identical to CRuby. Crystal's `covers?`
+(`Range#includes?`) compares the argument with the receiver's own endpoints, so
+an argument whose Crystal type is a Range, a container or another scalar kind
+cannot be typed at all, while Ruby answers false for an incomparable value and
+walks a Range argument's endpoints. The new gated `sp_covers_any` implements
+CRuby's `range.c` rule (an incomparable/nil comparison counts as "greater" like
+`OPTIMIZED_CMP` in `r_less`; the endpoint walk with the exclusivity table and
+the exclusive range's `max` fallback; Ruby's `NoMethodError` for a non-Range
+receiver), and `cr_cover_needs_any` claims the call for a poly/unknown
+receiver, a definite Range argument, or an argument kind that cannot compare
+with a definite receiver kind. One REFUSED -> BUILDFAIL exposure
+(`test_range_cover_range_boxed`, whose next seam is `Range#include?` with a
+Range argument); 0 PASS regressions, 0 new DIFF over the 52 `cover?` programs;
+manifest delta is exactly those three programs. Counts at HEAD: **PASS 2,035 /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,983**, manifest 2,176 emitted
+/ 9,159, inventory 32 rows. Gate green. Recorded in
+`experiments/2026-11-17-range-cover-any.md` (including the rejected broader
+gate: `test_issue_3064` would have become a DIFF on two unrelated rungs).
+
+Earlier — last updated: 2026-11-17 (driver iteration 9 of this loop run — the
 **union-INDEX slice** of the emitted-union item). One status change:
 `test/index_store_stmt_receiver_first` BUILDFAIL -> **PASS**, byte-identical to
 CRuby. The store index `[i].map { |k| swap(k) }.first` is the element itself in
@@ -3189,8 +3211,8 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD: **PASS 2,033 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
-6,984**, manifest **2,175 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,035 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+6,983**, manifest **2,176 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3207,32 +3229,39 @@ oracle agrees with) without a reproducible failing case.
 
 Next, in this order. Take ONE.
 
-**The emitted-union member dispatch item continues.** Iteration 8 landed its
-first slice (`sub`/`gsub` with a Hash replacement on a union/poly receiver,
-`test/poly_gsub_str_str_hash` BUILDFAIL->PASS) and MEASURED its `map`/`each`
-slice as **CORPUS-DEAD** (`experiments/2026-11-17-union-member-dispatch.md`):
-zero BUILDFAIL logs mention `map`/`each`, none of the 11 mixed-literal-then-
-iterate programs is still refused, and all six programs BLOCKERS named are PASS.
-**Do not build the general member-list engine for the map/each shape again**
-without a new program that needs it. Iteration 9 landed the union-INDEX slice
-(`first`/`last` on a statically non-empty producer:
-`test/index_store_stmt_receiver_first` BUILDFAIL->PASS,
-`experiments/2026-11-17-nonempty-first-no-q.md`). Its sibling
-`test/dup_untyped_index_write_shape` was measured the same turn and is NOT this
-family: its single error is `undefined method '[]' for Int64` on
-`(node[0_i64]).not_nil!`, i.e. a block parameter Crystal monomorphized narrow
-(the parked poly-parameter model), so leave it for that rung.
+**The emitted-union ARGUMENT slice continues.** Iteration 8 landed the union/poly
+`sub`/`gsub` Hash replacement (`test/poly_gsub_str_str_hash`), iteration 9 the
+union-INDEX slice (`first`/`last` on a statically non-empty producer), and
+iteration 10 the union-ARGUMENT slice of `Range#cover?`: the gated `sp_covers_any`
+implements CRuby's `range.c` rule (a Range argument's endpoint walk, an
+incomparable/nil comparison counting as "greater", Ruby's `NoMethodError` for a
+non-Range receiver), claimed by `cr_cover_needs_any`; that is **2
+BUILDFAIL->PASS** (`test/range_cover_boxed_range_arg`,
+`test/range_cover_boxed_other_class`) plus one REFUSED->BUILDFAIL exposure
+(`test/range_cover_range_boxed`). `experiments/2026-11-17-range-cover-any.md`
+has the probe matrix; the broader gate was measured and REJECTED because
+`test_issue_3064` would have become a DIFF on two unrelated rungs
+(`("a".."e").size` is nil in Ruby, and a String-range splat expands).
 
-What is left of the item, each with its measured single error (both are
-BUILDFAIL with exactly ONE `Error:` in their `.build` log):
+The next concrete step is that exposure's seam, which is a real rung:
+
+- `test_range_cover_range_boxed` now stops at `x.include?(2..3)` — Crystal's
+  `includes?` compares the Range argument with an Integer endpoint. Ruby's
+  `include?`/`member?` on a NON-String range is the VALUE test (`r_cover_p`), not
+  `cover?`'s Range walk: probed `(1..10).include?(2..3)` false,
+  `(1..10).include?(2.5)` true, `(1..10).include?(2)` true. So the arm is
+  `sp_cover_value(r.begin, r.end, r.excludes_end?, arg)` gated on a definite
+  numeric Range receiver (or poly) whose argument Crystal cannot type, leaving
+  the String-range `include?` walk (its existing named refusal) alone; measure
+  the `===`/`when` case-op path too.
+
+Also still open in this item, with its measured single error:
 
 - `test_float_range_index_boxed`: one error at `Array#[]?` with Range ends of
   `(Float64 | Int32)` — Ruby converts each end with `to_int`. The read half is a
   range-end normaliser; the STORE half (`c[x] = [9]`) needs the parked
   boxed-container model, so treat the read half as a no-gain prerequisite unless
   a measurement proves the store can share the spelling.
-- `test_range_cover_boxed_range_arg`: `>=` on a range-or-scalar union — the
-  `sp_rel_any` family already exists; measure whether an arm costs a regression.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a
@@ -3245,6 +3274,7 @@ type` (164), the exception-class catch mapping (176 — PARKED, measured 14 PASS
 for 34 new divergences, do NOT re-run that probe), pattern matching (79),
 lambda/proc (84), a keyword-argument hash in a positional position (51), and a
 call on a class value (30).
+
 
 
 MEASUREMENT FACTS CARRIED: **`expect_agree` is STRICTER than

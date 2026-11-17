@@ -23690,3 +23690,31 @@ exactly that one program. Counts at HEAD: **PASS 2,033 / DIFF 32 / EXITDIFF 2 /
 BUILDFAIL 108 / REFUSED 6,984**; the baseline still equals the 1,991 adoption
 until the next driver-owned full run.
 `experiments/2026-11-17-nonempty-first-no-q.md` has the measurement.
+
+## Phase n4c: `Range#cover?` through a Ruby-faithful runtime dispatch (2026-11-17)
+
+Item: the union-ARGUMENT slice of the emitted-union item. Crystal's `covers?`
+(`Range#includes?`) compares the argument with the receiver's own endpoints, so
+an argument whose Crystal type is a Range, a container, or another scalar kind
+cannot be typed at all (`undefined method '>=' for Range(...)`), while Ruby
+answers `false` for a value it cannot compare and walks a Range argument's
+endpoints. The new `sp_covers_any` helper implements CRuby's `range.c` rule:
+`sp_cmp_may`/`sp_cmp_less` (an incomparable or nil comparison counts as
+"greater", as `OPTIMIZED_CMP` does in `r_less`), `sp_cover_value` (a value's
+endpoints test), `sp_cover_range_arg` (the empty-value check, the begin test,
+the `cmp_end`/exclusivity table and the exclusive range's `max` fallback), and
+a runtime `case r when Range` whose else arm raises Ruby's `NoMethodError`
+naming the receiver. `cr_cover_needs_any` claims the call when the receiver is
+poly/unknown, the argument is a definite Range, or the argument's kind cannot
+be compared with a definite receiver kind; a definite numeric argument against
+a definite range keeps Crystal's own `covers?`. Two BUILDFAIL -> **PASS**
+(`test/range_cover_boxed_range_arg`, `test/range_cover_boxed_other_class`,
+byte-identical to CRuby), one REFUSED -> BUILDFAIL exposure
+(`test/range_cover_range_boxed`, whose next seam is `Range#include?` with a
+Range argument), 0 PASS regressions and 0 new DIFF over the 52 `cover?`
+programs; the manifest delta is exactly those three programs. Counts at HEAD:
+**PASS 2,035 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,983**; the
+baseline still equals the 1,991 adoption until the next driver-owned full run.
+`experiments/2026-11-17-range-cover-any.md` has the probe matrix and the
+rejected broader gate (`test/issue_3064` would have become a DIFF on two
+unrelated rungs).
