@@ -1,6 +1,32 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 3 — item (n2), after measuring (n1)
+Last updated: 2026-11-17 (driver iteration 4 — item (n1): **`freeze` on a
+Hash/Array**, plus the store sites that must then raise). The old refusal was
+program-wide (Crystal has no `freeze` on a container), so every program that
+froze one stopped before anything after the freeze. The new pre-scan
+`cr_scan_container_freeze` claims a container freeze only when the whole program
+mutates containers through the sites the emitter checks: any `frozen?` read
+anywhere, any plain `[]=`/slice store, and any container mutator
+(`push`/`<<`/`concat`/`merge!`/`clear`/`delete`/...) keep the refusal;
+a read-only freeze is the pure no-op `SpFrz.freeze(recv)`; a single-index
+COMPOUND store emits
+`recv[k] = (recv[k] op value).tap { SpFrz.check(recv) }`, which raises after the
+right operand (Ruby's `Hash#[]=` order, so the target prints `arg:9` then
+`hash raised`). Only a plain local/ivar receiver is claimed (the read is spelled
+more than once). Manifest delta is EXACTLY ten programs, all previously
+REFUSED: **8 PASS** (the target `test/frozen_mutation_arg_eval_order`,
+`test/frozen_hash_opassign_guard` and six read-only freezers), 1 BUILDFAIL
+exposure (`test/compact_path_builtin_parent_const_reads`, an unrelated nested
+class name) and 1 new DIFF (`test/hash_poly_key_tag_check`: a typed Hash read
+whose run-time key makes Crystal raise `KeyError` where Ruby answers nil — a
+latent divergence the freeze refusal had been masking; its inventory row is
+OWED at the next adoption). Counts at HEAD: **PASS 2,019 / DIFF 33 / EXITDIFF 2
+/ BUILDFAIL 110 / REFUSED 6,995**, manifest **2,164 emitted / 9,159**; the
+baseline still equals the 1,991 adoption. Gate green (build, refusal gate,
+manifest, inventory 32 rows as committed, ledger agree=117 refuse=17 diverge=0).
+`experiments/2026-11-17-container-freeze.md` has the measurements.
+
+Earlier — last updated: 2026-11-17 (driver iteration 3 — item (n2), after measuring (n1)
 as INERT and recording it as disproved). Item (n1) claimed
 `test_string_slice_bang_frozen`'s twelve refusals were one text fixable by
 adding `cr_read_is_spstr` to `cr_recv_is_spstr_slice`; measured, the `+`-produced
@@ -2938,35 +2964,45 @@ including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
 ## NEXT
-Counts at HEAD (this file's top block describes **a scalar|String union
-receiver's transform reads**): **PASS 2,011 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
-109 / REFUSED 7,005**, manifest **2,154 emitted / 9,159**, inventory clean at
-**32 rows (26 structural, 6 environmental, 0 fixable)**, NOTHING owed.
-`test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
-`20261115-042058`), so the uncounted gains since it are "credit against HEAD"
-until the next driver-owned run confirms 2,011; do NOT re-baseline from a subset.
+Counts at HEAD (this file's top block describes **`freeze` on a Hash/Array
+plus the checked compound store**): **PASS 2,019 / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 110 / REFUSED 6,995**, manifest **2,164 emitted / 9,159**, inventory
+at **32 rows as committed (26 structural, 6 environmental, 0 fixable)** with
+**ONE row OWED at the next adoption** (`test_hash_poly_key_tag_check`, family
+`hash-key-kind`, structural: a typed Hash read whose run-time key raises
+Crystal's `KeyError` where Ruby answers nil). `test/crystal_corpus_baseline.txt`
+still equals the 1,991 adoption (run `20261115-042058`), so the uncounted gains
+since it are "credit against HEAD" until the next driver-owned run confirms
+2,019; do NOT re-baseline from a subset.
 
 Next, ranked by measured cost, cheapest first. Take ONE.
 
-(n1) **`freeze` on a container, and the store sites that must then raise.** The
-remaining half of the old (n3): `test_frozen_mutation_arg_eval_order` is refused
-at exactly one site, `h = {n: 1}.freeze` — `method 'freeze' is not available on
-this receiver (Crystal has no freeze; a Hash is not frozen at runtime)` — and its
-next lines are `h[:n] += note(9)` inside a `rescue FrozenError`, so the program
-needs (a) `freeze` on a literal Hash/Array to register the VALUE in `SpFrz`
-(the registry keys a Reference by `object_id`, so a Hash is registrable — only
-the call arm is missing) and (b) the Hash/Array STORE sites to check it and raise
-Ruby's `FrozenError: can't modify frozen Hash: <inspect>` text. Ruby validates
-nothing before the frozen bit for `[]=` on a Hash with an existing key, but the
-arg is still evaluated first (that is what the program prints). Measure which
-corpus programs freeze a container and which of their stores are in view before
-choosing the gate; the emitter already has a pre-pass style for this
-(`g->has_freeze_call`).
-(n2) **The rest of the transform-read surface on the same union gate** (cheap,
-probably corpus-dead: measure the manifest delta first): `lstrip`/`rstrip`/
-`upcase`/`downcase`/`capitalize`/`reverse`/`chomp`/`tr`/`sub`/`gsub` on a
-scalar|String union receiver still build-error, and `sp_strxr*` already has the
-shape. Only worth landing if the delta is non-empty.
+(n1) **The frozen CONTAINER MUTATORS, the other half of this rung.**
+`test/issue_3001` freezes `{a: 1, b: 2}` and then calls `delete`/`clear`/
+`merge!`/`replace`, rescuing FrozenError and printing `$!.class`; it is still
+refused only because the scan treats those as unchecked. The same scan is what
+must change: a container mutator whose receiver may be frozen can go through a
+gated helper that `SpFrz.check`s the receiver (the arguments are evaluated
+first, as Ruby does), so `issue_3001` becomes PASS; `test/array_clear_frozen_guard`,
+`test/poly_array_clear_stmt_frozen`, `test/array_concat_frozen_misfit_fallback`
+and `test/hash_merge_bang_boxed_argument` are the same shape on Arrays/Hashes.
+Measure the manifest delta first (each mutator name is a separate helper: the
+answer is the receiver for `clear`/`merge!`/`replace` and the removed value for
+`delete`). Cheapest first slice: `Hash#delete`/`clear`/`replace`/`merge!`.
+(n2) **The nested-class emitted name** that
+`test/compact_path_builtin_parent_const_reads` now exposes:
+`p Regexp::Syntax::Token::Syntax__Token__All` emits exactly that doubled path,
+and the declared class is `Regexp::Syntax::Token::All` — the flattening/demangle
+rules do not agree for a class under a BUILTIN-named ancestor path. One program,
+a clear message, likely a small `cr_class_type_name`/const-path fix.
+(n3) **The typed-Hash read with a run-time key** (`test/hash_poly_key_tag_check`,
+the new DIFF this rung exposed): Ruby's `Hash#[]` answers nil for a miss of ANY
+key, Crystal's raises `KeyError`. `[]?` answers the same on every probed kind,
+but emitting it unconditionally makes the read `T?`; the emitter's nil-use
+analysis must decide, as it already does for `cr_maybe_missing`. A narrow arm
+(key static kind cannot equal the hash's key kind => nil, or `[]?` when the use
+is nil-tolerant) would close it. Measure over all typed-Hash reads before
+widening.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a

@@ -744,6 +744,10 @@ typedef struct {
                             helper is appended only then. */
   int has_freeze_call;   /* the program calls/defines `freeze` somewhere, so an
                             object can be frozen and `frozen?` is not static */
+  int uses_container_freeze; /* a Hash/Array `freeze` is claimed: the program
+                                mutates containers only through index stores
+                                whose site carries the frozen check (see
+                                cr_scan_container_freeze). */
   int uses_io_write_many; /* IO#write with more than one argument was emitted;
                            the variadic wrapper is appended only then. */
   int uses_io_print_any; /* IO#print on a union receiver was emitted; the
@@ -6640,6 +6644,71 @@ static void cr_scan_freeze_facts(CrGen *g) {
     }
   }
   if (g->has_freeze_call) g->uses_frozen_error = 1;
+}
+
+/* A container mutation Ruby answers with FrozenError on a frozen receiver. The
+   frozen bit of a Hash/Array is observable only through a later mutation (or a
+   `frozen?` read), and Crystal has no freeze on either. So a container `freeze`
+   is claimed only when every mutation the whole program can make is one the
+   emitter checks at the store site: a single-index COMPOUND store (`h[k] += v`)
+   goes through SpFrz.check after the value is evaluated. Any other mutator
+   (`push`, `merge!`, `clear`, a plain `[]=` or a slice store, ...) or a
+   container `frozen?` keeps the refusal, because the frozen bit would then be
+   silently ignored. */
+static int cr_container_freeze_ty(TyKind t) {
+  return ty_is_hash(t) || ty_is_array(t);
+}
+
+static int cr_container_mutator_name(const char *n) {
+  static const char *const m[] = {
+    "push", "append", "<<", "concat", "unshift", "prepend", "insert",
+    "pop", "shift", "delete", "delete_at", "delete_if", "clear", "replace",
+    "fill", "store", "merge!", "update", "compact!", "flatten!", "map!",
+    "collect!", "select!", "filter!", "reject!", "keep_if", "reverse!",
+    "rotate!", "sort!", "sort_by!", "uniq!", "slice!", "transform_keys!",
+    "transform_values!", "default=", "rehash", NULL
+  };
+  for (int i = 0; m[i]; i++) if (sp_streq(n, m[i])) return 1;
+  return 0;
+}
+
+static void cr_scan_container_freeze(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  int has = 0, unchecked = 0;
+  for (int i = 0; i < nt->count; i++) {
+    if (nt_kind(nt, i) == NK_IndexOperatorWriteNode) {
+      int recv = nt_ref(nt, i, "receiver");
+      if (recv < 0) continue;
+      if (!cr_container_freeze_ty(comp_ntype(g->c, recv))) continue;
+      /* The compound store's frozen check is spelled inline and reads the
+         receiver more than once, so only a plain local/ivar read is checked;
+         any other receiver keeps the refusal (otherwise the store would mutate
+         a frozen container silently). */
+      if (nt_kind(nt, recv) != NK_LocalVariableReadNode &&
+          nt_kind(nt, recv) != NK_InstanceVariableReadNode)
+        unchecked = 1;
+      continue;
+    }
+    if (nt_kind(nt, i) != NK_CallNode) continue;
+    const char *n = nt_str(nt, i, "name");
+    int recv = nt_ref(nt, i, "receiver");
+    if (!n) continue;
+    /* any `frozen?` read, whatever its receiver: a cloned container's bit is
+       not tracked here, so the answer could be wrong for the frozen one. */
+    if (sp_streq(n, "frozen?")) { unchecked = 1; continue; }
+    if (recv < 0) continue;
+    TyKind rt = comp_ntype(g->c, recv);
+    if (!cr_container_freeze_ty(rt)) continue;
+    if (sp_streq(n, "freeze")) {
+      if (nt_ref(nt, i, "block") < 0) has = 1;
+    } else if (sp_streq(n, "[]=")) {
+      unchecked = 1;
+    } else if (cr_container_mutator_name(n) &&
+               !cr_user_method_ok(g, n, rt, 0)) {
+      unchecked = 1;
+    }
+  }
+  if (has && !unchecked) g->uses_container_freeze = 1;
 }
 
 /* What a bare container literal creates, and therefore what a slot receiving it
@@ -25852,6 +25921,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* Ruby's frozen bit on a Hash/Array: Crystal has neither `freeze` nor a
+     frozen state, so the value is registered in the runtime SpFrz registry.
+     The scan has already proved that every container mutation in the program
+     is a single-index compound store, whose emit site checks the bit after the
+     value is evaluated (Ruby's own order); a program with any other container
+     mutation keeps the refusal. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "freeze") &&
+      g->uses_container_freeze &&
+      cr_container_freeze_ty(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_frozen_model = 1;
+    g->uses_frozen_error = 1;
+    buf_puts(b, "SpFrz.freeze(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   TyKind srt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
   /* Ruby's Array#shift(n) and #pop(n) raise ArgumentError("negative array
      size") for a negative count; Crystal names its own text ("Can't shift
@@ -39089,6 +39175,29 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
               for the same reason (`1 << 63` is a Bignum too). */
            (sp_streq(iop, "**") && irt == TY_FLOAT_ARRAY))) {
         cr_indent(b, indent);
+        /* A program that can freeze a container: Ruby's Hash#[]=/Array#[]=
+           raises FrozenError for a frozen receiver, and the check runs AFTER
+           the arguments are evaluated (so a side-effecting right operand still
+           executes first). Only a plain local/ivar receiver is claimed, since
+           the read is spelled twice and a call receiver would run its side
+           effects more than once. */
+        if (g->uses_container_freeze && cr_container_freeze_ty(irt) &&
+            (nt_kind(g->nt, irecv) == NK_LocalVariableReadNode ||
+             nt_kind(g->nt, irecv) == NK_InstanceVariableReadNode)) {
+          cr_emit_recv(g, irecv, b);
+          buf_puts(b, "[");
+          cr_emit_expr(g, iav[0], b);
+          buf_puts(b, "] = (");
+          cr_emit_recv(g, irecv, b);
+          buf_puts(b, "[");
+          cr_emit_expr(g, iav[0], b);
+          buf_printf(b, "] %s ", iop);
+          cr_emit_expr(g, ival, b);
+          buf_puts(b, ").tap { SpFrz.check(");
+          cr_emit_recv(g, irecv, b);
+          buf_puts(b, ") }\n");
+          return;
+        }
         cr_emit_recv(g, irecv, b);
         buf_puts(b, "[");
         cr_emit_expr(g, iav[0], b);
@@ -43061,6 +43170,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_struct_deconstruct(&g);
   cr_scan_last_match(&g);
   cr_scan_freeze_facts(&g);
+  cr_scan_container_freeze(&g);
   cr_scan_ivar_get_shovel(&g);
   /* Ruby's per-object frozen bit has no Crystal counterpart. A program that can
      freeze carries a small runtime registry keyed by identity plus the

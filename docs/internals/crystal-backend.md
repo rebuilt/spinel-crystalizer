@@ -23443,3 +23443,33 @@ driver-owned full run. `make test` not run: only `src/codegen_crystal.c`
 changed, which the C backend never reads.
 `experiments/2026-11-17-poly-union-string-transform.md` has both measurements,
 including the disproved (n1).
+
+*2026-11-17 (phase: container `freeze`).* Ruby's frozen bit on a Hash/Array is
+observable only through a later mutation (or `frozen?`), and Crystal has
+neither `freeze` nor a frozen state on either, so `{n: 1}.freeze` and
+`[1, 2].freeze` were refused as a whole, masking everything a program did
+afterwards. The new pre-scan `cr_scan_container_freeze` claims a container
+`freeze` only when the WHOLE program can mutate a container through the sites
+the emitter checks: any `frozen?` read anywhere, any plain `[]=`/slice store and
+any container mutator (`push`/`<<`/`concat`/`merge!`/`clear`/`delete`/...) keeps
+the refusal, so no frozen bit can be silently ignored; a read-only freeze is
+the pure no-op `SpFrz.freeze(recv)`. A single-index COMPOUND store
+(`h[k] += v`) is checked at its site as
+`recv[k] = (recv[k] op value).tap { SpFrz.check(recv) }`, which raises after the
+right operand is evaluated, exactly Ruby's `Hash#[]=` order (the program prints
+`arg:9` before `hash raised`). Only a plain local/ivar receiver is claimed,
+since the read is spelled more than once. Manifest delta is EXACTLY ten
+programs, all previously REFUSED: 8 PASS (including
+`test/frozen_mutation_arg_eval_order` and
+`test/frozen_hash_opassign_guard`), 1 BUILDFAIL exposure
+(`test/compact_path_builtin_parent_const_reads`, an unrelated nested-class name)
+and 1 new DIFF (`test/hash_poly_key_tag_check`, a typed Hash read with a
+run-time key that raises Crystal's KeyError where Ruby answers nil — a latent
+divergence the freeze refusal had been masking; its inventory row is owed at
+the next adoption). 0 PASS regressions. Gate green (build, refusal gate,
+manifest 2,164 emitted / 9,159, inventory clean at 32 rows, ledger
+`agree=117 refuse=17 diverge=0`). Counts at HEAD: **PASS 2,019 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,995**; the baseline still equals the
+1,991 adoption until the next driver-owned full run. `make test` not run: only
+`src/codegen_crystal.c` changed, which the C backend never reads.
+`experiments/2026-11-17-container-freeze.md` has the measurements.
