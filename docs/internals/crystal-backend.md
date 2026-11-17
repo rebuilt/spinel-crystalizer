@@ -23555,3 +23555,28 @@ Counts at HEAD: **PASS 2,024 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
 6,992**, manifest 2,167 emitted / 9,159; the baseline still equals the 1,991
 adoption until the next driver-owned full run.
 `experiments/2026-11-17-frozen-array-clear.md` has the measurement.
+
+The frozen Array APPEND family on a statically proven frozen local: a local
+whose every write in its own scope is `<container expr>.freeze` holds a frozen
+Array for its whole life (Ruby has no unfreeze and `dup`/`clone` make a new
+object), so `concat`/`push`/`append`/`<<`/`unshift`/`prepend`/`clear` on it is
+Ruby's `FrozenError` — raised after the arguments are evaluated at the call
+site, and after the `to_ary` conversion that never runs (measured: a
+`to_ary`-carrying operand answers `[:argument]`, then FrozenError). Crystal has
+no frozen Array, and `[1].freeze.concat(3)` does not even type-check, so the
+call is spelled
+`(arg1; arg2; raise FrozenError.new("can't modify frozen #{sp_ruby_class_name(a)}: #{a.inspect}"))`
+with a `NoReturn` value: an unsound proof breaks the build instead of printing a
+wrong answer. `cr_frz_static_array_mutator` is read by BOTH
+`cr_scan_container_freeze` and the emitter (gated on
+`g->uses_container_freeze`), and only the append family is claimed: `delete` (a
+miss answers nil without touching the array), every block-taking name (blockless
+answers an Enumerator) and the names whose arity error precedes the body
+(`store`, `slice!`, `insert`, `fill`) keep the whole-program refusal. Manifest
+delta is EXACTLY one program (2,167 -> 2,168 emitted):
+`test/array_concat_frozen_misfit_fallback` REFUSED -> **PASS**, byte-identical
+to CRuby through the corpus harness, 0 regressions, no new DIFF. Counts at HEAD:
+**PASS 2,025 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,991**, manifest
+2,168 emitted / 9,159; the baseline still equals the 1,991 adoption until the
+next driver-owned full run.
+`experiments/2026-11-17-static-frozen-array-append.md` has the measurements.

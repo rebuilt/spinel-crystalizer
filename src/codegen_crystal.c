@@ -6715,10 +6715,12 @@ static TyKind cr_frz_hash_key_kind(TyKind ht) {
    concrete Hash(K, V) receiver with no user method of that name, no block, and
    an argument of the receiver's own kind: `clear` takes none, `delete` one KEY,
    `replace`/`merge!`/`update` one hash of the receiver's kind. An Array
-   receiver claims only `clear` (Crystal's `Array#clear` answers exactly
-   Ruby's nil and empties in place). Anything else keeps the program's refusal
-   (see cr_scan_container_freeze). The scan and the emitter both read this one
-   predicate, so a claimed program can never let a mutation through unchecked. */
+   receiver claims `clear` (Crystal's `Array#clear` answers exactly Ruby's nil
+   and empties in place) and the append family on a boxed carrier, where the
+   emitted call boxes each argument itself. Anything else keeps the program's
+   refusal (see cr_scan_container_freeze). The scan and the emitter both read
+   this one predicate, so a claimed program can never let a mutation through
+   unchecked. */
 static int cr_frz_hash_mutator(CrGen *g, int id) {
   const char *n = nt_str(g->nt, id, "name");
   int recv = nt_ref(g->nt, id, "receiver");
@@ -6733,15 +6735,28 @@ static int cr_frz_hash_mutator(CrGen *g, int id) {
   if (cr_recv_pin_kind(g, recv) != 0 && !is_a) return 0;
   if (cr_user_method_ok(g, n, rt, 0)) return 0;
   /* The emitted form reads the receiver twice (once for the check, once for
-     the call), so only a plain local/ivar read is claimed: re-reading either is
-     free of observable effect. */
+     the call), so only a plain local/ivar/global read is claimed: re-reading
+     any of them is free of observable effect. */
   if (nt_kind(g->nt, recv) != NK_LocalVariableReadNode &&
-      nt_kind(g->nt, recv) != NK_InstanceVariableReadNode)
+      nt_kind(g->nt, recv) != NK_InstanceVariableReadNode &&
+      nt_kind(g->nt, recv) != NK_GlobalVariableReadNode)
     return 0;
   int argc = 0;
   const int *argv = call_args(g->nt, id, &argc);
   if (sp_streq(n, "clear")) return argc == 0;
-  if (!is_h) return 0;   /* an Array claims only `clear` */
+  if (!is_h) {
+    /* An Array claims `clear` (above) and the append family on a BOXED carrier,
+       where the emitted call boxes each argument itself, so every element kind
+       is accepted. A typed Array(Int64) given a String would need the widen arm
+       this wrapper sits in front of, so it keeps the refusal. */
+    if (cr_recv_pin_kind(g, recv) == 0) return 0;
+    if (!(sp_streq(n, "<<") || sp_streq(n, "push") || sp_streq(n, "append")))
+      return 0;
+    if (argc < 1 || (sp_streq(n, "<<") && argc != 1)) return 0;
+    for (int i = 0; i < argc; i++)
+      if (!cr_frz_operand_pure(g, argv[i])) return 0;
+    return 1;
+  }
   if (argc != 1 || !argv) return 0;
   /* The frozen check runs BEFORE the argument is emitted, one step earlier than
      Ruby's in-method check; that is unobservable only when evaluating the
@@ -6757,6 +6772,87 @@ static int cr_frz_hash_mutator(CrGen *g, int id) {
         sp_streq(n, "update")))
     return 0;
   return comp_ntype(g->c, argv[0]) == rt;
+}
+
+/* The Array mutators whose Ruby frozen check runs BEFORE anything else the
+   method does, at every arity the emitter would produce (measured against
+   CRuby: `[1, 2].freeze.concat(3)` / `.concat` / `.concat([3])` /
+   `.push` / `.push(3)` / `.unshift(0)` / `.clear` all raise FrozenError).
+   The three groups that are NOT here: `delete` (a miss answers nil without
+   touching the array), every block-taking name (`map!`, `sort_by!`, ... answer
+   an Enumerator when no block is given), and the names whose arity error is
+   raised before the body (`store`, `slice!`, `insert`, `fill`, ...). */
+static int cr_frz_array_append_name(const char *n) {
+  static const char *const m[] = {
+    "concat", "push", "append", "<<", "unshift", "prepend", "clear", NULL
+  };
+  for (int i = 0; m[i]; i++) if (sp_streq(n, m[i])) return 1;
+  return 0;
+}
+
+/* Is `recv` a container local the program has PROVEN frozen? Every write of
+   the name in the read's own scope is `<container expr>.freeze`, and no
+   multi-assign / rescue target binds it. Ruby has no unfreeze and `dup`/
+   `clone` make a new object, so such a local holds a frozen container for its
+   whole life, and every mutation of it is Ruby's FrozenError. */
+static int cr_recv_static_frozen_container(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  if (!cr_container_freeze_ty(comp_ntype(g->c, recv))) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  const Scope *sc = comp_scope_of(g->c, recv);
+  if (!n || !sc) return 0;
+  int writes = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    NodeKind wk = nt_kind(g->nt, w);
+    if (wk != NK_LocalVariableWriteNode && wk != NK_LocalVariableTargetNode)
+      continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    if (comp_scope_of(g->c, w) != sc) continue;
+    if (wk == NK_LocalVariableTargetNode) return 0;  /* masgn/rescue binding */
+    writes++;
+    int v = nt_ref(g->nt, w, "value");
+    if (v < 0 || nt_kind(g->nt, v) != NK_CallNode) return 0;
+    const char *vn = nt_str(g->nt, v, "name");
+    if (!vn || !sp_streq(vn, "freeze")) return 0;
+    if (nt_ref(g->nt, v, "block") >= 0) return 0;
+    int vr = nt_ref(g->nt, v, "receiver");
+    if (vr < 0 || !cr_container_freeze_ty(comp_ntype(g->c, vr))) return 0;
+  }
+  return writes > 0;
+}
+
+/* A call that mutates a container the program has proven frozen: the arguments
+   are still evaluated (Ruby evaluates them at the call site, in order, before
+   the method body), then the FrozenError is raised. Only the Array append
+   family is claimed -- see cr_frz_array_append_name for the measured reason the
+   rest stay out -- and a receiver with a program method of the same name keeps
+   it. Read by BOTH the scan and the emitter. */
+static int cr_frz_static_array_mutator(CrGen *g, int id) {
+  const char *n = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (!n || recv < 0) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  if (!cr_frz_array_append_name(n)) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!ty_is_array(rt) && !ty_is_obj_array(rt)) return 0;
+  if (cr_user_method_ok(g, n, rt, 0)) return 0;
+  if (!cr_recv_static_frozen_container(g, recv)) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  /* Each argument is emitted as a statement of its own, so a splat, a keyword
+     hash or a block pass (whose spelling needs the call's own syntax) keeps the
+     refusal. */
+  for (int i = 0; i < argc; i++) {
+    NodeKind k = nt_kind(g->nt, argv[i]);
+    if (k == NK_SplatNode || k == NK_KeywordHashNode || k == NK_BlockArgumentNode)
+      return 0;
+  }
+  if (sp_streq(n, "clear")) return argc == 0;
+  if (sp_streq(n, "<<")) return argc == 1;
+  if (sp_streq(n, "unshift") || sp_streq(n, "prepend")) return argc >= 1;
+  /* `concat`/`push`/`append` take any count (measured at 0, 1 and 2). */
+  return 1;
 }
 
 static void cr_scan_container_freeze(CrGen *g) {
@@ -6794,7 +6890,8 @@ static void cr_scan_container_freeze(CrGen *g) {
                !cr_user_method_ok(g, n, rt, 0)) {
       /* A mutator is checked only when the emitter wraps its call in a frozen
          check; anything else would mutate a frozen container silently. */
-      if (!cr_frz_hash_mutator(g, i)) unchecked = 1;
+      if (!cr_frz_hash_mutator(g, i) && !cr_frz_static_array_mutator(g, i))
+        unchecked = 1;
     }
   }
   if (has && !unchecked) g->uses_container_freeze = 1;
@@ -37579,6 +37676,33 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     buf_puts(b, "); ");
     cr_emit_call_inner(g, id, b);
     buf_puts(b, ")");
+    g->recv_call_name = saved;
+    return;
+  }
+  /* A mutation of an Array the program has PROVEN frozen (every write to the
+     local is `<array>.freeze`): Ruby's answer is FrozenError, raised after the
+     arguments are evaluated at the call site and before the method body can do
+     anything else -- measured, including the `to_ary` operand that never
+     converts. Crystal has no frozen Array and `Array#concat(3)` does not even
+     type-check, so the call is spelled as the raise itself. The value is
+     NoReturn, so an unsound proof would break the build rather than print a
+     wrong answer. */
+  if (g->uses_container_freeze && cr_frz_static_array_mutator(g, id)) {
+    int recv = nt_ref(g->nt, id, "receiver");
+    int argc = 0;
+    const int *argv = call_args(g->nt, id, &argc);
+    g->uses_frozen_model = 1;
+    g->uses_frozen_error = 1;
+    buf_puts(b, "(");
+    for (int i = 0; i < argc; i++) {
+      cr_emit_arg1(g, argv[i], NULL, i, -1, b);
+      buf_puts(b, "; ");
+    }
+    buf_puts(b, "raise FrozenError.new(\"can't modify frozen #{sp_ruby_class_name(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")}: #{");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".inspect}\"))");
     g->recv_call_name = saved;
     return;
   }

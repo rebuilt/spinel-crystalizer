@@ -1,7 +1,26 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 3 of this loop run — the ARRAY half
-of the frozen container mutators). `cr_frz_hash_mutator` (read by BOTH
+Last updated: 2026-11-17 (driver iteration 4 — reconciliation of the in-flight
+rung: the frozen Array APPEND family on a statically proven frozen local).
+`cr_frz_static_array_mutator` claims a `concat`/`push`/`append`/`<<`/`unshift`/
+`prepend`/`clear` on a local whose every write in its own scope is
+`<container expr>.freeze` (masgn/rescue bindings keep the refusal), and the
+emitter spells it as `(arg1; arg2; raise FrozenError.new("can't modify frozen
+#{sp_ruby_class_name(recv)}: #{recv.inspect}"))` — Ruby evaluates the arguments
+at the call site and then raises, and a measured `to_ary` operand never
+converts. Read by BOTH `cr_scan_container_freeze` and the emitter, gated on
+`g->uses_container_freeze`; `delete`, every block-taking name, `store` and every
+arity error that precedes the body stay out. Manifest delta is EXACTLY one
+program (2,167 → 2,168 emitted): `test/array_concat_frozen_misfit_fallback`
+REFUSED→**PASS**, byte-identical to CRuby through the corpus harness, 0
+regressions, no new DIFF. Counts at HEAD: **PASS 2,025 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 109 / REFUSED 6,991**, manifest **2,168 emitted / 9,159**, inventory
+**32 rows as committed**. Gate green (build, refusal gate, manifest, inventory,
+ledger agree=117 refuse=17 diverge=0).
+`experiments/2026-11-17-static-frozen-array-append.md` has the measurements.
+
+Earlier — last updated: 2026-11-17 (driver iteration 3 of this loop run — the
+ARRAY half of the frozen container mutators). `cr_frz_hash_mutator` (read by BOTH
 `cr_scan_container_freeze` and the emitter's `SpFrz.check` wrap) now accepts an
 Array receiver — concrete, object array, or the boxed poly carrier — and claims
 `clear` with no argument before the Hash key/value rules; the Hash
@@ -3037,10 +3056,9 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD (the top block describes **the Array half of the frozen
-container mutators**):
-**PASS 2,024 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,992**, manifest
-**2,167 emitted / 9,159**, inventory at **32 rows as committed (26 structural,
+Counts at HEAD (the top block describes **the frozen Array append family**):
+**PASS 2,025 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,991**, manifest
+**2,168 emitted / 9,159**, inventory at **32 rows as committed (26 structural,
 6 environmental, 0 fixable)**. `test/crystal_corpus_baseline.txt` still equals
 the 1,991 adoption (run `20261115-042058`); the 31 uncounted gains since it are
 "credit against HEAD" and only a driver-owned full run may re-baseline.
@@ -3065,10 +3083,6 @@ now PASSes).
 (n3) Re-run the frozen-container refusal census (`scripts/crystal_obstacle_survey.sh`
 restricted to `*frozen*`/`*freeze*` programs) and take the largest coherent rung
 it names; the survey has not been rebuilt since iteration 480.
-(n1-remainder) `array_concat_frozen_misfit_fallback` still needs the
-`to_ary`/argument-order misfit route on a frozen Array — a later rung, not the
-next item.
-
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a
 `spstr_globs` global that can hold a plain String, or one written by `||=`/`op=`,
