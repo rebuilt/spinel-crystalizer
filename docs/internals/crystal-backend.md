@@ -23623,3 +23623,31 @@ parked emitted-union member list). Counts at HEAD: **PASS 2,030 / DIFF 32 /
 EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,985**; the baseline still equals the
 1,991 adoption until the next driver-owned full run.
 `experiments/2026-11-17-regexp-freeze-noop.md` has the census and the probe.
+
+**Phase: frozen-container store + `FrozenError#receiver` (frozen census, item
+n3c).** `test/issue_3119` (a frozen Hash store, a frozen Hash `delete`, and a
+frozen Struct member write, each read back through `e.receiver`) needed the two
+pieces the census named plus one it did not: a plain `[]=` frozen check, a
+recorded receiver, and a box-unwrapping `sp_ident`. `cr_frz_hash_store` is the
+one predicate the scan and the emitter share: a plain `h[k] = v` on a concrete
+Hash whose receiver is a re-readable local/ivar/global and whose key and value
+are effect-free is wrapped in `(SpFrz.check(h); store)` -- exactly Ruby's
+in-method order, since the operands run after the check and nothing observable
+is reordered. Every frozen raise now goes through `SpFrz.raise_frz(o, msg)`,
+which records the object on the exception, and `FrozenError#receiver` answers it
+(Ruby's `ArgumentError: no receiver is available` when nobody recorded one); the
+value is boxed because Crystal cannot put `Reference` in a union, so a program
+that READS `.receiver` also gets a gated `sp_ident(a : SpValue, b)` overload
+that unwraps the box -- otherwise `e.receiver.equal?(h)` answered false. The
+scan builds its own parent map and ignores unrooted desugar residue (the block
+lowering's synthesized `__enum_acc <<` vetoed freezes nothing can reach), but a
+container `freeze` inside a `Struct.new`/`Data.define` block is still NOT
+claimed: there the constant scoping is a measured CRuby divergence
+(`test_struct_block_constant_init` would emit `Line::FLAGS` where CRuby answers
+`NameError`). Manifest delta is 46 programs, exactly one status change:
+`test/issue_3119` REFUSED -> **PASS**, byte-identical to CRuby, with 43 PASS / 3
+BUILDFAIL and 0 PASS regressions over the 46 re-run through the corpus harness.
+Counts at HEAD: **PASS 2,031 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,984**; the baseline still equals the 1,991 adoption until the next
+driver-owned full run. `experiments/2026-11-17-frozen-store-receiver.md` has the
+hand-patch measurement.

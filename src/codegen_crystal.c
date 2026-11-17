@@ -416,6 +416,10 @@ typedef struct {
   int uses_frozen_error; /* the program names FrozenError (or freezes something):
                             the runtime declares the Ruby-named exception class,
                             which Crystal has no counterpart for. */
+  int uses_frozen_error_receiver; /* the program READS `FrozenError#receiver`:
+                            the SpValue a raise recorded is compared through the
+                            box-unwrapping sp_ident overload, so a boxed
+                            receiver answers Ruby's object identity. */
   int uses_named_error; /* a builtin exception class whose Crystal spelling is a
                            DIFFERENT class was raised; SpNamedError (carrying the
                            RUBY name) and the name helpers are appended then. */
@@ -6646,6 +6650,33 @@ static void cr_scan_freeze_facts(CrGen *g) {
   if (g->has_freeze_call) g->uses_frozen_error = 1;
 }
 
+/* Ruby's FrozenError#receiver answers the object the raise recorded. The model
+   records it at every frozen raise site (SpFrz.raise_frz, which the check and
+   every inline raise go through), but the value is boxed into an SpValue, so a
+   program that READS it needs the box-unwrapping sp_ident overload: an
+   `e.receiver.equal?(x)` comparison must see through the box. Gated on that
+   read, so no other program gets the extra overload. The program's OWN
+   FrozenError class (which may define its own `receiver`) wins. */
+static void cr_scan_frozen_error_receiver(CrGen *g) {
+  if (!g->has_freeze_call && !g->uses_frozen_error) return;
+  for (int ci = 0; ci < g->c->nclasses; ci++)
+    if (g->c->classes[ci].name && sp_streq(g->c->classes[ci].name, "FrozenError"))
+      return;
+  const NodeTable *nt = g->nt;
+  for (int i = 0; i < nt->count; i++) {
+    if (nt_kind(nt, i) != NK_CallNode) continue;
+    const char *n = nt_str(nt, i, "name");
+    if (!n || !sp_streq(n, "receiver")) continue;
+    int recv = nt_ref(nt, i, "receiver");
+    if (recv < 0) continue;
+    int argc = 0;
+    call_args(nt, i, &argc);
+    if (argc != 0 || nt_ref(nt, i, "block") >= 0) continue;
+    g->uses_frozen_error_receiver = 1;
+    return;
+  }
+}
+
 /* A container mutation Ruby answers with FrozenError on a frozen receiver. The
    frozen bit of a Hash/Array is observable only through a later mutation (or a
    `frozen?` read), and Crystal has no freeze on either. So a container `freeze`
@@ -6774,6 +6805,30 @@ static int cr_frz_hash_mutator(CrGen *g, int id) {
   return comp_ntype(g->c, argv[0]) == rt;
 }
 
+/* A plain Hash index store (`h[k] = v`) in a program that can freeze a
+   container: the emitter wraps the store in SpFrz.check, which raises Ruby's
+   FrozenError before the mutation. Ruby runs its own check inside the method,
+   AFTER the receiver, key and value are evaluated, so only a receiver whose
+   re-read is free of effect and effect-free operands are claimed (the wrap
+   reads the receiver a second time). Read by BOTH the scan and the emitter, so a
+   claimed program can never mutate a frozen Hash silently. */
+static int cr_frz_hash_store(CrGen *g, int id) {
+  const char *n = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (!n || !sp_streq(n, "[]=") || recv < 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!ty_is_hash(rt)) return 0;
+  if (cr_user_method_ok(g, "[]=", rt, 0)) return 0;
+  if (nt_kind(g->nt, recv) != NK_LocalVariableReadNode &&
+      nt_kind(g->nt, recv) != NK_InstanceVariableReadNode &&
+      nt_kind(g->nt, recv) != NK_GlobalVariableReadNode)
+    return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  if (argc != 2 || !argv) return 0;
+  return cr_frz_operand_pure(g, argv[0]) && cr_frz_operand_pure(g, argv[1]);
+}
+
 /* The Array mutators whose Ruby frozen check runs BEFORE anything else the
    method does, at every arity the emitter would produce (measured against
    CRuby: `[1, 2].freeze.concat(3)` / `.concat` / `.concat([3])` /
@@ -6855,10 +6910,38 @@ static int cr_frz_static_array_mutator(CrGen *g, int id) {
   return 1;
 }
 
+/* Is node `id` inside the block passed to `Struct.new`/`Data.define`? The
+   analyzer consumes such a block for class/method registration, never as
+   executable statements, so a constant (or a frozen container) declared there
+   does not get the scoping CRuby gives it -- CRuby's `Line::FLAGS` names
+   nothing while the emitter attaches the constant to Line. The container-freeze
+   model therefore keeps its refusal there rather than unmask a divergent
+   answer. */
+static int cr_inside_struct_new_block(CrGen *g, const int *par, int id) {
+  for (int p = par ? par[id] : -1, guard = 0; p >= 0 && guard < 4096;
+       p = par[p], guard++) {
+    if (nt_kind(g->nt, p) != NK_BlockNode) continue;
+    int call = par[p];
+    if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, call, "name");
+    if (!cn || !sp_streq(cn, "new")) continue;
+    int r = nt_ref(g->nt, call, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (rn && (sp_streq(rn, "Struct") || sp_streq(rn, "Data"))) return 1;
+  }
+  return 0;
+}
+
 static void cr_scan_container_freeze(CrGen *g) {
   const NodeTable *nt = g->nt;
-  int has = 0, unchecked = 0;
+  int has = 0, unchecked = 0;  /* g->parent is built later, so the liveness test (a desugar may REPLACE a
+     subexpression and leave the old node unrooted) builds its own map: a
+     synthesized `__enum_acc <<` from the block lowering must not veto a
+     container freeze it can never reach at run time. */
+  int *par = an_parent_map(nt);
   for (int i = 0; i < nt->count; i++) {
+    if (!cr_node_live(g, par, i)) continue;
     if (nt_kind(nt, i) == NK_IndexOperatorWriteNode) {
       int recv = nt_ref(nt, i, "receiver");
       if (recv < 0) continue;
@@ -6883,9 +6966,10 @@ static void cr_scan_container_freeze(CrGen *g) {
     TyKind rt = comp_ntype(g->c, recv);
     if (!cr_container_freeze_ty(rt)) continue;
     if (sp_streq(n, "freeze")) {
-      if (nt_ref(nt, i, "block") < 0) has = 1;
+      if (nt_ref(nt, i, "block") < 0 && !cr_inside_struct_new_block(g, par, i))
+        has = 1;
     } else if (sp_streq(n, "[]=")) {
-      unchecked = 1;
+      if (!cr_frz_hash_store(g, i)) unchecked = 1;
     } else if (cr_container_mutator_name(n) &&
                !cr_user_method_ok(g, n, rt, 0)) {
       /* A mutator is checked only when the emitter wraps its call in a frozen
@@ -6894,6 +6978,7 @@ static void cr_scan_container_freeze(CrGen *g) {
         unchecked = 1;
     }
   }
+  free(par);
   if (has && !unchecked) g->uses_container_freeze = 1;
 }
 
@@ -26969,8 +27054,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_expr(g, argv[i], b);
       g->nil_ok = sv;
     }
-    buf_printf(b, "; raise FrozenError.new(\"can't modify frozen String: "
-                  "#{__spfz%d.inspect}\"); end)", fz);
+    buf_printf(b, "; SpFrz.raise_frz(__spfz%d, \"can't modify frozen String: "
+                  "#{__spfz%d.inspect}\"); end)", fz, fz);
     return 1;
   }
 
@@ -29668,8 +29753,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_expr(g, argv[i], b);
       g->nil_ok = sv;
     }
-    buf_printf(b, "; raise FrozenError.new(\"can't modify frozen String: "
-                  "#{__spfz%d.inspect}\"); end)", fz);
+    buf_printf(b, "; SpFrz.raise_frz(__spfz%d, \"can't modify frozen String: "
+                  "#{__spfz%d.inspect}\"); end)", fz, fz);
     return 1;
   }
 
@@ -37844,6 +37929,21 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     g->recv_call_name = saved;
     return;
   }
+  /* The same shape for a plain Hash index store (`h[k] = v`), which the scan
+     claims through cr_frz_hash_store: SpFrz.check runs before the store, and
+     only an effect-free key/value can be evaluated after it (Ruby checks the
+     frozen bit inside []= , after its arguments). */
+  if (g->uses_container_freeze && cr_frz_hash_store(g, id)) {
+    g->uses_frozen_model = 1;
+    g->uses_frozen_error = 1;
+    buf_puts(b, "(SpFrz.check(");
+    cr_emit_recv(g, nt_ref(g->nt, id, "receiver"), b);
+    buf_puts(b, "); ");
+    cr_emit_call_inner(g, id, b);
+    buf_puts(b, ")");
+    g->recv_call_name = saved;
+    return;
+  }
   /* A mutation of an Array the program has PROVEN frozen (every write to the
      local is `<array>.freeze`): Ruby's answer is FrozenError, raised after the
      arguments are evaluated at the call site and before the method body can do
@@ -37863,11 +37963,13 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
       cr_emit_arg1(g, argv[i], NULL, i, -1, b);
       buf_puts(b, "; ");
     }
-    buf_puts(b, "raise FrozenError.new(\"can't modify frozen #{sp_ruby_class_name(");
+    buf_puts(b, "SpFrz.raise_frz(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", \"can't modify frozen #{sp_ruby_class_name(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")}: #{");
     cr_emit_recv(g, recv, b);
-    buf_puts(b, ".inspect}\"))");
+    buf_puts(b, ".inspect}\")");
     g->recv_call_name = saved;
     return;
   }
@@ -43593,6 +43695,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_last_match(&g);
   cr_scan_freeze_facts(&g);
   cr_scan_container_freeze(&g);
+  cr_scan_frozen_error_receiver(&g);
   cr_scan_ivar_get_shovel(&g);
   /* Ruby's per-object frozen bit has no Crystal counterpart. A program that can
      freeze carries a small runtime registry keyed by identity plus the
@@ -43604,7 +43707,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     for (int ci = 0; ci < c->nclasses; ci++)
       if (c->classes[ci].name && sp_streq(c->classes[ci].name, "FrozenError"))
         user_frz_err = 1;
-    if (!user_frz_err) buf_puts(&b, "class FrozenError < Exception\nend\n\n");
+    if (!user_frz_err) buf_puts(&b,
+      "class FrozenError < Exception\n"
+      /* Ruby records the frozen object on the exception it raises. The value is
+         boxed into the model's SpValue (a Hash/Array/user object has no common
+         Crystal type), and reading `receiver` on an exception nobody recorded
+         answers Ruby's `ArgumentError: no receiver is available`. */
+      "  property sp_receiver : SpValue? = nil\n"
+      "  def receiver : SpValue\n"
+      "    r = sp_receiver\n"
+      "    raise ArgumentError.new(\"no receiver is available\") if r.nil?\n"
+      "    r\n"
+      "  end\n"
+      "end\n\n");
     buf_puts(&b,
       "module SpFrz\n"
       "  @@ids = Set(UInt64).new\n"
@@ -43622,14 +43737,33 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  end\n"
       "  def self.frozen?(o) : Bool\n"
       "    @@ids.includes?(key(o))\n"
+      "  end\n");
+    if (!user_frz_err) buf_puts(&b,
+      /* One raise site for every frozen mutation, so the recorded receiver is
+         the same object Ruby's FrozenError answers. The message is passed in:
+         a String receiver's Ruby class name is "String" even when the model
+         carries it as a mutable SpStr. */
+      "  def self.raise_frz(o : T, msg : String) : NoReturn forall T\n"
+      "    e = FrozenError.new(msg)\n"
+      "    e.sp_receiver = SpValue.new(SpBox.new(o)) if o.is_a?(Reference)\n"
+      "    raise e\n"
       "  end\n"
+      "  def self.check(o : T) : T forall T\n"
+      "    if frozen?(o)\n"
+      "      raise_frz(o, \"can't modify frozen \#{sp_ruby_class_name(o)}: \#{o.inspect}\")\n"
+      "    end\n"
+      "    o\n"
+      "  end\n"
+      "end\n\n");
+    else buf_puts(&b,
       "  def self.check(o : T) : T forall T\n"
       "    if frozen?(o)\n"
       "      raise FrozenError.new(\"can't modify frozen \#{sp_ruby_class_name(o)}: \#{o.inspect}\")\n"
       "    end\n"
       "    o\n"
       "  end\n"
-      "end\n\n"
+      "end\n\n");
+    buf_puts(&b,
       /* The `<<` of a String|SpStr parameter whose program can freeze: Ruby
          raises FrozenError when the value was frozen, and the frozen bit is
          observable only here (a plain String's append is a copy in this
@@ -45760,7 +45894,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    r << sp_str_append_any(x.raw)\n"
     "    v\n"
     "  when String\n"
-    "    raise FrozenError.new(\"can't modify frozen String: \#{r.inspect}\")\n"
+    "    SpFrz.raise_frz(r, \"can't modify frozen String: \#{r.inspect}\")\n"
     "  when Int64\n"
     "    xr = x.raw\n"
     "    unless xr.is_a?(Int64)\n"
@@ -45790,7 +45924,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    args.each { |x| r << sp_str_append_any(x.raw) }\n"
     "    v\n"
     "  when String\n"
-    "    raise FrozenError.new(\"can't modify frozen String: \#{r.inspect}\")\n"
+    "    SpFrz.raise_frz(r, \"can't modify frozen String: \#{r.inspect}\")\n"
     "  else\n"
     "    raise NoMethodError.new(\"undefined method 'concat' for \" +\n"
     "                            (r.nil? ? \"nil\" : \"an instance of \#{sp_ruby_class_name(r)}\"))\n"
@@ -49190,13 +49324,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_str_scrub_bang_frz(s : String, rep : String) : String\n"
     "  n = sp_utf8_scrub(s, rep)\n"
     "  return s if n == s\n"
-    "  raise FrozenError.new(\"can't modify frozen String: \#{s.inspect}\")\n"
+    "  SpFrz.raise_frz(s, \"can't modify frozen String: \#{s.inspect}\")\n"
     "end\n"
     "def sp_str_scrub_bang_frz(s : SpStr, rep : String) : SpStr\n"
     "  t = s.to_s\n"
     "  n = sp_utf8_scrub(t, rep)\n"
     "  return s if n == t\n"
-    "  raise FrozenError.new(\"can't modify frozen String: \#{s.inspect}\")\n"
+    "  SpFrz.raise_frz(s, \"can't modify frozen String: \#{s.inspect}\")\n"
     "end\n\n");
 
   /* Ruby's Array#slice!: remove the slice in place and answer it (nil when the
@@ -50461,6 +50595,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    b.is_a?(Reference) ? false : (a.class == b.class && a == b)\n"
     "  end\n"
+    "end\n\n");
+  /* A FrozenError#receiver is the frozen value BOXED into an SpValue (the
+     kinds have no common Crystal type), so an `e.receiver.equal?(x)` read must
+     see through the box like any other boxed operand: gated on the read, and
+     `r.val` is the concrete class at the SpBox instantiation. */
+  if (g.uses_ident && g.uses_frozen_error_receiver) buf_puts(&b,
+    "def sp_ident(a : SpValue, b) : Bool\n"
+    "  r = a.raw\n"
+    "  if r.is_a?(SpBox)\n"
+    "    return sp_ident(r.val, b)\n"
+    "  end\n"
+    "  sp_ident(r, b)\n"
     "end\n\n");
 
   /* catch/throw: the tag and value are boxed so one exception class serves

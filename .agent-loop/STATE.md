@@ -1,6 +1,30 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 6 of this loop run — item (n3b), the
+Last updated: 2026-11-17 (driver iteration 7 of this loop run — item (n3c), the
+**frozen-container store + `FrozenError#receiver`** rung). One status change:
+`test/issue_3119` REFUSED -> **PASS**, byte-identical to CRuby (`{a: 1}` /
+`true` / `true`). Three pieces landed: `cr_frz_hash_store` (one predicate read by
+BOTH `cr_scan_container_freeze` and `cr_emit_call`) wraps a plain `h[k] = v` in
+`(SpFrz.check(h); store)` when the receiver is a re-readable local/ivar/global
+and the operands are effect-free; every frozen raise goes through the new
+`SpFrz.raise_frz(o, msg)`, which records the object on the exception, and
+`FrozenError#receiver` answers it (Ruby's `ArgumentError: no receiver is
+available` when unrecorded); and a program that READS `.receiver` gets a gated
+`sp_ident(a : SpValue, b)` overload that unwraps the SpBox, because the recorded
+value must be boxed (Crystal cannot put `Reference` in a union) and the box
+otherwise made `e.receiver.equal?(h)` answer false. The scan now builds its own
+parent map and ignores unrooted desugar residue (the block lowering's synthetic
+`__enum_acc <<` vetoed freezes nothing could reach), but a container `freeze`
+inside a `Struct.new`/`Data.define` block is NOT claimed — that constant scoping
+is a measured CRuby divergence (`test_struct_block_constant_init` would emit
+`Line::FLAGS` where CRuby answers `NameError`). Manifest delta is 46 programs,
+exactly one status change; all 46 re-ran through `scripts/crystal_corpus.sh`
+(43 PASS / 3 BUILDFAIL, 0 DIFF, 0 PASS regressions). Counts at HEAD: **PASS
+2,031 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,984**, manifest 2,175
+emitted / 9,159, inventory 32 rows as committed. Gate green;
+`experiments/2026-11-17-frozen-store-receiver.md` has the hand-patch measurement.
+
+Earlier — last updated: 2026-11-17 (driver iteration 6 of this loop run — item (n3b), the
 HASH half of the frozen-container census, was **measured and DISPROVED**: it has
 no PASS in it, so no source change was landed). The instrumented scan
 (`SPINEL_CRYSTAL_FRZDBG`, reverted) showed each of the four sole-obstacle
@@ -3126,13 +3150,13 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD (the top block describes **`Regexp#freeze` as a no-op**, item
-(n3)'s first rung): **PASS 2,030 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
-REFUSED 6,985**, manifest **2,169 emitted / 9,159**, inventory at **32 rows as
-committed (26 structural, 6 environmental, 0 fixable)**.
+Counts at HEAD (the top block describes **the frozen-container store +
+`FrozenError#receiver`** rung, item (n3c)): **PASS 2,031 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 110 / REFUSED 6,984**, manifest **2,175 emitted / 9,159**, inventory
+at **32 rows as committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
-`20261115-042058`); the 39 uncounted gains since it are "credit against HEAD"
-and only a driver-owned full run may re-baseline.
+`20261115-042058`); the uncounted gains since it are "credit against HEAD" and
+only a driver-owned full run may re-baseline.
 
 The driver's full run `20261117-054040` (which reports **PASS 2,018 / DIFF 35**
 and gate rc 1 on `test_issue_3016`/`test_issue_3116`) is **NOT adoptable and its
@@ -3145,47 +3169,39 @@ oracle agrees with) without a reproducible failing case.
 
 Next, in this order. Take ONE.
 
-(n3b) is CLOSED BY MEASUREMENT — the Hash half of the frozen census has no PASS
-in it. The full numbers are in
-`experiments/2026-11-17-frozen-hash-census.md`; the summary: the bucket is 3
-first-obstacle programs today over the 360 programs that mention `freeze`, and
-each of the four sole programs lands on a DIFFERENT parked seam (a boxed `dup`
-typed as an `SpStr` whose `[]=` rejects the Symbol key; Crystal's `merge!` block
-answering the receiver's value kind; the lambda/proc rung; a CRuby `NameError`
-oracle). Binding the census's four programs to one "container freeze" rung is
-what made it look like a rung. Do NOT re-open it expecting PASS.
+(n3c) is CLOSED: the frozen-container store + `FrozenError#receiver` rung landed
+`test/issue_3119` REFUSED->PASS (see the top block and
+`experiments/2026-11-17-frozen-store-receiver.md`). (n3b) is CLOSED BY
+MEASUREMENT (no PASS in the Hash-freeze bucket; each sole program is a different
+parked seam) and (n2) is CLOSED for now (every remaining naming refusal is a
+parked model).
 
-(n3c) The frozen-container STORE + `FrozenError#receiver` rung —
-`test/issue_3119` is the only program in that family whose whys are the Hash
-freeze twice and nothing else, and CRuby answers `{a: 1}` / `true` / `true` for
-`h = {a: 1}.freeze; h[:b] = 2` (rescue, `e.receiver`), `h2.delete("k")` and
-`S.new(1).freeze; s.a = 2`. Three measured pieces: (i) a plain `[]=` frozen
-check — the scan vetoes every `[]=`, the emitter's index-write arm has no
-`SpFrz.check`, and Ruby's check runs after the key and value are evaluated so
-only an effect-free key/value can be claimed (a `cr_frz_hash_store` predicate
-read by BOTH the scan and the emitter, like `cr_frz_hash_mutator`); (ii)
-`FrozenError#receiver` — today `e.receiver` emits a call to a nonexistent method
-(measured on a minimal program: `undefined method 'receiver' for FrozenError`,
-a BUILDFAIL, not a refusal), so the raised object must be recorded at EVERY
-raise site (`SpFrz.check`, the statically frozen Array raise,
-`sp_str_shovel_frz`, the generated user writers) and answered by a gated
-accessor — note that piece alone moves NO corpus program (all 14 programs that
-freeze and read `.receiver` are REFUSED earlier for other reasons), so measure
-`test/issue_3119` end to end before landing; the `delete` and the Struct-member
-write are already modelled (`cr_frz_hash_mutator`, iteration 916's
-`SpFrz.check(self)`), and the store/`[]=` pieces are necessary but not
-sufficient together. If it does not converge in one turn, revert and take the
-carried parked frontier instead (they are listed below with their measured
-unblocks).
+THE NEXT ITEM: **the emitted-union MEMBER LIST** — carry the members of every
+union the emitter spells (not just the boolean `cr_value_emitted_union`) and
+emit one runtime `case` arm per member with that member's own method spelling.
+This is the root blocker named by four separate parked rungs, each with its own
+measured failure:
 
-(n2) The naming survey is CLOSED for now: besides iteration 4's `const_get`
-fold, every remaining `test/{compact_path,nested,const}_*` refusal lands on a
-PARKED model —
-exception catch mapping (12), class-value / Struct-factory (10), poly ivar (5),
-`::` on a runtime value (4), constant writes (8, and `test_bare_const_alias_reopen`
-also needs the alias-reopen naming fix while `test_root_scoped_constant_in_method`
-also needs `Integer.sqrt`), pattern matching (3), and the analyzer's
-`__spinel_cg_*` lowering (6, each blocked by a further named seam).
+- `map`/`each` on a union receiver (`map_each_union`): a catch-all helper moved
+  29 programs with a PASS regression and Crystal cannot type a `forall` block
+  restriction; a call-site `case` over Array/Range gave 9 DIFFs because a union
+  containing a HASH fell into `else` (BLOCKERS row 2026-11-02).
+- `sub`/`split` on a union receiver (`test_boxed_split_regexp_limit`,
+  `test_poly_recv_string_shortcut_beside_class_method`, `test_cmp_two_elem_reads`):
+  a `sp_str_send2` helper keyed on the ANALYZER type never fired
+  (BLOCKERS row 2026-10-27).
+- `Hash#[]=` / a range-or-index store on a union receiver
+  (`test_float_range_index_boxed`, `test_index_store_stmt_receiver_first`):
+  the store needs one spelling per member kind (BLOCKERS row 2026-11-11).
+- a String-transform dispatch on a poly/union receiver (iteration 670): every
+  boolean gate tried either regressed two baselines or moved nothing.
+
+Cheapest first slice (choose ONE and measure before landing): carry the member
+list for a MIXED-LITERAL index read (`[+"a1b", 1][0]` is `Int64 | SpStr`) and a
+union-returning call, then route `map`/`each` through a call-site `case` with the
+Hash arm included, measuring the same 29-program set and requiring 0 DIFF / 0
+PASS regression. The boolean `cr_value_emitted_union` stays as the gate.
+
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a
 `spstr_globs` global that can hold a plain String, or one written by `||=`/`op=`,
@@ -3195,11 +3211,8 @@ slot, AND what `test_string_slice_bang_frozen`'s `s = "hello"` half needs: CRuby
 read must agree on the mutated value), an `instance variable with a poly/unknown
 type` (164), the exception-class catch mapping (176 — PARKED, measured 14 PASS
 for 34 new divergences, do NOT re-run that probe), pattern matching (79),
-lambda/proc (84), a keyword-argument hash in a positional position (51), a call
-on a class value (30), and the emitted-union MEMBER LIST (one `case` arm per
-member) that every poly-dispatch rung keeps asking for — iteration 5's single
-exposure `test_poly_gsub_str_str_hash` (`gsub` on `Int64 | String`) is one of
-those.
+lambda/proc (84), a keyword-argument hash in a positional position (51), and a
+call on a class value (30).
 
 
 MEASUREMENT FACTS CARRIED: **`expect_agree` is STRICTER than
@@ -3226,6 +3239,11 @@ walk over a local's single write must be depth-bounded**; **CRuby 4.0.9's
 `tr!`/`tr_s!` answer nil only when no character was TRANSLATED, and `delete!`
 intersects its selectors**; **a module-body constant write is scoped at the TOP
 level by the analyzer** (read the declaration's own position, not
-`comp_scope_of()->class_id`, to know its type); and the corpus oracle runs CRuby
+`comp_scope_of()->class_id`, to know its type); **the corpus oracle runs CRuby
 4.0.9 WITHOUT `--enable-frozen-string-literal`, so a String literal there is
-MUTABLE unless the FILE carries the pragma — `fzl` is NOT that fact.
+MUTABLE unless the FILE carries the pragma — `fzl` is NOT that fact**; **a
+`Reference`/`Object` cannot appear in a Crystal union, so a recorded object is
+boxed (`SpValue.new(SpBox.new(o))`); and a frozen raise must go through
+`SpFrz.raise_frz` so `FrozenError#receiver` is recorded at every site**; and **a
+container `freeze` inside a `Struct.new`/`Data.define` block is NOT claimed — its
+constant scoping diverges from CRuby**.
