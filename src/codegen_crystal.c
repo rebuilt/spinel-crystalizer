@@ -14912,6 +14912,20 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
       buf_puts(b, cbuf);
       return;
     }
+    /* A flattened CONSTANT (`M__LIM`) is the same fact one level down: the
+       analyzer rewrote a qualified read `M::LIM` to the constant's registered
+       name, but the written parent path need not be the constant's owner (a
+       class declared under a BUILTIN-named ancestor has its modules emitted
+       without that ancestor's segment). Spelling the written path plus the
+       flattened leaf named nothing; spell the owner's emitted name instead,
+       exactly as a bare read of the flattened constant already does. */
+    if (ln && strstr(ln, "__") && !(lci >= 0 && lci < g->c->nclasses)) {
+      char ob[512];
+      if (cr_const_owner_of(g, ln, ob, sizeof ob)) {
+        buf_printf(b, "%s::%s", ob, ln);
+        return;
+      }
+    }
   }
   /* `Float::INFINITY` is a constant PATH whose leaf has no Crystal member, so
      the whole path is what decides: remap when the path has an exact Crystal

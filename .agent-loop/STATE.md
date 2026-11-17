@@ -2990,30 +2990,36 @@ now `return -1 if f == x`; Ruby 4.0.9 answers -1 at every negative integer pole
 including -0.0). Full paragraph in `docs/internals/crystal-backend.md`
 (iteration 886) and `experiments/2026-11-10-lgamma-sign-baseline-restore.md`.
 
+Status (iteration 1, 2026-11-17; driver iteration 1): a qualified read
+`Regexp::Syntax::Token::All` names a CONSTANT the analyzer rewrote to its
+flattened registered name (`Syntax__Token__All`); `cr_emit_const_path` walked
+the written parent path and then wrote the flattened leaf under it, so the read
+named `Regexp::Syntax::Token::Syntax__Token__All` (nothing) while the
+declaration lives at `Syntax::Token::Syntax__Token__All`. The const-path emitter
+now spells a flattened non-class leaf through `cr_const_owner_of` — the owner's
+emitted name, the same `owner::name` spelling a bare read of a flattened constant
+already used. One program, `test/compact_path_builtin_parent_const_reads`,
+BUILDFAIL→PASS byte-identical to CRuby; manifest delta exactly that program;
+gate green (build, refusal gate, manifest 2,165 emitted / 9,159, inventory 32
+rows, ledger agree=117 refuse=17 diverge=0). Counts at HEAD: **PASS 2,021 /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
+`experiments/2026-11-17-flattened-const-owner-path.md`.
+
 ## NEXT
-Counts at HEAD (the top block describes **the frozen container mutators**):
-**PASS 2,020 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,994**, manifest
-**2,165 emitted / 9,159**, inventory at **32 rows as committed (26 structural,
-6 environmental, 0 fixable)** with **ONE row OWED at the next adoption**
+Counts at HEAD (the top block describes **the frozen container mutators**, then
+iteration 1's flattened-constant path fix): **PASS 2,021 / DIFF 33 / EXITDIFF 2
+/ BUILDFAIL 109 / REFUSED 6,994**, manifest **2,165 emitted / 9,159**,
+inventory at **32 rows as committed (26 structural, 6 environmental, 0
+fixable)** with **ONE row OWED at the next adoption**
 (`test_hash_poly_key_tag_check`, family `hash-key-kind`, structural: a typed
 Hash read whose run-time key raises Crystal's `KeyError` where Ruby answers
 nil). `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`), so the uncounted gains since it are "credit against HEAD"
-until the next driver-owned run confirms 2,020; do NOT re-baseline from a subset.
+until the next driver-owned run confirms 2,021; do NOT re-baseline from a subset.
 
 Next, ranked by measured cost, cheapest first. Take ONE.
 
-(n2) **The nested-class emitted name.** `test/compact_path_builtin_parent_const_reads`
-(now a BUILDFAIL, exposed by iteration 4) reads
-`p Regexp::Syntax::Token::Syntax__Token__All`: the emitted constant path spells
-the flattened leaf under the already-fully-qualified ancestor, so it names
-nothing — the declared class is `Regexp::Syntax::Token::All`, i.e. the
-`__`-demangling and the const-path emission disagree for a class under a
-BUILTIN-named ancestor path. One program. Likely small: `cr_class_type_name` /
-the constant-path spelling, and the same question the iteration-729 compact-path
-naming model answered for user classes. Confirm the declared name first, then
-that the emitted path is `<ancestor path>::<leaf>`.
-(n3) **The typed-Hash read with a run-time key** (`test/hash_poly_key_tag_check`,
+(n2) **The typed-Hash read with a run-time key** (`test/hash_poly_key_tag_check`,
 the DIFF iteration 4 exposed, whose inventory row is owed): Ruby's `Hash#[]`
 answers nil for a miss of ANY key, Crystal's raises `KeyError`. `[]?` answers
 the same on every probed kind, but emitting it unconditionally makes the read

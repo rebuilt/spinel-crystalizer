@@ -23495,3 +23495,25 @@ equals the 1,991 adoption, and the `test/hash_poly_key_tag_check` inventory row
 is still OWED at the next adoption. `make test` not run: only
 `src/codegen_crystal.c` changed, which the C backend never reads.
 `experiments/2026-11-17-frozen-container-mutators.md` has the measurements.
+
+*2026-11-17 (phase: the constant path of a flattened constant).* The analyzer
+rewrites a qualified read of a colliding constant (`Regexp::Syntax::Token::All`)
+to the constant's registered flattened name (`Syntax__Token__All`) while the
+`ConstantPathNode` keeps the path as written. `cr_emit_const_path` walked that
+parent path and then wrote the flattened leaf under it, naming
+`Regexp::Syntax::Token::Syntax__Token__All` — a constant that does not exist,
+because a class under a BUILTIN-named ancestor has its modules emitted without
+that ancestor's segment, so the declaration lives at
+`Syntax::Token::Syntax__Token__All`. A flattened leaf that is not a registered
+class now goes through `cr_const_owner_of` (the owner's emitted name) and is
+spelled `<owner>::<leaf>`, exactly as the bare `ConstantReadNode` arm already
+did. Manifest delta is EXACTLY one program, `test/compact_path_builtin_parent_const_reads`
+(BUILDFAIL -> PASS, byte-identical to CRuby); 0 PASS regressions, no new DIFF.
+Gate green (manifest 2,165 emitted / 9,159, inventory 32 rows, difference ledger
+`agree=117 refuse=17 diverge=0`). Counts at HEAD: **PASS 2,021 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**; the baseline still equals the
+1,991 adoption until the next driver-owned full run, and the
+`test/hash_poly_key_tag_check` inventory row is still OWED at that adoption.
+`make test` not run: only `src/codegen_crystal.c` changed, which the C backend
+never reads. `experiments/2026-11-17-flattened-const-owner-path.md` has the
+measurements.
