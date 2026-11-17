@@ -23829,3 +23829,28 @@ String literal receiver, so no `Array(SpStr)` carrier exists to hang the element
 on. Counts at HEAD: **PASS 2,050 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 /
 REFUSED 6,968**; `experiments/2026-11-17-elem-string-shovel.md` records the
 measurement.
+
+## Phase n4i: `r << x` on a bang mutator's answer (2026-11-17)
+
+A bang String mutator answers its receiver when it changed something and nil
+when it did not, so `r = s.strip!` binds the SAME mutable String: `r << "Z"`
+mutates `s`. The emitter typed `r` as a String (the analyzer kind) and the
+missing-method table refused the append even though the emitted slot is
+`SpStr?`. `cr_local_binds_bang_answer` recognises a local whose only write in
+its scope is a `cr_spstr_bang_answer` call, and `cr_emit_call_special` claims
+`<<` on it through `sp_str_shovel(sp_nil_recv(<read>, "<<"), <arg>)` — the
+handle when non-nil, Ruby's exact `NoMethodError: undefined method '<<' for
+nil` otherwise (gated on `uses_nil_recv` / `uses_no_method_error`). Two **PASS**
+gains, both byte-identical to CRuby (`test/string_bang_result_mutation`,
+`test/string_bang_result_second_name`); 0 PASS regressions, 0 new DIFF and the
+manifest delta is exactly those two programs.
+
+The item's earlier shapes were measured and each needs a carrier model rather
+than an element arm, recorded in
+`experiments/2026-11-17-bang-result-shovel.md`: `route_object_ivar` mixes a
+boxed `SpValue` (a dynamic poly-ivar read) with an `SpStr` in one literal, the
+ivar-append family additionally needs "a String transform's result is a fresh
+mutable String" and a reader-union dispatch, and
+`hash_value_into_appended_ivar` needs the hash-value mutable-String carrier.
+Counts at HEAD: **PASS 2,052 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 /
+REFUSED 6,966**.

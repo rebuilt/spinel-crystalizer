@@ -5143,6 +5143,17 @@ static int cr_spstr_bang_answer(CrGen *g, int id) {
          (cr_value_may_spstr(g, recv) || cr_read_may_spstr(g, recv));
 }
 
+/* A local whose ONLY write is a Ruby bang String mutator's answer. The binding
+   is the receiver itself when the mutator changed something and nil when it did
+   not, so the emitted slot is `SpStr?`; an append through the retained name
+   reaches the original handle (`s = +"ab "; r = s.strip!; r << "Z"` mutates s),
+   and Ruby raises NoMethodError for the nil arm. */
+static int cr_local_binds_bang_answer(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  int w = cr_local_single_write_value(g, recv);
+  return w >= 0 && cr_spstr_bang_answer(g, w);
+}
+
 /* The receiver a Ruby in-place String mutator runs on directly: the shared
    handle itself, or an earlier mutator's ANSWER -- Ruby's mutator hands out its
    receiver, or nil when it changed nothing, and cr_emit_recv narrows that read
@@ -30271,6 +30282,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
                   "else sp_str_shovel(__spsh%d, ", st);
     cr_emit_str_append_arg(g, argv[0], b);
     buf_puts(b, ")\nend)");
+    return 1;
+  }
+  /* `r << x` where `r` was bound to a bang mutator's answer (`r = s.strip!`):
+     Ruby's bang hands out the receiver itself when it changed something, so the
+     retained name still reaches the shared String and the append mutates it;
+     nil is Ruby's NoMethodError. The local's emitted type is `SpStr?`, so the
+     read is narrowed through sp_nil_recv and the shovel is the handle's. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      cr_local_binds_bang_answer(g, recv)) {
+    g->uses_nil_recv = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_str_shovel(sp_nil_recv(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", \"<<\"), ");
+    cr_emit_str_append_arg(g, argv[0], b);
+    buf_puts(b, ")");
     return 1;
   }
 

@@ -1,6 +1,23 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 14 of this loop run — an
+Last updated: 2026-11-17 (driver iteration 15 of this loop run — `<<` on a
+**bang mutator's answer**). Two REFUSED -> **PASS**, byte-identical to CRuby:
+`test/string_bang_result_mutation` and `test/string_bang_result_second_name`.
+Ruby's bang String mutator answers its receiver when it changed something and
+nil otherwise, so `r = s.strip!` binds the SAME mutable String; the emitted slot
+is `SpStr?` while the analyzer kind is String, so the missing-method table
+refused `r << "Z"`. `cr_local_binds_bang_answer` recognises a local whose only
+write is a `cr_spstr_bang_answer` call, and the `<<` arm emits
+`sp_str_shovel(sp_nil_recv(<read>, "<<"), <arg>)` (the handle when non-nil,
+Ruby's `NoMethodError: undefined method '<<' for nil` otherwise), gated on
+`uses_nil_recv`/`uses_no_method_error`. Manifest delta is EXACTLY those two
+programs; the two-program corpus run is 2 PASS; the nil arm was probed
+byte-identical. Counts at HEAD: **PASS 2,052 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+107 / REFUSED 6,966**, manifest 2,193 emitted / 9,159, inventory 32 rows. Gate
+green (agree=118 refuse=17 diverge=0). Recorded in
+`experiments/2026-11-17-bang-result-shovel.md`.
+
+Earlier — last updated: 2026-11-17 (driver iteration 14 of this loop run — an
 **array-element `<<` over an `Array(SpStr)`**). Eight REFUSED -> **PASS**,
 byte-identical to CRuby:
 `test/strh_array_returned_implicit_begin`,
@@ -3316,8 +3333,8 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD: **PASS 2,050 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
-6,968**, manifest **2,191 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,052 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+6,966**, manifest **2,193 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3331,32 +3348,41 @@ failing case.
 
 Next. Take ONE item.
 
-**Item A (the immutable-String mutator model, 97 refusals): the remaining
+**Item A (the immutable-String mutator model, ~95 refusals): the remaining
 array-element carriers.** Iteration 14 landed the `Array(SpStr)` element slice
-(eight PASS). The rest of that family keeps its refusal and each needs its own
-CARRIER decision, not another element-arm widening:
-`dispatched_yield_element` (the array is a METHOD answer: `a = Base.new.go(s)`
-where the callee's tail is `[bc { s }]`),
-`route_object_ivar` (`labels = [objects[0].label, objects[1].label]`, a
-MIXED-literal array over a poly receiver),
-`route_dispatch_instance_exec` (`values = [a, b]` mixed literal),
-`array_concat_capture_identity` (`$strings = [+"a"]`, a GLOBAL array slot), and
+and iteration 15 the bang-answer local. The rest of that family keeps its
+refusal and each needs its own CARRIER decision, not another element-arm
+widening; all five were re-measured this turn
+(`experiments/2026-11-17-bang-result-shovel.md`):
+`route_object_ivar` emits `labels = [<SpValue box>, <SpStr>]` — the first
+element is a boxed dynamic poly-ivar read, so the literal is
+`Array(SpValue | SpStr)` and the shape is the parked boxed-container model;
+`dispatched_yield_element` (a method answer `a = Base.new.go(s)` whose callee
+tail is `[bc { s }]`), `route_dispatch_instance_exec` (`values = [a, b]` mixed
+literal over two `instance_exec` answers),
+`array_concat_capture_identity` (`$strings = [+"a"]`, a GLOBAL array slot) and
 `string_handle_iter_elements` (`"t".tap { |x| x << "!" }` — a String LITERAL
 receiver, mutable in the oracle because the corpus runs CRuby without
-`--enable-frozen-string-literal`; a different rung entirely).
-Cheapest first: measure `route_object_ivar` — a mixed-literal array whose
-elements are all String-ish may pin `Array(SpStr)` the way the empty literal
-does; if the non-String element (`5`) forces a boxed carrier, that is the parked
-boxed-container model and the item moves to the IVAR-APPEND family below.
+`--enable-frozen-string-literal`) each need that same carrier decision. Do not
+start one of these without a hand-patched emitted `.cr` that proves the program
+builds and matches CRuby in one piece.
 
-**Item B (the fallback slices, in this order, if Item A's first shape is
-multi-seam):** (i) the ivar-append family (`@out << i.to_s`,
-`test/ivar_append_accumulator`, `test/hash_value_into_appended_ivar`),
-(ii) `test/string_bang_result_mutation` /
-`test/string_bang_result_second_name` (`r << "Z"` where `r` is a bang result
-that may be nil), (iii) the block-parameter borrow family
-(`test/str_param_borrow_beside`, `test/str_param_borrow_forward`,
-`test/share_strings_borrow`, `test/share_box_attr_reader_beside_def_reader`).
+**Item B (measured multi-seam this turn — do not re-land the pieces
+separately):** (i) the ivar-append family (`@out << i.to_s`,
+`test/ivar_append_accumulator`, `test/hash_value_into_appended_ivar`) needs
+THREE pieces: the `<<` chain arm (`a << b << c`, today the outer `<<`'s
+receiver is the inner call and no arm claims it), "a String transform's result
+is a fresh mutable String" (`@tail = v.upcase; @tail << "!"` silently drops the
+appends: `sp_mut_shovel`'s generic arm answers nil for a non-SpStr, and the
+hand-patched program prints "AB" where CRuby prints "AB!!!"), and the reader
+union (`d.out.sub("0","X")` on `String | SpStr` does not compile).
+`hash_value_into_appended_ivar` additionally needs the hash-VALUE mutable-String
+carrier (its setter parameter is `String`, its ivar `String?`).
+(ii) the block-parameter borrow family (`test/str_param_borrow_beside`,
+`test/str_param_borrow_forward`, `test/share_strings_borrow`,
+`test/share_box_attr_reader_beside_def_reader`) — all four refuse on the same
+`<<` line today, but each program also reads `getbyte`/`bytesize`/`=~` through
+the borrowed handle, so measure with a hand-patched `.cr` before designing.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: an `instance variable with a poly/unknown type` (164), the
