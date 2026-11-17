@@ -23517,3 +23517,25 @@ EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**; the baseline still equals the
 `make test` not run: only `src/codegen_crystal.c` changed, which the C backend
 never reads. `experiments/2026-11-17-flattened-const-owner-path.md` has the
 measurements.
+
+A typed Hash read whose KEY static kind cannot be the receiver's own key kind is
+now Ruby's ordinary miss: `{"red" => 1}[2]` answers nil, where the emitted typed
+Crystal `Hash(String, Int64)[2]` raises. The `cr_emit_index_call` nilable
+decision gains one arm — a one-argument hash read, key not a Range,
+`cr_hash_key_needs_any` proving the key cannot equal the receiver's key kind, and
+not a default-proc hash (whose block answers the miss) — so the read is spelled
+`[]?` only where the miss IS the answer. Manifest delta is EXACTLY two programs:
+`test/hash_poly_key_tag_check` **DIFF -> PASS** (the target) and
+`test_ivar_recv_before_call_arg` re-emitted and still PASS. Both re-ran through
+the corpus harness; 0 regressions, no new DIFF, and the owed inventory row for
+the target is no longer needed because it is no longer a DIFF. Counts at HEAD:
+**PASS 2,022 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**.
+`experiments/2026-11-17-typed-hash-foreign-key.md` has the measurement.
+Correction carried forward: the driver's full run `20261117-054040` reports
+`test_issue_3016`/`test_issue_3116` as PASS→DIFF on `Math.lgamma`'s sign at an
+exact negative integer pole, but that is NOT reproducible here — both programs
+re-ran PASS at this HEAD, and the emitted `sp_lgamma_sign` matches `ruby 4.0.9`
+(revision 3e93b23afc) exactly (sign -1 at `-1.0/-2.0/-3.0/-4.0/-0.0`, +1 at
+`0.0`, parity elsewhere). Iteration 886's polarity is the correct one; do not
+flip it a third time without a reproducible failing case, and do not adopt that
+run.

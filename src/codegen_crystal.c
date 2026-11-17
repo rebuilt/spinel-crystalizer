@@ -23279,6 +23279,17 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         g->cur_meth && g->cur_meth->name && sp_streq(g->cur_meth->name, "[]") &&
         cr_tail_stmt(g, g->cur_meth->body) == id)
       nilable = 1;
+    /* A Hash read whose KEY kind cannot be the receiver's key kind is Ruby's
+       ordinary miss: `{"red" => 1}[2]` answers nil, where a typed Crystal
+       Hash#[] raises KeyError. The nil answer carries its own type, so this
+       arm is only claimed where the key's STATIC kind is another kind (a poly
+       key may equal the receiver's key kind at run time and keeps its own
+       path). */
+    if (!nilable && argc == 1 && ty_is_hash(rt) &&
+        nt_kind(g->nt, argv[0]) != NK_RangeNode &&
+        cr_hash_key_needs_any(g, recv, argv[0]) &&
+        !cr_local_default_hash(g, recv))
+      nilable = 1;
     /* A Hash.new default block answers a missing key itself; `[]?` would
        bypass it and return nil. */
     if (cr_local_default_hash(g, recv)) nilable = 0;

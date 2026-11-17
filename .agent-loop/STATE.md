@@ -1,6 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 5 — item (n1): the frozen
+Last updated: 2026-11-17 (driver iteration 2 of this loop run — the tree carried
+one in-flight edit, the typed-Hash foreign-key read, which is measured and
+committed here). The `cr_emit_index_call` nilable decision
+gains one arm: a one-argument read on a concrete Hash receiver whose KEY static
+kind cannot be the receiver's own key kind (`cr_hash_key_needs_any`, key not a
+Range, not a default-proc hash) is Ruby's ordinary miss and is spelled `[]?`, so
+`{"red" => 1}[2]` answers nil instead of raising the typed Crystal `KeyError`.
+Manifest delta is EXACTLY two programs: `test/hash_poly_key_tag_check`
+DIFF→**PASS** and `test_ivar_recv_before_call_arg` re-emitted, still PASS; both
+re-ran through the corpus harness, 0 regressions, no new DIFF. The owed
+inventory row for the target is no longer needed (it is no longer a DIFF).
+Counts at HEAD: **PASS 2,022 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+6,994**, manifest **2,165 emitted / 9,159**, inventory **32 rows as committed**.
+Gate green (build, refusal gate, manifest, inventory, ledger).
+
+CORRECTION to the previous draft of this block — the `Math.lgamma` claim below
+was WRONG and no work is owed on it. Re-measured at this HEAD (2026-11-17):
+`ruby 4.0.9 (revision 3e93b23afc)` answers sign **-1** at EVERY negative integer
+pole (`-1.0/-2.0/-3.0/-4.0 -> [Infinity, -1]`, `-0.0 -> -1`, `0.0 -> +1`) with
+the non-integers on the parity rule (`-0.5 -> -1`, `-1.5 -> +1`, `-2.5 -> -1`),
+and the emitted `sp_lgamma_sign` reproduces that table exactly (`-0.0` arm, then
+`x >= 0`, then `return -1 if f == x`). `test/issue_3016` and `test/issue_3116`
+both re-ran **PASS** through `scripts/crystal_corpus.sh` at this HEAD. So the
+driver's full run `20261117-054040` verdict on those two (`PASS->DIFF`, gate
+rc 1) is **UNREPRODUCED**: do NOT flip iteration 886's polarity a third time
+(iterations 826 and 886 already flipped it once each; 886 is the one that
+matches the oracle) without a reproducible failing case, and do not treat
+`20261117-054040` as adoptable.
+
+Earlier — last updated: 2026-11-17 (driver iteration 5 — item (n1): the frozen
 **container MUTATORS**, the other half of iteration 4's rung). The scan used to
 keep the whole-program refusal for any container mutator beside a container
 `freeze`, so `test/issue_3001` (freeze a hash, then `delete`/`clear`/`merge!`/
@@ -3006,28 +3035,36 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD (the top block describes **the frozen container mutators**, then
-iteration 1's flattened-constant path fix): **PASS 2,021 / DIFF 33 / EXITDIFF 2
-/ BUILDFAIL 109 / REFUSED 6,994**, manifest **2,165 emitted / 9,159**,
-inventory at **32 rows as committed (26 structural, 6 environmental, 0
-fixable)** with **ONE row OWED at the next adoption**
-(`test_hash_poly_key_tag_check`, family `hash-key-kind`, structural: a typed
-Hash read whose run-time key raises Crystal's `KeyError` where Ruby answers
-nil). `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
-`20261115-042058`), so the uncounted gains since it are "credit against HEAD"
-until the next driver-owned run confirms 2,021; do NOT re-baseline from a subset.
+Counts at HEAD (the top block describes **the typed-Hash foreign-key read**):
+**PASS 2,022 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**, manifest
+**2,165 emitted / 9,159**, inventory at **32 rows as committed (26 structural,
+6 environmental, 0 fixable)**. `test/crystal_corpus_baseline.txt` still equals
+the 1,991 adoption (run `20261115-042058`); the 31 uncounted gains since it are
+"credit against HEAD" and only a driver-owned full run may re-baseline.
 
-Next, ranked by measured cost, cheapest first. Take ONE.
+The driver's full run `20261117-054040` (which reports **PASS 2,018 / DIFF 35**
+and gate rc 1 on `test_issue_3016`/`test_issue_3116`) is **NOT adoptable and its
+two regressions are UNREPRODUCED here**: both programs re-ran **PASS** through
+`scripts/crystal_corpus.sh` at this HEAD, and the emitted `sp_lgamma_sign` sign
+table matches `ruby 4.0.9 (revision 3e93b23afc)` exactly at every pole (sign -1
+at `-1.0/-2.0/-3.0/-4.0/-0.0`, +1 at `0.0`, parity elsewhere). **Do not flip
+that polarity a third time** (826 and 886 already flipped it; 886 is the one the
+oracle agrees with) without a reproducible failing case.
 
-(n2) **The typed-Hash read with a run-time key** (`test/hash_poly_key_tag_check`,
-the DIFF iteration 4 exposed, whose inventory row is owed): Ruby's `Hash#[]`
-answers nil for a miss of ANY key, Crystal's raises `KeyError`. `[]?` answers
-the same on every probed kind, but emitting it unconditionally makes the read
-`T?`; the emitter's nil-use analysis must decide, as it already does for
-`cr_maybe_missing` (`cr_hash_key_needs_any` is the existing key-kind gate). A
-narrow arm (key static kind cannot equal the hash's key kind => nil, or `[]?`
-when the use is nil-tolerant) would close it. Measure over all typed-Hash reads
-before widening.
+Next, in this order. Take ONE.
+
+(n1) The ARRAY half of the frozen container mutators (`array_clear_frozen_guard`,
+`poly_array_clear_stmt_frozen`): an Array receiver's `clear` needs its own arm of
+`cr_frz_hash_mutator` (the helper name/key-kind gate is Hash-shaped, and
+`cr_frz_operand_pure`/`cr_frz_hash_key_kind` assume a hash), and
+`array_concat_frozen_misfit_fallback` needs the `to_ary`/argument-order misfit
+route — a later rung.
+(n2) The nested-class / const-path naming leftovers, if any remain after the
+iteration-1 flattened-path fix (`test/compact_path_builtin_parent_const_reads`
+now PASSes).
+(n3) Re-run the frozen-container refusal census (`scripts/crystal_obstacle_survey.sh`
+restricted to `*frozen*`/`*freeze*` programs) and take the largest coherent rung
+it names; the survey has not been rebuilt since iteration 480.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a
@@ -3040,11 +3077,7 @@ type` (164), the exception-class catch mapping (176 — PARKED, measured 14 PASS
 for 34 new divergences, do NOT re-run that probe), pattern matching (79),
 lambda/proc (84), a keyword-argument hash in a positional position (51), a call
 on a class value (30), and the emitted-union MEMBER LIST (one `case` arm per
-member) that every poly-dispatch rung keeps asking for. The ARRAY half of the
-frozen container mutators (`array_clear_frozen_guard`,
-`poly_array_clear_stmt_frozen`, `array_concat_frozen_misfit_fallback`) is NOT
-done: those receivers are Arrays, and `concat` needs the `to_ary`/argument-order
-misfit route, so each keeps its refusal — a later rung.
+member) that every poly-dispatch rung keeps asking for.
 
 MEASUREMENT FACTS CARRIED: **`expect_agree` is STRICTER than
 `expect_diverge`** — the diverge pin only prints an advisory NOTE when a case
@@ -3052,28 +3085,21 @@ starts agreeing, the agree pin FAILs on any difference — so promoting a closed
 divergence means switching the pin, not deleting it; **the manifest delta of
 exactly N programs IS the regression proof** — run those N through
 `scripts/crystal_corpus.sh` and nothing else can move; **a new emitter arm must
-be gated on the scan flag it depends on** (this iteration's first version
-changed 14 programs because the arm fired in programs with no container
-`freeze`); **baseline and results.txt rows are `STATUS<spaces>name`**
-(space-padded, NOT tab-separated); **credit a gain against HEAD, not against the
-committed baseline** — the baseline lags HEAD by every uncounted gain; **emit
-and build from the same path**; the per-site refusal lines are
+be gated on the scan flag it depends on**; **a prelude helper is unconditional**,
+so its manifest delta is the whole corpus and only a targeted re-run proves it;
+**baseline and results.txt rows are `STATUS<spaces>name`** (space-padded, NOT
+tab-separated); **credit a gain against HEAD, not against the committed
+baseline**; **emit and build from the same path**; the per-site refusal lines are
 `spinel-crystal-why: <text>` while the summary line is `unsupported=N`; the
 node-table `"parent"` REF is only a ConstantPath/`class`-style link (use
 `g->parent` / `an_parent_map`); an operator assignment's target reads like a
 plain receiver, so a single-write walk must exclude `foo=` messages; an answer
-that REPLACES a call drops the receiver subtree from `SPINEL_CRYSTAL_WHYS`, so a
-"sole obstacle" reading can be one layer shallow; a StringNode keeps its bytes
-under `"content"`, not `"value"`; **a helper shared with a shipped rung belongs
-behind its OWN `uses_*` flag**; **`NoMethodError` is NOT a Crystal constant** — a
-raiser sets `g->uses_no_method_error = 1`; **a node walk over a local's single
-write must be depth-bounded** (`str = str` points the pair at itself and -O2
-turns the recursion into an endless loop, not a stack overflow); **`CRuby
-4.0.9`'s `tr!`/`tr_s!` answer nil only when no character was TRANSLATED, and
-`delete!` intersects its selectors**; and the corpus oracle runs CRuby 4.0.9
-WITHOUT `--enable-frozen-string-literal`, so a String literal there is MUTABLE
-unless the FILE carries the pragma — `fzl` is NOT that fact. Also carried: the
-pre-existing `uses_spstr_prefix` reopen defines `SpStr#delete(*others)` as a
-UNION over the selectors where Ruby INTERSECTS them; no corpus program reaches a
-two-selector non-bang `delete` on an `SpStr` (the manifest delta of a fix would
-prove it), so it is left as is.
+that REPLACES a call drops the receiver subtree from `SPINEL_CRYSTAL_WHYS`; a
+StringNode keeps its bytes under `"content"`, not `"value"`; **a helper shared
+with a shipped rung belongs behind its OWN `uses_*` flag**; **`NoMethodError` is
+NOT a Crystal constant** — a raiser sets `g->uses_no_method_error = 1`; **a node
+walk over a local's single write must be depth-bounded**; **CRuby 4.0.9's
+`tr!`/`tr_s!` answer nil only when no character was TRANSLATED, and `delete!`
+intersects its selectors**; and the corpus oracle runs CRuby 4.0.9 WITHOUT
+`--enable-frozen-string-literal`, so a String literal there is MUTABLE unless the
+FILE carries the pragma — `fzl` is NOT that fact.
