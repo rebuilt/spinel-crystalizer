@@ -23792,3 +23792,40 @@ seam is `1 + <user object>` coercing through an object) recorded in BLOCKERS.
 programs. Counts at HEAD: **PASS 2,042 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 /
 REFUSED 6,976**; `experiments/2026-11-17-global-string-shovel.md` also carries
 the re-measurement that keeps `test/float_range_index_boxed` parked.
+
+## Phase n4h: `a[0] << x` over an Array(SpStr) element (2026-11-17)
+
+The frontier's largest refusal family is an append on an immutable String
+element. Iteration 13 took the global slot; this phase takes the
+**array-element** slice. `cr_recv_is_spstr_elem` recognises an index read of an
+`Array(SpStr)` (a tracked local, an SpStr ivar array, or a parameter the scan
+spells `Array(SpStr)`), and `cr_emit_call_special` claims `<<` on it through a
+gated `sp_elem_shovel`, which raises Ruby's
+`NoMethodError: undefined method '<<' for nil` for an out-of-range nil element
+where Crystal's `[]` would raise IndexError. Three supporting pieces had to
+follow, each measured:
+
+- `cr_recv_is_spstr_array` now also answers for an `Array(SpStr)` PARAMETER
+  read, so a push through the parameter wraps its argument;
+- `cr_scan_spstr_array_params` asks the PRE-PASS predicate
+  (`cr_scan_is_spstr`) instead of the emission-order one, and
+  `cr_scan_is_spstr_d` resolves a bare `attr_reader` call through the enclosing
+  class's reader list — before this the caller's `a = []` declaration and the
+  callee's parameter disagreed, and the call did not compile;
+- `cr_scan_pin_flow` marks a local bound to a bare empty literal that is handed
+  to an `Array(SpStr)` parameter, and the declaration spells it
+  `Array(SpStr).new` before the boxed pin claims it.
+
+Eight **PASS** gains, all byte-identical to CRuby
+(`test/strh_array_returned_{implicit_begin,parens_body,rescue,return_parens,return_sequence}`,
+`test/string_array_reader_value`, `test/string_callee_reader_store`,
+`test/string_self_reader_push`). 0 PASS regressions, 0 new DIFF; the manifest
+delta is exactly those eight programs and no other emitted hash changed. The
+remaining members of the family (`dispatched_yield_element`,
+`route_object_ivar`, `route_dispatch_instance_exec`,
+`array_concat_capture_identity`, `string_handle_iter_elements`) keep their
+refusals: their array is a method answer, a mixed literal, a global slot or a
+String literal receiver, so no `Array(SpStr)` carrier exists to hang the element
+on. Counts at HEAD: **PASS 2,050 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 /
+REFUSED 6,968**; `experiments/2026-11-17-elem-string-shovel.md` records the
+measurement.

@@ -1168,6 +1168,10 @@ typedef struct {
                            SpGlob slot is the mutable-String union; the helper
                            that narrows that nilable read to the SpStr (with
                            Ruby's NoMethodError for nil) is appended only then. */
+  int uses_elem_shovel; /* `a[0] << x` over an Array(SpStr): the element is the
+                           shared mutable String, so the append goes through
+                           sp_elem_shovel (Ruby's NoMethodError for an
+                           out-of-range nil element), appended only then. */
   int uses_nil_arg;     /* a nilable value used as the ARGUMENT of an
                            arithmetic operator was emitted; the Ruby-faithful
                            helper that raises TypeError naming the coerced
@@ -4183,6 +4187,32 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
         char key[192];
         cr_pin_scope_key(key, sizeof key, cs, nm);
         if (nameset_has(&g->spstr_returns, key)) return 1;
+      }
+      /* A BARE reader call over a mutable-string ivar (`attr_reader :n` with
+         `@n = +"..."`) answers `String | SpStr` at emission, but a synthesized
+         reader has no def scope for `spstr_returns` to key, so the pre-pass
+         resolves it through the enclosing class's reader list (and an ancestor's,
+         with a program method of that name still winning). */
+      Scope *here = comp_scope_of(g->c, id);
+      int cid0 = (here && here->class_id >= 0) ? here->class_id : -1;
+      int argc0 = 0;
+      call_args(g->nt, id, &argc0);
+      for (int c = cid0; c >= 0 && c < g->c->nclasses && argc0 == 0;
+           c = cr_emitted_parent(g, &g->c->classes[c])) {
+        ClassInfo *cl = &g->c->classes[c];
+        Scope *ms = cr_method_scope_in_chain(g, nm, c);
+        if (ms && ms->class_id == c) {
+          const char *giv = cr_single_ivar_body(g, ms);
+          if (giv && cr_scan_ivar_written_spstr(g, c, giv, locals, depth + 1))
+            return 1;
+          break;   /* a program-defined method of that name wins over a reader */
+        }
+        char iv[136];
+        snprintf(iv, sizeof iv, "@%s", nm);
+        for (int i = 0; i < cl->nreaders; i++)
+          if (cl->readers[i] && sp_streq(cl->readers[i], nm) &&
+              cr_scan_ivar_written_spstr(g, c, iv, locals, depth + 1))
+            return 1;
       }
     }
   }
@@ -8186,6 +8216,10 @@ static void cr_scan_pin_flow(CrGen *g) {
       const char *pn = callee->pnames[a];
       LocalVar *plv = pn ? scope_local(callee, pn) : NULL;
       if (!plv || plv->type != TY_POLY_ARRAY) continue;
+      /* A parameter the SpStr-array scan spells `Array(SpStr)` keeps that
+         annotation (it wins in cr_emit_param_ann), so the caller's empty
+         literal is the SpStr carrier, not the boxed one. */
+      if (pn && cr_param_is_spstr_array(g, callee, pn)) continue;
       int an = argv[a];
       if (an < 0 || nt_kind(g->nt, an) != NK_LocalVariableReadNode) continue;
       const char *rn = nt_str(g->nt, an, "name");
@@ -8193,6 +8227,21 @@ static void cr_scan_pin_flow(CrGen *g) {
       if (!rn || !rs) continue;
       if (!cr_local_binds_empty_array(g, rs, rn)) continue;
       cr_pin_add_scope(g, &g->poly_arrays, rs, rn);
+    }
+    /* The SpStr-array direction: a local whose only write is a bare empty array
+       literal and that is handed to a callee parameter emitted `Array(SpStr)`
+       is that carrier too -- the caller's literal must match the signature, and
+       its own push evidence may live in the callee only. */
+    for (int a = 0; a < argc && a < callee->nparams; a++) {
+      const char *pn = callee->pnames[a];
+      if (!pn || !cr_param_is_spstr_array(g, callee, pn)) continue;
+      int an = argv[a];
+      if (an < 0 || nt_kind(g->nt, an) != NK_LocalVariableReadNode) continue;
+      const char *rn = nt_str(g->nt, an, "name");
+      Scope *rs = comp_scope_of(g->c, an);
+      if (!rn || !rs) continue;
+      if (!cr_local_binds_empty_array(g, rs, rn)) continue;
+      nameset_add_copy(&g->spstr_arrays, rn);
     }
     /* Yield flow: a `yield e` in the callee hands its value to the block
        parameter, at the same position, of every call site that passes a block,
@@ -8675,6 +8724,28 @@ static void cr_scan_scan_blocks(CrGen *g) {
    and checked by its owner scope. Runs after cr_scan_scan_blocks, which marks
    the scan block parameter as an SpStr local. */
 static void cr_scan_spstr_array_params(CrGen *g) {
+  /* The scan asks the PRE-PASS spelling of "is this value a mutable String?":
+     a reader over a mutable-string ivar answers SpStr here, while the
+     emission-time predicate only knows that once the class body has been
+     emitted (the caller's `a = []` declaration can therefore disagree with the
+     callee's parameter, and the call does not compile). */
+  NameSet locals; memset(&locals, 0, sizeof locals);
+  for (int round = 0; round < 4; round++) {
+    int changed = 0;
+    for (int id = 0; id < g->nt->count; id++) {
+      if (nt_kind(g->nt, id) != NK_LocalVariableWriteNode) continue;
+      const char *n = nt_str(g->nt, id, "name");
+      int val = nt_ref(g->nt, id, "value");
+      if (!n || !cr_scan_is_spstr(g, val, &locals)) continue;
+      char key[192];
+      cr_pin_scope_key(key, sizeof key, comp_scope_of(g->c, id), n);
+      if (!nameset_has(&locals, key)) {
+        char *dup = malloc(strlen(key) + 1);
+        if (dup) { strcpy(dup, key); nameset_add(&locals, dup); changed = 1; }
+      }
+    }
+    if (!changed) break;
+  }
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *nm = nt_str(g->nt, id, "name");
@@ -8685,7 +8756,8 @@ static void cr_scan_spstr_array_params(CrGen *g) {
     if (!rn) continue;
     int argc = 0; const int *argv = call_args(g->nt, id, &argc);
     if (argc != 1) continue;
-    if (!cr_value_is_spstr(g, argv[0]) && !cr_read_is_spstr(g, argv[0]))
+    if (!cr_value_is_spstr(g, argv[0]) && !cr_read_is_spstr(g, argv[0]) &&
+        !cr_scan_is_spstr(g, argv[0], &locals))
       continue;
     Scope *sc = comp_scope_of(g->c, recv);
     LocalVar *lv = sc ? scope_local(sc, rn) : NULL;
@@ -10622,6 +10694,10 @@ static int cr_recv_is_spstr_array(CrGen *g, int recv) {
   if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
     const char *n = nt_str(g->nt, recv, "name");
     if (n && nameset_has(&g->spstr_arrays, n)) return 1;
+    /* A user-method parameter the scan spells `Array(SpStr)`: the read is the
+       same array of handles, so a push through it wraps and an element read is
+       the shared String. */
+    if (cr_read_is_spstr_array_param(g, recv)) return 1;
     /* A local bound to an empty literal the pin resolved to a MUTABLE string
        element is declared `Array(SpStr)` (cr_array_elem_type), so a plain
        String pushed into it must be wrapped as well. */
@@ -10640,6 +10716,22 @@ static int cr_recv_is_spstr_array(CrGen *g, int recv) {
     return cr_ivar_spstr_array(g, &g->c->classes[cid], n);
   }
   return 0;
+}
+
+/* An element READ of an array whose elements are the shared mutable String
+   handle (`a[0]` over `Array(SpStr)`): the array stores the SpStr itself, so a
+   Ruby in-place mutator on the read mutates the String every holder sees. */
+static int cr_recv_is_spstr_elem(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, recv, &argc);
+  if (argc != 1 || !argv) return 0;
+  int arr = nt_ref(g->nt, recv, "receiver");
+  if (arr < 0) return 0;
+  if (cr_recv_is_spstr_array(g, arr)) return 1;
+  return cr_read_is_spstr_array_param(g, arr);
 }
 
 /* True when a local's single write in its scope is a `yield` expression: the
@@ -30562,6 +30654,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
+  /* Ruby's `a[0] << x` where `a` holds Strings by handle (`Array(SpStr)`): the
+     element IS the shared mutable String, so the append mutates the String the
+     array and every other holder of it see, and Ruby answers that String. The
+     frontier's largest refusal family (`method '<<' is not available on this
+     receiver`) is this shape over an immutable String element. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
+      !cr_user_method_ok(g, name, srt, 0) && cr_recv_is_spstr_elem(g, recv)) {
+    g->uses_elem_shovel = 1;
+    g->uses_no_method_error = 1;
+    /* Nil-tolerant: the helper owns the nil answer (Ruby's NoMethodError for an
+       out-of-range index, which Crystal's `[]` would raise as IndexError). */
+    buf_puts(b, "sp_elem_shovel(");
+    cr_emit_recv_nilok(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_str_append_arg(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* A Ruby String mutator on a global's mutable-String slot (see the helper). */
   if (cr_emit_glob_str_mutator(g, recv, name, argc, argv, block, b)) return 1;
 
@@ -39434,6 +39545,16 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           nt_kind(g->nt, val) == NK_ArrayNode) {
         int en = 0; nt_arr(g->nt, val, "elements", &en);
         if (en == 0) {
+          /* A local the pin flow registered as `Array(SpStr)` (its pushes live in
+             a callee whose parameter is that carrier) declares the same array,
+             before any boxed pin can claim it. */
+          if (name && nameset_has(&g->spstr_arrays, name)) {
+            cr_indent(b, indent);
+            buf_printf(b, "%s : Array(SpStr) = Array(SpStr).new", cr_local(name));
+            nameset_add(&g->locals, name);
+            buf_puts(b, "\n");
+            return;
+          }
           /* A callee whose parameter is a poly container fixes the carrier:
              the empty array handed to it is Array(SpValue), so its pushes box. */
           if (cr_pin_has(g, &g->poly_arrays, id, name)) {
@@ -44012,6 +44133,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
      parameter, and the def's pushes onto the parameter box in response. */
   g.parent = an_parent_map(nt);
   cr_scan_yield_ivar_types(&g);
+  /* A parameter the `Array(SpStr)` scan marks keeps that annotation, so the pin
+     flow must see the mark before it pins the caller's empty literal boxed. The
+     scan is idempotent and runs again once the call-site marks are complete. */
+  cr_scan_spstr_array_params(&g);
   cr_scan_pin_flow(&g);
   cr_scan_gap_arrays(&g);
   cr_scan_gap_ivars(&g);
@@ -45477,6 +45602,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise NoMethodError.new(\"undefined method '#{name}' for nil\") if v.nil?\n"
     "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of String\") unless v.is_a?(SpStr)\n"
     "  v.not_nil!.as(SpStr)\n"
+    "end\n\n");
+  /* Ruby's `a[0] << x` over an `Array(SpStr)`: the element read is nil for an
+     out-of-range index, and Ruby then raises
+     `NoMethodError: undefined method '<<' for nil` (Crystal's `Array#[]` would
+     raise IndexError). Appended only when used. */
+  if (g.uses_elem_shovel) buf_puts(&b,
+    "def sp_elem_shovel(v : SpStr?, x) : SpStr\n"
+    "  raise NoMethodError.new(\"undefined method '<<' for nil\") if v.nil?\n"
+    "  sp_str_shovel(v.not_nil!, x)\n"
     "end\n\n");
   /* A nilable value used as the ARGUMENT of an arithmetic operator: Ruby
      raises TypeError naming the coercing receiver (`1 + nil` -> "nil can't be

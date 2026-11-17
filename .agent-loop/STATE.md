@@ -1,6 +1,31 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 13 of this loop run — `<<` on a
+Last updated: 2026-11-17 (driver iteration 14 of this loop run — an
+**array-element `<<` over an `Array(SpStr)`**). Eight REFUSED -> **PASS**,
+byte-identical to CRuby:
+`test/strh_array_returned_implicit_begin`,
+`test/strh_array_returned_parens_body`, `test/strh_array_returned_rescue`,
+`test/strh_array_returned_return_parens`,
+`test/strh_array_returned_return_sequence`, `test/string_array_reader_value`,
+`test/string_callee_reader_store`, `test/string_self_reader_push`.
+`cr_recv_is_spstr_elem` recognises an index read of an `Array(SpStr)` and the
+`<<` arm emits the gated `sp_elem_shovel`, which raises Ruby's
+`NoMethodError: undefined method '<<' for nil` for an out-of-range nil element
+(Crystal's `[]` would raise IndexError). Three measured follow-ons: an
+`Array(SpStr)` PARAMETER read now answers `cr_recv_is_spstr_array` (so the push
+wraps), `cr_scan_spstr_array_params` asks the PRE-PASS predicate and
+`cr_scan_is_spstr_d` resolves a bare `attr_reader` call through the enclosing
+class's reader list (before this the caller's declaration and the callee's
+parameter disagreed), and `cr_scan_pin_flow` marks a local bound to a bare empty
+literal handed to an `Array(SpStr)` parameter so its declaration is that carrier
+rather than the boxed one. Manifest delta is EXACTLY those eight programs (no
+other emitted hash changed); the eight-program corpus run is 8 PASS.
+Counts at HEAD: **PASS 2,050 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+6,968**, manifest 2,191 emitted / 9,159, inventory 32 rows. Gate green
+(agree=118 refuse=17 diverge=0). Recorded in
+`experiments/2026-11-17-elem-string-shovel.md`.
+
+Earlier — last updated: 2026-11-17 (driver iteration 13 of this loop run — `<<` on a
 **mutable-String global slot**). Three status changes:
 `test/scan_global_subject_mutated_in_block`,
 `test/scan_subject_interp_to_s_in_block` and
@@ -3291,70 +3316,55 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD: **PASS 2,042 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
-6,976**, manifest **2,180 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,050 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+6,968**, manifest **2,191 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
 only a driver-owned full run may re-baseline.
 
-The driver's full run `20261117-054040` (which reported **PASS 2,018 / DIFF 35**
-and gate rc 1 on `test_issue_3016`/`test_issue_3116`) is **NOT adoptable and its
-two regressions are UNREPRODUCED here**: both programs re-ran **PASS** through
-`scripts/crystal_corpus.sh` at this HEAD, and the emitted `sp_lgamma_sign` sign
-table matches `ruby 4.0.9 (revision 3e93b23afc)` exactly at every pole (sign -1
-at `-1.0/-2.0/-3.0/-4.0/-0.0`, +1 at `0.0`, parity elsewhere). **Do not flip
-that polarity a third time** (826 and 886 already flipped it; 886 is the one the
-oracle agrees with) without a reproducible failing case.
+The driver's full run `20261117-054040` (PASS 2,018 / DIFF 35, gate rc 1 on
+`test_issue_3016`/`test_issue_3116`) remains **NOT adoptable**; both programs
+re-ran PASS here and the `sp_lgamma_sign` table matches `ruby 4.0.9` exactly at
+every pole. **Do not flip that polarity a third time** without a reproducible
+failing case.
 
 Next. Take ONE item.
 
-**Item A (the frontier's largest, 97 refusals): the immutable-String mutator
-model.** Iteration 13 landed its `$g << x` slice (the `SpGlob` slot that
-`cr_glob_spstr_recv` proves is always the shared `SpStr` handle now shovels
-through `sp_str_shovel(sp_glob_spstr(...))`), which moved four programs
-(3 PASS, 1 exposure). The next bounded slice to MEASURE (do not assume it is one
-seam) is the **ARRAY/HASH-ELEMENT shovel family**: `a[0] << "!"` where the
-element is an immutable String. The 67 programs whose SOLE obstacle is
-`method '<<' is not available on this receiver` are listed in
-`experiments/2026-11-17-global-string-shovel.md`; the element sub-family is
-`test/strh_array_returned_{implicit_begin,parens_body,rescue,return_parens,
-return_sequence}`, `test/string_array_reader_value`,
-`test/string_self_reader_push`, `test/string_callee_reader_store`,
-`test/dispatched_yield_element`, `test/array_concat_capture_identity`,
-`test/route_object_ivar`, `test/route_dispatch_instance_exec`,
-`test/string_handle_iter_elements`. Cheapest discriminator: for one of them
-emit the `.cr` by hand-lifting only the refusal (or grep the emitted source of a
-sibling) and check whether the array's element pin is `String` where Ruby's
-element is a MUTABLE match String; if the array is a METHOD's return, the fix is
-the `cr_ret_*`/array-literal pin (`Array(SpStr)`), and the whole family must be
-measured together (the pinned element changes every read site).
-If that family turns out multi-seam, the fallback slices of the same item, in
-this order: (i) `test/string_bang_result_mutation` /
+**Item A (the immutable-String mutator model, 97 refusals): the remaining
+array-element carriers.** Iteration 14 landed the `Array(SpStr)` element slice
+(eight PASS). The rest of that family keeps its refusal and each needs its own
+CARRIER decision, not another element-arm widening:
+`dispatched_yield_element` (the array is a METHOD answer: `a = Base.new.go(s)`
+where the callee's tail is `[bc { s }]`),
+`route_object_ivar` (`labels = [objects[0].label, objects[1].label]`, a
+MIXED-literal array over a poly receiver),
+`route_dispatch_instance_exec` (`values = [a, b]` mixed literal),
+`array_concat_capture_identity` (`$strings = [+"a"]`, a GLOBAL array slot), and
+`string_handle_iter_elements` (`"t".tap { |x| x << "!" }` — a String LITERAL
+receiver, mutable in the oracle because the corpus runs CRuby without
+`--enable-frozen-string-literal`; a different rung entirely).
+Cheapest first: measure `route_object_ivar` — a mixed-literal array whose
+elements are all String-ish may pin `Array(SpStr)` the way the empty literal
+does; if the non-String element (`5`) forces a boxed carrier, that is the parked
+boxed-container model and the item moves to the IVAR-APPEND family below.
+
+**Item B (the fallback slices, in this order, if Item A's first shape is
+multi-seam):** (i) the ivar-append family (`@out << i.to_s`,
+`test/ivar_append_accumulator`, `test/hash_value_into_appended_ivar`),
+(ii) `test/string_bang_result_mutation` /
 `test/string_bang_result_second_name` (`r << "Z"` where `r` is a bang result
-that may be nil), (ii) the ivar-append family (`@out << i.to_s`,
-`test/ivar_append_accumulator`, `test/hash_value_into_appended_ivar`), (iii) the
-block-parameter borrow family (`test/str_param_borrow_beside`,
-`test/str_param_borrow_forward`, `test/share_strings_borrow`,
-`test/share_box_attr_reader_beside_def_reader`).
-
-**Item B (measured and PARKED this iteration, do not re-attempt without the
-model): `test/float_range_index_boxed`.** Its READ half is not one seam (the
-typed-array read, four slice helpers and the poly/union receiver
-`sp_nil_recv(y, "[]")[r]` all need a Float-range-end normaliser) and it is a
-no-gain prerequisite: the program also needs the `c[x] = [9]` STORE with an
-`Int | Range` index (heterogeneous element slot). Its BLOCKERS row
-(`2026-11-11`) already names the boxed-container / emitted-union-member model.
-
-Also open in the emitted-union item: nothing measured is left besides Item B.
+that may be nil), (iii) the block-parameter borrow family
+(`test/str_param_borrow_beside`, `test/str_param_borrow_forward`,
+`test/share_strings_borrow`, `test/share_box_attr_reader_beside_def_reader`).
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
-BLOCKERS.md: the immutable-String mutator model (97 — its remaining shapes are
-the ones Item A above names), an `instance variable with a poly/unknown type`
-(164), the exception-class catch mapping (176 — PARKED, measured 14 PASS for 34
-new divergences, do NOT re-run that probe), pattern matching (79), lambda/proc
-(84), a keyword-argument hash in a positional position (51), and a call on a
-class value (30).
+BLOCKERS.md: an `instance variable with a poly/unknown type` (164), the
+exception-class catch mapping (176 — PARKED, measured 14 PASS for 34 new
+divergences, do NOT re-run that probe), pattern matching (79), lambda/proc (84),
+a keyword-argument hash in a positional position (51), and a call on a class
+value (30), plus `test/float_range_index_boxed` (the emitted-union-member /
+boxed-container model).
 
 MEASUREMENT FACTS CARRIED: **`expect_agree` is STRICTER than
 `expect_diverge`** — the diverge pin only prints an advisory NOTE when a case
@@ -3387,8 +3397,13 @@ MUTABLE unless the FILE carries the pragma — `fzl` is NOT that fact**; **a
 boxed (`SpValue.new(SpBox.new(o))`); and a frozen raise must go through
 `SpFrz.raise_frz` so `FrozenError#receiver` is recorded at every site**; and **a
 container `freeze` inside a `Struct.new`/`Data.define` block is NOT claimed — its
-constant scoping diverges from CRuby**; and **a global written `||=`/`op=` is
-NOT claimed by `cr_glob_spstr_recv` (it vetoes those node kinds), and that
-widening is corpus-dead: `||=` on a String global has one corpus hit and it
-refuses earlier on a LOCAL `||=`; a plain-String global slot mutated in place
-needs a write-back, which is only sound when no other name aliases the String**.
+constant scoping diverges from CRuby**; and **`cr_scan_spstr_array_params` and
+`cr_scan_is_spstr` are the PRE-PASS spelling of "is this a mutable String?" —
+the emission-order `cr_value_is_spstr` cannot answer for an `attr_reader`
+before the class body has been emitted, which is what made the caller's
+declaration and the callee's parameter disagree**; and **a global written
+`||=`/`op=` is NOT claimed by `cr_glob_spstr_recv` (it vetoes those node kinds),
+and that widening is corpus-dead: `||=` on a String global has one corpus hit
+and it refuses earlier on a LOCAL `||=`; a plain-String global slot mutated in
+place needs a write-back, which is only sound when no other name aliases the
+String**.
