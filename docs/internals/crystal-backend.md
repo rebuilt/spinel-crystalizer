@@ -23580,3 +23580,25 @@ to CRuby through the corpus harness, 0 regressions, no new DIFF. Counts at HEAD:
 2,168 emitted / 9,159; the baseline still equals the 1,991 adoption until the
 next driver-owned full run.
 `experiments/2026-11-17-static-frozen-array-append.md` has the measurements.
+
+`const_get(:LITERAL)` on a NAMED program module: iteration 4 of the naming
+survey (item n2) found the const-path family's refusals funnel into the parked
+class-value / exception-catch models, and the one self-contained rung left is
+the static lookup. `cr_const_get_recv_class` resolves the receiver of a
+one-argument `const_get` to a program class or module (a constant read or path;
+`Object` is the top-level pseudo-receiver), `cr_const_own_spelling` answers a
+constant the body declares -- its registered name at the top level, else
+`<emitted type>::<leaf>`, with a nested type spelled by its own emitted name --
+and `cr_const_lookup_spelling` walks the emitted superclass chain and then
+Object. A literal name nobody holds raises Ruby's `NameError` with Ruby's text
+(`uninitialized constant M::Missing`, `wrong constant name lower`, no prefix for
+Object); a miss stays a refusal when an included/prepended module could hold
+the name, and a computed name keeps the old path. A receiver that defines its
+own `const_get` keeps it. Manifest delta is EXACTLY one program (2,168 -> 2,169
+emitted): `test/const_get_literal` REFUSED -> **PASS**, byte-identical to CRuby
+through the corpus harness, 0 regressions, no new DIFF. Counts at HEAD:
+**PASS 2,026 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,990**, manifest
+2,169 emitted / 9,159; the baseline still equals the 1,991 adoption until the
+next driver-owned full run. The difference ledger gains one `expect_agree` case
+(`const_get_literal_named_module`, agree=118).
+`experiments/2026-11-17-const-get-literal-named-module.md` has the survey.

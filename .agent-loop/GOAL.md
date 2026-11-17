@@ -3931,6 +3931,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       (`test/poly_user_relop_no_coerce`, `test/time_cmp_nilable_operand`) over
       a 7-program manifest delta, all re-run (five PASSes held, no new DIFF),
       so HEAD reads **PASS 1,853 / DIFF 34 / BUILDFAIL 134 / REFUSED 7,136**.
+      Iteration 4 of the 2026-11-17 run adopts the naming survey (n2): the
+      `const_get(:LITERAL)` fold on a NAMED program module (receiver resolved to
+      a program class/module or Object, constant found through the emitted
+      superclass chain and Object, a miss raising Ruby's NameError text, a
+      computed name and an included-module miss left refused) is one
+      REFUSED→PASS (`test/const_get_literal`) over an exactly one-program
+      manifest delta, 0 regressions, so HEAD reads **PASS 2,026 / DIFF 32 /
+      BUILDFAIL 109 / REFUSED 6,990**; the rest of the naming space is measured
+      as parked (class-value / Struct factory, exception catch mapping, the
+      analyzer's `__spinel_cg_*` lowering).
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

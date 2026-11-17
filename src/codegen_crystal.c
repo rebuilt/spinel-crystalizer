@@ -24998,6 +24998,139 @@ static const char *cr_const_get_literal(CrGen *g, const char *sym) {
   return NULL;
 }
 
+/* The program class a `const_get` receiver names (`M`, `M::N`), or -1. `*top`
+   marks the `Object` pseudo-receiver: its constants are the top-level ones.
+   Only a literal receiver (a constant read or path) is resolved; a local that
+   holds a class value stays on the old path. */
+static int cr_const_get_recv_class(CrGen *g, int recv, int *top) {
+  *top = 0;
+  if (recv < 0) return -1;
+  NodeKind k = nt_kind(g->nt, recv);
+  if (k != NK_ConstantReadNode && k != NK_ConstantPathNode) return -1;
+  const char *n = nt_str(g->nt, recv, "name");
+  if (!n) return -1;
+  int ci = comp_class_index(g->c, n);
+  if (ci < 0 && k == NK_ConstantPathNode) {
+    int par = nt_ref(g->nt, recv, "parent");
+    const char *pn = par >= 0 ? nt_str(g->nt, par, "name") : NULL;
+    if (pn) {
+      char full[CR_CLASSNAME_CAP], flat[CR_CLASSNAME_CAP];
+      snprintf(full, sizeof full, "%s::%s", pn, n);
+      snprintf(flat, sizeof flat, "%s__%s", pn, n);
+      ci = comp_class_index(g->c, full);
+      if (ci < 0) ci = comp_class_index(g->c, flat);
+    }
+  }
+  if (ci >= 0 && ci < g->c->nclasses) return ci;
+  if (k == NK_ConstantReadNode && sp_streq(n, "Object")) { *top = 1; return -1; }
+  return -1;
+}
+
+/* The program class whose BODY directly contains `id`, or -1 for the top level.
+   A constant a module body assigns belongs to that module in Ruby, while the
+   analyzer scopes it at the top level, so the declaration's own position is the
+   fact to read. */
+static int cr_enclosing_type_of(CrGen *g, int id) {
+  int *par = g->parent;
+  int *tmp = NULL;
+  if (!par) { tmp = an_parent_map(g->nt); par = tmp; }
+  int enc = -1;
+  for (int p = par ? par[id] : -1, guard = 0; p >= 0 && guard < 64; guard++) {
+    NodeKind k = nt_kind(g->nt, p);
+    if (k == NK_ClassNode || k == NK_ModuleNode) {
+      int cp = nt_ref(g->nt, p, "constant_path");
+      const char *cn = cp >= 0 ? nt_str(g->nt, cp, "name") : NULL;
+      int ci = cn ? comp_class_index(g->c, cn) : -1;
+      if (ci >= 0 && ci < g->c->nclasses) enc = ci;
+      break;
+    }
+    p = par[p];
+  }
+  free(tmp);
+  return enc;
+}
+
+/* Does the body of program class `c` (the top level for c < 0) declare the
+   constant `leaf`? Answers its EMITTED spelling: a constant a class body
+   assigns is spelled `<that type>::<leaf>`, a nested type by its own emitted
+   name. A top-level constant keeps the name it was registered under. */
+static int cr_const_own_spelling(CrGen *g, int c, const char *leaf,
+                                 char *out, size_t cap) {
+  char own[CR_CLASSNAME_CAP];
+  own[0] = 0;
+  int have_own = c >= 0 && c < g->c->nclasses &&
+                 cr_emitted_class_name(g->c, c, own, sizeof own) && own[0];
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_ConstantWriteNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n) continue;
+    const char *lf = n;
+    for (const char *q = n; (q = strstr(q, "__")) != NULL; q += 2) lf = q + 2;
+    if (!sp_streq(lf, leaf)) continue;
+    int owner = cr_enclosing_type_of(g, id);
+    if (owner != c) continue;
+    if (!have_own) snprintf(out, cap, "%s", n);
+    else snprintf(out, cap, "%s::%s", own, leaf);
+    return 1;
+  }
+  for (int id = 0; id < g->nt->count; id++) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k != NK_ClassNode && k != NK_ModuleNode) continue;
+    int cp = nt_ref(g->nt, id, "constant_path");
+    const char *cn = cp >= 0 ? nt_str(g->nt, cp, "name") : NULL;
+    if (!cn) continue;
+    const char *clf = cn;
+    for (const char *q = cn; (q = strstr(q, "__")) != NULL; q += 2) clf = q + 2;
+    for (const char *q = clf; (q = strstr(q, "::")) != NULL; q += 2) clf = q + 2;
+    if (!sp_streq(clf, leaf)) continue;
+    int tci = comp_class_index(g->c, cn);
+    if (tci < 0 || tci >= g->c->nclasses) continue;
+    /* Only a type this body lexically owns: `cr_emit_parent` is the relation
+       the emitted declaration itself uses. */
+    if (cr_emit_parent(g->c, tci) != c) continue;
+    if (!cr_emitted_class_name(g->c, tci, out, cap) || !out[0]) continue;
+    return 1;
+  }
+  return 0;
+}
+
+/* Ruby's `const_get(inherit=true)`: the receiver's own constants, its emitted
+   superclass chain, then Object's top-level ones. `*complete` is cleared when
+   a class in the chain includes or prepends a module, whose constants this
+   search cannot see -- a miss then stays a refusal, never a wrong raise. */
+static int cr_const_lookup_spelling(CrGen *g, int ci, int top, const char *leaf,
+                                    char *out, size_t cap, int *complete) {
+  *complete = 1;
+  if (!top) {
+    for (int c = ci, guard = 0; c >= 0 && c < g->c->nclasses && guard < 64;
+         guard++) {
+      ClassInfo *ck = &g->c->classes[c];
+      if (ck->nincluded_mods > 0 || ck->nprepended_mods > 0) *complete = 0;
+      if (cr_const_own_spelling(g, c, leaf, out, cap)) return 1;
+      c = cr_emitted_parent(g, ck);
+    }
+  }
+  return cr_const_own_spelling(g, -1, leaf, out, cap);
+}
+
+/* Ruby's NameError for a literal `const_get` name the module does not hold:
+   "wrong constant name <name>" for a name that is not a constant name, else
+   "uninitialized constant <receiver>::<name>" (no prefix for Object). */
+static void cr_emit_const_missing(CrGen *g, const char *recv_ruby,
+                                  const char *leaf, Buf *b) {
+  char msg[512];
+  if (!(leaf[0] >= 'A' && leaf[0] <= 'Z'))
+    snprintf(msg, sizeof msg, "wrong constant name %s", leaf);
+  else if (recv_ruby && recv_ruby[0])
+    snprintf(msg, sizeof msg, "uninitialized constant %s::%s", recv_ruby, leaf);
+  else
+    snprintf(msg, sizeof msg, "uninitialized constant %s", leaf);
+  const char *cn = cr_exception_name(g, "NameError");
+  buf_printf(b, "raise(%s.new(\"", cn ? cn : "NameError");
+  cr_emit_escaped(b, msg, strlen(msg));
+  buf_puts(b, "\"))");
+}
+
 /* Is constant `sym` visible from class `ci` (its own constants, the emitted
    ancestors', or Object's top-level ones) at call node `call_id`? Ruby's
    `const_defined?` with the default inherit=true walks the ancestors and
@@ -26056,6 +26189,38 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
     return 1;
+  }
+  /* `M.const_get(:X)` / `M.const_get("X")` on a NAMED program class or module
+     (or Object): every constant the program defines is known at compile time,
+     so the literal name folds to its emitted spelling. A literal name the
+     module, its ancestors and Object do not hold raises Ruby's NameError with
+     Ruby's text; a miss stays a refusal when an included module could hold it,
+     and a computed name keeps the existing path. */
+  if (name && sp_streq(name, "const_get") && block < 0 && argc == 1 &&
+      recv >= 0 &&
+      (nt_kind(g->nt, recv) == NK_ConstantReadNode ||
+       nt_kind(g->nt, recv) == NK_ConstantPathNode)) {
+    int top = 0;
+    int mci = cr_const_get_recv_class(g, recv, &top);
+    NodeKind ak = nt_kind(g->nt, argv[0]);
+    const char *lit = ak == NK_SymbolNode ? nt_str(g->nt, argv[0], "value")
+                     : ak == NK_StringNode ? nt_str(g->nt, argv[0], "content")
+                     : NULL;
+    int user = top ? cr_program_object_method(g, "const_get")
+                   : (mci >= 0 &&
+                      comp_cmethod_in_chain(g->c, mci, "const_get", NULL) >= 0);
+    if (!user && (mci >= 0 || top) && lit && *lit && !strstr(lit, "::")) {
+      char sp[CR_CLASSNAME_CAP];
+      int complete = 1;
+      if (cr_const_lookup_spelling(g, mci, top, lit, sp, sizeof sp, &complete)) {
+        buf_puts(b, sp);
+        return 1;
+      }
+      if (complete) {
+        cr_emit_const_missing(g, top ? NULL : class_ruby_name(g->c, mci), lit, b);
+        return 1;
+      }
+    }
   }
   /* `respond_to?(:name)` on a CONCRETE user object: the method table answers
      statically (a def, a reader, a writer, or a synthesized Struct member), so

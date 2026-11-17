@@ -1280,6 +1280,24 @@ p Tally.bump(:a)
 p Tally.bump(:b)
 p Tally::COUNTS'
 
+# `M.const_get(:X)` on a named program module folds to the constant the module
+# (or its ancestors, or Object) defines, and a literal name the module does not
+# hold raises Ruby's NameError with Ruby's text -- the receiver's path for a
+# valid name, "wrong constant name" for a name that is not a constant name, and
+# no prefix for Object.
+expect_agree "const_get_literal_named_module" 'module M
+  X = 7
+  NAME = "spinel"
+  module N
+    Z = 1
+  end
+end
+begin; M.const_get(:Missing); rescue => e; puts "#{e.class}: #{e.message}"; end
+begin; M.const_get(:lower); rescue => e; puts "#{e.class}: #{e.message}"; end
+begin; Object.const_get(:Nope); rescue => e; puts "#{e.class}: #{e.message}"; end
+begin; M::N.const_get(:Missing); rescue => e; puts "#{e.class}: #{e.message}"; end
+p Object.const_get(:M)::NAME, M::N.const_get(:Z)'
+
 # An attr getter is emitted as `def arr; @arr; end`, so `arr << "a"` in the
 # initializer stores into the boxed container the ivar's pin chose. readers[] is
 # what makes the call answer the ivar's nature (a def'd getter is caught by the

@@ -1,7 +1,29 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 4 — reconciliation of the in-flight
-rung: the frozen Array APPEND family on a statically proven frozen local).
+Last updated: 2026-11-17 (driver iteration 4 of this loop run — item (n2): the
+`const_get(:LITERAL)` fold on a NAMED program module). `cr_const_get_recv_class`
+resolves a one-argument `const_get` receiver that is a constant read/path to a
+program class/module (with `Object` as the top-level pseudo-receiver),
+`cr_const_own_spelling` answers a constant the body declares (the registered
+name at the top level, else `<emitted type>::<leaf>`, a nested type by its own
+emitted path), and `cr_const_lookup_spelling` walks the emitted superclass chain
+and then Object. A literal name nobody holds raises Ruby's `NameError` with
+Ruby's text; a miss stays a refusal when an included/prepended module could
+hold the name; a computed name and a receiver with its own `const_get` keep the
+old path. Manifest delta is EXACTLY one program (2,168 → 2,169 emitted):
+`test/const_get_literal` REFUSED→**PASS**, byte-identical to CRuby through the
+corpus harness, 0 regressions, no new DIFF; the 61-program `const_get` subset
+re-run reads 7 PASS / 54 REFUSED (was 6 / 55) and no other status moves.
+Counts at HEAD: **PASS 2,026 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+6,990**, manifest **2,169 emitted / 9,159**, inventory **32 rows as committed**.
+Gate green (build, refusal gate, manifest, inventory, ledger agree=118
+refuse=17 diverge=0). `experiments/2026-11-17-const-get-literal-named-module.md`
+has the survey (the rest of the naming space funnels into the parked
+class-value / exception-catch models).
+
+Earlier — last updated: 2026-11-17 (driver iteration 4 — reconciliation of the
+in-flight rung: the frozen Array APPEND family on a statically proven frozen
+local).
 `cr_frz_static_array_mutator` claims a `concat`/`push`/`append`/`<<`/`unshift`/
 `prepend`/`clear` on a local whose every write in its own scope is
 `<container expr>.freeze` (masgn/rescue bindings keep the refusal), and the
@@ -3056,12 +3078,13 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD (the top block describes **the frozen Array append family**):
-**PASS 2,025 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,991**, manifest
-**2,168 emitted / 9,159**, inventory at **32 rows as committed (26 structural,
-6 environmental, 0 fixable)**. `test/crystal_corpus_baseline.txt` still equals
-the 1,991 adoption (run `20261115-042058`); the 31 uncounted gains since it are
-"credit against HEAD" and only a driver-owned full run may re-baseline.
+Counts at HEAD (the top block describes **the `const_get(:LITERAL)` fold on a
+named program module**): **PASS 2,026 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 /
+REFUSED 6,990**, manifest **2,169 emitted / 9,159**, inventory at **32 rows as
+committed (26 structural, 6 environmental, 0 fixable)**.
+`test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
+`20261115-042058`); the 35 uncounted gains since it are "credit against HEAD"
+and only a driver-owned full run may re-baseline.
 
 The driver's full run `20261117-054040` (which reports **PASS 2,018 / DIFF 35**
 and gate rc 1 on `test_issue_3016`/`test_issue_3116`) is **NOT adoptable and its
@@ -3074,15 +3097,16 @@ oracle agrees with) without a reproducible failing case.
 
 Next, in this order. Take ONE.
 
-(n2) The nested-class / const-path naming leftovers: list the remaining
-`test/compact_path_*`, `test/nested_*` and `test/const_*` programs whose current
-status is REFUSED/BUILDFAIL, read each one's first refusal with
-`SPINEL_CRYSTAL_WHYS=1`, and take the largest coherent naming rung after the
-iteration-1 flattened-path fix (`test/compact_path_builtin_parent_const_reads`
-now PASSes).
 (n3) Re-run the frozen-container refusal census (`scripts/crystal_obstacle_survey.sh`
 restricted to `*frozen*`/`*freeze*` programs) and take the largest coherent rung
-it names; the survey has not been rebuilt since iteration 480.
+it names; the survey has not been rebuilt since iteration 480. The naming survey
+(n2) is CLOSED for now: besides this iteration's `const_get` fold, every
+remaining `test/{compact_path,nested,const}_*` refusal lands on a PARKED model —
+exception catch mapping (12), class-value / Struct-factory (10), poly ivar (5),
+`::` on a runtime value (4), constant writes (8, and `test_bare_const_alias_reopen`
+also needs the alias-reopen naming fix while `test_root_scoped_constant_in_method`
+also needs `Integer.sqrt`), pattern matching (3), and the analyzer's
+`__spinel_cg_*` lowering (6, each blocked by a further named seam).
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a
 `spstr_globs` global that can hold a plain String, or one written by `||=`/`op=`,
@@ -3105,7 +3129,8 @@ exactly N programs IS the regression proof** — run those N through
 be gated on the scan flag it depends on**; **a prelude helper is unconditional**,
 so its manifest delta is the whole corpus and only a targeted re-run proves it;
 **baseline and results.txt rows are `STATUS<spaces>name`** (space-padded, NOT
-tab-separated); **credit a gain against HEAD, not against the committed
+tab-separated, and the KEY has no `.rb`; the FILE for key `test_foo` is
+`test/foo.rb`); **credit a gain against HEAD, not against the committed
 baseline**; **emit and build from the same path**; the per-site refusal lines are
 `spinel-crystal-why: <text>` while the summary line is `unsupported=N`; the
 node-table `"parent"` REF is only a ConstantPath/`class`-style link (use
@@ -3117,6 +3142,8 @@ with a shipped rung belongs behind its OWN `uses_*` flag**; **`NoMethodError` is
 NOT a Crystal constant** — a raiser sets `g->uses_no_method_error = 1`; **a node
 walk over a local's single write must be depth-bounded**; **CRuby 4.0.9's
 `tr!`/`tr_s!` answer nil only when no character was TRANSLATED, and `delete!`
-intersects its selectors**; and the corpus oracle runs CRuby 4.0.9 WITHOUT
-`--enable-frozen-string-literal`, so a String literal there is MUTABLE unless the
-FILE carries the pragma — `fzl` is NOT that fact.
+intersects its selectors**; **a module-body constant write is scoped at the TOP
+level by the analyzer** (read the declaration's own position, not
+`comp_scope_of()->class_id`, to know its type); and the corpus oracle runs CRuby
+4.0.9 WITHOUT `--enable-frozen-string-literal`, so a String literal there is
+MUTABLE unless the FILE carries the pragma — `fzl` is NOT that fact.
