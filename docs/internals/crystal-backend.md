@@ -23317,3 +23317,38 @@ manifest, DIFF inventory (32 rows), difference ledger
 EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,014**; the baseline still equals the
 1,991 adoption until the next driver-owned full run.
 `experiments/2026-11-15-frozen-and-fresh-string-recv.md` has the probes.
+
+**Phase: the other frozen-String mutators, and the per-file pragma** (driver
+iteration 3, 2026-11-17 — a reconciliation turn). Ruby's `FrozenError` is now
+answered by `concat`, `prepend`, `replace`, `force_encoding`, `<<`, `insert`,
+`delete_prefix!`, `delete_suffix!`, the zero-argument bang family, `chomp!`,
+`squeeze!`, `delete!`, `tr!`, `tr_s!`, `gsub!` and `sub!` on a receiver
+`cr_recv_is_frozen_str_value` proves frozen, with the receiver and arguments
+evaluated in Ruby's order before the raise. The claim set is measured name by
+name on CRuby 4.0.9 (`experiments/2026-11-15-frozen-string-mutator-raises.md`),
+because the mutability check is not uniformly first: `<< :sym`, `insert(0, nil)`,
+`squeeze! :a`, `tr! :a, :b` and `sub!(/l/, nil)` raise `TypeError` first,
+`insert(99, …)` and `[]=`/`setbyte` validate the index first, `upcase!(2)` raises
+`ArgumentError` first, and `scrub!` answers a clean frozen String untouched.
+The rung also fixes the fact it rests on: Spinel's `fzl` node flag records its
+OWN policy of freezing every literal, so the literal arms answered
+`"lit".frozen?` with `true` in a file with no pragma (CRuby: `false`). The parser
+now records the `# frozen_string_literal: true` magic comment per FILE
+(`sp_src_file_note_frozen_lit`, the last repeated key winning as in CRuby) into
+`nt_put_file_frozen_lit`, and `cr_str_frozen_static`/`cr_str_value_is_fresh` ask
+the node's own file — which also makes the pragma-hoisted literal answer Ruby's.
+Two measured traps: `cr_is_dir_path_call` walked a local's single write without a
+bound, and `str = str` points that pair at itself, so the emitter spun for
+minutes once the arm asked the question for every mutator receiver (now
+depth-bounded); and the single-write question scanned every node per read, now
+answered from a once-built `(scope, name)` index (`cr_lsw_build`). Measured:
+manifest delta exactly 5 programs (2,145 → 2,148 emitted) — three REFUSED→**PASS**
+and two baselined PASSes whose literal-freshness emission changed and held; the
+7-program subset is 6 PASS / 1 REFUSED; 0 new DIFF. Gate green: build, refusal
+gate, emission manifest, DIFF inventory (32 rows), difference ledger
+(`agree=117 refuse=17 diverge=0`). Counts at HEAD: **PASS 2,004 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 7,011**; the baseline still equals the 1,991
+adoption until the next driver-owned full run. `make test` ran for the
+shared-code change (parser + node table): every suite that ran passed, and its
+one `rbs-seed` failure is the pre-existing environmental `crypt` EINVAL,
+reproduced at HEAD with byte-identical C emission.

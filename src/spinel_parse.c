@@ -179,6 +179,48 @@ static void sp_defer_paths_mark(NodeTable *nt) {
       if (sp_file_table[i] && strcmp(sp_file_table[i], sp_defer_paths[k]) == 0) nt_put_file_defers(nt, i);
 }
 
+/* The file's `# frozen_string_literal: true` magic comment: CRuby freezes that
+   file's string literals, and only that file's. Spinel's own policy freezes
+   EVERY literal (sp_src_file_fsl below), so the `fzl` node flag is that policy
+   and not this fact; the per-file pragma is recorded here instead. Prism lists
+   the comments ahead of the first token in source order and CRuby lets the LAST
+   repeated key win, so the last matching comment decides. `false` (which Spinel
+   ignores with a warning) and an unknown value record nothing: the oracle's
+   literals are then mutable. The paths are kept until the node table takes its
+   file table (sp_frozen_paths_mark). */
+static char **sp_frozen_paths; static int sp_frozen_npaths;
+static int sp_magic_comment_fsl_value(const pm_magic_comment_t *mc) {
+  static const char key[] = "frozen_string_literal";
+  if (mc->key_length != sizeof key - 1) return -1;
+  for (uint32_t i = 0; i < mc->key_length; i++) {
+    char ch = (char)tolower(mc->key_start[i]);
+    if ((ch == '-' ? '_' : ch) != key[i]) return -1;
+  }
+  if (mc->value_length == 4 &&
+      tolower(mc->value_start[0]) == 't' && tolower(mc->value_start[1]) == 'r' &&
+      tolower(mc->value_start[2]) == 'u' && tolower(mc->value_start[3]) == 'e')
+    return 1;
+  return 0;
+}
+static void sp_src_file_note_frozen_lit(const SpSrcFile *f) {
+  int want = 0;
+  for (const pm_list_node_t *n = f->parser.magic_comment_list.head; n; n = n->next) {
+    int v = sp_magic_comment_fsl_value((const pm_magic_comment_t *)n);
+    if (v >= 0) want = v;                        /* the LAST one wins, as in CRuby */
+  }
+  if (!want) return;
+  char **grown = realloc(sp_frozen_paths, sizeof(char *) * (size_t)(sp_frozen_npaths + 1));
+  if (!grown) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+  sp_frozen_paths = grown;
+  sp_frozen_paths[sp_frozen_npaths++] = strdup(f->path);
+}
+static void sp_frozen_paths_mark(NodeTable *nt) {
+  for (int i = 0; i < sp_file_count; i++)
+    for (int k = 0; k < sp_frozen_npaths; k++)
+      if (sp_file_table[i] && strcmp(sp_file_table[i], sp_frozen_paths[k]) == 0)
+        nt_put_file_frozen_lit(nt, i);
+}
+
 /* The frozen_string_literal flag of the file's literals: 1, in every file.
    Prism reads the pragma wherever CRuby does (any comment ahead of the
    first token) and starts from Spinel's frozen default, so it answers
@@ -5250,6 +5292,7 @@ static char *resolve_requires(SpLoadGraph *g, const char *source, const char *so
   SpSrcFile file;
   sp_src_file_parse(&file, source, source_path);
   sp_src_file_note_defers(&file);
+  sp_src_file_note_frozen_lit(&file);
   int file_fsl = sp_src_file_fsl(&file);
   sp_src_file_warn_encoding(&file);
   size_t code_len = sp_src_file_code_len(&file);
@@ -7769,6 +7812,7 @@ static int sp_graph_read(SpLoadGraph *g, int f, const char *source_file, SpNames
   sp_src_file_parse(&r->src, text, path);
   r->read = 1;
   sp_src_file_note_defers(&r->src);
+  sp_src_file_note_frozen_lit(&r->src);
   sp_src_file_warn_encoding(&r->src);
   if (r->src.parser.error_list.size) {
     const pm_diagnostic_t *d = (const pm_diagnostic_t *)r->src.parser.error_list.head;
@@ -8309,6 +8353,7 @@ static NodeTable *sp_parse_graph(const char *source_file, const char *argv0) {
     nt_put_source_file(nt, source_file);
     for (int i = 0; i < sp_file_count; i++) nt_put_file(nt, i, sp_file_table[i]);
     sp_defer_paths_mark(nt);
+    sp_frozen_paths_mark(nt);
     sp_file_tiers_mark(nt);
     nt->file_roots = calloc((size_t)g.nfile, sizeof(int));
     if (!nt->file_roots) { fprintf(stderr, "spinel_parse: out of memory\n"); exit(1); }
@@ -8533,6 +8578,7 @@ else {
   nt_put_source_file(out_nt, g_source_file);
   for (int i = 0; i < sp_file_count; i++) nt_put_file(out_nt, i, sp_file_table[i]);
   sp_defer_paths_mark(out_nt);
+  sp_frozen_paths_mark(out_nt);
   sp_file_tiers_mark(out_nt);
   NodeTable *nt = out_nt;
   out_nt = NULL;

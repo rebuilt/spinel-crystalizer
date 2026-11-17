@@ -70,6 +70,7 @@ typedef struct { const char *name; int node; int safe; } NilUseRec;
 typedef struct { char **names; int *reads; int *safe; int n, cap;
                  NilUseRec *recs; int nrec, rcap; } NilUseTally;
 
+struct CrLswEnt;   /* a local single-write entry (cr_lsw_build) */
 typedef struct {
   Compiler *c;
   const NodeTable *nt;
@@ -1140,6 +1141,9 @@ typedef struct {
   const char *recv_call_name; /* the name of the call whose receiver is being
                            emitted, so the nil-receiver raise names the method
                            Ruby names. NULL outside a call. */
+  struct CrLswEnt *lsw; /* the (scope, name) -> single write index, built once
+                           by cr_lsw_build; lsw_cap its size, lsw_n its entries */
+  int lsw_cap, lsw_n;
 } CrGen;
 
 /* A CallNode's shape, bundled so the call handlers take (g, c, b) instead of
@@ -1303,6 +1307,8 @@ static int cr_call_may_nil(CrGen *g, int call);
 static int cr_recv_is_spstr_slice(CrGen *g, int recv);
 static int cr_str_value_is_fresh(CrGen *g, int id, int depth);
 static int cr_recv_is_frozen_str_value(CrGen *g, int id, int depth);
+static int cr_str_mut_frozen_raise(CrGen *g, const char *name, int argc,
+                                   const int *argv, int block);
 static int cr_recv_is_fresh_str_slice(CrGen *g, int recv);
 static int cr_str_slice_bang_nil(CrGen *g, int id);
 static int cr_slice_nil_arg(CrGen *g, int id);
@@ -3485,21 +3491,81 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth);
 
 /* The value node of local `read`'s single write in its own scope, or -1 when
    the local has zero or several writes there. */
+/* ---- local single-write index ----
+   `cr_local_single_write_value` answers which value a local's only write in its
+   scope came from. The emitter asks that per read (the frozen-String proof walks
+   locals), and a scan of every node per read was quadratic: measured at MINUTES
+   on test/send_shared_string_writer_value once the frozen-mutator arm asked it
+   for every mutator name. Build the (scope, name) -> write count/value index
+   once; the node table and the scope table do not change during emission. */
+struct CrLswEnt {
+  const Scope *sc;
+  const char *name;
+  int count, value;
+};
+static unsigned cr_lsw_hash(const Scope *sc, const char *n) {
+  unsigned h = 2166136261u;
+  for (const unsigned char *p = (const unsigned char *)n; *p; p++) {
+    h ^= *p;
+    h *= 16777619u;
+  }
+  h ^= (unsigned)((size_t)sc >> 3) * 2654435761u;
+  return h;
+}
+static void cr_lsw_build(CrGen *g) {
+  if (g->lsw_cap) return;
+  /* entries <= writes <= nodes, so twice the node count keeps the load under
+     one half and an absent key always meets an empty slot. */
+  int cap = 32;
+  while (cap < g->nt->count * 2 + 16) cap <<= 1;
+  g->lsw = calloc((size_t)cap, sizeof *g->lsw);
+  if (!g->lsw) return;
+  g->lsw_cap = cap;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn) continue;
+    const Scope *sc = comp_scope_of(g->c, w);
+    if (!sc) continue;
+    unsigned i = cr_lsw_hash(sc, wn) & (unsigned)(cap - 1);
+    for (;;) {
+      struct CrLswEnt *e = &g->lsw[i];
+      if (!e->name) {
+        e->sc = sc; e->name = wn; e->count = 1;
+        e->value = nt_ref(g->nt, w, "value");
+        g->lsw_n++;
+        break;
+      }
+      if (e->sc == sc && sp_streq(e->name, wn)) {
+        e->count++;
+        e->value = nt_ref(g->nt, w, "value");
+        break;
+      }
+      i = (i + 1) & (unsigned)(cap - 1);
+    }
+  }
+}
+static struct CrLswEnt *cr_lsw_find(CrGen *g, const Scope *sc, const char *n) {
+  if (!g->lsw_cap) return NULL;
+  unsigned i = cr_lsw_hash(sc, n) & (unsigned)(g->lsw_cap - 1);
+  for (int probe = 0; probe < g->lsw_cap; probe++) {
+    struct CrLswEnt *e = &g->lsw[i];
+    if (!e->name) return NULL;
+    if (e->sc == sc && sp_streq(e->name, n)) return e;
+    i = (i + 1) & (unsigned)(g->lsw_cap - 1);
+  }
+  return NULL;
+}
+
 static int cr_local_single_write_value(CrGen *g, int read) {
   if (read < 0 || nt_kind(g->nt, read) != NK_LocalVariableReadNode) return -1;
   const char *n = nt_str(g->nt, read, "name");
   Scope *sc = comp_scope_of(g->c, read);
   if (!n || !sc) return -1;
-  int val = -1, seen = 0;
-  for (int w = 0; w < g->nt->count; w++) {
-    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
-    const char *wn = nt_str(g->nt, w, "name");
-    if (!wn || !sp_streq(wn, n)) continue;
-    if (comp_scope_of(g->c, w) != sc) continue;
-    if (++seen > 1) return -1;
-    val = nt_ref(g->nt, w, "value");
-  }
-  return seen == 1 ? val : -1;
+  cr_lsw_build(g);
+  struct CrLswEnt *e = cr_lsw_find(g, sc, n);
+  if (!e || e->count != 1) return -1;
+  return e->value;
 }
 
 /* The container whose ELEMENT this expression reads out: the receiver of an
@@ -19110,12 +19176,19 @@ static TyKind cr_local_folded_elem_ty(CrGen *g, int recv) {
    through a local whose only write is one. Ruby answers a FRESH unfrozen String
    on every call, so `frozen?` on the read is provably false — while the plain
    Crystal spelling hands back the stored String object. */
-static int cr_is_dir_path_call(CrGen *g, int id) {
-  if (id < 0) return 0;
+/* `depth` bounds the local -> single write -> local walk: `str = str` makes a
+   local's only write its own read, so the pair points at the same node and an
+   unbounded walk never returns (measured: the emitter spun for minutes on
+   test/send_shared_string_writer_value once the frozen-mutator arm asked this
+   question for every mutator receiver). */
+static int cr_is_dir_path_call_d(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 6) return 0;
   if (nt_kind(g->nt, id) == NK_ParenthesesNode)
-    return cr_is_dir_path_call(g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")));
-  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode)
-    return cr_is_dir_path_call(g, cr_local_single_write_value(g, id));
+    return cr_is_dir_path_call_d(g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")), depth + 1);
+  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+    int wv = cr_local_single_write_value(g, id);
+    return wv == id ? 0 : cr_is_dir_path_call_d(g, wv, depth + 1);
+  }
   if (nt_kind(g->nt, id) != NK_CallNode) return 0;
   const char *nm = nt_str(g->nt, id, "name");
   if (!nm || !(sp_streq(nm, "path") || sp_streq(nm, "to_path"))) return 0;
@@ -19127,6 +19200,9 @@ static int cr_is_dir_path_call(CrGen *g, int id) {
   if (cr_user_method_ok(g, nm, TY_DIR, 0)) return 0;
   if (comp_ntype(g->c, r) == TY_DIR) return 1;
   return cr_local_folded_elem_ty(g, r) == TY_DIR;
+}
+static int cr_is_dir_path_call(CrGen *g, int id) {
+  return cr_is_dir_path_call_d(g, id, 0);
 }
 
 /* A local whose only write is a mixed-array literal read at a constant index
@@ -28964,19 +29040,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     }
   }
 
-  /* A statically FROZEN String receiver: Ruby raises FrozenError on every
-     mutation, and its message names the receiver's inspect. Claim the two
-     mutating spellings whose non-frozen translation is a value copy in this
-     model; a frozen String in a container element is not claimed (the frozen
-     bit does not flow into a block parameter yet). */
-  if (recv >= 0 && block < 0 &&
-      (sp_streq(name, "concat") || sp_streq(name, "<<")) &&
-      cr_recv_is_frozen_string(g, recv) &&
-      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+  /* A statically FROZEN String receiver: every Ruby mutation answers FrozenError
+     naming the receiver's inspect (`SpStr#inspect` and Crystal's
+     `String#inspect` both render Ruby's text, so the message is right for either
+     mutable-String or immutable-String receiver). cr_str_mut_frozen_raise is the
+     measured per-name gate: the raise is claimed only where nothing can raise
+     first, and the receiver and the arguments are still evaluated, in Ruby's
+     order, before it -- a side-effecting argument runs. A program that reopens a
+     builtin with the name keeps its own method. */
+  if (recv >= 0 && (srt == TY_STRING || srt == TY_STRBUF) &&
+      cr_str_mut_frozen_raise(g, name, argc, argv, block) &&
+      cr_recv_is_frozen_str_value(g, recv, 0) &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      !cr_reopened_builtin_method(g, name)) {
     g->uses_frozen_error = 1;
     int fz = g->tmp_seq++;
     buf_printf(b, "(begin; __spfz%d = ", fz);
     cr_emit_recv(g, recv, b);
+    for (int i = 0; i < argc; i++) {
+      int sv = g->nil_ok;
+      g->nil_ok = 1;
+      buf_printf(b, "; __spfz%da%d = ", fz, i);
+      cr_emit_expr(g, argv[i], b);
+      g->nil_ok = sv;
+    }
     buf_printf(b, "; raise FrozenError.new(\"can't modify frozen String: "
                   "#{__spfz%d.inspect}\"); end)", fz);
     return 1;
@@ -35103,6 +35190,14 @@ static int cr_read_is_hash_key_param(CrGen *g, int id) {
    its String (`s << "x"` on a parameter, an Array element, ...) print the
    wrong text, because this backend models Ruby's mutable String as an
    immutable Crystal String plus the SpStr handle. */
+/* Does the FILE this node was read from carry `# frozen_string_literal: true`?
+   That is the only source of Ruby's pragma: Spinel freezes every literal as its
+   own policy (the `fzl` node flag records that, not the pragma), so the two
+   literal answers below must ask the per-file fact the parser recorded. */
+static int cr_node_file_freezes_lits(CrGen *g, int id) {
+  return nt_file_frozen_lit(g->nt, (int)nt_int(g->nt, id, "node_file", 0));
+}
+
 static int cr_str_frozen_static(CrGen *g, int id, int depth) {
   if (id < 0 || depth > 6) return -1;
   NodeKind k = nt_kind(g->nt, id);
@@ -35114,7 +35209,7 @@ static int cr_str_frozen_static(CrGen *g, int id, int depth) {
      back the stored object). A program that also calls `freeze` may freeze the
      value a local holds, so it keeps the refusal like the String-literal arm. */
   if (!g->has_freeze_call && cr_is_dir_path_call(g, id)) return 0;
-  if (k == NK_StringNode) return nt_int(g->nt, id, "fzl", 0) ? 1 : 0;
+  if (k == NK_StringNode) return cr_node_file_freezes_lits(g, id) ? 1 : 0;
   if (k == NK_LocalVariableReadNode) {
     /* A Hash hands out frozen keys; every other local value could be either
        (a parameter may receive a frozen String), so it stays unknown. */
@@ -35205,6 +35300,111 @@ static int cr_recv_is_frozen_str_value(CrGen *g, int id, int depth) {
   return 0;
 }
 
+/* An argument a Ruby String mutator converts BEFORE it checks the receiver's
+   frozen bit (probed: `s.freeze << :sym` and `s.freeze.insert(0, nil)` are
+   TypeErrors, not FrozenErrors): a mutable-String handle, or a value this model
+   types as a definite String that cannot answer nil. A spread or a keyword list
+   is not one value at all, and anything that may be nil, a Symbol or a number
+   keeps the frozen raise unclaimed. */
+static int cr_frozen_mut_str_arg(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_SplatNode || k == NK_KeywordHashNode || k == NK_NilNode) return 0;
+  if (cr_value_is_spstr(g, id) || cr_read_is_spstr(g, id)) return 1;
+  if (comp_ntype(g->c, id) != TY_STRING) return 0;
+  return !cr_value_may_nil_arg(g, id, 0);
+}
+
+/* `String#<<` also takes an Integer CODEPOINT, and out of the character range
+   Ruby answers `RangeError: N out of char range` BEFORE the frozen check, so
+   only a literal inside the range is claimed (`-1` is not an IntegerNode). */
+static int cr_frozen_mut_codepoint(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_IntegerNode) return 0;
+  long v = (long)nt_int(g->nt, id, "value", 0);
+  return v >= 0 && v <= 0x10FFFF;
+}
+
+/* `String#insert` validates its index before the frozen bit (`insert(99, "x")`
+   is an IndexError), so the raise is claimed for the one index that is valid for
+   EVERY String: the literal 0. */
+static int cr_frozen_mut_index_zero(CrGen *g, int id) {
+  return id >= 0 && nt_kind(g->nt, id) == NK_IntegerNode &&
+         (long)nt_int(g->nt, id, "value", 0) == 0;
+}
+
+/* Does this String mutator answer Ruby's FrozenError on a frozen receiver
+   BEFORE anything else could raise for THIS argument list? Measured on CRuby
+   4.0.9 (.agent-loop/experiments/2026-11-15-frozen-string-mutator-raises.md).
+   The mutability check is first for `concat`, `prepend`, `replace`,
+   `force_encoding` and the bang family -- they raise even for the no-op form
+   (`"HELLO".upcase!`, `"hello".strip!`, `"".chomp!`, a `gsub!` that matches
+   nothing), so those names need no argument-value analysis. What raises first is
+   an argument conversion (`<< :sym`, `insert(0, nil)`, `squeeze! :a`,
+   `tr! :a, :b`, `sub!(/l/, nil)`), an index range (`insert(99, …)`), an unknown
+   `upcase!` option, or an arity error -- hence the per-name arity and argument
+   gates. `scrub!` is NOT here: it scans first and answers a clean frozen String
+   untouched, which the shipped `scrub!` arm carries. `[]=` and `setbyte` are
+   not: their index is validated before the frozen bit. */
+static int cr_str_mut_frozen_raise(CrGen *g, const char *name, int argc,
+                                   const int *argv, int block) {
+  if (!name || argc < 0 || (argc > 0 && !argv)) return 0;
+  /* A spread or a keyword list is not one value: the raise would have to spell
+     `__spfza0 = *xs`, which Crystal rejects. */
+  for (int i = 0; i < argc; i++) {
+    NodeKind ak = nt_kind(g->nt, argv[i]);
+    if (ak == NK_SplatNode || ak == NK_KeywordHashNode ||
+        ak == NK_AssocSplatNode)
+      return 0;
+  }
+  if (sp_streq(name, "concat")) return block < 0;   /* Ruby checks even at 0 args */
+  if (sp_streq(name, "prepend")) return argc >= 1 && block < 0;
+  if (sp_streq(name, "replace") || sp_streq(name, "force_encoding") ||
+      sp_streq(name, "delete_prefix!") || sp_streq(name, "delete_suffix!"))
+    return argc == 1 && block < 0;
+  if (sp_streq(name, "clear") || sp_streq(name, "chop!") ||
+      sp_streq(name, "strip!") || sp_streq(name, "lstrip!") ||
+      sp_streq(name, "rstrip!") || sp_streq(name, "upcase!") ||
+      sp_streq(name, "downcase!") || sp_streq(name, "capitalize!") ||
+      sp_streq(name, "swapcase!"))
+    return argc == 0 && block < 0;
+  /* The separator converts after the check, so any one argument is admissible. */
+  if (sp_streq(name, "chomp!")) return argc <= 1 && block < 0;
+  if (sp_streq(name, "<<"))
+    return argc == 1 && block < 0 &&
+           (cr_frozen_mut_str_arg(g, argv[0]) ||
+            cr_frozen_mut_codepoint(g, argv[0]));
+  if (sp_streq(name, "squeeze!"))
+    return (argc == 0 || (argc == 1 && cr_frozen_mut_str_arg(g, argv[0]))) &&
+           block < 0;
+  if (sp_streq(name, "delete!")) {
+    if (argc < 1 || block >= 0) return 0;
+    for (int i = 0; i < argc; i++)
+      if (!cr_frozen_mut_str_arg(g, argv[i])) return 0;
+    return 1;
+  }
+  if (sp_streq(name, "tr!") || sp_streq(name, "tr_s!"))
+    return argc == 2 && block < 0 && cr_frozen_mut_str_arg(g, argv[0]) &&
+           cr_frozen_mut_str_arg(g, argv[1]);
+  if (sp_streq(name, "insert"))
+    return argc == 2 && block < 0 && cr_frozen_mut_index_zero(g, argv[0]) &&
+           cr_frozen_mut_str_arg(g, argv[1]);
+  if (sp_streq(name, "gsub!") || sp_streq(name, "sub!")) {
+    /* Ruby converts the REPLACEMENT first (`sub!(/l/, nil)` is a TypeError) and
+       the block form raises; a third argument is the fixed count. */
+    if (argc < 1 || argc > 3) return 0;
+    TyKind pt = comp_ntype(g->c, argv[0]);
+    if (!(pt == TY_REGEX || pt == TY_STRING || pt == TY_STRBUF)) return 0;
+    if (block < 0 &&
+        (argc < 2 || !cr_frozen_mut_str_arg(g, argv[1]))) return 0;
+    if (argc == 3) {
+      TyKind ft = comp_ntype(g->c, argv[2]);
+      if (ft != TY_INT && ft != TY_BIGINT) return 0;
+    }
+    return 1;
+  }
+  return 0;
+}
+
 /* Does this expression BUILD a fresh Ruby String -- an object no other name
    holds, so that mutating it is observable only through the value the mutating
    call answers? Claiming it lets a mutator Crystal's immutable String does not
@@ -35224,10 +35424,11 @@ static int cr_str_value_is_fresh(CrGen *g, int id, int depth) {
   if (k == NK_ParenthesesNode)
     return cr_str_value_is_fresh(g,
         cr_single_expr(g->nt, nt_ref(g->nt, id, "body")), depth + 1);
-  /* A literal the `fzl` flag left mutable: Ruby's literal is a fresh object
-     per evaluation, and CRuby's oracle runs without the frozen-string flag. A
-     frozen one answers Ruby's FrozenError, and that arm claims it first. */
-  if (k == NK_StringNode) return nt_int(g->nt, id, "fzl", 0) ? 0 : 1;
+  /* A literal the file's pragma left mutable: Ruby's literal is a fresh object
+     per evaluation, and CRuby's oracle runs without the frozen-string flag
+     unless the file says otherwise. A pragma-frozen one answers Ruby's
+     FrozenError, and that arm claims it first. */
+  if (k == NK_StringNode) return cr_node_file_freezes_lits(g, id) ? 0 : 1;
   if (k == NK_IfNode || k == NK_UnlessNode) {
     if (!cr_str_value_is_fresh(
             g, cr_tail_stmt(g, nt_ref(g->nt, id, "statements")), depth + 1))
@@ -50433,6 +50634,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   free(g.spstr_maybe.names);
   free(g.spstr_ivars.names);
   free((void *)g.parent);
+  free(g.lsw);
   comp_free(c);
   return b.p;
 }

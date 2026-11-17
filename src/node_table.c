@@ -688,6 +688,7 @@ void nt_free(NodeTable *nt) {
   for (int k = 0; k < nt->nfiles; k++) free(nt->files[k]);
   free(nt->files);
   free(nt->file_defers);
+  free(nt->file_frozen_lit);
   free(nt->file_tier);
   free(nt->file_roots);
   for (int i = 0; i < nt->nautoloads; i++) { free(nt->autoloads[i].name); free(nt->autoloads[i].path); }
@@ -713,6 +714,21 @@ void nt_put_file_defers(NodeTable *nt, int fid) {
 }
 int nt_file_defers(const NodeTable *nt, int fid) {
   return nt && nt->file_defers && fid >= 0 && fid < nt->nfile_defers && nt->file_defers[fid];
+}
+void nt_put_file_frozen_lit(NodeTable *nt, int fid) {
+  if (fid < 0) return;
+  if (fid >= nt->nfile_frozen_lit) {
+    unsigned char *grown = realloc(nt->file_frozen_lit, (size_t)fid + 1);
+    if (!grown) { fprintf(stderr, "spinel: out of memory\n"); exit(1); }
+    for (int k = nt->nfile_frozen_lit; k <= fid; k++) grown[k] = 0;
+    nt->file_frozen_lit = grown;
+    nt->nfile_frozen_lit = fid + 1;
+  }
+  nt->file_frozen_lit[fid] = 1;
+}
+int nt_file_frozen_lit(const NodeTable *nt, int fid) {
+  return nt && nt->file_frozen_lit && fid >= 0 && fid < nt->nfile_frozen_lit &&
+         nt->file_frozen_lit[fid];
 }
 void nt_put_file_tier(NodeTable *nt, int fid, int tier) {
   if (fid < 0) return;

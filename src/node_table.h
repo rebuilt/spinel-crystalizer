@@ -68,6 +68,13 @@ typedef struct {
                           magic comment turns its refusals into raises where they
                           run (nt_put_file_defers); nfile_defers its length */
   int nfile_defers;
+  unsigned char *file_frozen_lit; /* FILE id -> 1 when the file's
+                          `# frozen_string_literal: true` magic comment freezes
+                          its string literals for CRuby, which reads the file as
+                          written (nt_put_file_frozen_lit); nfile_frozen_lit its
+                          length. Spinel's own `fzl` node flag is its policy of
+                          freezing EVERY literal, so it is not this fact. */
+  int nfile_frozen_lit;
   unsigned char *file_tier;   /* FILE id -> the resolver's SP_LIB_* tier of a
                           library file (nt_put_file_tier); 0 (SP_LIB_NONE) for
                           the program's own; nfile_tier its length */
@@ -342,6 +349,10 @@ const char *nt_file_path(const NodeTable *nt, int fid);
 /* The file's `# spinel: defer-refusals` magic comment: set, and asked */
 void nt_put_file_defers(NodeTable *nt, int fid);
 int nt_file_defers(const NodeTable *nt, int fid);
+/* The file's `# frozen_string_literal: true` magic comment: CRuby freezes that
+   file's string literals, and only that file's. Set, and asked. */
+void nt_put_file_frozen_lit(NodeTable *nt, int fid);
+int nt_file_frozen_lit(const NodeTable *nt, int fid);
 /* Where `require` found a file (the parser's sp_lib_lookup): lib/, a `-I`
    root, builtins/ or a pre-installed package; SP_LIB_NONE for a file of
    the program's own (the entry, a require_relative, a load). */
