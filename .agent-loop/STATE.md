@@ -1,19 +1,21 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 2 of this loop run — the tree carried
-one in-flight edit, the typed-Hash foreign-key read, which is measured and
-committed here). The `cr_emit_index_call` nilable decision
-gains one arm: a one-argument read on a concrete Hash receiver whose KEY static
-kind cannot be the receiver's own key kind (`cr_hash_key_needs_any`, key not a
-Range, not a default-proc hash) is Ruby's ordinary miss and is spelled `[]?`, so
-`{"red" => 1}[2]` answers nil instead of raising the typed Crystal `KeyError`.
-Manifest delta is EXACTLY two programs: `test/hash_poly_key_tag_check`
-DIFF→**PASS** and `test_ivar_recv_before_call_arg` re-emitted, still PASS; both
-re-ran through the corpus harness, 0 regressions, no new DIFF. The owed
-inventory row for the target is no longer needed (it is no longer a DIFF).
-Counts at HEAD: **PASS 2,022 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
-6,994**, manifest **2,165 emitted / 9,159**, inventory **32 rows as committed**.
+Last updated: 2026-11-17 (driver iteration 3 of this loop run — the ARRAY half
+of the frozen container mutators). `cr_frz_hash_mutator` (read by BOTH
+`cr_scan_container_freeze` and the emitter's `SpFrz.check` wrap) now accepts an
+Array receiver — concrete, object array, or the boxed poly carrier — and claims
+`clear` with no argument before the Hash key/value rules; the Hash
+pinned-carrier rejection is kept, the Array one is allowed since
+`Array(SpValue)` has `clear`. No other Array mutator is claimed, so a program
+that also pushes/concat/shovels at a frozen Array keeps its whole-program
+refusal. Manifest delta is EXACTLY two programs (2,165 → 2,167 emitted):
+`test/array_clear_frozen_guard` and `test/poly_array_clear_stmt_frozen`
+REFUSED→**PASS**, both byte-identical to CRuby through the corpus harness,
+0 regressions, no new DIFF.
+Counts at HEAD: **PASS 2,024 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+6,992**, manifest **2,167 emitted / 9,159**, inventory **32 rows as committed**.
 Gate green (build, refusal gate, manifest, inventory, ledger).
+`experiments/2026-11-17-frozen-array-clear.md` has the measurement.
 
 CORRECTION to the previous draft of this block — the `Math.lgamma` claim below
 was WRONG and no work is owed on it. Re-measured at this HEAD (2026-11-17):
@@ -3035,9 +3037,10 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD (the top block describes **the typed-Hash foreign-key read**):
-**PASS 2,022 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**, manifest
-**2,165 emitted / 9,159**, inventory at **32 rows as committed (26 structural,
+Counts at HEAD (the top block describes **the Array half of the frozen
+container mutators**):
+**PASS 2,024 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,992**, manifest
+**2,167 emitted / 9,159**, inventory at **32 rows as committed (26 structural,
 6 environmental, 0 fixable)**. `test/crystal_corpus_baseline.txt` still equals
 the 1,991 adoption (run `20261115-042058`); the 31 uncounted gains since it are
 "credit against HEAD" and only a driver-owned full run may re-baseline.
@@ -3053,18 +3056,18 @@ oracle agrees with) without a reproducible failing case.
 
 Next, in this order. Take ONE.
 
-(n1) The ARRAY half of the frozen container mutators (`array_clear_frozen_guard`,
-`poly_array_clear_stmt_frozen`): an Array receiver's `clear` needs its own arm of
-`cr_frz_hash_mutator` (the helper name/key-kind gate is Hash-shaped, and
-`cr_frz_operand_pure`/`cr_frz_hash_key_kind` assume a hash), and
-`array_concat_frozen_misfit_fallback` needs the `to_ary`/argument-order misfit
-route — a later rung.
-(n2) The nested-class / const-path naming leftovers, if any remain after the
+(n2) The nested-class / const-path naming leftovers: list the remaining
+`test/compact_path_*`, `test/nested_*` and `test/const_*` programs whose current
+status is REFUSED/BUILDFAIL, read each one's first refusal with
+`SPINEL_CRYSTAL_WHYS=1`, and take the largest coherent naming rung after the
 iteration-1 flattened-path fix (`test/compact_path_builtin_parent_const_reads`
 now PASSes).
 (n3) Re-run the frozen-container refusal census (`scripts/crystal_obstacle_survey.sh`
 restricted to `*frozen*`/`*freeze*` programs) and take the largest coherent rung
 it names; the survey has not been rebuilt since iteration 480.
+(n1-remainder) `array_concat_frozen_misfit_fallback` still needs the
+`to_ary`/argument-order misfit route on a frozen Array — a later rung, not the
+next item.
 
 Carried, still the frontier's big items, each PARKED with its measured unblock in
 BLOCKERS.md: the immutable-String mutator model (97 — which is ALSO what a

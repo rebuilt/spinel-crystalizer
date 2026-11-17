@@ -23539,3 +23539,19 @@ re-ran PASS at this HEAD, and the emitted `sp_lgamma_sign` matches `ruby 4.0.9`
 `0.0`, parity elsewhere). Iteration 886's polarity is the correct one; do not
 flip it a third time without a reproducible failing case, and do not adopt that
 run.
+
+The ARRAY half of the frozen container mutators: `cr_frz_hash_mutator` now
+accepts an Array receiver (concrete, object array, or the boxed poly carrier)
+and claims `clear` with no argument before the Hash key/value rules; the scan
+and the emitter still read the same predicate, so the `SpFrz.check` wrap and
+the whole-program refusal decision cannot disagree. Manifest delta is EXACTLY
+the two targets (2,165 -> 2,167 emitted):
+`test/array_clear_frozen_guard` and `test/poly_array_clear_stmt_frozen`
+REFUSED -> **PASS**, both byte-identical to CRuby through the corpus harness,
+0 regressions, no new DIFF. `test/array_concat_frozen_misfit_fallback` keeps
+its refusal (the `concat` misfit argument-order route is a later rung). Gate
+green, inventory unchanged at 32 rows (26 structural, 6 environmental).
+Counts at HEAD: **PASS 2,024 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+6,992**, manifest 2,167 emitted / 9,159; the baseline still equals the 1,991
+adoption until the next driver-owned full run.
+`experiments/2026-11-17-frozen-array-clear.md` has the measurement.
