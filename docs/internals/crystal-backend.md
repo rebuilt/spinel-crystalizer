@@ -24399,3 +24399,18 @@ REFUSED with 0 DIFF and 0 BUILDFAIL. The manifest delta is exactly the ten
 `uses_openstruct` programs. Gate green (agree=122 refuse=17 diverge=0); counts
 at HEAD: PASS 2,108 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,908
 (manifest 2,251 emitted / 9,159).
+
+Phase: `Array#zip`'s `to_ary` operand and the nil operand's TypeError
+(iteration 37 of the 2026-11-17 loop run). `desugar_array_op_to_ary` converts
+the operand of `+ - | & concat <=>` through a user object's `#to_ary`, but its
+single-argument shape never reached `zip`, and an operand that may be NIL raised
+`NoMethodError` (`sp_nil_recv`) where CRuby raises `TypeError: no implicit
+conversion of nil into Array`. `cr_arg_to_ary_mi` now applies the same proof
+(zero-argument `to_ary` answering an Array) to each `zip` operand, and an
+`ary_conv` call whose receiver may be nil emits
+`sp_nil_arg(operand, "no implicit conversion of nil into Array").to_ary`. No
+analyzer change, so the C backend is untouched; the manifest delta is exactly
+`test_array_op_to_ary_typed`, which goes BUILDFAIL -> PASS byte-identically to
+CRuby over a 60-program `to_ary`/`zip` subset with no other transition. Gate
+green (agree=122 refuse=17 diverge=0); counts at HEAD: PASS 2,109 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,908 (manifest 2,251 emitted / 9,159).

@@ -1,5 +1,21 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 37 of this loop run — **the Array
+operator's `to_ary` operand: `zip` and the nil TypeError**): 1 BUILDFAIL ->
+**PASS** (`test_array_op_to_ary_typed`, byte-identical to CRuby) over a manifest
+delta of exactly that program. `desugar_array_op_to_ary` converts the operand of
+`+ - | & concat <=>` through a user object's `#to_ary`, but its
+single-argument shape never reached `zip`; and an operand that may be NIL was
+emitted as `sp_nil_recv(...).to_ary`, raising NoMethodError where CRuby raises
+`TypeError: no implicit conversion of nil into Array`. `cr_arg_to_ary_mi` now
+applies the desugar's own proof (zero-argument `to_ary` answering an Array) to
+each `zip` operand, and an `ary_conv` call with a nilable receiver emits
+`sp_nil_arg(operand, "no implicit conversion of nil into Array").to_ary`. No
+analyzer change, so the C backend is untouched. 60-program `to_ary`/`zip`
+subset: the target the only transition. Gate green (agree=122 refuse=17
+diverge=0). Counts at HEAD: **PASS 2,109 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 107
+/ REFUSED 6,908**, manifest **2,251 emitted / 9,159**.
+
 Last updated: 2026-11-18 (driver iteration 36 of this loop run — **the rest of
 the OpenStruct surface**): 4 REFUSED -> **PASS**
 (`test_class_named_like_open_struct`, `test_issue_3270`,
@@ -3879,9 +3895,32 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,108 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
+Counts at HEAD: **PASS 2,109 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
 6,908**, manifest **2,251 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
+
+**Item (iteration 38) -- the next tail singleton, from the BUILDFAIL survey.**
+Iteration 37 finished `test_array_op_to_ary_typed` (zip's `to_ary` operand plus
+the nil operand's TypeError): 1 BUILDFAIL->PASS, manifest delta exactly that
+program (see `experiments/2026-11-18-array-op-to-ary-nil-and-zip.md`). The
+remaining candidates the last survey named, in the order worth a first look:
+- `test/cmethod_bare_new_beside_yielding_instance_new` -- the class method
+  `self.fresh = new { |q| q.size }` emits `new() do |q| … end` on Crystal's
+  `Class#new`, which REJECTS a block ("'P.new' is not expected to be invoked
+  with a block"), while Ruby's `Class#new` passes it to `initialize` and an
+  `initialize` that never yields ignores it. Measure first: hand-patch the
+  emitted `.cr` to drop that block and check the whole program against CRuby
+  (the instance-method `new { }` call must keep its block). The gate must prove
+  the target class's `initialize` cannot use the block (no `yield`/
+  `block_given?`), or the block must not be droppable.
+- `test/srange_step_enum_roots` -- `undefined method '>' for SpStr` inside
+  Crystal's `Range#step` over a String Range whose elements are mutable Strings
+  (`String.new("a")`, `+"x" + "a"`); likely needs SpStr comparison/succ, so size
+  it before implementing.
+- `test/string_ivar_sequence_value` -- `ivar '@r' of H must be (SpStr | String),
+  not Nil`: the nilable-ivar/attr-writer family, probably several seams.
+The rest of the frontier is measured and PARKED (below) -- do not re-measure
+it.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
 only a driver-owned full run may re-baseline. **One inventory row is OWED at
@@ -3897,7 +3936,7 @@ re-ran PASS here and the `sp_lgamma_sign` table matches `ruby 4.0.9` exactly at
 every pole. **Do not flip that polarity a third time** without a reproducible
 failing case.
 
-Next. Take ONE item.
+Previous item (iteration 37's assignment, now closed).
 
 **Item -- the next BUILDFAIL rung, from a re-survey of the tail.**
 Iteration 36 finished the OpenStruct surface the handoff named (the member

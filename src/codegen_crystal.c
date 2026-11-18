@@ -28080,6 +28080,20 @@ static int cr_emit_numeric_step(CrGen *g, int recv, const char *rv,
   return 0;
 }
 
+/* The implicit-#to_ary method index an Array operator's operand answers, or -1:
+   the same proof desugar_array_op_to_ary makes for `+`/`-`/`|`/`&`/`concat`/
+   `<=>` (a zero-argument method whose answer is an Array), applied by the
+   emitter to the operands of `zip`, which the desugar's single-argument shape
+   does not reach. */
+static int cr_arg_to_ary_mi(CrGen *g, int arg) {
+  if (arg < 0) return -1;
+  TyKind at = comp_ntype(g->c, arg);
+  if (!ty_is_object(at)) return -1;
+  int mi = comp_implicit_to_ary_mi(g->c, ty_object_class(at));
+  if (mi < 0 || g->c->scopes[mi].nparams != 0 || !ty_is_array(g->c->scopes[mi].ret)) return -1;
+  return mi;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
@@ -36081,6 +36095,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         buf_puts(b, "(");
         cr_emit_expr(g, argv[i], b);
         buf_printf(b, ").to_a.map { |%s| [%s[0], %s[1]] }", pv, pv, pv);
+      } else if (sp_streq(name, "zip") && cr_arg_to_ary_mi(g, argv[i]) >= 0) {
+        /* Ruby converts a non-Array operand through its #to_ary; a nilable one
+           raises TypeError at the conversion, as for the `+` family. */
+        int paren = cr_needs_parens(g, argv[i]);
+        int maybe_nil = cr_call_may_nil(g, argv[i]) || cr_recv_is_nilable(g, argv[i]);
+        if (maybe_nil) {
+          g->uses_nil_arg = 1;
+          buf_puts(b, "sp_nil_arg(");
+        }
+        if (paren) buf_puts(b, "(");
+        cr_emit_expr(g, argv[i], b);
+        if (paren) buf_puts(b, ")");
+        if (maybe_nil) buf_puts(b, ", \"no implicit conversion of nil into Array\")");
+        buf_puts(b, ".to_ary");
       } else {
         cr_emit_expr(g, argv[i], b);
       }
@@ -40486,6 +40514,25 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
   const char *nm = nt_str(g->nt, id, "name");
   const char *saved = g->recv_call_name;
   g->recv_call_name = nm;
+  /* The `to_ary` conversion desugar_array_op_to_ary inserts for an Array
+     operator's operand. When that operand may be NIL, Ruby raises TypeError
+     ("no implicit conversion of nil into Array") at the conversion, where the
+     generic receiver read would raise NoMethodError -- sp_nil_arg carries the
+     Ruby-faithful text and narrows to the non-nil object before the call. */
+  if (nt_str(g->nt, id, "ary_conv")) {
+    int rc = nt_ref(g->nt, id, "receiver");
+    if (rc >= 0 && (cr_call_may_nil(g, rc) || cr_recv_is_nilable(g, rc))) {
+      int paren = cr_needs_parens(g, rc);
+      g->uses_nil_arg = 1;
+      buf_puts(b, "sp_nil_arg(");
+      if (paren) buf_puts(b, "(");
+      cr_emit_expr(g, rc, b);
+      if (paren) buf_puts(b, ")");
+      buf_puts(b, ", \"no implicit conversion of nil into Array\").to_ary");
+      g->recv_call_name = saved;
+      return;
+    }
+  }
   /* A `proc { }` / `Proc.new { }` literal cr_scan_proc_literals claimed: Ruby's
      Proc VALUE is Crystal's `->(...) { }`, and every use of it is a `.call`. */
   if (cr_proc_lit(g, id)) {
