@@ -309,6 +309,19 @@ typedef struct {
      only around such a block's emission and restored afterwards; NULL
      everywhere else, where `self` keeps its method/class meaning. */
   const char *self_subst;
+  /* The receiver's class index for `self_subst` (or -1): a bare call inside
+     such a block dispatches on the receiver in Ruby, so a method the class
+     chain defines is spelled `<temp>.name` (Crystal would otherwise look the
+     name up in the enclosing lexical scope). */
+  int self_subst_class;
+  /* The receiver temp of an instance_eval/instance_exec block whose body reads
+     the receiver's instance variables: Crystal's ivars are private, so such a
+     read is spelled through the receiver's own `sp_ivar_get` (the boxed
+     reflection reader) and unboxed. Set only around such a block's emission
+     (the arm resolved every read's declared kind first), NULL everywhere else.
+     Set beside self_subst. */
+  const char *ie_ivar_recv;
+  int ie_ivar_class; /* the receiver's class index for the reads above, or -1 */
   const char *rescue_var; /* name bound by the rescue clause currently being
                              emitted, or NULL outside one. Ruby's bare `raise`
                              re-raises `$!`; Crystal's is `raise e`, so a re-raise
@@ -1442,6 +1455,7 @@ static void cr_pin_scope_key(char *out, size_t n, Scope *sc, const char *name);
 static TyKind cr_call_param_array_ty(CrGen *g, int recv);
 static int cr_rb_bt_frame(CrGen *g, int id, Buf *b);
 static void cr_scan_rb_backtrace(CrGen *g);
+static void cr_scan_ie_ivars(CrGen *g);
 static void cr_scan_random(CrGen *g);
 static void cr_scan_argf(CrGen *g);
 static void cr_scan_file_errno(CrGen *g);
@@ -2760,6 +2774,22 @@ static TyKind cr_ivar_type(CrGen *g, const char *name) {
   ClassInfo *ci = &g->c->classes[g->cur_class];
   for (int i = 0; i < ci->nivars; i++)
     if (ci->ivars[i] && name && sp_streq(ci->ivars[i], name)) return ci->ivar_types[i];
+  return TY_UNKNOWN;
+}
+
+/* The declared kind of ivar `name` on class `cid` or any of its ancestors, or
+   TY_UNKNOWN. Unlike cr_ivar_type this walks the SUPERCLASS chain by an
+   explicit class id, for a read whose `self` is another object (an
+   instance_eval/instance_exec block's receiver). */
+static TyKind cr_class_ivar_kind(CrGen *g, int cid, const char *name) {
+  if (cid < 0 || cid >= g->c->nclasses || !name) return TY_UNKNOWN;
+  for (int p = cid, guard = 0;
+       p >= 0 && p < g->c->nclasses && guard < 64;
+       p = g->c->classes[p].parent, guard++) {
+    ClassInfo *ci = &g->c->classes[p];
+    for (int i = 0; i < ci->nivars; i++)
+      if (ci->ivars[i] && sp_streq(ci->ivars[i], name)) return ci->ivar_types[i];
+  }
   return TY_UNKNOWN;
 }
 
@@ -16628,8 +16658,17 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       return;
     }
     case NK_InstanceVariableReadNode: {
-      if (cr_refuse_ivar_context(g, id)) { buf_puts(b, "nil"); return; }
       const char *n = nt_str(g->nt, id, "name");   /* includes the leading @ */
+      /* Inside an instance_eval/instance_exec block Ruby's self is the
+         receiver, so its ivars are the receiver's. Crystal's ivars are private,
+         so the read goes through the receiver's own `sp_ivar_get` (the boxed
+         reflection reader the class emits) and is unboxed back to the declared
+         kind the arm resolved. */
+      if (g->ie_ivar_recv && n) {
+        const char *uf = cr_unbox_fn(cr_class_ivar_kind(g, g->ie_ivar_class, n));
+        if (uf) { buf_printf(b, "%s(%s.sp_ivar_get(:\"%s\"))", uf, g->ie_ivar_recv, n); return; }
+      }
+      if (cr_refuse_ivar_context(g, id)) { buf_puts(b, "nil"); return; }
       /* A read of a boxed ivar that the analyzer NARROWED to a concrete scalar
          is unboxed back; a read left poly stays the SpValue (its own methods
          answer). Mirrors the boxed-local read in the poly-locals path. */
@@ -25190,6 +25229,26 @@ static void cr_scan_rb_backtrace(CrGen *g) {
   }
 }
 
+/* Pre-emission: does an instance_eval/instance_exec block read the receiver's
+   instance variables? Such a read goes through the receiver's generated
+   `sp_ivar_get` (Crystal's ivars are private), and the class bodies emit that
+   reader only when `uses_ivar_get` is set -- set HERE, because the class bodies
+   are emitted before the top-level statements that contain these calls. */
+static void cr_scan_ie_ivars(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || (!sp_streq(n, "instance_eval") && !sp_streq(n, "instance_exec")))
+      continue;
+    int b = nt_ref(g->nt, id, "block");
+    if (b < 0 || nt_kind(g->nt, b) != NK_BlockNode) continue;
+    if (!cr_subtree_has_kind(g, b, NK_InstanceVariableReadNode)) continue;
+    if (cr_subtree_has_kind(g, b, NK_InstanceVariableWriteNode)) continue;
+    g->uses_ivar_get = 1;
+    return;
+  }
+}
+
 /* Pre-emission: does the program read or write through the `File` class? A
    failed File operation carries an errno that Ruby spells as an Errno::* class
    and Crystal as File::Error/IO::Error, so the class shim maps the measured
@@ -26682,6 +26741,58 @@ static int cr_range_count_arg_raise(CrGen *g, const char *name, int recv,
     buf_printf(b, "raise TypeError.new(\"no implicit conversion of %s into Integer\")", cls);
   }
   return 1;
+}
+
+/* Every instance-variable READ in `id`'s subtree resolves on class `cid` (its
+   superclass chain) to a declared kind with an unboxing reader, so an
+   instance_eval/instance_exec block can read its receiver's ivars through the
+   generated `sp_ivar_get` (a private ivar is unreadable in Crystal). A read of
+   an undeclared ivar, of a mutable-String slot (the box holds the SpStr handle,
+   not a String) or of a kind with no unboxing reader answers 0. */
+static int cr_ie_ivars_ok(CrGen *g, int id, int cid, int depth) {
+  if (id < 0) return 1;
+  if (depth > 24) return 0;
+  if (nt_kind(g->nt, id) == NK_InstanceVariableReadNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm) return 0;
+    for (int p = cid, guard = 0;
+         p >= 0 && p < g->c->nclasses && guard < 64;
+         p = g->c->classes[p].parent, guard++) {
+      ClassInfo *ci = &g->c->classes[p];
+      for (int i = 0; i < ci->nivars; i++) {
+        if (!ci->ivars[i] || !sp_streq(ci->ivars[i], nm)) continue;
+        TyKind t = ci->ivar_types[i];
+        if (cr_is_poly(t) || cr_ivar_is_spstr(g, ci, nm) ||
+            cr_ivar_spstr_array(g, ci, nm) || !cr_unbox_fn(t))
+          return 0;
+        return 1;
+      }
+    }
+    return 0;
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (!cr_ie_ivars_ok(g, nt_ref_at(g->nt, id, i), cid, depth + 1)) return 0;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (!cr_ie_ivars_ok(g, a[j], cid, depth + 1)) return 0;
+  }
+  return 1;
+}
+
+/* A block value that is definitely NOT an Array, so Ruby's auto-splat cannot
+   apply to it. A user object, a scalar and nil qualify; a container, a poly or
+   an unknown value does not. */
+static int cr_ie_scalar_value(TyKind t) {
+  switch (t) {
+    case TY_NIL: case TY_INT: case TY_FLOAT: case TY_STRING: case TY_STRBUF:
+    case TY_SYMBOL: case TY_BOOL: case TY_TIME: case TY_RANGE:
+    case TY_FLOAT_RANGE: case TY_STR_RANGE: case TY_MATCHDATA: case TY_REGEX:
+    case TY_EXCEPTION: case TY_IO: case TY_DIR: case TY_RANDOM:
+      return 1;
+    default:
+      return ty_is_object(t);
+  }
 }
 
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
@@ -29115,78 +29226,126 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   /* Ruby's BasicObject#instance_eval / #instance_exec run the block with SELF
      rebound to the receiver (and, for instance_exec, the arguments as the block
      parameters); Crystal has neither. Emit the receiver once into a temp, then
-     the block body inline with `self` spelled as that temp (instance_eval) or
-     through a typed lambda over the arguments (instance_exec). A block that
-     reads an instance variable (the temp's ivars are not reachable in Crystal),
-     a `self` the emitter cannot rebind, an arity mismatch and a string form keep
-     the named refusal. */
+     the block body inline with `self` spelled as that temp.
+     Ruby's BLOCK arity is lenient: a parameter with no argument binds nil and a
+     surplus argument is evaluated and dropped, so the typed lambda takes
+     exactly the block's required parameters and its call pads with nil or
+     drops the surplus. instance_eval yields the RECEIVER as the block's single
+     value (`"s".instance_eval { |s| s }` is `"s"`). A block that reads the
+     receiver's instance variables spells them through the receiver's generated
+     `sp_ivar_get` (Crystal's ivars are private) after this arm resolves every
+     read's declared kind. A single Array value with two or more parameters is
+     Ruby's block auto-splat, a var WRITE, an optional/rest/keyword parameter
+     and a `self` the emitter cannot rebind keep the named refusal. */
   if (recv >= 0 && name && block >= 0 &&
       nt_kind(g->nt, block) == NK_BlockNode &&
       (sp_streq(name, "instance_eval") || sp_streq(name, "instance_exec")) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int is_eval = sp_streq(name, "instance_eval");
     int bparams = nt_ref(g->nt, block, "parameters");
     int inner = bparams >= 0 ? nt_ref(g->nt, bparams, "parameters") : -1;
     int pn = 0;
     const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
-    int on = 0, rest = -1, postn = 0;
+    int on = 0, rest = -1, postn = 0, kwn = 0;
     if (inner >= 0) {
       nt_arr(g->nt, inner, "optionals", &on);
       nt_arr(g->nt, inner, "posts", &postn);
+      nt_arr(g->nt, inner, "keywords", &kwn);
       rest = nt_ref(g->nt, inner, "rest");
     }
+    /* The values the block receives: instance_eval yields the receiver. */
+    int nvals = is_eval ? 1 : argc;
     int ok = 1;
-    if (on > 0 || postn > 0 || rest >= 0) ok = 0;
-    if (sp_streq(name, "instance_eval") && pn != 0) ok = 0;
-    if (sp_streq(name, "instance_exec") && pn != argc) ok = 0;
-    if (ok && (cr_subtree_has_kind(g, block, NK_InstanceVariableReadNode) ||
-               cr_subtree_has_kind(g, block, NK_InstanceVariableWriteNode)))
-      ok = 0;
+    /* A numbered (`_1`) or `it` parameter has no named binding node the
+       emitter can resolve, so it keeps the refusal. */
+    {
+      const char *bpty = bparams >= 0 ? nt_type(g->nt, bparams) : NULL;
+      if (bpty && !sp_streq(bpty, "BlockParametersNode")) ok = 0;
+    }
+    if (on > 0 || postn > 0 || rest >= 0 || kwn > 0) ok = 0;
+    if (argc > 4 || pn > 4) ok = 0;
+    /* Ruby's block auto-splat spreads a single Array value over two or more
+       parameters; only a value that cannot be an Array avoids it. */
+    if (pn >= 2 && nvals == 1) {
+      TyKind vt = comp_ntype(g->c, is_eval ? recv : argv[0]);
+      if (!cr_ie_scalar_value(vt)) ok = 0;
+    }
+    int rcid = -1;
+    {
+      TyKind rrt = comp_ntype(g->c, recv);
+      if (ty_is_object(rrt)) rcid = ty_object_class(rrt);
+    }
+    if (ok && cr_subtree_has_kind(g, block, NK_InstanceVariableWriteNode)) ok = 0;
+    if (ok && cr_subtree_has_kind(g, block, NK_InstanceVariableReadNode)) {
+      if (rcid < 0 || !cr_ie_ivars_ok(g, block, rcid, 0)) ok = 0;
+    }
     Buf lty[4]; memset(lty, 0, sizeof lty);
-    if (ok && argc > 0) {
-      if (argc > 4) ok = 0;
-      for (int i = 0; ok && i < argc; i++)
-        if (!cr_map_type(g, comp_ntype(g->c, argv[i]), &lty[i])) ok = 0;
+    if (ok) {
+      for (int i = 0; i < pn && i < 4 && i < nvals; i++)
+        if (!cr_map_type(g, comp_ntype(g->c, is_eval ? recv : argv[i]), &lty[i]))
+          ok = 0;
     }
     if (!ok) {
       for (int i = 0; i < 4; i++) free(lty[i].p);
       cr_mark_unsupported(g, id, "instance_eval/instance_exec with a block this "
-                                 "backend cannot rebind (an instance variable, "
-                                 "an optional/rest parameter, an arity "
-                                 "mismatch or an unmapped argument type)");
+                                 "backend cannot rebind (an instance variable "
+                                 "write, an optional/rest/keyword parameter, an "
+                                 "auto-splatted argument or an unmapped "
+                                 "argument type)");
       buf_puts(b, "nil");
       return 1;
     }
     int t = g->tmp_seq++;
     char stm[48];
     snprintf(stm, sizeof stm, "__spie%d", t);
-    buf_printf(b, "(begin; __spie%d = ", t);
+    buf_printf(b, "(begin; %s = ", stm);
     cr_emit_recv(g, recv, b);
-    if (argc == 0) {
+    /* Ruby evaluates the receiver, then every argument, then the body; a
+       surplus argument is bound to a temp and dropped. */
+    char ats[4][24];
+    for (int i = 0; i < argc && i < 4; i++) {
+      snprintf(ats[i], sizeof ats[i], "__spie%da%d", t, i);
+      buf_printf(b, "; %s = ", ats[i]);
+      cr_emit_expr(g, argv[i], b);
+    }
+    if (pn == 0) {
       buf_puts(b, "; ");
     } else {
       buf_puts(b, "; ->(");
-      for (int i = 0; i < argc; i++)
+      for (int i = 0; i < pn; i++)
         buf_printf(b, "%s%s : %s", i ? ", " : "",
-                   cr_local(nt_str(g->nt, preq[i], "name")), lty[i].p);
+                   cr_local(nt_str(g->nt, preq[i], "name")),
+                   i < nvals ? lty[i].p : "Nil");
       buf_puts(b, ") {");
     }
     const char *saved_self = g->self_subst;
+    int saved_selfc = g->self_subst_class;
+    const char *saved_ie = g->ie_ivar_recv;
+    int saved_iec = g->ie_ivar_class;
     int saved_tail = g->tail_value;
     ScopeMark sm = cr_push_scope(g);
     int bbody = nt_ref(g->nt, block, "body");
     g->self_subst = stm;
+    g->self_subst_class = rcid;
+    g->ie_ivar_recv = rcid >= 0 ? stm : NULL;
+    g->ie_ivar_class = rcid;
     g->tail_value = cr_tail_stmt(g, bbody);
     cr_emit_stmts(g, bbody, b, 0);
     g->tail_value = saved_tail;
+    g->ie_ivar_class = saved_iec;
+    g->ie_ivar_recv = saved_ie;
+    g->self_subst_class = saved_selfc;
     g->self_subst = saved_self;
     cr_pop_scope(g, sm);
-    if (argc == 0) {
-      buf_puts(b, "; end)");
+    if (pn == 0) {
+      buf_puts(b, "end)");
     } else {
       buf_puts(b, "}.call(");
-      for (int i = 0; i < argc; i++) {
+      for (int i = 0; i < pn; i++) {
         if (i) buf_puts(b, ", ");
-        cr_emit_expr(g, argv[i], b);
+        if (i >= nvals) buf_puts(b, "nil");
+        else if (is_eval) buf_puts(b, stm);
+        else buf_puts(b, ats[i]);
       }
       buf_puts(b, "); end)");
     }
@@ -38783,6 +38942,16 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     }
   }
   else {
+    /* Inside an instance_eval/instance_exec block Ruby's self is the receiver,
+       so a bare call dispatches on it. Crystal resolves a bare name in the
+       LEXICAL scope, where the receiver's instance method is not visible, so
+       spell the receiver when its class chain defines the method. A top-level
+       def is not on that chain and stays bare (Ruby reaches it as a private
+       Object method, which is exactly where the emitted top-level def lives). */
+    if (g->self_subst && g->self_subst_class >= 0 &&
+        cr_class_defines_method(g, g->self_subst_class, name) &&
+        !nt_safe_nav(g->nt, id))
+      buf_printf(b, "%s.", g->self_subst);
     /* A bare call whose name is a CRYSTAL keyword parses as that keyword
        (`select()` starts Crystal's channel `select`), so a class's own method
        of the name must be qualified. Only a name the analyzer resolved to the
@@ -42804,15 +42973,26 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     }
     if (any_iv) {
       buf_puts(b, "  def sp_ivar_get(name : Symbol) : SpValue\n    case name\n");
+      /* A subclass that redeclares an inherited ivar (the analyzer copies the
+         parent's slot) would otherwise emit the same `when` twice, which
+         Crystal refuses as a duplicate case label. */
+      const char *seen9[64];
+      int nseen9 = 0;
       for (int p9 = (int)(ci - g->c->classes), guard9 = 0;
            p9 >= 0 && p9 < g->c->nclasses && guard9 < 64;
            p9 = g->c->classes[p9].parent, guard9++) {
         ClassInfo *cl9 = &g->c->classes[p9];
         if (cl9->is_data) continue;
-        for (int i9 = 0; i9 < cl9->nivars; i9++)
-          if (cr_ivar_surface_ok(g, cl9, i9))
-            buf_printf(b, "    when :\"%s\" then sp_box(%s)\n",
-                       cl9->ivars[i9], cl9->ivars[i9]);
+        for (int i9 = 0; i9 < cl9->nivars; i9++) {
+          if (!cr_ivar_surface_ok(g, cl9, i9)) continue;
+          int dup9 = 0;
+          for (int j9 = 0; j9 < nseen9; j9++)
+            if (sp_streq(seen9[j9], cl9->ivars[i9])) { dup9 = 1; break; }
+          if (dup9) continue;
+          if (nseen9 < 64) seen9[nseen9++] = cl9->ivars[i9];
+          buf_printf(b, "    when :\"%s\" then sp_box(%s)\n",
+                     cl9->ivars[i9], cl9->ivars[i9]);
+        }
       }
       buf_puts(b, "    else SpValue.new(nil)\n    end\n  end\n");
     }
@@ -44686,6 +44866,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_fill_boxing(&g);
   cr_scan_self_hold_arrays(&g);
   cr_scan_rb_backtrace(&g);
+  cr_scan_ie_ivars(&g);
   cr_scan_random(&g);
   cr_scan_argf(&g);
   cr_scan_file_errno(&g);

@@ -23994,3 +23994,34 @@ of exactly those two programs; 0 PASS regressions over the 108-program
 `instance_exec` subset and 0 new DIFF. Gate green (agree=118 refuse=17
 diverge=0). Counts at HEAD: PASS 2,061 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
 REFUSED 6,954.
+
+Phase 2026-11-17 (iteration 22): `instance_exec`/`instance_eval` — Ruby's
+LENIENT block arity, the receiver-yield value and the receiver's ivars. The arm
+demanded `instance_exec`'s arity match the block's parameters and refused any
+block that touched an instance variable, which was 18 of the 108 programs in the
+family. Three pieces: (1) the typed lambda now always takes exactly the block's
+required parameters and the CALL SITE applies Ruby's leniency — a surplus
+argument is evaluated into a temp and dropped, a parameter with no argument is
+passed `nil` and typed `Nil`; `instance_eval` yields the RECEIVER as the block's
+single value, so `"s".instance_eval { |s| s + "!" }` works; (2) an ivar READ in
+such a block is spelled through the receiver's generated
+`sp_ivar_get(name : Symbol)` and unboxed, after the arm resolves every read's
+declared kind in the receiver's class chain (`cr_ie_ivars_ok`, an ivar WRITE and
+a mutable-String slot keep the refusal), and the new `cr_scan_ie_ivars` pre-scan
+sets `uses_ivar_get` because class bodies are emitted before the statements that
+contain the calls; (3) a receiverless call inside such a block dispatches on the
+receiver in Ruby, so `cr_class_defines_method` makes the emitter spell
+`<temp>.name` (a top-level `def` stays bare — it is not on the class chain and
+the emitted top-level def is where Ruby's private Object method lives). Two
+supporting fixes: the per-class `sp_ivar_get` de-duplicates an inherited slot a
+subclass redeclares (it emitted `when :"@v"` twice, which Crystal refuses), and
+the symbol is spelled `:"@v"` (a bare `:@v` is a parse error). Numbered/`it`
+parameters keep a named refusal because their binding node has no name the
+emitter can resolve. Three REFUSED -> **PASS**
+(`instance_exec_capture`, `instance_exec_lenient_arity`,
+`instance_exec_valuetype`), byte-identical to CRuby, on a manifest delta of
+exactly six programs (three changed, three newly emitted); 0 PASS regressions and
+0 other status moves over the 146-program `instance_eval`/`instance_exec`
+subset (old binary 6 PASS / 140 REFUSED, new 9 / 137) and 0 new DIFF. Gate green
+(agree=118 refuse=17 diverge=0). Counts at HEAD: PASS 2,064 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,951.

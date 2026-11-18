@@ -3948,6 +3948,22 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       one-program manifest delta, so HEAD reads **PASS 2,032 / DIFF 32 /
       BUILDFAIL 109 / REFUSED 6,984**; the item's `map`/`each` slice is
       measured CORPUS-DEAD (`experiments/2026-11-17-union-member-dispatch.md`).
+      Iteration 22 of the 2026-11-17 run (the `instance_exec` family's second
+      slice) gives the arm Ruby's LENIENT block arity at the call site (the
+      lambda takes exactly the block's required parameters; a surplus argument
+      is evaluated and dropped, a missing one is `nil`), yields the RECEIVER to
+      an `instance_eval` block, reads the receiver's ivars through the class's
+      generated `sp_ivar_get` (unboxed, `cr_ie_ivars_ok` resolving every read in
+      the class chain; `cr_scan_ie_ivars` sets `uses_ivar_get` because class
+      bodies precede the statements) and dispatches a BARE call in the block on
+      the receiver when its class chain defines it (`cr_class_defines_method`) —
+      plus the per-class `sp_ivar_get` de-duplicating an inherited slot and the
+      quoted `:"@v"` symbol spelling. Three REFUSED→PASS
+      (`instance_exec_capture`, `instance_exec_lenient_arity`,
+      `instance_exec_valuetype`) over a six-program manifest delta, 0 other
+      status moves on the 146-program family subset (old binary 6/140, new
+      9/137), so HEAD reads **PASS 2,064 / DIFF 32 / BUILDFAIL 110 / REFUSED
+      6,951**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
