@@ -267,6 +267,15 @@ typedef struct {
   NameSet spstr_maybe; /* locals/block params that may hold an SpStr in a union
                           (mixed containers); is_a?(String) must include SpStr. */
   NameSet spstr_ivars; /* "c<id>@name" keys for String ivars assigned an SpStr. */
+  NameSet ostruct_mnames; /* method names whose value may be a Ruby OpenStruct
+                             (a body that constructs one, or calls such a
+                             method); the fixpoint of cr_scan_openstruct. */
+  NameSet ostruct_locals; /* "scope@name" keys for locals bound to a value that
+                             may be an OpenStruct: their [] / []= and member
+                             reads and writes translate to the runtime table. */
+  int uses_openstruct; /* the program constructs an OpenStruct (and declares no
+                          class of that name): the String-keyed Hash model and
+                          its helpers are emitted */
   int spstr_string_wrapped; /* a user `class String` reopen has been mirrored
                                onto SpStr */
   int poly_sites;     /* metric: expression nodes inferred as TY_POLY/TY_UNKNOWN */
@@ -1497,6 +1506,9 @@ static int cr_ie_ivar_writes_ok(CrGen *g, int id, int cid, int depth);
 static int cr_ivar_reads_accept_nil(CrGen *g, ClassInfo *ci, const char *name);
 static void cr_scan_random(CrGen *g);
 static void cr_scan_argf(CrGen *g);
+static void cr_scan_openstruct(CrGen *g);
+static int cr_recv_is_openstruct(CrGen *g, int id);
+static int cr_ostruct_call(CrGen *g, int id, Buf *b);
 static void cr_scan_file_errno(CrGen *g);
 static void cr_scan_dir_errno(CrGen *g);
 static void cr_scan_struct_deconstruct(CrGen *g);
@@ -25675,6 +25687,198 @@ static void cr_scan_argf(CrGen *g) {
   }
 }
 
+/* Ruby's OpenStruct has no Crystal counterpart: Crystal has no method_missing,
+   and a Symbol cannot be created from a run-time String, so a member name
+   cannot become a lookup key. The backend models an OpenStruct as a
+   String-keyed `Hash(String, SpValue)` and translates its surface at the call
+   site: `[]`/`[]=` are a keyed read/write, `o.m`/`o.m = v` the same under the
+   member's name, and `OpenStruct.new(h)` normalizes `h`'s keys to Strings.
+   Only a program that CONSTRUCTS one pays (cr_scan_openstruct sets the flag),
+   and a program with its own `class OpenStruct` keeps its own class. */
+
+/* Does the node construct an OpenStruct (`OpenStruct.new(...)`)? */
+static int cr_ostruct_construct(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n || !sp_streq(n, "new")) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) return 0;
+  const char *cn = nt_str(g->nt, r, "name");
+  return cn && sp_streq(cn, "OpenStruct");
+}
+
+/* May the VALUE of `id` be an OpenStruct? A construction site, a call to a
+   method cr_scan_openstruct marked, or a local bound to either. */
+static int cr_recv_is_openstruct(CrGen *g, int id) {
+  if (!g->uses_openstruct || id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode) {
+    int bv = nt_ref(g->nt, id, "body");
+    if (bv >= 0 && nt_kind(g->nt, bv) == NK_StatementsNode) {
+      int n = 0; const int *ls = nt_arr(g->nt, bv, "body", &n);
+      return n == 1 && cr_recv_is_openstruct(g, ls[0]);
+    }
+    return cr_recv_is_openstruct(g, bv);
+  }
+  if (k == NK_CallNode) {
+    if (cr_ostruct_construct(g, id)) return 1;
+    const char *n = nt_str(g->nt, id, "name");
+    return n && nameset_has(&g->ostruct_mnames, n);
+  }
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n) return 0;
+    Scope *sc = comp_scope_of(g->c, id);
+    if (!sc) return nameset_has(&g->ostruct_locals, n);
+    char key[160];
+    cr_pin_scope_key(key, sizeof key, sc, n);
+    return nameset_has(&g->ostruct_locals, key);
+  }
+  return 0;
+}
+
+/* Mark the scopes that construct an OpenStruct, close over the calls (a method
+   whose body calls a marked method may answer one too -- issue_3193's
+   parse -> result), then mark the locals bound to such a value. */
+static void cr_scan_openstruct(CrGen *g) {
+  if (comp_class_index(g->c, "OpenStruct") >= 0) return;
+  for (int id = 0; id < g->nt->count && !g->uses_openstruct; id++)
+    if (cr_ostruct_construct(g, id)) g->uses_openstruct = 1;
+  int changed = 1;
+  for (int guard = 0; guard < 16 && changed; guard++) {
+    changed = 0;
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *sc = &g->c->scopes[s];
+      if (!sc->name || nameset_has(&g->ostruct_mnames, sc->name)) continue;
+      int hit = 0;
+      for (int id = 0; id < g->nt->count && !hit; id++) {
+        if (nt_kind(g->nt, id) != NK_CallNode) continue;
+        if (comp_scope_of(g->c, id) != sc) continue;
+        if (cr_ostruct_construct(g, id)) { hit = 1; break; }
+        const char *n = nt_str(g->nt, id, "name");
+        if (n && nameset_has(&g->ostruct_mnames, n)) hit = 1;
+      }
+      if (!hit) continue;
+      nameset_add_copy(&g->ostruct_mnames, sc->name);
+      g->uses_openstruct = 1;
+      changed = 1;
+    }
+  }
+  if (!g->uses_openstruct) return;
+  for (int guard = 0; guard < 8; guard++) {
+    changed = 0;
+    for (int id = 0; id < g->nt->count; id++) {
+      if (nt_kind(g->nt, id) != NK_LocalVariableWriteNode) continue;
+      const char *n = nt_str(g->nt, id, "name");
+      int v = nt_ref(g->nt, id, "value");
+      if (!n || v < 0 || !cr_recv_is_openstruct(g, v)) continue;
+      Scope *sc = comp_scope_of(g->c, id);
+      char key[160];
+      if (sc) cr_pin_scope_key(key, sizeof key, sc, n);
+      else snprintf(key, sizeof key, "%s", n);
+      if (nameset_has(&g->ostruct_locals, key)) continue;
+      nameset_add_copy(&g->ostruct_locals, key);
+      changed = 1;
+    }
+    if (!changed) break;
+  }
+}
+
+/* The member name an OpenStruct index key names, when it is a compile-time
+   literal spelling an identifier; NULL otherwise (the arm then stays out). */
+static const char *cr_ostruct_key_name(CrGen *g, int key) {
+  if (key < 0) return NULL;
+  NodeKind k = nt_kind(g->nt, key);
+  const char *s = (k == NK_SymbolNode) ? nt_str(g->nt, key, "value")
+                  : (k == NK_StringNode) ? nt_str(g->nt, key, "content") : NULL;
+  if (!s || !*s || strlen(s) > 96) return NULL;
+  for (const char *p = s; *p; p++)
+    if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+          (*p >= '0' && *p <= '9') || *p == '_'))
+      return NULL;
+  return s;
+}
+
+/* A name that is a method of Ruby's OpenStruct, Object or Hash rather than a
+   member: the String-keyed Hash model cannot answer it (a Hash's `size` is not
+   an OpenStruct's missing method, `class` would name Hash), so the call is a
+   named refusal instead of a silently different answer. */
+static int cr_ostruct_surface(const char *n) {
+  static const char *names[] = {
+    "to_h", "each_pair", "inspect", "to_s", "==", "!=", "eql?", "hash", "dig",
+    "delete_field", "table", "modifiable", "freeze", "frozen?", "dup", "clone",
+    "class", "nil?", "is_a?", "kind_of?", "instance_of?", "respond_to?",
+    "object_id", "equal?", "send", "method", "methods", "instance_variables",
+    "instance_variable_get", "instance_variable_set", "tap", "then", "itself",
+    "display", "!", "size", "length", "each", "map", "select", "reject",
+    "count", "min", "max", "sort", "first", "last", "empty?", "key?", "keys",
+    "values", "merge", "delete", "fetch", "store", "to_a", "any?", "all?",
+    "none?", "sum", "join", "push", "shift", "pop", "clear", "[]", "[]=",
+    "new", "size?", NULL
+  };
+  if (!n) return 0;
+  for (int i = 0; names[i]; i++) if (sp_streq(n, names[i])) return 1;
+  return 0;
+}
+
+/* The OpenStruct call surface (see cr_scan_openstruct). Answers 1 when it
+   claimed the call. */
+static int cr_ostruct_call(CrGen *g, int id, Buf *b) {
+  if (!g->uses_openstruct) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+  if (cr_ostruct_construct(g, id)) {
+    if (argc > 1) {
+      cr_mark_unsupported(g, id,
+        "OpenStruct.new with more than one argument (Ruby's OpenStruct takes "
+        "an optional attribute Hash)");
+      return 0;
+    }
+    if (argc == 0) { buf_puts(b, "sp_ostruct_new()"); return 1; }
+    buf_puts(b, "sp_ostruct_new(");
+    cr_emit_arg1(g, argv[0], NULL, 0, -1, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  if (recv < 0 || !cr_recv_is_openstruct(g, recv)) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  if (nm && sp_streq(nm, "[]") && argc == 1) {
+    const char *k = cr_ostruct_key_name(g, argv[0]);
+    if (!k) return 0;
+    buf_puts(b, "sp_ostruct_get(");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ", \"%s\")", k);
+    return 1;
+  }
+  if (nm && sp_streq(nm, "[]=") && argc == 2) {
+    const char *k = cr_ostruct_key_name(g, argv[0]);
+    if (!k) return 0;
+    buf_puts(b, "sp_ostruct_put(");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ", \"%s\", ", k);
+    cr_emit_arg1(g, argv[1], NULL, 1, -1, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  if (nm && argc == 0 && cr_ostruct_surface(nm)) {
+    char why[240];
+    snprintf(why, sizeof why,
+             "a call to '%s' on an OpenStruct value (the model is a "
+             "String-keyed Hash, which does not answer that method)", nm);
+    cr_mark_unsupported(g, id, why);
+    return 0;
+  }
+  if (nm && argc == 0) {
+    buf_puts(b, "sp_ostruct_get(");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ", \"%s\")", nm);
+    return 1;
+  }
+  return 0;
+}
+
+
 /* Pre-emission: does the program read Exception#backtrace? Then a top-level
    raise carries Spinel's Ruby-shaped frame (`file:line:in '<main>'`) and the
    Exception reopen is emitted; a program that never asks pays nothing. */
@@ -40194,6 +40398,12 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     g->recv_call_name = saved;
     return;
   }
+  /* Ruby's OpenStruct: a String-keyed Hash plus the translated member surface
+     (see cr_scan_openstruct). Claimed only in a program that constructs one. */
+  if (cr_ostruct_call(g, id, b)) {
+    g->recv_call_name = saved;
+    return;
+  }
   cr_emit_call_inner(g, id, b);
   g->recv_call_name = saved;
 }
@@ -45985,6 +46195,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_ie_ivar_writes(&g);
   cr_scan_random(&g);
   cr_scan_argf(&g);
+  cr_scan_openstruct(&g);
   cr_scan_file_errno(&g);
   cr_scan_dir_errno(&g);
   cr_scan_struct_deconstruct(&g);
@@ -48125,6 +48336,48 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise SpNamedError.new(\"NoMethodError\", \"undefined method 'first' for an instance of #{sp_ruby_class_name(x)}\")\n"
     "  end\n"
     "end\n\n");
+
+  /* Ruby's OpenStruct as a String-keyed Hash: Crystal has no dynamic Symbol,
+     so the member name is the key's String. `new` normalizes a Hash argument's
+     keys (Ruby normalizes them to Symbols); a read answers nil for an unset
+     member and the member surface raises Ruby's NoMethodError for a value that
+     is not the table. Appended only when the program constructs one. */
+  if (g.uses_openstruct) {
+    g.uses_named_error = 1;
+    buf_puts(&b,
+      "def sp_ostruct_key(k) : String\n"
+      "  case k\n"
+      "  when String then k\n"
+      "  when SpStr then k.to_s\n"
+      "  when Symbol then k.to_s\n"
+      "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method 'to_sym' for an instance of #{sp_ruby_class_name(k)}\")\n"
+      "  end\n"
+      "end\n"
+      "def sp_ostruct_new : Hash(String, SpValue)\n"
+      "  Hash(String, SpValue).new\n"
+      "end\n"
+      "def sp_ostruct_new(h : Hash) : Hash(String, SpValue)\n"
+      "  r = Hash(String, SpValue).new\n"
+      "  h.each { |k, v| r[sp_ostruct_key(k)] = sp_box(v) }\n"
+      "  r\n"
+      "end\n"
+      "def sp_ostruct_get(v, name : String)\n"
+      "  case v\n"
+      "  when Hash then v[name]?\n"
+      "  when Nil then raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}' for nil\")\n"
+      "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}' for an instance of #{sp_ruby_class_name(v)}\")\n"
+      "  end\n"
+      "end\n"
+      "def sp_ostruct_put(v, name : String, val)\n"
+      "  case v\n"
+      "  when Hash\n"
+      "    v[name] = sp_box(val)\n"
+      "    val\n"
+      "  when Nil then raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}=' for nil\")\n"
+      "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}=' for an instance of #{sp_ruby_class_name(v)}\")\n"
+      "  end\n"
+      "end\n\n");
+  }
 
   /* `Object.new`: Crystal's Object is abstract, so the program's Object
      instances are a Reference subclass (which IS an Object: it inherits the
@@ -54277,6 +54530,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
   free(g.poly_hash_params.names);
   free(g.spstr_maybe.names);
   free(g.spstr_ivars.names);
+  free(g.ostruct_mnames.names);
+  free(g.ostruct_locals.names);
   free((void *)g.parent);
   free(g.lsw);
   comp_free(c);

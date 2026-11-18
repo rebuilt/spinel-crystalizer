@@ -1,5 +1,33 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 35 of this loop run — **Ruby's
+`OpenStruct` as a String-keyed table**): 5 BUILDFAIL -> **PASS**
+(`test_issue_3193`, `test_issue_3194`, `test_issue_3197`, `test_issue_3201`,
+`test_ostruct_poly_user_name_clash`, all byte-identical to CRuby) over an
+emission delta of exactly those five programs. The assigned item
+(`test_boxed_pair_sym_proc_in_proc`'s union value) was measured and PARKED: the
+union is exactly the two branches' Array types,
+`Array(Tuple(Array(Int64),Int32)) | Array(Array(Int64))`, and Crystal cannot
+call a BLOCK-carrying method on a union of two different Array types (the block
+parameter would be the union); behind that build error sit two unrelated seams —
+Ruby's `map(&:first)` passes the second yielded value to `first`
+(`[1,2].first(0)` is `[]`, and `desugar_enum_pair_lone_param` cannot see the
+two-value yield through a user method's return), and `map` over a blockless
+Enumerator is lazy. The turn took the largest coherent BUILDFAIL cluster
+instead (a survey over the 113 BUILDFAILs at HEAD; everything else is <= 2 and
+100 are singletons): Crystal has no `method_missing` and cannot create a Symbol
+from a run-time String, so an OpenStruct is a `Hash(String, SpValue)` with its
+surface translated at the call site (`sp_ostruct_new`/`_get`/`_put`,
+`Hash#transform_keys` for the argument's keys, and a NAMED refusal for a name
+that is an OpenStruct/Object/Hash method rather than a member).
+`cr_scan_openstruct` marks the scopes that construct one, closes over the calls
+(`parse -> result`) and marks the locals bound to such a value; only a program
+that constructs an OpenStruct pays, so the manifest delta is exactly the five
+targets. 0 regressions over the 39 OpenStruct programs (33 REFUSED and 1 PASS
+unchanged). Gate green (agree=122 refuse=17 diverge=0). Counts at HEAD: **PASS
+2,104 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,912**, manifest
+**2,247 emitted / 9,159**.
+
 Last updated: 2026-11-18 (driver iteration 34 of this loop run — **Item H: a
 call on a UNION receiver that no member answers, plus the handoff's fallback**):
 one BUILDFAIL -> **PASS** (`test_regex_capture_scan_toproc_count`,
@@ -3824,7 +3852,7 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,099 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 113 / REFUSED
+Counts at HEAD: **PASS 2,104 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
 6,912**, manifest **2,247 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
@@ -3833,8 +3861,8 @@ only a driver-owned full run may re-baseline. **One inventory row is OWED at
 the next adoption** for iteration 30's remaining REFUSED->DIFF exposure
 (`test_gc_root_fixed_param_arg`; its constructor boxes its arguments, so
 `visit`'s `is_a?` chain answers 0 -- the boxed-ivar dispatch family).
-`test_proc_iterator_ends_value_begin`, `test_step_stmt_receiver_before_begin_arg`
-and `test_regex_capture_scan_toproc_count` are now PASS, so no rows are added.
+Iterations 32-35 add no DIFF rows (iteration 35's five OpenStruct programs are
+PASS).
 
 The driver's full run `20261117-054040` (PASS 2,018 / DIFF 35, gate rc 1 on
 `test_issue_3016`/`test_issue_3116`) remains **NOT adoptable**; both programs
@@ -3844,19 +3872,50 @@ failing case.
 
 Next. Take ONE item.
 
-**Item I -- measure `test_boxed_pair_sym_proc_in_proc`'s union value.** Its
-first build error at this HEAD is `type must be (Int64 | Nil), not
-(Array(Int64) | Int64 | Nil)`: `def pairs(i) = i == 0 ?
-[[1, 2], [3, 4]].each_with_index : [[5, 6]]` gives a value whose emitted type is
-an Array/Iterator/Nil union, and `pairs(i).map(&:first)` then cannot resolve.
-Measure first where the union comes from (the `each_with_index` arm answers
-nil where the analyzer expects the receiver? the mixed literal? the ternary
-fold?) and whether one narrow arm (`cr_call_returns_begin_union`-style, or a
-materialized `each_with_index` in a value position) closes it; if it needs the
-emitted-union MEMBER list, park it and take the next seam.
-`test_fallback_block_gets_the_missing_key` (`undefined method '<<' for String`
-on a mutable-String parameter) is the parked `String | SpStr` parameter model,
-not a rung of its own.
+**Item -- the remaining OpenStruct surface, or the next BUILDFAIL cluster.**
+Iteration 35 landed the *member* surface of Ruby's `OpenStruct`
+(`OpenStruct.new`, `new(h)`, `o[:k]`, `o[:k] = v`, `o.k`, `o.k = v`) as a
+`Hash(String, SpValue)`; the names in `cr_ostruct_surface` are NAMED refusals
+today (`to_h`, `each_pair`, `inspect`, `to_s`, `==`, `eql?`, `hash`, `dig`,
+`delete_field`, `class`, `==`, `size`, `each`, ...). The cheapest extension is
+`to_h` + `each_pair` + `inspect`/`to_s` (each is a pure function of the table:
+Ruby's `inspect` is `#<OpenStruct a=1>`, `to_h` converts the String keys back
+to Symbols — and a Symbol cannot be created from a run-time String in Crystal,
+so `to_h` needs a static key set or the emitted-program key list: measure it
+FIRST, hand-patched, before writing any emitter arm).
+The frontier beyond that is a long tail: at HEAD 108 BUILDFAILs, the largest
+first-error clusters are 5 `undefined constant OpenStruct` (now 0 -- the five
+are PASS), 2 `undefined method '[]' for Int64`
+(`test_dup_untyped_index_write_shape`), 2
+`expected argument #2 to 'Hash(Symbol, Array(…))#[]=' to be Array(…), not
+String` (`test_string_hash_alias_block_param_store`, the parked
+`String | SpStr` parameter model), 2 `Pointer#copy_from` (nil-extension), 2
+`Array(…)#<<` Int64-vs-String (`test_value_leaves_logic`, the poly-parameter
+widen wall) and 100 singletons. Re-run
+`bash scripts/crystal_buildfail_survey.sh <newest-run>` before picking.
+**Parked, do not re-measure:** `test_boxed_pair_sym_proc_in_proc` needs the
+emitted-union MEMBER list AND a two-value `&:m` desugar through a user method's
+return AND an eager `map` over a blockless Enumerator (see
+`experiments/2026-11-18-boxed-pair-sym-proc-and-openstruct.md`);
+`test_fallback_block_gets_the_missing_key` is the parked `String | SpStr`
+parameter model; `test_int_step_blockless_enumerator` needs an `SpIntEnum`
+value model; `test_method_object_poly_builtin_receiver` needs the Method value
+model.
+**OpenStruct invariants to keep:** claim only when `uses_openstruct` (a
+construction site exists and the program declares no `OpenStruct` class); the
+scan closes over CALLS by method NAME (`ostruct_mnames`), so it is coarse by
+design -- keep the member arms restricted to a receiver whose value the scan
+marked, and keep the surface-name refusal so no other name is silently
+different; the table key is a String (never a run-time Symbol) and a member key
+must be an identifier literal (`cr_ostruct_key_name`); the helpers use
+`SpNamedError` (set `uses_named_error`), never a Crystal exception class, so
+Ruby's class name is what `sp_exc_name` renders.
+
+**Item I (measured and parked this turn -- see above, do not re-measure).**
+The union is the two branches' Array types and Crystal cannot call a
+block-carrying method on a union of two different Array types; the two seams
+behind it (a two-value `&:m` through a user method's return, an eager `map`
+over a blockless Enumerator) are unrelated rungs.
 
 **Measured and PARKED this turn (do not re-measure):**
 - the union anchor `test_proc_unknown_tail_raise` now emits its
@@ -3865,7 +3924,12 @@ not a rung of its own.
   to DIFF: `ARGF`, `OpenStruct` and a class-level `include Math`'s `PI` all
   resolve in Crystal). The safe form needs a builtin/stdlib constant whitelist
   the Crystal emitter does not have — see
-  `experiments/2026-11-18-union-nomethod.md`.
+  `experiments/2026-11-18-union-nomethod.md`. CORRECTION (iteration 35): the
+  bare `OpenStruct.new` constant does NOT resolve in Crystal (5 programs' first
+  build error was `undefined constant OpenStruct`), but resolving the constant
+  is not the same as modelling the VALUE: iteration 35 models it as a
+  String-keyed Hash and those five now PASS. A NameError emission for an
+  undefined constant is still unsafe for the other names.
 - `test_range_poly_elem_ends` is still BUILDFAIL; the count unbox moved its
   error to `expected argument #1 to 'String#<' to be String, not (String |
   Symbol)` (a poly Range endpoint), which is its own item.

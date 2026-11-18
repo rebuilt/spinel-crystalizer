@@ -24346,3 +24346,28 @@ baselined PASSes to DIFF), so the anchor's first build error is fixed and its
 second stays. Gate green (agree=122 refuse=17 diverge=0); counts at HEAD: PASS
 2,099 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 113 / REFUSED 6,912 (manifest 2,247
 emitted / 9,159).
+
+Phase: Ruby's `OpenStruct` as a String-keyed table (iteration 35 of the
+2026-11-17 loop run). The assigned item (`test_boxed_pair_sym_proc_in_proc`'s
+union value) was measured and PARKED: the union is the two branches' Array
+types, Crystal cannot call a block-carrying method on a union of two different
+Array types, and behind that build error sit two unrelated seams (Ruby's
+`map(&:first)` passing the second yielded value to `first`, and an eager `map`
+over a blockless Enumerator). The turn took the largest coherent BUILDFAIL
+cluster instead: five programs whose first Crystal error is `undefined constant
+OpenStruct`. Crystal has no `method_missing` and cannot create a Symbol from a
+run-time String, so an OpenStruct is modelled as a `Hash(String, SpValue)` and
+its surface is translated at the call site: `OpenStruct.new` / `new(h)`
+(normalizing the keys with `Hash#transform_keys`), `o[:k]` / `o[:k] = v`, and
+`o.k` / `o.k = v` through the gated `sp_ostruct_new`/`sp_ostruct_get`/
+`sp_ostruct_put`. `cr_scan_openstruct` marks the scopes that construct one,
+closes over the calls (so a constructor behind two calls, `parse -> result`, is
+reached), and marks the locals bound to such a value; a name that is an
+OpenStruct/Object/Hash method rather than a member is a NAMED refusal instead of
+a silently different answer. Only a program that constructs an OpenStruct pays,
+so the manifest delta is exactly the five targets (two of them reaching the
+constructor through a user method whose value is a union). Five BUILDFAIL ->
+PASS, byte-identical to CRuby, 0 regressions over the 39 OpenStruct programs (33
+REFUSED and 1 PASS unchanged). Gate green (agree=122 refuse=17 diverge=0);
+counts at HEAD: PASS 2,104 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
+6,912 (manifest 2,247 emitted / 9,159).
