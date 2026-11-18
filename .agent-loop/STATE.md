@@ -3939,35 +3939,64 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,112 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
+Counts at HEAD: **PASS 2,113 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED
 6,908**, manifest **2,251 emitted / 9,159**, inventory at **32 rows as
-committed (26 structural, 6 environmental, 0 fixable)**.
+committed (26 structural, 6 environmental, 0 fixable)**; `test_gc_root_fixed_param_arg`'s
+row is still OWED (the iteration-30 REFUSED->DIFF exposure) and is ADDED at the
+next adoption -- which is why the run reads DIFF 33 against 32 rows.
 
-**Iteration 40 landed** `test/struct_member_arg_rooted` (BUILDFAIL -> PASS,
-byte-identical): the runtime pair Enumerator's `[element, index]` Arrays
-destructured to the UNION of the two positions, so a two-parameter `count`
-block could not call the element's method on the index arm. In
-`cr_emit_block`'s splat destructure, a two-parameter `count` over the blockless
-`each_with_index` call now binds each position with a checked read
-(`d = __cr_elem[0].as(<element>)`, `i = __cr_elem[1].as(Int64)`); the element
-type comes from the source array's kind, or for the analyzer's
-`TY_POLY_ARRAY` from the same `cr_find_pushed_elem` scan that spelled the
-local's declaration. Manifest delta is exactly that program. See
-`experiments/2026-11-18-pair-enumerator-count-destructure.md`.
+**Iteration 41 landed** `test/boxed_dir_io_names` (BUILDFAIL -> PASS,
+byte-identical) in the three sized pieces: `cr_fresh_literal_elem_ty` now spells
+a `TY_DIR` element of a mixed literal as `Dir` and a `TY_IO` one as `File` when
+the element is a call on that class's OWN constant (`[Dir.open(dir), 0][0]`) and
+no program class carries the name; `tell`/`pos`/`fileno` on a definite or folded
+Dir are claimed and ask for a gated reopen binding `telldir(3)`/`dirfd(3)`
+(Crystal's LibC binds NEITHER, so `LibC.telldir` alone is `undefined fun`),
+sharing the gated `class IOError < IO::Error` shim -- which also makes the
+never-reached `sp_dir_pos_set` raise buildable -- and the zero-argument IO `read`
+arm now accepts `cr_local_folded_elem_ty(g, recv) == TY_IO`. The stale
+`{TY_DIR, "fileno"}` refusal row is gone and the emitted/refused totals did not
+move, so it exposed nothing. Manifest delta exactly that program; the 35-program
+Dir/File/tell/fileno/pos subset 35 PASS over 34 PASS / 1 BUILDFAIL. See
+`experiments/2026-11-18-boxed-dir-io-names.md` (probed side by side with CRuby:
+the reopen answers Ruby's own `telldir(3)` cookie, and a class body MAY follow
+its call site, so the reopen sits in the appended helper region).
 
-**Item (iteration 41) -- `test/boxed_dir_io_names`, sized in three pieces.**
-Measured this turn (hand-patched emitted `.cr`): (1) the mixed-literal read
-`d = [Dir.open(dir), 0][0]` stays `Dir | Int64`, so a cast of the selected
-element to its call receiver's constant (`Dir`, and `File` for
-`[File.open(...), 0][0]`) is the first piece; (2) Crystal's `Dir` has `path`,
-`read` and `close` but NO `tell`/`pos`/`fileno` -- a gated reopen can answer
-`telldir(@dir)` (probed: after `read` it prints `4294967296`, exactly Ruby's
-`Dir#tell`) and `LibC.dirfd(@dir).to_i64` for `fileno`, with `pos` = `tell`;
-(3) a `File` local then needs the zero-argument IO `read` arm
-(`gets_to_end`) to fire on the folded IO local, since `f.read` has no Crystal
-overload. Do NOT re-size this; land the three pieces or split it honestly.
+**Item (iteration 42) -- `respond_to?(:LITERAL)` on a BUILTIN receiver.**
+Sized this turn over the whole corpus (`SPINEL_CRYSTAL_WHYS=1`, all reasons,
+sole-obstacle): **232** programs carry the refusal
+`method 'respond_to?' is not available on this receiver (Crystal's Object has no
+such method)` somewhere and **21** have it as their ONLY obstacle:
+boxed_respond_to_override_answers, boxed_respond_to_size_values_at,
+boxed_respond_to_with_override, io_respond_to_winsize_no_console,
+nonnumeric_reflection_sign_predicates, object_reopen_predicate_any_value,
+poly_str_search_oint_beside_user_method, range_respond_to_empty,
+respond_to_boxed_regexp, respond_to_exception_own_class,
+respond_to_generated_tables, respond_to_nil_slot, respond_to_primitive,
+respond_to_poly, respond_to_primitives, respond_to_toplevel_def_include_all,
+respond_to_user_definition, respond_to_static_enum_methods, respond_to_send,
+string_handle_assign_raise_gate, time_respond_to. A sibling bucket,
+`(Ruby's class-object reflection has no Crystal equivalent)`, is 29 programs /
+**6** sole: class_named_like_monitor, core_class_respond_to_private, gc_count,
+gc_total_time, object_new_singleton_reopened_object, respond_to_struct_data --
+the SECOND argument `respond_to?(name, true)` ("include privates") shows up
+there, and it is also what `respond_to_toplevel_def_include_all` asks.
+Receivers asked: Integer, String, Symbol, Range, Time, Struct, a rescued
+Exception, `$stdout`, the `GC`/`Monitor`/`Struct` class values, a boxed value and
+a nil. What already exists -- build on it, do not duplicate:
+`cr_class_answers_method` (iteration 744/745: the fold
+for a CONCRETE user object, plus Comparable's surface), `sp_respond_any` (750:
+the per-class name table for a boxed value), and `builtin_instance_name_known`
+for the builtin surface (NEVER `builtin_method_known_any`: it reads only BAI/BAM
+and misses every BAS row such as `nil?`). The answer must come from RUBY's table
+(`cr_dir_known_method` is the Dir-shaped example of one), the second argument
+`respond_to?(name, true)` means "include privates" (see
+`core_class_respond_to_private`, `respond_to_toplevel_def_include_all`), and a
+program or class that defines its own `respond_to?` keeps its method (744's
+`cr_user_method_ok` gate, `respond_to_user_definition`,
+`respond_to_toplevel_def_include_all`).
 
-**Other items measured this turn (do not re-measure):**
+**Other items measured (do not re-measure):**
 - `test/hash_chunk_pair_params`: `kv[1_i64]` on a Crystal Tuple returns the
   element UNION; only an Int32-literal index (`kv[1]`) is exact. The fix needs
   a pair-tuple local set plus a literal-index emission change -- PARKED.
@@ -3978,8 +4007,6 @@ overload. Do NOT re-size this; land the three pieces or split it honestly.
   dispatch (`Foo.class | String` calling String methods, NoMethodError on the
   class arm) -- the parked class-value model.
 - `test_ruby_version_value` stays excluded (oracle drift 4.0.7 vs 4.0.9).
-- `test_gc_root_fixed_param_arg`'s inventory row is still OWED (the
-  REFUSED->DIFF exposure from iteration 30) and is added at the next adoption.
 
 **OpenStruct invariants to keep:** claim only when `uses_openstruct` (a
 construction site exists and the program declares no `OpenStruct` class); the

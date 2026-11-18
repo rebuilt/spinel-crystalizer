@@ -24477,3 +24477,35 @@ BUILDFAIL -> PASS byte-identically to CRuby; the manifest delta is exactly that
 program. Gate green (agree=122 refuse=17 diverge=0); counts at HEAD: PASS 2,112
 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,908 (manifest 2,251 emitted
 / 9,159).
+
+Phase: a Dir or File read out of a mixed literal (iteration 41 of the
+2026-11-17 loop run). `test/boxed_dir_io_names` stopped at its first statement:
+`d = [Dir.open(dir), 0][0]` emitted uncast because `cr_fresh_literal_elem_ty`
+spells an element type through `cr_map_type`, which answers nothing for
+`TY_DIR`/`TY_IO`, so Crystal typed the read `Dir | Int64` and could not resolve
+even `path`. The element is a call on the class's OWN constant and the emitter
+spells that call unchanged, so that constant IS the Crystal type the read
+answers: the arm now spells `Dir` (kind `TY_DIR`, constant `Dir`) or `File`
+(kind `TY_IO`, constant `File`), gated on no program class of the name; any
+other spelling (`IO.popen`) keeps the union. Second seam: Crystal's `Dir` has
+`path`, `read` and `close` but no `tell`, `pos` or `fileno`, and those three are
+in `cr_dir_known_method`'s allowlist, so the plain spelling built nothing while
+the old `{TY_DIR, "fileno"}` refusal named the gap only for a definite receiver
+(row removed). The three names are now claimed for a definite or folded Dir and
+ask for a gated reopen binding `telldir(3)` and `dirfd(3)` — Crystal's LibC
+binds NEITHER fun, so `LibC.telldir` alone is "undefined fun 'telldir' for
+LibC" — and reading the handle's `@dir`/`@closed`. Probed side by side with
+CRuby: the reopen answers Ruby's own `telldir(3)` cookie before (0) and after a
+read, and a class body may FOLLOW its call site, so the reopen sits in the
+appended helper region; the block shares the gated `class IOError < IO::Error`
+shim (Crystal has no `IOError` constant), which is also what makes the existing
+`sp_dir_pos_set` raise buildable. Third seam: the zero-argument IO `read` arm
+knew the definite IO, the IO constants and an all-IO literal read but not a
+local whose only write SELECTS an IO from a mixed literal, so `f.read` is now
+also routed for `cr_local_folded_elem_ty(g, recv) == TY_IO`.
+`test/boxed_dir_io_names` goes BUILDFAIL -> PASS byte-identically to CRuby; the
+manifest delta is exactly that program (the emitted/refused totals do not move,
+so removing the `fileno` row exposes nothing at this HEAD), and the 35-program
+Dir/File/tell/fileno/pos subset reports 35 PASS over 34 PASS / 1 BUILDFAIL.
+Gate green (agree=122 refuse=17 diverge=0); counts at HEAD: PASS 2,113 / DIFF 33
+/ EXITDIFF 2 / BUILDFAIL 103 / REFUSED 6,908 (manifest 2,251 emitted / 9,159).

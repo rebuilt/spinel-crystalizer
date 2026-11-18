@@ -1066,6 +1066,9 @@ typedef struct {
                           Ruby's SystemCallError class are appended then. */
   int uses_dir_pos_set;/* Dir#pos = 0 was emitted; the rewind helper is appended
                           then. */
+  int uses_dir_rb_names;/* Dir#tell / #pos / #fileno was emitted; the reopen
+                          binding telldir(3) and dirfd(3) on the handle is
+                          appended then. */
   int uses_dir_errno;  /* The program opens a directory; Ruby's
                           "<reason> @ dir_initialize - <path>" message text is
                           rewritten from Crystal's own then. */
@@ -14434,7 +14437,6 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     { TY_MATCHDATA, "byteoffset", "Crystal's MatchData has byte_begin/byte_end, not byteoffset" },
     { TY_MATCHDATA, "bytebegin",  "Crystal's MatchData spells it byte_begin" },
     { TY_MATCHDATA, "byteend",    "Crystal's MatchData spells it byte_end" },
-    { TY_DIR, "fileno", "Crystal's Dir has no fileno" },
   };
   for (size_t i = 0; i < sizeof v / sizeof v[0]; i++)
     if (v[i].type == rt && sp_streq(v[i].meth, name)) return v[i].why;
@@ -23892,6 +23894,29 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
         if (cb[0]) {
           buf_puts(out, cb);
           buf_puts(out, ".class");
+          return 1;
+        }
+      }
+    }
+    return 0;
+  }
+  /* A Dir or File element of a mixed literal (`d = [Dir.open(dir), 0][0]`):
+     Ruby's read answers the open handle and its method surface is the class's
+     own, while Crystal types the read as the element union and cannot resolve
+     even `path`. The element is a call on the class's OWN constant and the
+     emitter spells that call unchanged, so the constant is exactly the Crystal
+     type the read answers; the analyzer's kind says which handle it is. Any
+     other spelling (`IO.popen`) keeps the union. */
+  if (et == TY_DIR || et == TY_IO) {
+    int econ = cr_def_recv_peel(g->nt, els[vi]);
+    if (econ >= 0 && nt_kind(g->nt, econ) == NK_CallNode) {
+      int ecr = cr_def_recv_peel(g->nt, nt_ref(g->nt, econ, "receiver"));
+      if (ecr >= 0 && nt_kind(g->nt, ecr) == NK_ConstantReadNode) {
+        const char *ecn = nt_str(g->nt, ecr, "name");
+        if (ecn && comp_class_index(g->c, ecn) < 0 &&
+            ((et == TY_DIR && sp_streq(ecn, "Dir")) ||
+             (et == TY_IO && sp_streq(ecn, "File")))) {
+          buf_puts(out, ecn);
           return 1;
         }
       }
@@ -33912,7 +33937,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
 
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "read") &&
       (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
-       cr_recv_is_io_elem(g, recv) || cr_recv_is_io_pipe_element(g, recv)) &&
+       cr_recv_is_io_elem(g, recv) ||
+       cr_local_folded_elem_ty(g, recv) == TY_IO ||
+       cr_recv_is_io_pipe_element(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".gets_to_end");
@@ -34205,6 +34232,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, "sp_dir_pos_set(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", 0_i64)");
+    return 1;
+  }
+  /* Ruby's Dir#tell / #pos / #fileno read the C directory handle. Crystal's Dir
+     keeps the DIR* but binds neither telldir(3) nor dirfd(3), so the plain
+     spelling was a build error; the reopen appended for this flag answers all
+     three (and the old `fileno` refusal named the same gap). Claiming the call
+     here is what asks for it. */
+  if (recv >= 0 && argc == 0 && block < 0 && name &&
+      (sp_streq(name, "tell") || sp_streq(name, "pos") ||
+       sp_streq(name, "fileno")) &&
+      (srt == TY_DIR || cr_local_folded_elem_ty(g, recv) == TY_DIR) &&
+      !cr_user_method_ok(g, name, TY_DIR, 0)) {
+    g->uses_dir_rb_names = 1;
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ".%s()", name);
     return 1;
   }
   /* A method neither Ruby's Dir (nor its Enumerable/Object surface) nor
@@ -53230,7 +53272,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
   /* IO#pid: Ruby raises IOError on a closed stream and answers nil for a
      regular file (child pids are not modelled). */
-  if (g.uses_io_pid || g.uses_dir_pos_set) buf_puts(&b,
+  if (g.uses_io_pid || g.uses_dir_pos_set || g.uses_dir_rb_names) buf_puts(&b,
     "# Ruby's IOError: Crystal spells the class IO::Error, which RENDERS as\n"
     "# \"IO::Error\" where Ruby prints \"IOError\" (a `$!.class` read prints the\n"
     "# Crystal name directly). A program-local subclass keeps the Ruby name.\n"
@@ -53252,6 +53294,33 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise IOError.new(\"closed directory\")\n"
     "  end\n"
     "  0_i64\n"
+    "end\n\n");
+  /* Ruby's Dir#tell / #pos / #fileno read the C handle. Crystal's Dir keeps the
+     DIR* in @dir but binds neither telldir(3) nor dirfd(3), so neither fun is
+     in LibC until this block declares them (probed: the reopen answers exactly
+     CRuby's Dir#tell cookie, before and after a read, and `@closed` names the
+     closed flag Ruby's IOError guards). A class body may follow its call site,
+     so appending here reaches the program's calls. */
+  if (g.uses_dir_rb_names) buf_puts(&b,
+    "lib LibC\n"
+    "  fun telldir(DIR*) : Long\n"
+    "  fun dirfd(DIR*) : Int\n"
+    "end\n"
+    "\n"
+    "class Dir\n"
+    "  def tell : Int64\n"
+    "    raise IOError.new(\"closed directory\") if @closed\n"
+    "    LibC.telldir(@dir).to_i64\n"
+    "  end\n"
+    "\n"
+    "  def pos : Int64\n"
+    "    tell\n"
+    "  end\n"
+    "\n"
+    "  def fileno : Int64\n"
+    "    raise IOError.new(\"closed directory\") if @closed\n"
+    "    LibC.dirfd(@dir).to_i64\n"
+    "  end\n"
     "end\n\n");
   /* A directory open's failure carries Crystal's own text:
        Error opening directory: '<path>': <reason>
