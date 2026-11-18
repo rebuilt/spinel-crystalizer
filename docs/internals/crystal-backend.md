@@ -24461,3 +24461,19 @@ SpStr Range bound, a `step` Enumerator whose `inspect` is Ruby's label, and a
 blockless `gsub` match Enumerator), two of which are an Enumerator value model.
 Gate green (agree=122 refuse=17 diverge=0); counts at HEAD: PASS 2,111 / DIFF 33
 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,908 (manifest 2,251 emitted / 9,159).
+
+Phase: pair-Enumerator `count` block destructuring (iteration 40 of the
+2026-11-17 loop run). The runtime pair Enumerator materializes
+`[element, index]` Arrays, so Crystal infers `Array(Array(Pair | Int64))`; a
+two-parameter `count` block then destructured that union and `d.name` could not
+resolve on the index arm (the BUILDFAIL first error `undefined method 'name'
+for Int64`). In `cr_emit_block`'s splat destructure the pair positions are now
+bound with a checked per-position read (`d = __cr_elem[0].as(Pair)`,
+`i = __cr_elem[1].as(Int64)`) when the block is a two-parameter `count` over
+the blockless `each_with_index` call, with the element type taken from the
+source array's kind or, for the analyzer's `TY_POLY_ARRAY`, from the same push
+scan that spelled the local's declaration. `test/struct_member_arg_rooted` goes
+BUILDFAIL -> PASS byte-identically to CRuby; the manifest delta is exactly that
+program. Gate green (agree=122 refuse=17 diverge=0); counts at HEAD: PASS 2,112
+/ DIFF 33 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,908 (manifest 2,251 emitted
+/ 9,159).

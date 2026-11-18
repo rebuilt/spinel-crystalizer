@@ -3939,50 +3939,47 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,111 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED
+Counts at HEAD: **PASS 2,112 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
 6,908**, manifest **2,251 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 
-**Item (iteration 40) -- the next tail singleton, from the BUILDFAIL survey.**
-Iteration 39 closed `test_string_concat_rebound_receiver` (Crystal 1.21's
-removed `String#concat` under `sp_concat_n`): 1 BUILDFAIL->PASS, manifest delta
-8 `sp_concat_n` programs, targeted subset clean (see
-`experiments/2026-11-18-concat-string-arm-and-srange-sizing.md`). The rules it
-added: at a multi-argument `concat` on a receiver that may be a plain Crystal
-String, emit the `String | SpStr` overload (`uses_concat_n_str`) and wrap a
-NILABLE receiver in `sp_nil_recv(..., "concat")`; an ivar's nilability comes
-from its DECLARED slot (`cr_ivar_recv_decl_nilable`), not from `nilable_ivars`
-(the generated initialize's nil seed never lands in that set -- the String
-overload must stay more specific than the unrestricted generic so Array
-receivers keep their arm).
-`test/srange_step_enum_roots` was SIZED and deferred (do not re-measure): the
-hand-patched emitted `.cr` reproduces CRuby only with three pieces -- a `.to_s`
-SpStr Range bound, a `step` value whose `inspect` is Ruby's
-`#<Enumerator: range:step(n)>`, and a blockless `gsub` match Enumerator; two of
-the three are an Enumerator value model. `test_string_ivar_sequence_value` is
-the nilable-ivar + attr-writer + Struct/Data-member nil model (several seams).
-**So the item is the next singleton from the BUILDFAIL survey** (105 at HEAD;
-re-run `bash scripts/crystal_buildfail_survey.sh <newest run>`): the largest
-first-error clusters are TWO programs each and every one touches a parked model
-(nil-extension element model, `String | SpStr` parameter model, the
-poly-parameter widen wall), then 100 singletons. Take a SINGLETON whose first
-error is a receiver/typing seam, read its `.build` log, hand-patch the emitted
-program to CRuby's answer FIRST, and land only the piece that moves it.
-Candidates iteration 39 did not size: `test_hash_chunk_pair_params` (`even?` on
-a pair-element union), `test_poly_string_method_vs_class_method`,
-`test_struct_member_arg_rooted`, `test_boxed_dir_io_names`; skip
-`test_ctor_block_return_spliced_caller` (the yield-splice model, likely large).
-Do NOT re-attempt `RUBY_VERSION`/`RUBY_ENGINE_VERSION` (this machine's oracle is
-4.0.9 while the expected file pins 4.0.7 -- a measured oracle-drift DIFF).
-`test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
-`20261115-042058`); the uncounted gains since are credit against HEAD and only a
-driver-owned full run may re-baseline. **One inventory row is OWED at the next
-adoption** for iteration 30's remaining REFUSED->DIFF exposure
-(`test_gc_root_fixed_param_arg`; its constructor boxes its arguments, so
-`visit`'s `is_a?` chain answers 0 -- the boxed-ivar dispatch family).
-The driver's full run `20261117-054040` remains NOT adoptable; both lgamma
-programs re-ran PASS and the `sp_lgamma_sign` table matches `ruby 4.0.9`. Do
-not flip that polarity a third time without a reproducible failing case.
+**Iteration 40 landed** `test/struct_member_arg_rooted` (BUILDFAIL -> PASS,
+byte-identical): the runtime pair Enumerator's `[element, index]` Arrays
+destructured to the UNION of the two positions, so a two-parameter `count`
+block could not call the element's method on the index arm. In
+`cr_emit_block`'s splat destructure, a two-parameter `count` over the blockless
+`each_with_index` call now binds each position with a checked read
+(`d = __cr_elem[0].as(<element>)`, `i = __cr_elem[1].as(Int64)`); the element
+type comes from the source array's kind, or for the analyzer's
+`TY_POLY_ARRAY` from the same `cr_find_pushed_elem` scan that spelled the
+local's declaration. Manifest delta is exactly that program. See
+`experiments/2026-11-18-pair-enumerator-count-destructure.md`.
+
+**Item (iteration 41) -- `test/boxed_dir_io_names`, sized in three pieces.**
+Measured this turn (hand-patched emitted `.cr`): (1) the mixed-literal read
+`d = [Dir.open(dir), 0][0]` stays `Dir | Int64`, so a cast of the selected
+element to its call receiver's constant (`Dir`, and `File` for
+`[File.open(...), 0][0]`) is the first piece; (2) Crystal's `Dir` has `path`,
+`read` and `close` but NO `tell`/`pos`/`fileno` -- a gated reopen can answer
+`telldir(@dir)` (probed: after `read` it prints `4294967296`, exactly Ruby's
+`Dir#tell`) and `LibC.dirfd(@dir).to_i64` for `fileno`, with `pos` = `tell`;
+(3) a `File` local then needs the zero-argument IO `read` arm
+(`gets_to_end`) to fire on the folded IO local, since `f.read` has no Crystal
+overload. Do NOT re-size this; land the three pieces or split it honestly.
+
+**Other items measured this turn (do not re-measure):**
+- `test/hash_chunk_pair_params`: `kv[1_i64]` on a Crystal Tuple returns the
+  element UNION; only an Int32-literal index (`kv[1]`) is exact. The fix needs
+  a pair-tuple local set plus a literal-index emission change -- PARKED.
+- Dropping the SpStr `dup` rewrite for an unconstrained poly parameter turns
+  `test/dup_untyped_index_write_shape` BUILDFAIL -> REFUSED (the copied local's
+  index store is a call on a polymorphic parameter) -- no gain, reverted.
+- `test/poly_string_method_vs_class_method` needs the class-value union
+  dispatch (`Foo.class | String` calling String methods, NoMethodError on the
+  class arm) -- the parked class-value model.
+- `test_ruby_version_value` stays excluded (oracle drift 4.0.7 vs 4.0.9).
+- `test_gc_root_fixed_param_arg`'s inventory row is still OWED (the
+  REFUSED->DIFF exposure from iteration 30) and is added at the next adoption.
 
 **OpenStruct invariants to keep:** claim only when `uses_openstruct` (a
 construction site exists and the program declares no `OpenStruct` class); the

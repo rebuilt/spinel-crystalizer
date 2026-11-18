@@ -19561,7 +19561,55 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
                      ? nt_int(g->nt, aa[0], "value", 0) : -1;
       if (nlit < pn) slice_row = 1;
     }
-    if (slice_row) {
+    /* The runtime pair Enumerator (`pairs.each_with_index`) carries `[element,
+       index]` Arrays, and the analyzer widened that literal to the UNION of
+       the two positions, so a plain destructure hands every parameter the
+       union and the element's own method cannot resolve on the index arm. The
+       SOURCE array's element kind is static (the pair is exactly `[element,
+       index]`), so a checked per-position read restores both: the element's
+       type from the blockless `each_with_index` receiver, the Integer index. */
+    int pair_enum = splat && meth && sp_streq(meth, "count") &&
+                    recv_ty == TY_ENUMERATOR && pn == 2 &&
+                    recv >= 0 && nt_kind(g->nt, recv) == NK_CallNode &&
+                    nt_str(g->nt, recv, "name") &&
+                    sp_streq(nt_str(g->nt, recv, "name"), "each_with_index");
+    Buf pen_elem; memset(&pen_elem, 0, sizeof pen_elem);
+    if (pair_enum) {
+      int srecv = nt_ref(g->nt, recv, "receiver");
+      int ok = srecv >= 0 &&
+               cr_array_elem_type(g, comp_ntype(g->c, srecv), &pen_elem);
+      /* The analyzer leaves a local built by PUSHES (`pairs = []; pairs.push
+         Pair.new(...)`) typed TY_POLY_ARRAY; the push scan that spelled its
+         declaration `Array(Pair)` answers the element kind. */
+      if (!ok && srecv >= 0 &&
+          nt_kind(g->nt, srecv) == NK_LocalVariableReadNode) {
+        const char *sn = nt_str(g->nt, srecv, "name");
+        TyKind et = TY_UNKNOWN; int widen = 0, rid = -1;
+        TyKind rk = TY_UNKNOWN; const char *rw = NULL; int aa = 0;
+        if (sn) {
+          cr_find_pushed_elem(g, sn, comp_scope_of(g->c, srecv), &et, &widen,
+                              &rid, &rk, &rw, &aa);
+          if (!widen && rid < 0 && et != TY_UNKNOWN && et != TY_POLY) {
+            free(pen_elem.p);
+            memset(&pen_elem, 0, sizeof pen_elem);
+            ok = cr_array_elem_type(g, et, &pen_elem);
+          }
+        }
+      }
+      if (!ok) pair_enum = 0;
+    }
+    if (pair_enum) {
+      const char *r0 = nt_str(g->nt, preqs[0], "name");
+      const char *r1 = nt_str(g->nt, preqs[1], "name");
+      cr_indent(b, indent + 1);
+      buf_printf(b, "%s = %s[0].as(%s)\n", cr_local(r0), elem, pen_elem.p);
+      cr_indent(b, indent + 1);
+      buf_printf(b, "%s = %s[1].as(Int64)\n", cr_local(r1), elem);
+    }
+    free(pen_elem.p);
+    if (pair_enum) {
+      /* emitted above */
+    } else if (slice_row) {
       g->uses_masgn_at = 1;
       Scope *bsc = comp_scope_of(g->c, body);
       for (int i = 0; i < pn; i++) {
