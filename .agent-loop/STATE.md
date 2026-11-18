@@ -1,6 +1,33 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 18 of this loop run — the
+Last updated: 2026-11-17 (driver iteration 19 of this loop run — the **boxed
+element carrier's second PRODUCER** (Item C, next slice):
+`test/dispatched_yield_element` REFUSED -> **PASS**, byte-identical to CRuby).
+The element is a `yield` in a dispatched base method (`def go(s) = [bc { s }]`),
+so the emitted element union is `String | SpStr` (not `SpValue | SpStr`), and
+the gate had to recognise a new PRODUCER of the same carrier, not a new dispatch
+spelling: `cr_value_literal_array` follows the local's single write to a user
+method whose whole body is one array literal, `cr_elem_answers_handle` accepts
+an element that is a dispatched call whose callee is exactly `yield` with a
+block answering a parameter marked `String | SpStr` (a BARE call is resolved
+through the enclosing class chain — two classes define `bc` — and a block with
+its own parameters is excluded), and the claim stays exact by requiring the
+read's CONSTANT index to name that element (a plain String at another index
+would take the helper's frozen-String arm where Ruby's String is mutable).
+`cr_scan_spstr_params` MOVED ahead of the frozen-model block so
+`uses_frozen_error` is settled before the model is written; the flag set is
+unchanged, and the manifest delta is EXACTLY the one target program. 0 PASS
+regressions over a 164-program `] <<` subset. Recorded in
+`experiments/2026-11-17-boxed-element-carrier-yield.md`. Counts at HEAD: **PASS
+2,057 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,961**, manifest
+2,198 emitted / 9,159.
+The two measured siblings are NOT covered by this slice and are the next
+candidates: `test/route_dispatch_instance_exec` (`values[1] << "!"` over a
+literal mixing two `instance_exec` answers — no single `yield` body) and
+`test/array_concat_capture_identity` (`$strings[0] << "!"` on a GLOBAL array
+slot).
+
+Earlier — last updated: 2026-11-17 (driver iteration 18 of this loop run — the
 **boxed-element carrier** (Item C, first slice): `test/route_object_ivar`
 REFUSED -> **PASS**, byte-identical to CRuby). The program's `labels` literal
 is `Array(SpValue | SpStr)` at the Crystal level — `objects[0].label` is a boxed
@@ -3405,8 +3432,8 @@ DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
 ## NEXT
-Counts at HEAD: **PASS 2,056 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
-6,962**, manifest **2,197 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,057 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+6,961**, manifest **2,198 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3421,21 +3448,22 @@ failing case.
 
 Next. Take ONE item.
 
-**Item C, next slice (the same container-element carrier, a different
-PRODUCER of the boxed element). Start from `test/dispatched_yield_element`,
-hand-patched `.cr` first as always:** that program refuses at `a[0] << "!"`
-where `a = Base.new.go(s)` and the callee tail is `[bc { s }]` — the element is
-a `yield` inside a dispatched base method, so the question is whether the
-literal's element is the mutable handle or a boxed value. The two siblings,
-`test/route_dispatch_instance_exec` (a mixed literal over two `instance_exec`
-answers) and `test/array_concat_capture_identity` (`$strings = [+"a"]`, a GLOBAL
-array slot, plus a `concat` of two `to_ary` objects), are the same decision with
-their own producers; measure each before assuming one arm covers them. The
-carrier helper (`sp_boxed_elem_shovel`, `uses_boxed_elem_shovel`) and the
-`cr_shovel_recv_boxed_elem` gate already exist — a new producer only has to be
-recognised as a member of the union, NOT a second dispatch spelling.
+**Item C, third slice (the same container-element carrier, a GLOBAL slot).
+Start from `test/array_concat_capture_identity`, hand-patched `.cr` first as
+always:** it refuses at `$strings[0] << "!"` where `$strings = [+"a"]` — a GLOBAL
+whose slot holds an array literal of the mutable handle, so the element is the
+handle but the receiver is a global read, not a local's single write. The
+carrier helper (`sp_boxed_elem_shovel`/`uses_boxed_elem_shovel`) and the
+`cr_shovel_recv_boxed_elem` gate already exist: this is a new RECEIVER SPELLING
+for the same carrier, NOT a second dispatch helper. Measure how the emitted
+`$strings` slot is typed (`SpGlob` member; `cr_glob_spstr_recv` exists for the
+`<<`-on-a-global-string family) and whether the element read can reach the
+carrier at all; the program ALSO does a `concat` of two `to_ary` objects, so it
+may hold more than one seam. The second sibling, measured and NOT covered by
+iteration 19, is `test/route_dispatch_instance_exec` (`values[1] << "!"` over a
+literal mixing two `instance_exec` answers — no single `yield` body).
 
-**Item D (the block-parameter borrow family, only if C stalls):**
+**Item D (the block-parameter borrow family, if C stalls):**
 `test/str_param_borrow_beside`, `test/str_param_borrow_forward`,
 `test/share_strings_borrow`, `test/share_box_attr_reader_beside_def_reader` —
 all four refuse on the same `<<` line today, but each program also reads
@@ -3504,3 +3532,12 @@ Object explicitly; and **a mixed-literal element read is typed POLY by the
 analyzer even when the index is a constant and the read is cast**, so a
 predicate about an element's OWNER must resolve the element's class from the
 literal (`cr_mixed_elem_class`), not from `comp_ntype` of the receiver.
+And: **a BARE call cannot be resolved by name when two classes define the name**
+(`Base#bc` and `Sub#bc` make `cr_callee_scope_of_node` answer NULL), so a scan
+inside a class body must use `cr_method_scope_in_chain` from
+`comp_scope_of(node)->class_id`; and **a flag consumed by the frozen-model block
+must be settled BEFORE that block**, which is why `cr_scan_spstr_params` moved
+ahead of it in iteration 19 (the flag set did not change: the manifest delta was
+exactly the one target program); and **a block's own parameters are the
+`"parameters"` ref of its BlockNode — `comp_scope_of(block)` may answer the
+ENCLOSING method scope** (so `nparams` on it is not the block's param count).

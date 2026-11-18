@@ -1390,6 +1390,7 @@ static int cr_expr_is_ivar_get_result(CrGen *g, int id, int depth);
 static int cr_call_is_obj_ivar_get(CrGen *g, int id);
 static int cr_expr_is_dyn_ivar_get_read(CrGen *g, int id, int depth);
 static void cr_scan_ivar_get_shovel(CrGen *g);
+static void cr_scan_boxed_elem_shovel(CrGen *g);
 static int cr_ty_is_struct_class(CrGen *g, TyKind t);
 static int cr_empty_literal_kind(CrGen *g, int id);
 static int cr_bare_empty_value(CrGen *g, int id);
@@ -15143,12 +15144,81 @@ static int cr_call_answers_boxed_obj_ivar(CrGen *g, int id) {
   return tail >= 0 && cr_call_is_obj_ivar_get(g, tail);
 }
 
+/* Peel a parenthesised sequence down to the node that answers its value. */
+static int cr_peel_seq(CrGen *g, int e) {
+  for (int d = 0; d < 8 && e >= 0; d++) {
+    NodeKind ek = nt_kind(g->nt, e);
+    if (ek == NK_ParenthesesNode) { e = nt_ref(g->nt, e, "body"); continue; }
+    if (ek == NK_StatementsNode) {
+      int sn = 0; const int *sb = nt_arr(g->nt, e, "body", &sn);
+      if (sn == 1) { e = sb[0]; continue; }
+    }
+    break;
+  }
+  return e;
+}
+
+/* The array literal a VALUE builds: the literal itself, or the single array
+   literal a user method's whole body is when the value is a call to it
+   (`a = Base.new.go(s)`, whose body is `[bc { s }]`). -1 when neither. */
+static int cr_value_literal_array(CrGen *g, int val) {
+  val = cr_peek(g, val);
+  if (val < 0) return -1;
+  if (nt_kind(g->nt, val) == NK_ArrayNode) return val;
+  if (nt_kind(g->nt, val) != NK_CallNode) return -1;
+  if (nt_ref(g->nt, val, "block") >= 0) return -1;
+  const char *nm = nt_str(g->nt, val, "name");
+  if (!nm) return -1;
+  Scope *cs = cr_callee_scope_of_node(g, nm, val);
+  if (!cs || cs->body < 0) return -1;
+  int body = cr_single_expr(g->nt, cs->body);
+  if (body < 0 || nt_kind(g->nt, body) != NK_ArrayNode) return -1;
+  return body;
+}
+
+/* An array-literal element whose emitted Crystal type is `String | SpStr`:
+   a dispatched call whose callee's whole body is `yield`, with a block that
+   answers a parameter marked `String | SpStr`. Ruby runs that block and the
+   literal holds the String it answered, so `a[0] << x` must append through
+   the handle. Only PRE-PASS facts are used here (the scan that sets the
+   carrier flags runs before emission-order name sets exist). */
+static int cr_elem_answers_handle(CrGen *g, int e) {
+  e = cr_peel_seq(g, e);
+  if (e < 0 || nt_kind(g->nt, e) != NK_CallNode) return 0;
+  int blk = nt_ref(g->nt, e, "block");
+  if (blk < 0) return 0;
+  const char *nm = nt_str(g->nt, e, "name");
+  if (!nm) return 0;
+  /* A BARE call cannot be resolved by name alone once two classes define it
+     (`Base#bc` and `Sub#bc`), so its callee is looked up from the enclosing
+     class's chain; a qualified call keeps the receiver's static type. */
+  int rr = nt_ref(g->nt, e, "receiver");
+  Scope *cs = NULL;
+  if (rr >= 0) {
+    cs = cr_callee_scope_of_node(g, nm, e);
+  } else {
+    Scope *es = comp_scope_of(g->c, e);
+    if (es && es->class_id >= 0) cs = cr_method_scope_in_chain(g, nm, es->class_id);
+  }
+  if (!cs || cs->body < 0) return 0;
+  int bod = cr_single_expr(g->nt, cs->body);
+  if (bod < 0 || nt_kind(g->nt, bod) != NK_YieldNode) return 0;
+  /* A block with its own parameters shadows names: only a block that takes
+     none can read the enclosing method's parameter. */
+  if (nt_ref(g->nt, blk, "parameters") >= 0) return 0;
+  int v = cr_peel_seq(g, cr_tail_stmt(g, nt_ref(g->nt, blk, "body")));
+  if (v < 0 || nt_kind(g->nt, v) != NK_LocalVariableReadNode) return 0;
+  const char *vn = nt_str(g->nt, v, "name");
+  return vn && cr_param_is_spstr(g, comp_scope_of(g->c, e), vn);
+}
+
 /* `<<`'s receiver is an ELEMENT of a local's array literal that mixes a BOXED
-   value (a dynamic `Object`-method ivar read above) with String-ish elements:
-   the emitted element union is `SpValue | SpStr`, which has no Crystal `<<`.
-   Ruby appends through whichever arm the element is. Gated on every OTHER
-   element being a String-ish kind, because a scalar element (`[box, 1]`) would
-   make `<<` a SHIFT. */
+   value (a dynamic `Object`-method ivar read above) or a value a dispatched
+   call answers with the mutable HANDLE with String-ish elements: the emitted
+   element union is `SpValue | SpStr` (or `String | SpStr`), which has no
+   Crystal `<<`. Ruby appends through whichever arm the element is. Gated on
+   every OTHER element being a String-ish kind, because a scalar element
+   (`[box, 1]`) would make `<<` a SHIFT. */
 static int cr_shovel_recv_boxed_elem(CrGen *g, int recv) {
   recv = cr_peek(g, recv);
   if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
@@ -15157,26 +15227,32 @@ static int cr_shovel_recv_boxed_elem(CrGen *g, int recv) {
   int r = cr_peek(g, nt_ref(g->nt, recv, "receiver"));
   if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
   int wv = cr_local_single_write_value(g, r);
-  if (wv < 0 || nt_kind(g->nt, wv) != NK_ArrayNode) return 0;
-  int n = 0; const int *els = nt_arr(g->nt, wv, "elements", &n);
-  int boxed = 0;
+  if (wv < 0) return 0;
+  int lit = cr_value_literal_array(g, wv);
+  if (lit < 0) return 0;
+  int n = 0; const int *els = nt_arr(g->nt, lit, "elements", &n);
+  int boxed = 0, handle = 0, stringish = 1;
   for (int i = 0; i < n; i++) {
-    int e = els[i];
-    for (int d = 0; d < 8 && e >= 0; d++) {
-      NodeKind ek = nt_kind(g->nt, e);
-      if (ek == NK_ParenthesesNode) { e = nt_ref(g->nt, e, "body"); continue; }
-      if (ek == NK_StatementsNode) {
-        int sn = 0; const int *sb = nt_arr(g->nt, e, "body", &sn);
-        if (sn == 1) { e = sb[0]; continue; }
-      }
-      break;
-    }
+    int e = cr_peel_seq(g, els[i]);
     if (e < 0) continue;
     if (cr_call_answers_boxed_obj_ivar(g, e)) { boxed = 1; continue; }
     TyKind et = comp_ntype(g->c, e);
-    if (!(et == TY_STRING || et == TY_STRBUF || et == TY_NIL)) return 0;
+    if (!(et == TY_STRING || et == TY_STRBUF || et == TY_NIL)) stringish = 0;
+    if (cr_elem_answers_handle(g, e)) handle = 1;
   }
-  return boxed;
+  if (!stringish) return 0;
+  if (!boxed && !handle) return 0;
+  /* The HANDLE arm needs the read to name ONE element: a plain String at
+     another index would take the helper's frozen-String arm, where Ruby's
+     String is mutable. A constant index keeps the claim exact. */
+  if (!boxed) {
+    int argc = 0; const int *argv = call_args(g->nt, recv, &argc);
+    if (argc != 1 || !argv || argv[0] < 0) return 0;
+    int idx = nt_int(g->nt, argv[0], "value", -1);
+    if (idx < 0 || idx >= n) return 0;
+    if (!cr_elem_answers_handle(g, els[idx])) return 0;
+  }
+  return 1;
 }
 
 /* Emit a constant path (C::CONST, A::B::C) by walking the parent chain. */
@@ -21138,6 +21214,16 @@ static void cr_scan_ivar_get_shovel(CrGen *g) {
   /* `a[i] << x` on a container element whose emitted union is `SpValue | SpStr`
      (see cr_shovel_recv_boxed_elem): the dispatch helper and the flags its
      arms need must be known before the helper section is written. */
+  cr_scan_boxed_elem_shovel(g);
+}
+
+/* The boxed/mutable-handle element carrier's flags. Run twice: from
+   cr_scan_ivar_get_shovel with the other reflection pre-passes, and again by the
+   caller right after `cr_scan_spstr_params`, because the HANDLE producer
+   (`def m(s) = [yield]`'s block answering `s`) can only be recognised once a
+   parameter is marked. */
+static void cr_scan_boxed_elem_shovel(CrGen *g) {
+  const NodeTable *nt = g->nt;
   for (int id = 0; id < nt->count; id++) {
     if (nt_kind(nt, id) != NK_CallNode) continue;
     const char *nm = nt_str(nt, id, "name");
@@ -44548,6 +44634,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_freeze_facts(&g);
   cr_scan_container_freeze(&g);
   cr_scan_frozen_error_receiver(&g);
+  cr_scan_spstr_params(&g);
+  /* The boxed/mutable-handle element carrier's flags, and the frozen model they
+     may need: the HANDLE producer (`def m(s) = [yield]` whose block answers
+     `s`) is only recognisable once the `String | SpStr` PARAMETER marks exist,
+     and `uses_frozen_error` must be settled before the model below. */
+  cr_scan_boxed_elem_shovel(&g);
   cr_scan_ivar_get_shovel(&g);
   /* Ruby's per-object frozen bit has no Crystal counterpart. A program that can
      freeze carries a small runtime registry keyed by identity plus the
@@ -44634,7 +44726,6 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  end\n"
       "end\n\n");
   }
-  cr_scan_spstr_params(&g);
   cr_scan_nilable_params(&g);
   cr_scan_nilable_ivar_writes(&g);
   cr_scan_nil_default_params(&g);

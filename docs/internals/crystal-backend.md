@@ -23929,3 +23929,24 @@ manifest delta is exactly that program (2,196 -> 2,197 emitted), the one-program
 corpus run is 1 PASS, 0 PASS regressions and 0 new DIFF. Gate green
 (agree=118 refuse=17 diverge=0). Counts at HEAD: PASS 2,056 / DIFF 32 /
 EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,962.
+
+Phase (2026-11-17, iteration 19 — the boxed-element carrier's second producer,
+the DISPATCHED YIELD): `test/dispatched_yield_element` refused at `a[0] << "!"`
+where `a = Base.new.go(s)` and `go`'s body is `[bc { s }]`. The element's
+emitted union is `String | SpStr` (the `yield` answers `go`'s
+`String | SpStr` parameter), so `cr_shovel_recv_boxed_elem` had to recognise a
+DIFFERENT producer of the same carrier rather than add a second dispatch
+spelling: `cr_value_literal_array` follows the local's single write to a user
+method whose whole body is one array literal, `cr_elem_answers_handle` accepts
+an element that is a dispatched call whose callee is exactly `yield` with a
+block answering a parameter marked `String | SpStr` (a bare call is resolved
+through the enclosing class chain, because two classes define `bc`), and the
+claim stays exact by requiring the read's CONSTANT index to name that element
+(a plain String at another index would take the helper's frozen-String arm).
+`cr_scan_spstr_params` moved ahead of the frozen-model block so
+`uses_frozen_error` is settled before the model is written (the flag set was
+unchanged — the manifest delta is exactly the target program). One REFUSED ->
+**PASS**, byte-identical to CRuby; 0 PASS regressions over the 164-program
+`] <<` subset, 0 new DIFF, no inventory row owed. Gate green (agree=118
+refuse=17 diverge=0). Counts at HEAD: PASS 2,057 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 107 / REFUSED 6,961.
