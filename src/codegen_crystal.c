@@ -292,6 +292,10 @@ typedef struct {
                          cr_emit_stmt emits it in value position, but it is not
                          the body tail: a trailing index read keeps its nil
                          tolerance. */
+  int begin_value;    /* the begin/rescue being emitted answers a value (an
+                         assignment RHS, an argument, a body tail), so its body
+                         tail is a value-only tail like fold_tail. Zero for a
+                         discarded statement. */
   int box_block_tail; /* the next block body must answer an SpValue: a
                          default-proc Hash in the boxed Hash(SpValue, SpValue)
                          carrier stores its block's answer as a value, so the
@@ -13431,6 +13435,21 @@ static int cr_return_in_wrapped_ensure(CrGen *g, int id) {
 /* Is a rescue clause's bound variable read OUTSIDE that clause? Ruby's locals
    are function-scoped, so the binding survives the begin; Crystal's rescue
    binding is clause-scoped and a later read is "read before assignment". */
+/* Emit the statements of a begin/rescue body, rescue clause or else clause. When
+   the begin's own value is used, its tail answers that value (Ruby: a begin
+   answers its body's last expression), so name it as a value-only fold tail --
+   NOT the body tail, so a trailing index read keeps its nil tolerance exactly
+   as in cr_emit_if_folded. */
+static void cr_emit_begin_value_stmts(CrGen *g, int stmts, Buf *b, int indent) {
+  int saved = g->fold_tail;
+  if (g->begin_value && stmts >= 0) {
+    int t = cr_tail_stmt(g, stmts);
+    if (t >= 0) g->fold_tail = t;
+  }
+  cr_emit_stmts(g, stmts, b, indent);
+  g->fold_tail = saved;
+}
+
 static int cr_rescue_read_outside(CrGen *g, int rescue_id, int clause, const char *name) {
   if (!name || !g->parent) return 0;
   Scope *cs = comp_scope_of(g->c, clause);
@@ -13464,7 +13483,7 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
      statements node, and Ruby answers nil for it: keep the handler frame so the
      explicit nil below is emitted. */
   if (clause < 0 && else_c < 0 && ens_stmts < 0) {
-    cr_emit_stmts(g, body, b, indent);
+    cr_emit_begin_value_stmts(g, body, b, indent);
     return;
   }
 
@@ -13556,9 +13575,15 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
   }
   int body_ind = indent + (cause_ens ? 2 : 1);
   if (hoist >= 0) {
+    int saved_fold_b = g->fold_tail;
+    if (g->begin_value) {
+      int t = cr_tail_stmt(g, body);
+      if (t >= 0) g->fold_tail = t;
+    }
     for (int i = 1; i < body_n; i++) cr_emit_stmt(g, bs[i], b, body_ind);
+    g->fold_tail = saved_fold_b;
   } else {
-    cr_emit_stmts(g, body, b, body_ind);
+    cr_emit_begin_value_stmts(g, body, b, body_ind);
   }
   if (cause_ens) {
     cr_indent(b, indent + 1);
@@ -13664,7 +13689,7 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
       }
       cr_indent(b, indent + 1);
       buf_puts(b, "begin\n");
-      cr_emit_stmts(g, cl_stmts, b, indent + 2);
+      cr_emit_begin_value_stmts(g, cl_stmts, b, indent + 2);
       cr_indent(b, indent + 1);
       buf_puts(b, "ensure\n");
       if (g->uses_last_error) {
@@ -13678,7 +13703,7 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
       cr_indent(b, indent + 1);
       buf_puts(b, "end\n");
     } else {
-      cr_emit_stmts(g, cl_stmts, b, indent + 1);
+      cr_emit_begin_value_stmts(g, cl_stmts, b, indent + 1);
     }
     g->rescue_var = save;
     clause = nt_ref(g->nt, clause, "subsequent");
@@ -13698,7 +13723,7 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
         en = 1;
     }
     if (en == 0) { cr_indent(b, indent + 1); buf_puts(b, "nil\n"); }
-    else cr_emit_stmts(g, else_stmts, b, indent + 1);
+    else cr_emit_begin_value_stmts(g, else_stmts, b, indent + 1);
   }
   if (wx < 0) {
     if (ens_stmts >= 0) {
@@ -17600,8 +17625,11 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          the expression. */
       buf_puts(b, "(");
       int ib0 = g->in_begin_block;
+      int bv0 = g->begin_value;
       g->in_begin_block = 1;
+      g->begin_value = 1;
       cr_emit_rescue(g, id, b, 0);
+      g->begin_value = bv0;
       g->in_begin_block = ib0;
       buf_puts(b, ")");
       return;
@@ -27472,6 +27500,39 @@ static int cr_ie_default_static(const NodeTable *nt, int id, int depth) {
   return 1;
 }
 
+/* A `.call` on a proc/lambda value whose body tail is a begin with a rescue or
+   else clause: Crystal infers the proc's return type as the union of the begin's
+   arms (e.g. Array(Int64) | Int64 for `begin; a.each {}; rescue; 0; end`), and a
+   plain `.size`/`.length` on that union does not compile. The begin's VALUE has
+   to be emitted in value position for the body arm to be the collection at all
+   (the begin-value rung), so this shape is exactly that rung's call-site face. */
+static int cr_call_returns_begin_union(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  if (!n || !sp_streq(n, "call")) return 0;
+  int callee = nt_ref(g->nt, recv, "receiver");
+  if (callee < 0) return 0;
+  int lit = -1;
+  int src = callee;
+  if (nt_kind(g->nt, callee) == NK_LocalVariableReadNode) {
+    int w = cr_local_single_write_value(g, callee);
+    if (w >= 0) src = w;
+  }
+  if (nt_kind(g->nt, src) == NK_LambdaNode) lit = src;
+  else if (nt_kind(g->nt, src) == NK_CallNode) {
+    /* `proc { }` / `lambda { }` is a call carrying the literal block. */
+    const char *pn = nt_str(g->nt, src, "name");
+    int blk = nt_ref(g->nt, src, "block");
+    if (pn && (sp_streq(pn, "proc") || sp_streq(pn, "lambda")) && blk >= 0)
+      lit = blk;
+  }
+  if (lit < 0) return 0;
+  int tail = cr_tail_stmt(g, nt_ref(g->nt, lit, "body"));
+  if (tail < 0 || nt_kind(g->nt, tail) != NK_BeginNode) return 0;
+  return nt_ref(g->nt, tail, "rescue_clause") >= 0 ||
+         nt_ref(g->nt, tail, "else_clause") >= 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
@@ -34634,6 +34695,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       (cr_value_emitted_union(g, recv) || cr_mixed_literal_elem(g, recv) ||
        cr_local_is_splat_param(g, recv) ||
        cr_value_maybe_nil(g, recv) ||
+       cr_call_returns_begin_union(g, recv) ||
        (nt_kind(g->nt, recv) == NK_CallNode && cr_call_may_nil(g, recv))) &&
       !nt_safe_nav(g->nt, id) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
@@ -41870,8 +41932,11 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
          when it has bare `rescue`/`ensure` clauses of its own. */
       {
         int ib0 = g->in_begin_block;
+        int bv0 = g->begin_value;
         g->in_begin_block = 1;
+        g->begin_value = (id == g->tail_value || id == g->fold_tail) ? 1 : 0;
         cr_emit_rescue(g, id, b, indent);
+        g->begin_value = bv0;
         g->in_begin_block = ib0;
       }
       return;

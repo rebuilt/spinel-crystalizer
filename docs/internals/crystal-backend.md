@@ -24273,3 +24273,26 @@ The 20-program iteration-30 set moves 12/6/1 -> 13/6/1 (only transition is the
 target); gate green (agree=122 refuse=17 diverge=0). Counts at HEAD: PASS 2,096
 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED 6,912 (manifest 2,247 emitted
 / 9,159).
+
+2026-11-18 (loop run, iteration 32 — **Item G slice 2: a `begin` used as a
+VALUE emits its body tail in value position**). One BUILDFAIL -> **PASS**
+(`test_proc_iterator_ends_value_begin`, byte-identical to CRuby), manifest delta
+exactly two programs. `cr_emit_rescue` emitted its body, each rescue clause and
+its else clause through `cr_emit_stmts`, so a begin used as a value
+(`y = begin; n.times { |i| i }; rescue; 0; end`) left the body tail a discarded
+statement: Crystal typed the begin's body arm Nil and `y + 1` failed. The new
+`g->begin_value` records whether the begin's value is used — set by
+`cr_emit_expr`'s BeginNode arm (the expression path IS the value use) and to
+`(id == tail_value || id == fold_tail)` by the statement arm — and
+`cr_emit_begin_value_stmts` names the section's tail as `g->fold_tail` while
+emitting it (not `tail_value`, so a trailing index read keeps its `[]?`
+tolerance), restoring it after. The target's next seam was
+`p6.call([1,2]).size` over `begin; a.each {}; rescue; 0; end`: Crystal types the
+proc return `Array(Int64) | Int64`, on which `.size` does not compile. A broad
+`TY_POLY && !cr_node_is_spvalue` union-size arm was measured first and REVERTED
+(6 PASS -> DIFF, 4 REFUSED -> DIFF/BUILDFAIL over 39 changed programs); the
+landed `cr_call_returns_begin_union` predicate is narrow — a `.call` on a local
+bound to `proc`/`lambda`/`->` whose body tail is a begin with a rescue or else
+clause — and routes `size`/`length` through `sp_len_any`. Gate green
+(agree=122 refuse=17 diverge=0). Counts at HEAD: PASS 2,097 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 115 / REFUSED 6,912 (manifest 2,247 emitted / 9,159).

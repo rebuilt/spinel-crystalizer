@@ -1,5 +1,27 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 32 of this loop run — **Item G
+slice 2: a `begin` used as a VALUE emits its body tail in value position**): one
+BUILDFAIL -> **PASS** (`test_proc_iterator_ends_value_begin`, byte-identical to
+CRuby) over an emission delta of exactly two programs (`test_next_through_rescue_ensure`
+holds PASS). `cr_emit_rescue` emitted its body, each rescue clause and its else
+clause through `cr_emit_stmts`, so `y = begin; n.times { |i| i }; rescue; 0; end`
+left the `times` call a discarded statement; Crystal typed the begin's body arm
+Nil and `y + 1` failed. The new `g->begin_value` records that the begin's value
+is used (the `cr_emit_expr` BeginNode arm is the value path; the statement arm
+uses `id == tail_value || id == fold_tail`) and `cr_emit_begin_value_stmts`
+names the section tail as `g->fold_tail` while emitting it, restoring it after.
+The target's remaining seam was `p6.call([1,2]).size` over
+`begin; a.each {}; rescue; 0; end`: Crystal types the proc return
+`Array(Int64) | Int64`. A broad union-size arm (`TY_POLY && !cr_node_is_spvalue`)
+was measured over 39 changed programs and REVERTED (6 PASS -> DIFF, 4
+REFUSED -> DIFF/BUILDFAIL); the landed `cr_call_returns_begin_union` is narrow
+(a `.call` on a `proc`/`lambda`/`->` local whose body tail is a begin with a
+rescue or else clause) and routes `size`/`length` through `sp_len_any`. Gate
+green (agree=122 refuse=17 diverge=0). Counts at HEAD: **PASS 2,097 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 115 / REFUSED 6,912**, manifest **2,247 emitted /
+9,159**; `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption.
+
 Last updated: 2026-11-18 (driver iteration 31 of this loop run — **Item G
 slice 1: the Hash `each_pair` and folded-`if` SELF-RETURN value**): one DIFF ->
 **PASS** (`test_iterator_tail_returns_receiver`, byte-identical to CRuby) over
@@ -3750,7 +3772,7 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,096 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+Counts at HEAD: **PASS 2,097 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 115 / REFUSED
 6,912**, manifest **2,247 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
@@ -3758,10 +3780,10 @@ committed (26 structural, 6 environmental, 0 fixable)**.
 only a driver-owned full run may re-baseline. **One inventory row is OWED at
 the next adoption** for iteration 30's remaining REFUSED->DIFF exposure
 (`test_gc_root_fixed_param_arg`; its constructor boxes its arguments, so
-`visit`'s `is_a?` chain answers 0 — the boxed-ivar dispatch family).
-`test_iterator_tail_returns_receiver` is now PASS, so its owed row is NOT
-added. The six REFUSED->BUILDFAIL exposures are each at that program's next
-seam and need no row.
+`visit`'s `is_a?` chain answers 0 -- the boxed-ivar dispatch family).
+`test_proc_iterator_ends_value_begin` is now PASS, so its row is NOT added. The
+six REFUSED->BUILDFAIL exposures are each at that program's next seam and need
+no row.
 
 The driver's full run `20261117-054040` (PASS 2,018 / DIFF 35, gate rc 1 on
 `test_issue_3016`/`test_issue_3116`) remains **NOT adoptable**; both programs
@@ -3771,25 +3793,20 @@ failing case.
 
 Next. Take ONE item.
 
-**Item G slice 2 — a `begin` used as a VALUE must emit its body tail in value
-position.** Iteration 30's exposure `test/proc_iterator_ends_value_begin`
-(emitted now, BUILDFAIL) is measured: `y = begin; n.times { |i| i }; rescue; 0;
-end` emits the `times` call unwrapped, so Crystal types the begin
-`(Int64 | Nil)` and `y + 1` fails ("undefined method '+' for Nil"). Ruby's
-begin value is its body tail, and `times` answers its receiver. `cr_emit_rescue`
-emits its body with `cr_emit_stmts` and never names the body tail, so
-`cr_emit_self_return_wrap` never sees a value position. The fix is the same
-shape iteration 31 used for folded `if`: while emitting the body of a begin
-whose value is used, name the body's tail as a value-only tail (a `fold_tail`-
-style field, NOT `tail_value`, so an index read keeps its `[]?` tolerance).
-Measure first which `ctx.value` the begin sees at its call sites (the assignment
-RHS in `y = begin … end`); the same seam should be probed on
-`p1 = proc { |a| begin; a.each { } rescue; 0 end }` (the begin is the proc's
-tail). Then re-run all 20 iteration-30 programs plus the 8 `begin`-value
-assertions in `test/proc_iterator_ends_value_begin.rb` and the ledger. Also try
-`test/step_stmt_receiver_before_begin_arg` (its `step` on a Nil local may be
-the same begin-value seam) and `test/proc_unknown_tail_raise` only if the
-measured diff is the same one — one item, one seam.
+**Item G slice 3 -- a SAFE-NAVIGATED `Integer#step` on a nilable receiver must
+keep Ruby's nil.** Iteration 32 closed the begin-value rung (`g->begin_value`:
+a begin used as a value names its body/rescue/else tail as a value-only
+`g->fold_tail`, and `cr_call_returns_begin_union` routes `size`/`length` on a
+proc `.call` whose begin arms disagree through `sp_len_any`). The iteration-30
+exposure `test_step_stmt_receiver_before_begin_arg` is now the next seam and it
+is NOT the begin value: `def d(n); n&.step(3) { |i| }` emits `n.step(to: 3)` for
+`n : Int64?`, and Crystal rejects `undefined method 'step' for Nil` (measured
+at `/tmp/exp/beginval/step.cr:1809`). The `step` special arm has to honour
+`nt_safe_nav`, answering nil (and running no block) for a nil receiver --
+probe the `n&.step(to:)`, `n&.step(nil, by:)` and `n&.step` (no args) shapes
+against CRuby first. Then re-run the 20-program iteration-30 set, the ledger,
+and the 146-program `instance_exec` family if the arm is shared. One item, one
+seam.
 
 **Iteration 30's lambda rules to keep:** a lambda's `.call` count must equal the
 literal's arity exactly (Ruby strictness; no nil-filling), a numbered-parameter
@@ -3798,7 +3815,7 @@ program defines no `lambda` method, and `cr_emit_proc_literal` MUST set
 `g->tail_value` to the body's tail (without it a self-returning iterator tail
 answers nil). Do not claim a lambda whose body uses an outer local with a
 poly/union type, whose String block parameter is mutated, or whose program has a
-boxed constructor argument — those are the measured REFUSED->BUILDFAIL/DIFF
+boxed constructor argument -- those are the measured REFUSED->BUILDFAIL/DIFF
 exposures above and they belong to the boxed-container / mutable-String models.
 
 **Item D residual (unchanged, PARKED):**
@@ -3806,7 +3823,7 @@ exposures above and they belong to the boxed-container / mutable-String models.
 `names.each { |s| s << "?" }` (an element-parameter handle over an array a
 reader built), and `test/string_container_store_unaffected` needs the global
 poly-value-hash literal (`$g15 = {a: +"y"}`) plus the boxed-element operator
-dispatch — both PARKED shapes of the boxed-container model.
+dispatch -- both PARKED shapes of the boxed-container model.
 
 Do NOT re-attempt the literal-receiver / literal-argument String mutator arm
 (measured corpus-dead at iteration 17) or the keyword-splat work of iteration 26
@@ -3824,7 +3841,7 @@ the analyzer's `k__bpNN`), and `cr_ie_default_static`.
 
 Iteration 29's proc arm: keep `cr_proc_body_mutates_outer`'s SCOPE test on the
 hand-off scan (`run`'s `emit(io)` is a different `io` than `other`'s captured
-cell) — without it `gc_minor_byref_param_same_name_cell` is refused. The
+cell) -- without it `gc_minor_byref_param_same_name_cell` is refused. The
 `.str`-side `.dup`-handed-to-a-mutating-parameter gap
 (`string_param_mutate_byref`) is a real, unrunged emitter hole: a local bound to
 `"…".dup` and passed to a `String | SpStr` parameter is still emitted as an
@@ -3835,3 +3852,10 @@ Iteration 31 added two emitter rules to keep: `g->fold_tail` (a folded `if`'s
 taken-branch tail answers the value, but is not the body tail, so an index read
 keeps `[]?`) and the `each_pair` tap wrapper (skipped only when the block
 cannot `break`).
+
+Iteration 32 added: `g->begin_value` + `cr_emit_begin_value_stmts` (a begin
+used as a value names its body/rescue/else tail as `fold_tail`, NOT
+`tail_value`; the expression path is the value signal, the statement path asks
+`id == tail_value || id == fold_tail`), and `cr_call_returns_begin_union` (keep
+it NARROW -- the broad `TY_POLY && !cr_node_is_spvalue` union-size arm measured
+6 PASS->DIFF and was reverted).
