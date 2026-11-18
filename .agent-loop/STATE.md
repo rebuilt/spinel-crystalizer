@@ -1,6 +1,42 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 22 of this loop run — **Item E
+Last updated: 2026-11-17 (driver iteration 23 of this loop run — **Item E
+third slice (a): Ruby's block AUTO-SPLAT and the bare-call allowlist for a
+rebound receiver**): eleven REFUSED -> **PASS**, byte-identical to CRuby
+(`instance_exec_autosplat`, `instance_exec_direct`, `instance_exec_nested`,
+`instance_exec_parity`, `instance_exec_return`, `instance_exec_nonlocal_return`,
+`instance_exec_toplevel_method`, `instance_exec_const_receiver`,
+`instance_eval_builtin_receiver`, `instance_eval_bare_object_methods`,
+`bm_instance_eval`). Three pieces. (1) A single value that COULD be an Array
+with two or more parameters now binds parameter i to element i when the value
+is an array literal of known length covering every parameter (an inline
+`NK_ArrayNode` or a local whose single write is one) — the argument temp is
+read at `arr[i]`, parameters are typed from the element kinds, and a shorter
+literal / non-literal Array / non-Array value keeps the old path (the last
+binds whole, as Ruby does). (2) Iteration 22's claim that a bare call to the
+receiver's own method already worked was FALSE: `cr_user_method_ok_own`'s
+`bare` branch only took a top-level def or a def on `g->cur_class`, and a block
+spliced into a top-level statement has `cur_class == -1`, so the gate refused
+before the emission-time `<temp>.name` prefix could spell it; the branch now
+also accepts a def on the `self_subst` class chain, guarded by
+`g->self_subst` because `CrGen.self_subst_class` is ZERO-FILLED and class
+index 0 is real (an unguarded test changed `fail` emission in
+`test_fail_diverges_like_raise` and `test_poly_to_s_base_user_to_s`). (3)
+Relaxing that gate exposed two shapes the lambda cannot answer, now refused by
+`cr_ie_bare_calls_ok`: a `break`/`next` in the block, and a bare call naming a
+method the receiver's chain defines TWICE in the SAME class (Crystal keeps one
+definition per name, so `method_version_instance_eval` printed 2,2,21,41,… where
+CRuby answers 1,2,11,31,…); the same name on different classes stays accepted
+(a `Scope.versioned` test was wrong — that flag is set for the name in ANY
+class and refused `instance_exec_nested`). Manifest delta is exactly those
+eleven programs; the 146-program family subset goes 9 PASS / 137 REFUSED -> 20
+/ 126 with 0 BUILDFAIL and 0 DIFF, and the 11 gainers re-run under the HEAD
+binary read REFUSED, so all eleven are gains. Recorded in
+`experiments/2026-11-17-instance-exec-autosplat.md`. Counts at HEAD: **PASS
+2,075 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,940**, manifest
+**2,219 emitted / 9,159**.
+
+Earlier — last updated: 2026-11-17 (driver iteration 22 of this loop run — **Item E
 second slice: Ruby's LENIENT block arity, the receiver-yield value and the
 receiver's ivars**): `instance_exec_capture`, `instance_exec_lenient_arity` and
 `instance_exec_valuetype` REFUSED -> **PASS**, byte-identical to CRuby. Three
@@ -3477,8 +3513,8 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,064 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
-6,951**, manifest **2,208 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,075 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,940**, manifest **2,219 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3493,42 +3529,42 @@ failing case.
 
 Next. Take ONE item.
 
-**Item E, third slice — the shapes the arm still refuses, ordered by what is
-cheapest now.** Each is one piece from a PASS because iteration 22 landed the
-lenient-arity lambda and the receiverless-call prefix:
+**Item E, third slice (d) — ivar WRITES in an `instance_eval`/`instance_exec`
+block.** Iteration 23 landed (a) auto-splat and (b) the builtin-receiver
+`instance_eval` shape (item (b) of the handoff came with (a) — all eleven
+gainers include `instance_eval_builtin_receiver`), so (d) is the next cheapest
+and (c) keywords stays last. The arm still refuses any block containing
+`NK_InstanceVariableWriteNode` (`cr_subtree_has_kind` near the arm's `ok`
+checks). Targets: `test/instance_eval_nil_write_result`,
+`test/instance_exec_dynamic_ivar`, `test/instance_eval_ivar_table_write`.
 
-(a) **Auto-splat** (`instance_exec([1,2,3]) { |x,y,z| }`): the arm refuses when
-`pn >= 2 && nvals == 1` and the single value COULD be an Array
-(`cr_ie_scalar_value`). The emission is already arity-controlled, so the piece
-is: when the value is statically an Array of KNOWN length `L >= pn` (an inline
-`NK_ArrayNode` argument, or a local whose single write is one —
-`cr_local_single_write_value`), bind parameter `i` to element `i` emitted as
-`arr[i]` with the element kind, keeping the `cr_ie_scalar_value` refusal for
-everything else. `test/instance_exec_autosplat` is the target: its five lines
-are `[1,2,3]`/`[10,20]`/`["a","b"]` literals plus `nums`/`words` locals, and its
-first line's `base` bare call already works. Two traps: an element read must not
-be an out-of-range `[]` (the parked nil-extension rung — refuse unless
-`L >= pn`), and Ruby does NOT splat a non-Array value (`"ab"` binds whole).
+The read side already spells `<temp>.sp_ivar_get(:"@x")` through the receiver's
+generated per-class helper (`g->ie_ivar_recv`/`g->ie_ivar_class`,
+`cr_ie_ivars_ok`). The write side needs the sibling `sp_ivar_set`:
 
-(b) **instance_eval with parameters** (`"s".instance_eval { |s| s + "!" }`,
-`test/instance_eval_builtin_receiver`): Ruby yields the RECEIVER as the block's
-single value, which iteration 22 modelled (`nvals = 1`), so measure it FIRST —
-if it still refuses, the obstacle is a builtin receiver's `cr_map_type` or the
-`|s| s + "!"` body, not the arity.
+* confirm the helper's exact signature and gating (`uses_ivar_set`) — iteration
+  785/914 landed it for `instance_variable_set`, so it likely already exists;
+* a slot the class ALREADY declares is reachable; `@w = 7` creating a NEW ivar
+  is the parked dynamic-ivar shape and must stay a named refusal (check
+  `ci->ivars` in the receiver's chain, as `cr_ie_ivars_ok` does for reads);
+* the value must be assignable to the declared slot (a mutable-String slot and
+  a poly slot keep the refusal, as they do on the read side);
+* a write in VALUE position answers the assigned value in Ruby — verify the
+  emitted expression answers it, not the helper's return.
 
-(c) **Keyword parameters** (`instance_exec_kwargs`,
-`instance_exec_builtin_receiver_method_names`): the arm refuses any block with
-`keywords`. Ruby passes the kwargs as a Hash to the block, so this is the
-keyword-binding rung (`|k:, j: 5|`) — the largest of the four; leave it last.
+Measure each target first with `bin/spinel --target crystal test/<file>.rb -S`
+and `SPINEL_CRYSTAL_WHYS=1`; if the first refusal is the write, emit the helper
+call and hand-patch the `.cr` byte-identical to CRuby before landing. Check
+whether `cr_ie_ivars_ok`'s read gate rejects a program whose only new shape is
+the write, and if so extend it symmetrically.
 
-(d) **Ivar WRITES** (`instance_eval_nil_write_result`,
-`instance_exec_dynamic_ivar`, `instance_eval_ivar_table_write`): the arm refuses
-`NK_InstanceVariableWriteNode`. The read side already uses the class's
-`sp_ivar_get`; the write side needs the `sp_ivar_set` helper (gated on
-`uses_ivar_set`), and `@w = 7` creating a NEW ivar is the parked dynamic-ivar
-shape, so only a slot the class already declares is reachable.
+**Or, if the write slice stalls on the helper's slot typing:** (c) keyword
+parameters (`test/instance_exec_kwargs`,
+`test/instance_exec_builtin_receiver_method_names`) — Ruby passes kwargs as a
+Hash to the block, so `|k:, j: 5|` binds a Hash lookup. Largest of the four;
+leave last.
 
-**Item D residual, if E stalls:** `test/share_box_attr_reader_beside_def_reader`
+**Item D residual (unchanged):** `test/share_box_attr_reader_beside_def_reader`
 still refuses at `names.each { |s| s << "?" }` (an element-parameter handle over
 an array a reader built), and `test/string_container_store_unaffected` needs the
 global poly-value-hash literal (`$g15 = {a: +"y"}`) plus the boxed-element
@@ -3537,3 +3573,10 @@ operator dispatch — both PARKED shapes of the boxed-container model.
 Do NOT re-attempt the literal-receiver / literal-argument String mutator arm
 (measured corpus-dead at iteration 17: 14 sites, 0 programs refused solely on
 it; the argument variant changed the manifest by zero programs).
+
+Do NOT drop the `<temp>.name` prefix or the `cr_ie_bare_calls_ok` refusals
+without re-measuring the 146-program family subset
+(`grep -l "instance_eval\|instance_exec" test/*.rb`): they are what keeps
+`instance_exec_break`, `instance_exec_next` and `method_version_instance_eval`
+honest, and the `g->self_subst` guard is what keeps `fail` emission in
+unrelated programs unchanged.

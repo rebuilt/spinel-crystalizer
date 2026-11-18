@@ -14953,7 +14953,11 @@ static int cr_user_method_ok_own(CrGen *g, const char *name, TyKind rt, int bare
   for (int s = 1; s < g->c->nscopes; s++) {
     Scope *sc = &g->c->scopes[s];
     if (!sc->name || !sp_streq(sc->name, name)) continue;
-    if (bare && (sc->class_id == -1 || cr_class_in_chain(g, sc->class_id, g->cur_class))) return 1;
+    if (bare && (sc->class_id == -1 || cr_class_in_chain(g, sc->class_id, g->cur_class) ||
+                 /* Inside an instance_eval/instance_exec block Ruby's self is the
+                    receiver, so a bare call reaches that class's methods. */
+                 (g->self_subst && g->self_subst_class >= 0 &&
+                  cr_class_in_chain(g, sc->class_id, g->self_subst_class)))) return 1;
     if (!bare && ty_is_object(rt) && cr_class_in_chain(g, sc->class_id, ty_object_class(rt))) return 1;
   }
   /* attr_accessor/reader/writer and the synthesized Struct methods are recorded in
@@ -26795,6 +26799,51 @@ static int cr_ie_scalar_value(TyKind t) {
   }
 }
 
+/* A bare call inside an instance_eval/instance_exec block runs on the rebound
+   receiver, so it binds to the version of that method live where the block
+   runs. Crystal keeps ONE definition per name in a reopened class, so a name
+   the program defines in more than one version cannot be spelled for the
+   receiver -- the arm refuses instead of printing the last version's answer.
+   A `break`/`next` in the block answers from the block itself, which the
+   emitted lambda cannot express either. */
+static int cr_ie_bare_calls_ok(const NodeTable *nt, Compiler *c, int id,
+                               int cid, int depth) {
+  if (id < 0) return 1;
+  if (depth > 24) return 0;
+  NodeKind k = nt_kind(nt, id);
+  if (k == NK_BreakNode || k == NK_NextNode) return 0;
+  if (k == NK_CallNode) {
+    int recv = nt_ref(nt, id, "receiver");
+    const char *nm = nt_str(nt, id, "name");
+    if (recv < 0 && nm) {
+      /* One class in the receiver's chain defining the name TWICE is a
+         redefinition the emitted Crystal class keeps only the last of. The
+         same name in other classes is fine: `recv.m` dispatches on the
+         receiver's class, exactly as Ruby's rebound self does. */
+      for (int p = cid, guard = 0;
+           p >= 0 && p < c->nclasses && guard < 64;
+           p = c->classes[p].parent, guard++) {
+        int cnt = 0;
+        for (int s = 1; s < c->nscopes; s++) {
+          Scope *sc = &c->scopes[s];
+          if (sc->class_id != p || sc->is_cmethod || !sc->name) continue;
+          if (sp_streq(sc->name, nm)) cnt++;
+        }
+        if (cnt > 1) return 0;
+      }
+    }
+  }
+  for (int i = 0; i < nt_num_refs(nt, id); i++)
+    if (!cr_ie_bare_calls_ok(nt, c, nt_ref_at(nt, id, i), cid, depth + 1))
+      return 0;
+  for (int i = 0; i < nt_num_arrs(nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (!cr_ie_bare_calls_ok(nt, c, a[j], cid, depth + 1)) return 0;
+  }
+  return 1;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -29235,8 +29284,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      receiver's instance variables spells them through the receiver's generated
      `sp_ivar_get` (Crystal's ivars are private) after this arm resolves every
      read's declared kind. A single Array value with two or more parameters is
-     Ruby's block auto-splat, a var WRITE, an optional/rest/keyword parameter
-     and a `self` the emitter cannot rebind keep the named refusal. */
+     Ruby's block auto-splat: a literal of known length covering every
+     parameter binds element i to parameter i; any other Array-capable value, a
+     var WRITE, an optional/rest/keyword parameter and a `self` the emitter
+     cannot rebind keep the named refusal. */
   if (recv >= 0 && name && block >= 0 &&
       nt_kind(g->nt, block) == NK_BlockNode &&
       (sp_streq(name, "instance_eval") || sp_streq(name, "instance_exec")) &&
@@ -29265,32 +29316,55 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (on > 0 || postn > 0 || rest >= 0 || kwn > 0) ok = 0;
     if (argc > 4 || pn > 4) ok = 0;
     /* Ruby's block auto-splat spreads a single Array value over two or more
-       parameters; only a value that cannot be an Array avoids it. */
+       parameters; only a value that cannot be an Array avoids it. When the
+       value is an Array literal of KNOWN length covering every parameter,
+       parameter i binds element i (a shorter literal would read out of
+       range); any other Array-capable value keeps the named refusal. */
+    int splat = -1, splat_len = 0;
+    const int *splat_els = NULL;
     if (pn >= 2 && nvals == 1) {
       TyKind vt = comp_ntype(g->c, is_eval ? recv : argv[0]);
-      if (!cr_ie_scalar_value(vt)) ok = 0;
+      if (!cr_ie_scalar_value(vt)) {
+        int src = is_eval ? -1 : argv[0];
+        if (src >= 0) {
+          int lw = cr_local_single_write_value(g, src);
+          if (lw >= 0) src = lw;
+          if (nt_kind(g->nt, src) == NK_ArrayNode) {
+            splat_els = nt_arr(g->nt, src, "elements", &splat_len);
+            if (splat_els && splat_len >= pn) splat = argv[0];
+          }
+        }
+        if (splat < 0) ok = 0;
+      }
     }
     int rcid = -1;
     {
       TyKind rrt = comp_ntype(g->c, recv);
       if (ty_is_object(rrt)) rcid = ty_object_class(rrt);
     }
+    if (ok && !cr_ie_bare_calls_ok(g->nt, g->c, block, rcid, 0)) ok = 0;
     if (ok && cr_subtree_has_kind(g, block, NK_InstanceVariableWriteNode)) ok = 0;
     if (ok && cr_subtree_has_kind(g, block, NK_InstanceVariableReadNode)) {
       if (rcid < 0 || !cr_ie_ivars_ok(g, block, rcid, 0)) ok = 0;
     }
     Buf lty[4]; memset(lty, 0, sizeof lty);
     if (ok) {
-      for (int i = 0; i < pn && i < 4 && i < nvals; i++)
-        if (!cr_map_type(g, comp_ntype(g->c, is_eval ? recv : argv[i]), &lty[i]))
-          ok = 0;
+      if (splat >= 0) {
+        for (int i = 0; i < pn && i < 4; i++)
+          if (!cr_map_type(g, comp_ntype(g->c, splat_els[i]), &lty[i])) ok = 0;
+      } else {
+        for (int i = 0; i < pn && i < 4 && i < nvals; i++)
+          if (!cr_map_type(g, comp_ntype(g->c, is_eval ? recv : argv[i]), &lty[i]))
+            ok = 0;
+      }
     }
     if (!ok) {
       for (int i = 0; i < 4; i++) free(lty[i].p);
       cr_mark_unsupported(g, id, "instance_eval/instance_exec with a block this "
                                  "backend cannot rebind (an instance variable "
                                  "write, an optional/rest/keyword parameter, an "
-                                 "auto-splatted argument or an unmapped "
+                                 "auto-splatted argument, a break/next, a "
+                                 "multi-version bare call or an unmapped "
                                  "argument type)");
       buf_puts(b, "nil");
       return 1;
@@ -29315,7 +29389,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       for (int i = 0; i < pn; i++)
         buf_printf(b, "%s%s : %s", i ? ", " : "",
                    cr_local(nt_str(g->nt, preq[i], "name")),
-                   i < nvals ? lty[i].p : "Nil");
+                   (splat >= 0 || i < nvals) && lty[i].p ? lty[i].p : "Nil");
       buf_puts(b, ") {");
     }
     const char *saved_self = g->self_subst;
@@ -29343,7 +29417,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "}.call(");
       for (int i = 0; i < pn; i++) {
         if (i) buf_puts(b, ", ");
-        if (i >= nvals) buf_puts(b, "nil");
+        if (splat >= 0) buf_printf(b, "%s[%d]", ats[0], i);
+        else if (i >= nvals) buf_puts(b, "nil");
         else if (is_eval) buf_puts(b, stm);
         else buf_puts(b, ats[i]);
       }

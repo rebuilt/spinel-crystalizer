@@ -24025,3 +24025,37 @@ exactly six programs (three changed, three newly emitted); 0 PASS regressions an
 subset (old binary 6 PASS / 140 REFUSED, new 9 / 137) and 0 new DIFF. Gate green
 (agree=118 refuse=17 diverge=0). Counts at HEAD: PASS 2,064 / DIFF 32 /
 EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,951.
+
+Phase 2026-11-17 (iteration 23): `instance_exec`/`instance_eval` — Ruby's block
+AUTO-SPLAT, the bare-call allowlist for a rebound receiver, and two honest
+refusals. The arm refused every block whose single value could be an Array when
+it had two or more parameters; Ruby spreads that Array over the parameters, so
+a statically known array literal (or a local whose only write is one) whose
+length covers every parameter now binds parameter i to the element read of the
+same expression temp (`->(x : Int64, y : Int64) { … }.call(__spie0a0[0],
+__spie0a0[1])`); a shorter literal, a non-literal Array-capable value and the
+nil-extension shapes keep the named refusal, and a non-Array value still binds
+whole as Ruby does. The allowlist gate in front of the emission-time
+`<temp>.name` prefix did not know that a block spliced into a top-level
+statement has no enclosing class, so a bare call to the RECEIVER's own method
+was refused before the prefix could spell it:
+`cr_user_method_ok_own`'s `bare` branch now also accepts a def on the
+`self_subst` class chain (guarded by `g->self_subst`, because
+`CrGen.self_subst_class` is zero-filled and class index 0 is real — an
+unguarded test changed `fail` emission in unrelated programs). Relaxing that
+gate exposed two shapes the emitted lambda cannot answer, now refused by name
+in `cr_ie_bare_calls_ok`: a `break`/`next` in the block (it answers from the
+block, not the lambda) and a bare call naming a method the receiver's chain
+defines TWICE in the same class (Crystal keeps only the last definition, so the
+block printed that version at every call site — `method_version_instance_eval`
+answers 2,2,21,41,… instead of 1,2,11,31,…); the same name on different classes
+stays accepted, since `recv.m` dispatches on the receiver's class. Eleven
+REFUSED -> **PASS** byte-identical to CRuby (`instance_exec_autosplat`,
+`instance_exec_direct`, `instance_exec_nested`, `instance_exec_parity`,
+`instance_exec_return`, `instance_exec_nonlocal_return`,
+`instance_exec_toplevel_method`, `instance_exec_const_receiver`,
+`instance_eval_builtin_receiver`, `instance_eval_bare_object_methods`,
+`bm_instance_eval`) on a manifest delta of exactly those eleven programs; the
+146-program family subset goes 9 PASS / 137 REFUSED -> 20 / 126 with 0
+BUILDFAIL and 0 DIFF. Gate green (agree=118 refuse=17 diverge=0). Counts at
+HEAD: PASS 2,075 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,940.
