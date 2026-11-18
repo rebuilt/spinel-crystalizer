@@ -23950,3 +23950,32 @@ unchanged — the manifest delta is exactly the target program). One REFUSED ->
 `] <<` subset, 0 new DIFF, no inventory row owed. Gate green (agree=118
 refuse=17 diverge=0). Counts at HEAD: PASS 2,057 / DIFF 32 / EXITDIFF 2 /
 BUILDFAIL 107 / REFUSED 6,961.
+
+Phase (2026-11-17, iteration 20 — the BORROWED HANDLE family: a local bound
+from a mutable-String ivar): four programs refused at the same `<<` line, a
+`b = @buf` local alias of an ivar whose slot is `String | SpStr`. The
+emission-order predicate `cr_value_is_spstr` cannot answer for an
+`InstanceVariableReadNode` (the class body is emitted before the statements that
+bind their locals), and `cr_scan_is_spstr`, the PRE-PASS spelling, had no arm for
+one either — so `b` never joined `spstr_locals` and `b << "e"` hit the immutable
+String refusal. Two pieces: `cr_scan_is_spstr_d` gained the ivar arm (through
+`cr_scan_ivar_written_spstr`, the class's own write nodes), which is what the
+parameter pre-pass needs to hand `@buf` to a callee as `String | SpStr`; and the
+local-WRITE marking asks `cr_value_or_scan_is_spstr`, i.e. the emission-order
+predicate plus `cr_ivar_read_is_spstr` for that one shape only — a general
+pre-pass fallback there reclassified unrelated literals and exposed a
+`String#dup` share divergence. What a method RETURNS is not over-claimed: a tail
+that is an ivar read answers the emitted slot type (`String | SpStr`), not the
+handle alone, so `def sb = @s` no longer pins a caller's array `Array(SpStr)`
+(that claim turned `test_string_array_reader_value` PASS -> BUILDFAIL). Ruby's
+`String#=~` then needed its answer on the borrowed union: a receiver typed
+`String | SpStr` has no Crystal `=~` (Object#=~ answers nil), so a gated
+`sp_str_match_index` dispatches per arm and answers the match index
+(`test/share_strings_borrow`'s `Buf.matched`). Three REFUSED -> **PASS**
+(`str_param_borrow_beside`, `str_param_borrow_forward`, `share_strings_borrow`),
+byte-identical to CRuby, 3 REFUSED -> BUILDFAIL exposures at each program's next
+seam (`route_dispatch_instance_exec`'s missing `Object#instance_exec`,
+`string_chomp_scrub_rebind`, `string_concat_rebound_receiver`), 0 PASS
+regressions and 0 new DIFF over the 7-program manifest delta. Gate green
+(agree=118 refuse=17 diverge=0). Counts at HEAD: PASS 2,060 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,955.

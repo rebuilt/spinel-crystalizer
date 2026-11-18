@@ -3431,9 +3431,33 @@ rows, ledger agree=117 refuse=17 diverge=0). Counts at HEAD: **PASS 2,021 /
 DIFF 33 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,994**. Recorded in
 `experiments/2026-11-17-flattened-const-owner-path.md`.
 
+Status (iteration 20, 2026-11-17; driver iteration 20): the BORROWED HANDLE
+family — a local bound from a mutable-String ivar. Four programs refused at one
+`<<` line (`b = @buf; b << "e"`): `cr_value_is_spstr` cannot answer for an
+`InstanceVariableReadNode` at emission order and the PRE-PASS `cr_scan_is_spstr`
+had no arm for one, so `b` never joined `spstr_locals`. Pieces: the
+`cr_scan_is_spstr_d` ivar arm (through `cr_scan_ivar_written_spstr`) for the
+parameter pre-pass, the local-write marking asking
+`cr_value_or_scan_is_spstr` (the emission predicate plus `cr_ivar_read_is_spstr`
+for that ONE shape — a general pre-pass fallback there reclassified unrelated
+literals and exposed a `String#dup` share divergence), a method tail that is an
+ivar read NOT claiming the handle alone (it answers the emitted slot type
+`String | SpStr`; claiming more turned `test_string_array_reader_value`
+PASS->BUILDFAIL), and Ruby's `String#=~` index answer on the borrowed union
+(gated `sp_str_match_index`; Crystal's `Object#=~` answers nil). Three
+REFUSED->**PASS** (`str_param_borrow_beside`, `str_param_borrow_forward`,
+`share_strings_borrow`), byte-identical to CRuby; 3 REFUSED->BUILDFAIL exposures
+(`route_dispatch_instance_exec`, `string_chomp_scrub_rebind`,
+`string_concat_rebound_receiver`); 0 PASS regressions, 0 new DIFF over the
+7-program manifest delta; 0 new inventory rows. Gate green (build, refusal gate,
+manifest 2,204 emitted / 9,159, inventory 32 rows, ledger agree=118 refuse=17
+diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
+was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
+
 ## NEXT
-Counts at HEAD: **PASS 2,057 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
-6,961**, manifest **2,198 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,955**, manifest **2,204 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3448,96 +3472,26 @@ failing case.
 
 Next. Take ONE item.
 
-**Item C, third slice (the same container-element carrier, a GLOBAL slot).
-Start from `test/array_concat_capture_identity`, hand-patched `.cr` first as
-always:** it refuses at `$strings[0] << "!"` where `$strings = [+"a"]` — a GLOBAL
-whose slot holds an array literal of the mutable handle, so the element is the
-handle but the receiver is a global read, not a local's single write. The
-carrier helper (`sp_boxed_elem_shovel`/`uses_boxed_elem_shovel`) and the
-`cr_shovel_recv_boxed_elem` gate already exist: this is a new RECEIVER SPELLING
-for the same carrier, NOT a second dispatch helper. Measure how the emitted
-`$strings` slot is typed (`SpGlob` member; `cr_glob_spstr_recv` exists for the
-`<<`-on-a-global-string family) and whether the element read can reach the
-carrier at all; the program ALSO does a `concat` of two `to_ary` objects, so it
-may hold more than one seam. The second sibling, measured and NOT covered by
-iteration 19, is `test/route_dispatch_instance_exec` (`values[1] << "!"` over a
-literal mixing two `instance_exec` answers — no single `yield` body).
+**Item E, first slice (`instance_exec` on a class with no block-ivar reads).
+Start from `test/route_dispatch_instance_exec`, hand-patched `.cr` first as
+always:** after iteration 20 the program builds FURTHER and now stops at
+`undefined method 'instance_exec' for BorrowedResult` — Crystal's `Object` has no
+`instance_exec`, and iteration 872's arm only covered a class whose block reads
+an IVAR (the `CrGen.self_subst` spelling). `BorrowedResult` has no fields, so the
+arm emits nothing for it. Measure what a substitution-free `instance_exec` body
+must be (Ruby's `Object#instance_exec` rebinds `self` for the block; a block that
+reads no ivar and no bare method needs only its own value) and whether the
+`self_subst` spelling can be emitted once per class behind the existing pre-scan.
+The program's other three lines (`values[1] << "!"` over a mixed literal) are
+already covered by iteration 19/20's carrier work; the target is
+`test/route_dispatch_instance_exec` REFUSED(functionally BUILDFAIL)->PASS.
 
-**Item D (the block-parameter borrow family, if C stalls):**
-`test/str_param_borrow_beside`, `test/str_param_borrow_forward`,
-`test/share_strings_borrow`, `test/share_box_attr_reader_beside_def_reader` —
-all four refuse on the same `<<` line today, but each program also reads
-`getbyte`/`bytesize`/`=~` through the borrowed handle, so measure with a
-hand-patched `.cr` before designing.
+**Item D residual, if E stalls:** `test/share_box_attr_reader_beside_def_reader`
+still refuses at `names.each { |s| s << "?" }` (an element-parameter handle over
+an array a reader built), and `test/string_container_store_unaffected` needs the
+global poly-value-hash literal (`$g15 = {a: +"y"}`) plus the boxed-element
+operator dispatch — both PARKED shapes of the boxed-container model.
 
 Do NOT re-attempt the literal-receiver / literal-argument String mutator arm
 (measured corpus-dead at iteration 17: 14 sites, 0 programs refused solely on
 it; the argument variant changed the manifest by zero programs).
-
-Carried, still the frontier's big items, each PARKED with its measured unblock in
-BLOCKERS.md: an `instance variable with a poly/unknown type` (164), the
-exception-class catch mapping (176 — PARKED, measured 14 PASS for 34 new
-divergences, do NOT re-run that probe), pattern matching (79), lambda/proc (84),
-a keyword-argument hash in a positional position (51), and a call on a class
-value (30), plus `test/float_range_index_boxed` (the emitted-union-member /
-boxed-container model).
-
-MEASUREMENT FACTS CARRIED: **`expect_agree` is STRICTER than
-`expect_diverge`** — the diverge pin only prints an advisory NOTE when a case
-starts agreeing, the agree pin FAILs on any difference — so promoting a closed
-divergence means switching the pin, not deleting it; **the manifest delta of
-exactly N programs IS the regression proof** — run those N through
-`scripts/crystal_corpus.sh` and nothing else can move; **a new emitter arm must
-be gated on the scan flag it depends on**; **a prelude helper is unconditional**,
-so its manifest delta is the whole corpus and only a targeted re-run proves it;
-**baseline and results.txt rows are `STATUS<spaces>name`** (space-padded, NOT
-tab-separated, and the KEY is `test_<name>` while the FILE is `test/<name>.rb`);
-**credit a gain against HEAD, not against the committed baseline**; **emit and
-build from the same path**; the per-site refusal lines are
-`spinel-crystal-why: <text>` while the summary line is `unsupported=N`; the
-node-table `"parent"` REF is only a ConstantPath/`class`-style link (use
-`g->parent` / `an_parent_map`); an operator assignment's target reads like a
-plain receiver, so a single-write walk must exclude `foo=` messages; an answer
-that REPLACES a call drops the receiver subtree from `SPINEL_CRYSTAL_WHYS`; a
-StringNode keeps its bytes under `"content"`, not `"value"`; **a helper shared
-with a shipped rung belongs behind its OWN `uses_*` flag**; **`NoMethodError` is
-NOT a Crystal constant** — a raiser sets `g->uses_no_method_error = 1`; **a node
-walk over a local's single write must be depth-bounded**; **CRuby 4.0.9's
-`tr!`/`tr_s!` answer nil only when no character was TRANSLATED, and `delete!`
-intersects its selectors**; **a module-body constant write is scoped at the TOP
-level by the analyzer** (read the declaration's own position, not
-`comp_scope_of()->class_id`, to know its type); **the corpus oracle runs CRuby
-4.0.9 WITHOUT `--enable-frozen-string-literal`, so a String literal there is
-MUTABLE unless the FILE carries the pragma — `fzl` is NOT that fact**; **a
-`Reference`/`Object` cannot appear in a Crystal union, so a recorded object is
-boxed (`SpValue.new(SpBox.new(o))`); and a frozen raise must go through
-`SpFrz.raise_frz` so `FrozenError#receiver` is recorded at every site**; and **a
-container `freeze` inside a `Struct.new`/`Data.define` block is NOT claimed — its
-constant scoping diverges from CRuby**; and **`cr_scan_spstr_array_params` and
-`cr_scan_is_spstr` are the PRE-PASS spelling of "is this a mutable String?" —
-the emission-order `cr_value_is_spstr` cannot answer for an `attr_reader`
-before the class body has been emitted, which is what made the caller's
-declaration and the callee's parameter disagree**; and **a global written
-`||=`/`op=` is NOT claimed by `cr_glob_spstr_recv` (it vetoes those node kinds),
-and that widening is corpus-dead**; and **a String TRANSFORM's answer is a fresh
-MUTABLE String — when a slot the program appends to takes one, the store must
-wrap it (`cr_str_transform_value` + `cr_ivar_write_spstr_slot`)**; and **a
-UNION receiver does NOT distribute over Crystal overloads** (a `(SpStr, x)` and
-a `(SpValue, x)` overload plus a generic resolves to the GENERIC for
-`SpStr | SpValue`, so the carrier helper is one generic function with
-`is_a?` arms); and **an implicit superclass is NOT linked in the class table**
-(`cr_emitted_parent` answers -1 for a class with no written parent), so a
-`cr_method_scope_in_chain` walk that finds nothing must fall through to the core
-Object explicitly; and **a mixed-literal element read is typed POLY by the
-analyzer even when the index is a constant and the read is cast**, so a
-predicate about an element's OWNER must resolve the element's class from the
-literal (`cr_mixed_elem_class`), not from `comp_ntype` of the receiver.
-And: **a BARE call cannot be resolved by name when two classes define the name**
-(`Base#bc` and `Sub#bc` make `cr_callee_scope_of_node` answer NULL), so a scan
-inside a class body must use `cr_method_scope_in_chain` from
-`comp_scope_of(node)->class_id`; and **a flag consumed by the frozen-model block
-must be settled BEFORE that block**, which is why `cr_scan_spstr_params` moved
-ahead of it in iteration 19 (the flag set did not change: the manifest delta was
-exactly the one target program); and **a block's own parameters are the
-`"parameters"` ref of its BlockNode — `comp_scope_of(block)` may answer the
-ENCLOSING method scope** (so `nparams` on it is not the block's param count).

@@ -1066,6 +1066,9 @@ typedef struct {
   int uses_match_any;  /* match? on a poly receiver was emitted; the runtime
                           dispatch over String/Symbol/Regex/user objects is
                           appended then. */
+  int uses_str_match_index; /* `=~` on a `String | SpStr` receiver (a borrowed
+                          handle) was emitted; the index-answering helper is
+                          appended then (Crystal's Object#=~ answers nil). */
   int uses_match_pos;  /* String#match/Regexp#match with a POSITION argument was
                           emitted; the character-index offset helper (Ruby's
                           negative-from-end rule) is appended then. */
@@ -3534,6 +3537,7 @@ static int cr_read_mut_container(CrGen *g, int recv) {
    the answer every unrelated String gets. */
 #define CR_SCAN_DEPTH 16
 static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth);
+static int cr_scan_is_spstr(CrGen *g, int id, NameSet *locals);
 
 /* The value node of local `read`'s single write in its own scope, or -1 when
    the local has zero or several writes there. */
@@ -3767,6 +3771,23 @@ static int cr_str_elems_chomp_arg(CrGen *g, int id) {
   }
   TyKind t = comp_ntype(g->c, id);
   return t == TY_STRING || t == TY_STRBUF;
+}
+
+/* The emission-order marking of a local WRITE asks both spellings of "is this
+   value a mutable String?": one the emitter already knows (`+"a"`, a chained
+   shovel), or one resolved through the PRE-PASS (`b = @buf`, where the class
+   body was emitted before this statement and `spstr_locals` is still empty at
+   the declaration). Keeping this at the write site -- rather than teaching
+   `cr_value_is_spstr` that an ivar read IS a handle -- leaves a slot declared
+   `String | SpStr` classified as the UNION it is. */
+static int cr_value_or_scan_is_spstr(CrGen *g, int id) {
+  if (cr_value_is_spstr(g, id)) return 1;
+  /* The one shape the emitter cannot answer from emission order is a READ of a
+     mutable-String ivar: the class body is emitted before the statements that
+     bind their locals, so `b = @buf` needs the class predicate. Every other
+     value shape is the emitter's own (no general pre-pass fallback here, which
+     would reclassify unrelated literals). */
+  return cr_ivar_read_is_spstr(g, id);
 }
 
 /* The pure Struct class a `.class` receiver instantiates, when the emitter can
@@ -4214,6 +4235,17 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
     const char *n = nt_str(g->nt, id, "name");
     return n && nameset_has(&g->spstr_globs, n);
   }
+  /* A mutable-String IVAR's read IS the shared handle (`b = @buf; b << "e"`
+     appends to the field, and every alias sees it). The class body is emitted
+     before the statements that read it, so this asks the class's own write
+     nodes rather than the emission-order set. */
+  if (k == NK_InstanceVariableReadNode) {
+    const char *iv = nt_str(g->nt, id, "name");
+    Scope *sc = comp_scope_of(g->c, id);
+    int cid = (sc && sc->class_id >= 0) ? sc->class_id : -1;
+    return iv && cid >= 0 &&
+           cr_scan_ivar_written_spstr(g, cid, iv, locals, depth + 1);
+  }
   if (k == NK_CallNode) {
     const char *nm = nt_str(g->nt, id, "name");
     int recv = nt_ref(g->nt, id, "receiver");
@@ -4521,6 +4553,12 @@ static void cr_scan_spstr_params(CrGen *g) {
     int n = 0; const int *a = nt_arr(g->nt, sc->body, "body", &n);
     int last = n > 0 ? a[n - 1] : -1;
     int tail_spstr = last >= 0 && cr_scan_is_spstr(g, last, &locals);
+    /* A method whose tail is a mutable-String IVAR answers the emitted SLOT
+       type (`String | SpStr`, the declaration's own spelling), not the handle
+       alone, so it is not a definite SpStr: the emitter's reader questions go
+       through cr_scan_call_returns_spstr_ivar / cr_ivar_read_is_spstr. */
+    if (tail_spstr && nt_kind(g->nt, last) == NK_InstanceVariableReadNode)
+      tail_spstr = 0;
     /* A tail LOCAL bound to a `dup`/`clone` of a String-ish value that the same
        scope then mutates is exactly the mutable buffer the statement emitter
        spells `s = SpStr.new(...)` (see its dup arm), so the method answers an
@@ -17377,7 +17415,7 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         buf_puts(b, "nil");
         return;
       }
-      if (cr_value_is_spstr(g, val)) nameset_add(&g->spstr_locals, name);
+      if (cr_value_or_scan_is_spstr(g, val)) nameset_add(&g->spstr_locals, name);
       if (cr_value_default_hash_preserve(g, val)) nameset_add(&g->default_hashes, name);
       int mk = cr_value_mut_container(g, val);
       if (mk == 1) nameset_add(&g->spstr_arrays, name);
@@ -19734,6 +19772,12 @@ static int cr_arg_needs_nn(CrGen *g, int a, Scope *callee, int idx, int call) {
   if (!definite) return 0;
   if (cr_body_tests_local(g, callee->body, pn, 0)) return 0;
   if (cr_call_may_nil(g, a)) return 1;
+  /* The parameter is marked `String | SpStr` (a call site hands it the mutable
+     handle), so Crystal types the instantiation from the argument. A local the
+     nil analysis pinned nilable (`q = nil; q = +"x" if c`) then makes the body's
+     `s.length` a compile error, while Ruby's own receiver use raises at exactly
+     that point. Assert at the call, as the maybe-nil CALL form above does. */
+  if (cr_param_is_spstr(g, callee, pn) && cr_value_may_nil_arg(g, a, 0)) return 1;
   /* Ruby's String#slice! answers nil for its miss (`show(label, s.slice!(4, 0),
      s)`); a parameter whose body uses the value as a real receiver keeps its
      definite type, and Ruby's own use is what raises there, so the call
@@ -30618,6 +30662,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's `String#=~` answers the match's INDEX. A receiver whose emitted
+     type is the `String | SpStr` union (a borrowed mutable handle) has no
+     Crystal `=~` -- Object#=~ answers nil -- so the gated helper dispatches per
+     arm. Only a Regexp pattern is claimed (Ruby's String pattern is a
+     TypeError). */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "=~") &&
+      nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode &&
+      (cr_read_is_spstr_param(g, recv) || cr_read_may_spstr(g, recv) ||
+       cr_value_may_spstr(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_str_match_index = 1;
+    buf_puts(b, "sp_str_match_index(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A String|SpStr parameter's append dispatches on the runtime arm. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
       cr_read_is_spstr_param(g, recv)) {
@@ -39865,7 +39927,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       /* Track the Ruby-mutable String shapes so a later read can use SpStr's
          mutation methods without tripping the String-immutability gate. */
       if (name) {
-        if (cr_value_is_spstr(g, val)) nameset_add(&g->spstr_locals, name);
+        if (cr_value_or_scan_is_spstr(g, val)) nameset_add(&g->spstr_locals, name);
         if (cr_value_default_hash_preserve(g, val)) nameset_add(&g->default_hashes, name);
         int mk = cr_value_mut_container(g, val);
         if (mk == 1) nameset_add(&g->spstr_arrays, name);
@@ -50618,6 +50680,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  return nil if n == old\n"
     "  s.replace(n)\n"
+    "end\n\n");
+
+  if (g.uses_str_match_index) buf_puts(&b,
+    "def sp_str_match_index(s : String, re : Regex) : Int32?\n"
+    "  s =~ re\n"
+    "end\n"
+    "def sp_str_match_index(s : SpStr, re : Regex) : Int32?\n"
+    "  s.to_s =~ re\n"
     "end\n\n");
 
   if (g.uses_rb_bang_mut) {
