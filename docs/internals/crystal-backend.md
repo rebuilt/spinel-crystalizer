@@ -24296,3 +24296,23 @@ bound to `proc`/`lambda`/`->` whose body tail is a begin with a rescue or else
 clause — and routes `size`/`length` through `sp_len_any`. Gate green
 (agree=122 refuse=17 diverge=0). Counts at HEAD: PASS 2,097 / DIFF 33 /
 EXITDIFF 2 / BUILDFAIL 115 / REFUSED 6,912 (manifest 2,247 emitted / 9,159).
+
+2026-11-18 (loop run, iteration 33 — **Item G slice 3: a safe-navigated
+`Integer#step` keeps Ruby's nil**). One BUILDFAIL -> **PASS**
+(`test_step_stmt_receiver_before_begin_arg`, byte-identical to CRuby), manifest
+delta exactly that program. `n&.step(3) { |i| … }` on `n : Int64?` emitted
+`n.step(to: 3_i64)`, which Crystal rejects (`undefined method 'step' for Nil`);
+probed against CRuby 4.0.9, Ruby's `&.` answers nil, runs no block AND does not
+evaluate the arguments for every shape (`step(limit)`, `step(limit, by)`,
+`step(nil, by:)`, the blockless forms). The numeric `step` spellings (the
+descending blockless `step(limit)`, the non-numeric-`by:` ArgumentError helper,
+and the `tap`-wrapped value form) are now one helper,
+`cr_emit_numeric_step`, which takes an optional already-bound receiver spelling;
+the `step` arm wraps a safe-navigated Int/Float call as
+`(<recv>).try { |t| … }` with the receiver emitted nil-tolerantly. The POLY
+`step` arms (`sp_step0`/`sp_step1_i`/`sp_step2_i`) were measured and left
+untouched: all six other `&.step` corpus programs refuse at an unrelated
+construct first, so that wrap would move nothing. A 112-program `.step`-named
+subset reports 27 PASS / 1 BUILDFAIL / 84 REFUSED with 0 PASS regressions; gate
+green (agree=122 refuse=17 diverge=0). Counts at HEAD: PASS 2,098 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 114 / REFUSED 6,912 (manifest 2,247 emitted / 9,159).

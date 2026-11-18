@@ -1,5 +1,29 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 33 of this loop run — **Item G
+slice 3: a safe-navigated `Integer#step` keeps Ruby's nil**): one BUILDFAIL ->
+**PASS** (`test_step_stmt_receiver_before_begin_arg`, byte-identical to CRuby)
+over an emission delta of exactly that one program. `n&.step(3) { |i| … }` on
+`n : Int64?` emitted `n.step(to: 3_i64)`, which Crystal rejects (`undefined
+method 'step' for Nil`). Probed on `ruby 4.0.9`: Ruby's `&.` answers nil, runs
+no block AND does not evaluate the arguments for every shape (`step(limit)`,
+`step(limit, by)`, `step(nil, by:)`, the blockless forms). The numeric `step`
+spellings (the descending blockless `step(limit)`, the non-numeric-`by:`
+ArgumentError helper, and the `tap`-wrapped value form) are now one helper,
+`cr_emit_numeric_step`, which takes an optional already-bound receiver
+spelling; the `step` arm wraps a safe-navigated Int/Float call as
+`(<recv>).try { |t| … }` with the receiver emitted nil-tolerantly
+(`g->nil_ok = 1`). The POLY `step` arms (`sp_step0`/`sp_step1_i`/`sp_step2_i`)
+were measured and left untouched: all six other `&.step` corpus programs
+refuse at an unrelated construct first (a numbered block parameter, a `**hv`
+keyword splat, a keyword-argument hash in a positional position, a
+compiler-synthesized helper call), so that wrap would move nothing. A
+112-program `.step`-named subset reports 27 PASS / 1 BUILDFAIL / 84 REFUSED with
+0 PASS regressions (the BUILDFAIL, `test_srange_step_enum_roots`, is already
+BUILDFAIL in the baseline); gate green (agree=122 refuse=17 diverge=0). Counts
+at HEAD: **PASS 2,098 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 114 / REFUSED 6,912**,
+manifest **2,247 emitted / 9,159**.
+
 Last updated: 2026-11-18 (driver iteration 32 of this loop run — **Item G
 slice 2: a `begin` used as a VALUE emits its body tail in value position**): one
 BUILDFAIL -> **PASS** (`test_proc_iterator_ends_value_begin`, byte-identical to
@@ -3772,7 +3796,7 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,097 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 115 / REFUSED
+Counts at HEAD: **PASS 2,098 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 114 / REFUSED
 6,912**, manifest **2,247 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
@@ -3781,9 +3805,10 @@ only a driver-owned full run may re-baseline. **One inventory row is OWED at
 the next adoption** for iteration 30's remaining REFUSED->DIFF exposure
 (`test_gc_root_fixed_param_arg`; its constructor boxes its arguments, so
 `visit`'s `is_a?` chain answers 0 -- the boxed-ivar dispatch family).
-`test_proc_iterator_ends_value_begin` is now PASS, so its row is NOT added. The
-six REFUSED->BUILDFAIL exposures are each at that program's next seam and need
-no row.
+`test_proc_iterator_ends_value_begin` and
+`test_step_stmt_receiver_before_begin_arg` are now PASS, so neither row is
+added. The iteration-30 REFUSED->BUILDFAIL exposures are each at that program's
+next seam and need no row.
 
 The driver's full run `20261117-054040` (PASS 2,018 / DIFF 35, gate rc 1 on
 `test_issue_3016`/`test_issue_3116`) remains **NOT adoptable**; both programs
@@ -3793,20 +3818,40 @@ failing case.
 
 Next. Take ONE item.
 
-**Item G slice 3 -- a SAFE-NAVIGATED `Integer#step` on a nilable receiver must
-keep Ruby's nil.** Iteration 32 closed the begin-value rung (`g->begin_value`:
-a begin used as a value names its body/rescue/else tail as a value-only
-`g->fold_tail`, and `cr_call_returns_begin_union` routes `size`/`length` on a
-proc `.call` whose begin arms disagree through `sp_len_any`). The iteration-30
-exposure `test_step_stmt_receiver_before_begin_arg` is now the next seam and it
-is NOT the begin value: `def d(n); n&.step(3) { |i| }` emits `n.step(to: 3)` for
-`n : Int64?`, and Crystal rejects `undefined method 'step' for Nil` (measured
-at `/tmp/exp/beginval/step.cr:1809`). The `step` special arm has to honour
-`nt_safe_nav`, answering nil (and running no block) for a nil receiver --
-probe the `n&.step(to:)`, `n&.step(nil, by:)` and `n&.step` (no args) shapes
-against CRuby first. Then re-run the 20-program iteration-30 set, the ledger,
-and the 146-program `instance_exec` family if the arm is shared. One item, one
-seam.
+**Item H -- a call on a UNION receiver that no member answers raises Ruby's
+`NoMethodError`.** Anchor program: `test_proc_unknown_tail_raise` (17 lines,
+`# spinel: int64`). Iteration 33 closed the safe-nav `step` rung; the
+proc/lambda family now reads 14 PASS (of the 20 programs iteration 30 touched)
+and four BUILDFAILs, each measured at its FIRST build error this turn:
+
+| program | first build error |
+|---|---|
+| `test_proc_unknown_tail_raise` | `undefined method 'no_such_method_here' for Int64 (compile-time type is (Int64 \| String))` |
+| `test_boxed_pair_sym_proc_in_proc` | `type must be (Int64 \| Nil), not (Array(Int64) \| Int64 \| Nil)` |
+| `test_regex_capture_scan_toproc_count` | `undefined method 'zero' for SpValue.class` |
+| `test_fallback_block_gets_the_missing_key` | `undefined method '<<' for String` (`n__bp633.<<("?")` -- the parked mutable-String PARAMETER model, not a rung of its own) |
+
+`test_proc_unknown_tail_raise`: `x = [1, "a"].sample` then
+`g = -> { x.no_such_method_here }`, and the program prints `e.class` from the
+rescue. CRuby raises `NoMethodError` for BOTH union members, so the emission
+only has to raise it (the message text is not printed). Measure first: which
+kinds' own method tables are consulted, whether `cr_any_instance_method_named`
+already answers "no kind in the union defines it", and whether the gated
+`uses_no_method_error` helper (a `class NoMethodError` is already emitted by
+some rungs) can carry a `<Class>`-naming raise. A user class inside the union
+that DOES define the name must keep its dispatch -- so the arm may only claim a
+union whose every member is a builtin kind lacking the name, and whose program
+defines no method of that name. If the measurement shows that is not cheap,
+fall back to `test_regex_capture_scan_toproc_count` (`SpValue.class` compared
+with `0` -- a boxed `.class` value test, which may already be one arm short in
+`cr_class_of_boxed`) and record the union-receiver finding in
+`experiments/`.
+
+**Also measured this turn (do not re-measure):** the POLY safe-nav `step`
+residual (`sp_step0`/`sp_step1_i`/`sp_step2_i` on a nil receiver) moves no
+corpus program -- all six other `&.step` programs refuse earlier -- so it stays
+parked with the note in
+`experiments/2026-11-18-safe-nav-step.md`.
 
 **Iteration 30's lambda rules to keep:** a lambda's `.call` count must equal the
 literal's arity exactly (Ruby strictness; no nil-filling), a numbered-parameter
@@ -3815,8 +3860,7 @@ program defines no `lambda` method, and `cr_emit_proc_literal` MUST set
 `g->tail_value` to the body's tail (without it a self-returning iterator tail
 answers nil). Do not claim a lambda whose body uses an outer local with a
 poly/union type, whose String block parameter is mutated, or whose program has a
-boxed constructor argument -- those are the measured REFUSED->BUILDFAIL/DIFF
-exposures above and they belong to the boxed-container / mutable-String models.
+boxed constructor argument.
 
 **Item D residual (unchanged, PARKED):**
 `test/share_box_attr_reader_beside_def_reader` still refuses at
@@ -3859,3 +3903,9 @@ used as a value names its body/rescue/else tail as `fold_tail`, NOT
 `id == tail_value || id == fold_tail`), and `cr_call_returns_begin_union` (keep
 it NARROW -- the broad `TY_POLY && !cr_node_is_spvalue` union-size arm measured
 6 PASS->DIFF and was reverted).
+
+Iteration 33 added: `cr_emit_numeric_step` owns every numeric `step` spelling
+and takes an optional already-bound receiver spelling; a safe-navigated
+Int/Float `step` MUST be wrapped as `(<recv>).try { |t| … }` (nil answers nil,
+no argument or block evaluated). Keep the value-position `tap` wrap and its
+`__spstnN_b` block parameter name.

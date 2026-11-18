@@ -27533,6 +27533,99 @@ static int cr_call_returns_begin_union(CrGen *g, int recv) {
          nt_ref(g->nt, tail, "else_clause") >= 0;
 }
 
+/* Ruby's Numeric#step(limit, step) takes positional bounds; Crystal's step
+   takes named `to:` / `by:` (and `Int#step` takes no positional argument at
+   all), so every numeric `step` spelling is written here. `rv` names a receiver
+   already bound to a local -- the safe-navigation arm spells the call inside a
+   `try` block over its own temp -- and NULL emits `recv` in place. Answers 1
+   when the call is claimed. */
+static int cr_emit_numeric_step(CrGen *g, int recv, const char *rv,
+                                int argc, const int *argv, int block,
+                                Buf *b) {
+  TyKind rt = comp_ntype(g->c, recv);
+  /* Ruby's Integer#step(limit) with no explicit step defaults to +1 and
+     yields NOTHING when limit < self; Crystal's step infers the direction
+     from the limit and descends (5.step(1) walked 5,4,3,2,1). Bind both
+     operands once and pick an empty iterator on the descending side. The
+     block form keeps the native step (its direction bug is separate). */
+  if (rt == TY_INT && argc == 1 && block < 0) {
+    char ra[48], rb[48];
+    int t = g->tmp_seq++;
+    snprintf(ra, sizeof ra, "__sp_st%d_a", t);
+    snprintf(rb, sizeof rb, "__sp_st%d_b", t);
+    buf_printf(b, "(%s = ", ra);
+    if (rv) buf_puts(b, rv); else cr_emit_recv(g, recv, b);
+    buf_printf(b, "\n%s = ", rb);
+    cr_emit_expr(g, argv[0], b);
+    buf_printf(b, "\n%s > %s ? %s.downto(%s + 1_i64) : %s.step(to: %s))",
+               ra, rb, ra, ra, ra, rb);
+    return 1;
+  }
+  /* Ruby's numeric step with a non-numeric STEP operand compares it with 0
+     and raises ArgumentError; Crystal's `step(by:)` rejects the type at
+     compile time, so the guaranteed raise is spelled by a gated helper. */
+  if ((rt == TY_INT || rt == TY_FLOAT) && argc == 2 && block >= 0) {
+    TyKind sbt = comp_ntype(g->c, argv[1]);
+    int snum = sbt == TY_INT || sbt == TY_FLOAT || sbt == TY_BIGINT ||
+               sbt == TY_POLY || sbt == TY_UNKNOWN || cr_is_poly(sbt);
+    if (!snum) {
+      g->uses_step_bad = 1;
+      buf_puts(b, "sp_step_bad(");
+      if (rv) buf_puts(b, rv); else cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
+  if (rt == TY_INT || rt == TY_FLOAT) {
+    /* Ruby's `step` with a block answers the RECEIVER, and Crystal's answers
+       nil. The value position wraps this arm's OWN keyword spelling in `tap`
+       (the generic self-return wrap cannot: it re-emits the raw positional
+       arguments, which Crystal's `Int#step` rejects). Only a block that
+       cannot BREAK needs the wrap -- a break already propagates its value
+       through Crystal's own block. */
+    int st_tap = block >= 0 && g->cur_ctx.value == 1 &&
+                 !cr_subtree_has_kind(g, block, NK_BreakNode);
+    if (st_tap && rv) {
+      /* The safe-navigation arm already bound the receiver once. */
+      char stb2[56];
+      snprintf(stb2, sizeof stb2, "%s_b", rv);
+      buf_printf(b, "%s.tap { |%s| %s.step(to: ", rv, stb2, stb2);
+      if (argc == 2) { cr_emit_expr(g, argv[0], b); buf_puts(b, ", by: "); cr_emit_expr(g, argv[1], b); }
+      else cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, "step");
+      buf_puts(b, " }");
+      return 1;
+    }
+    if (st_tap) {
+      char stt[48], stb[48];
+      snprintf(stt, sizeof stt, "__spst%d", g->tmp_seq++);
+      snprintf(stb, sizeof stb, "__spst%d_b", g->tmp_seq++);
+      buf_printf(b, "(%s = ", stt);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, "; %s.tap { |%s| %s.step(to: ", stt, stb, stb);
+      if (argc == 2) { cr_emit_expr(g, argv[0], b); buf_puts(b, ", by: "); cr_emit_expr(g, argv[1], b); }
+      else cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, "step");
+      buf_puts(b, " } )");
+      return 1;
+    }
+    if (rv) buf_puts(b, rv); else cr_emit_recv(g, recv, b);
+    buf_puts(b, ".step(to: ");
+    if (argc == 2) { cr_emit_expr(g, argv[0], b); buf_puts(b, ", by: "); cr_emit_expr(g, argv[1], b); }
+    else cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    if (block >= 0) cr_emit_block(b, g, block, 0, recv, "step");
+    return 1;
+  }
+  return 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
@@ -35838,77 +35931,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   }
 
   /* Ruby's Numeric#step(limit, step) takes positional bounds; Crystal's step
-     takes named `to:` / `by:`. */
+     takes named `to:` / `by:`. A SAFE-NAVIGATED `n&.step(...)` runs nothing and
+     answers nil when the receiver is nil -- and Ruby does not evaluate the
+     arguments either -- so it sits inside a `try` over the receiver, which is
+     also the only spelling Crystal accepts for a nilable receiver (`undefined
+     method 'step' for Nil` otherwise). */
   if (recv >= 0 && sp_streq(name, "step") && (argc == 1 || argc == 2)) {
     TyKind rt = comp_ntype(g->c, recv);
-    /* Ruby's Integer#step(limit) with no explicit step defaults to +1 and
-       yields NOTHING when limit < self; Crystal's step infers the direction
-       from the limit and descends (5.step(1) walked 5,4,3,2,1). Bind both
-       operands once and pick an empty iterator on the descending side. The
-       block form keeps the native step (its direction bug is separate). */
-    if (rt == TY_INT && argc == 1 && block < 0) {
-      char ra[48], rb[48];
-      int t = g->tmp_seq++;
-      snprintf(ra, sizeof ra, "__sp_st%d_a", t);
-      snprintf(rb, sizeof rb, "__sp_st%d_b", t);
-      buf_printf(b, "(%s = ", ra);
+    if (nt_safe_nav(g->nt, id) && (rt == TY_INT || rt == TY_FLOAT)) {
+      char vt[48];
+      snprintf(vt, sizeof vt, "__spstn%d", g->tmp_seq++);
+      int savsn = g->nil_ok;
+      g->nil_ok = 1;
       cr_emit_recv(g, recv, b);
-      buf_printf(b, "\n%s = ", rb);
-      cr_emit_expr(g, argv[0], b);
-      buf_printf(b, "\n%s > %s ? %s.downto(%s + 1_i64) : %s.step(to: %s))",
-                 ra, rb, ra, ra, ra, rb);
+      g->nil_ok = savsn;
+      buf_printf(b, ".try { |%s| ", vt);
+      cr_emit_numeric_step(g, recv, vt, argc, argv, block, b);
+      buf_puts(b, " }");
       return 1;
     }
-    /* Ruby's numeric step with a non-numeric STEP operand compares it with 0
-       and raises ArgumentError; Crystal's `step(by:)` rejects the type at
-       compile time, so the guaranteed raise is spelled by a gated helper. */
-    if ((rt == TY_INT || rt == TY_FLOAT) && argc == 2 && block >= 0) {
-      TyKind sbt = comp_ntype(g->c, argv[1]);
-      int snum = sbt == TY_INT || sbt == TY_FLOAT || sbt == TY_BIGINT ||
-                 sbt == TY_POLY || sbt == TY_UNKNOWN || cr_is_poly(sbt);
-      if (!snum) {
-        g->uses_step_bad = 1;
-        buf_puts(b, "sp_step_bad(");
-        cr_emit_recv(g, recv, b);
-        buf_puts(b, ", ");
-        cr_emit_expr(g, argv[0], b);
-        buf_puts(b, ", ");
-        cr_emit_expr(g, argv[1], b);
-        buf_puts(b, ")");
-        return 1;
-      }
-    }
-    if (rt == TY_INT || rt == TY_FLOAT) {
-      /* Ruby's `step` with a block answers the RECEIVER, and Crystal's answers
-         nil. The value position wraps this arm's OWN keyword spelling in `tap`
-         (the generic self-return wrap cannot: it re-emits the raw positional
-         arguments, which Crystal's `Int#step` rejects). Only a block that
-         cannot BREAK needs the wrap -- a break already propagates its value
-         through Crystal's own block. */
-      int st_tap = block >= 0 && g->cur_ctx.value == 1 &&
-                   !cr_subtree_has_kind(g, block, NK_BreakNode);
-      char stt[48], stb[48];
-      if (st_tap) {
-        snprintf(stt, sizeof stt, "__spst%d", g->tmp_seq++);
-        snprintf(stb, sizeof stb, "__spst%d_b", g->tmp_seq++);
-        buf_printf(b, "(%s = ", stt);
-        cr_emit_recv(g, recv, b);
-        buf_printf(b, "; %s.tap { |%s| %s.step(to: ", stt, stb, stb);
-        if (argc == 2) { cr_emit_expr(g, argv[0], b); buf_puts(b, ", by: "); cr_emit_expr(g, argv[1], b); }
-        else cr_emit_expr(g, argv[0], b);
-        buf_puts(b, ")");
-        cr_emit_block(b, g, block, 0, recv, name);
-        buf_puts(b, " } )");
-        return 1;
-      }
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, ".step(to: ");
-      if (argc == 2) { cr_emit_expr(g, argv[0], b); buf_puts(b, ", by: "); cr_emit_expr(g, argv[1], b); }
-      else cr_emit_expr(g, argv[0], b);
-      buf_puts(b, ")");
-      if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
-      return 1;
-    }
+    if (cr_emit_numeric_step(g, recv, NULL, argc, argv, block, b)) return 1;
   }
 
   /* A blockless each_index / each_cons / each_slice is a lazy Iterator in
