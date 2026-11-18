@@ -1,31 +1,21 @@
 # Loop state
 
-Last updated: 2026-11-17 (driver iteration 19 of this loop run — the **boxed
-element carrier's second PRODUCER** (Item C, next slice):
-`test/dispatched_yield_element` REFUSED -> **PASS**, byte-identical to CRuby).
-The element is a `yield` in a dispatched base method (`def go(s) = [bc { s }]`),
-so the emitted element union is `String | SpStr` (not `SpValue | SpStr`), and
-the gate had to recognise a new PRODUCER of the same carrier, not a new dispatch
-spelling: `cr_value_literal_array` follows the local's single write to a user
-method whose whole body is one array literal, `cr_elem_answers_handle` accepts
-an element that is a dispatched call whose callee is exactly `yield` with a
-block answering a parameter marked `String | SpStr` (a BARE call is resolved
-through the enclosing class chain — two classes define `bc` — and a block with
-its own parameters is excluded), and the claim stays exact by requiring the
-read's CONSTANT index to name that element (a plain String at another index
-would take the helper's frozen-String arm where Ruby's String is mutable).
-`cr_scan_spstr_params` MOVED ahead of the frozen-model block so
-`uses_frozen_error` is settled before the model is written; the flag set is
-unchanged, and the manifest delta is EXACTLY the one target program. 0 PASS
-regressions over a 164-program `] <<` subset. Recorded in
-`experiments/2026-11-17-boxed-element-carrier-yield.md`. Counts at HEAD: **PASS
-2,057 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,961**, manifest
-2,198 emitted / 9,159.
-The two measured siblings are NOT covered by this slice and are the next
-candidates: `test/route_dispatch_instance_exec` (`values[1] << "!"` over a
-literal mixing two `instance_exec` answers — no single `yield` body) and
-`test/array_concat_capture_identity` (`$strings[0] << "!"` on a GLOBAL array
-slot).
+Last updated: 2026-11-17 (driver iteration 21 of this loop run — **Item E first
+slice: zero-argument `instance_exec`**): `test/route_dispatch_instance_exec` and
+`test/instance_exec_cached_candidates` REFUSED -> **PASS**, byte-identical to
+CRuby. The 872 `instance_eval`/`instance_exec` arm only claimed `instance_exec`
+with `argc >= 1`, so a zero-argument call fell through to a plain Crystal call
+(`undefined method 'instance_exec' for BorrowedResult`); Ruby's zero-argument
+form is the `instance_eval` shape (SELF rebound, no block parameters) and the
+arm already had that branch, so the condition is now
+`(instance_eval || instance_exec)` with the `pn != argc` arity check unchanged.
+An ivar-reading block keeps its named refusal. Manifest delta is EXACTLY two
+programs; 0 PASS regressions over the 108-program `instance_exec` subset.
+Recorded in `experiments/2026-11-17-instance-exec-zero-args.md`. Counts at HEAD:
+**PASS 2,061 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,954**, manifest
+2,205 emitted / 9,159.
+That leaves the same program's `receivers[1].instance_exec` sibling family
+closed; the measured next candidates are listed in `## NEXT`.
 
 Earlier — last updated: 2026-11-17 (driver iteration 18 of this loop run — the
 **boxed-element carrier** (Item C, first slice): `test/route_object_ivar`
@@ -3456,8 +3446,8 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
-6,955**, manifest **2,204 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,061 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,954**, manifest **2,205 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3472,19 +3462,24 @@ failing case.
 
 Next. Take ONE item.
 
-**Item E, first slice (`instance_exec` on a class with no block-ivar reads).
-Start from `test/route_dispatch_instance_exec`, hand-patched `.cr` first as
-always:** after iteration 20 the program builds FURTHER and now stops at
-`undefined method 'instance_exec' for BorrowedResult` — Crystal's `Object` has no
-`instance_exec`, and iteration 872's arm only covered a class whose block reads
-an IVAR (the `CrGen.self_subst` spelling). `BorrowedResult` has no fields, so the
-arm emits nothing for it. Measure what a substitution-free `instance_exec` body
-must be (Ruby's `Object#instance_exec` rebinds `self` for the block; a block that
-reads no ivar and no bare method needs only its own value) and whether the
-`self_subst` spelling can be emitted once per class behind the existing pre-scan.
-The program's other three lines (`values[1] << "!"` over a mixed literal) are
-already covered by iteration 19/20's carrier work; the target is
-`test/route_dispatch_instance_exec` REFUSED(functionally BUILDFAIL)->PASS.
+**Item E, second slice (why the other `instance_exec` programs still refuse).
+Measured at HEAD over the 108-program `instance_exec` subset (5 PASS / 103
+REFUSED): 18 programs' FIRST obstacle is the arm's own refusal
+`instance_eval/instance_exec with a block this backend cannot rebind (an
+instance variable, an optional/rest parameter, an arity mismatch or an unmapped
+argument type)`; the runner-up first obstacles are the unrelated poly-ivar
+(13), `&b` block parameter (11) and keyword/rest parameter (10) families.
+NO program is refused solely on that message, so the slice is a rung, not a
+one-line lift.** Start by hand-patching `test/instance_exec_lenient_arity` and
+`test/instance_exec_autosplat` (both in that 18): their blocks read `@v` on the
+receiver, so the arm's ivar refusal and Ruby's LENIENT block arity (surplus
+args dropped, a param with no arg binds nil, a single Array arg destructured
+across 2+ params — Ruby's block autosplat, which the C backend already models
+for blocks) are the two measured pieces. Decide whether an ivar-reading
+substitution-free block is expressible (the temp's ivars are not reachable in
+Crystal, so this may need the class's own reader or a per-class `sp_…` accessor)
+before writing any code; if the ivar piece is not expressible, split arity out
+and measure the arity-only subset first.
 
 **Item D residual, if E stalls:** `test/share_box_attr_reader_beside_def_reader`
 still refuses at `names.each { |s| s << "?" }` (an element-parameter handle over

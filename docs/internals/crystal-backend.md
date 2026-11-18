@@ -23979,3 +23979,18 @@ seam (`route_dispatch_instance_exec`'s missing `Object#instance_exec`,
 regressions and 0 new DIFF over the 7-program manifest delta. Gate green
 (agree=118 refuse=17 diverge=0). Counts at HEAD: PASS 2,060 / DIFF 32 /
 EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,955.
+
+Phase 2026-11-17 (iteration 21): `instance_exec` with NO arguments. The 872
+`instance_eval`/`instance_exec` arm required `argc >= 1` for `instance_exec`, so
+a zero-argument `recv.instance_exec { ... }` fell through to a plain Crystal call
+and `Object` has no `instance_exec` (`route_dispatch_instance_exec`'s
+`BorrowedResult`). Ruby's zero-argument form is the `instance_eval` shape — SELF
+rebound, no block parameters — and the arm already had that branch, so the
+condition is now `(instance_eval || instance_exec)` with the `pn != argc` arity
+check unchanged. A block that reads an instance variable still takes the named
+refusal. Two REFUSED -> **PASS** (`route_dispatch_instance_exec`,
+`instance_exec_cached_candidates`), byte-identical to CRuby, on a manifest delta
+of exactly those two programs; 0 PASS regressions over the 108-program
+`instance_exec` subset and 0 new DIFF. Gate green (agree=118 refuse=17
+diverge=0). Counts at HEAD: PASS 2,061 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
+REFUSED 6,954.

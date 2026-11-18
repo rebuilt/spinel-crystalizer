@@ -29122,8 +29122,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
      the named refusal. */
   if (recv >= 0 && name && block >= 0 &&
       nt_kind(g->nt, block) == NK_BlockNode &&
-      ((sp_streq(name, "instance_eval") && argc == 0) ||
-       (sp_streq(name, "instance_exec") && argc >= 1)) &&
+      (sp_streq(name, "instance_eval") || sp_streq(name, "instance_exec")) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     int bparams = nt_ref(g->nt, block, "parameters");
     int inner = bparams >= 0 ? nt_ref(g->nt, bparams, "parameters") : -1;
