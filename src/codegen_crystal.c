@@ -27039,8 +27039,30 @@ static int cr_ie_bare_calls_ok(const NodeTable *nt, Compiler *c, int id,
   return 1;
 }
 
-static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
-  int id = c->id; const char *name = c->name; int recv = c->recv;
+/* A keyword parameter's DEFAULT expression is emitted in the enclosing scope,
+   just before the lambda, while Ruby evaluates it with `self` rebound to the
+   receiver. A bare call, `self` or an instance variable there would bind to
+   the enclosing scope instead, so those defaults keep the named refusal; a
+   literal, a local read and a received method are evaluated identically. */
+static int cr_ie_default_static(const NodeTable *nt, int id, int depth) {
+  if (id < 0) return 1;
+  if (depth > 16) return 0;
+  NodeKind k = nt_kind(nt, id);
+  if (k == NK_SelfNode || k == NK_InstanceVariableReadNode ||
+      k == NK_InstanceVariableWriteNode)
+    return 0;
+  if (k == NK_CallNode && nt_ref(nt, id, "receiver") < 0) return 0;
+  for (int i = 0; i < nt_num_refs(nt, id); i++)
+    if (!cr_ie_default_static(nt, nt_ref_at(nt, id, i), depth + 1)) return 0;
+  for (int i = 0; i < nt_num_arrs(nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (!cr_ie_default_static(nt, a[j], depth + 1)) return 0;
+  }
+  return 1;
+}
+
+static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
   if (cr_range_count_arg_raise(g, name, recv, argc, argv, b)) return 1;
@@ -29492,15 +29514,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     int inner = bparams >= 0 ? nt_ref(g->nt, bparams, "parameters") : -1;
     int pn = 0;
     const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
-    int on = 0, rest = -1, postn = 0, kwn = 0;
+    int on = 0, rest = -1, postn = 0, kwn = 0, kwr = -1;
+    const int *kws = NULL;
     if (inner >= 0) {
       nt_arr(g->nt, inner, "optionals", &on);
       nt_arr(g->nt, inner, "posts", &postn);
-      nt_arr(g->nt, inner, "keywords", &kwn);
+      kws = nt_arr(g->nt, inner, "keywords", &kwn);
       rest = nt_ref(g->nt, inner, "rest");
+      kwr = nt_ref(g->nt, inner, "keyword_rest");
     }
+    /* Ruby passes the call's literal `key:` arguments to the block as a
+       trailing Hash; the block's keyword parameters then bind by NAME from
+       it. The keyword hash is the last argument and is not a positional value
+       the block receives. */
+    int kwh = nt_argv_kwh(g->nt, argv, argc);
+    int npos = argc - (kwh >= 0 ? 1 : 0);
     /* The values the block receives: instance_eval yields the receiver. */
-    int nvals = is_eval ? 1 : argc;
+    int nvals = is_eval ? 1 : npos;
     int ok = 1;
     /* A numbered (`_1`) or `it` parameter has no named binding node the
        emitter can resolve, so it keeps the refusal. */
@@ -29508,8 +29538,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       const char *bpty = bparams >= 0 ? nt_type(g->nt, bparams) : NULL;
       if (bpty && !sp_streq(bpty, "BlockParametersNode")) ok = 0;
     }
-    if (on > 0 || postn > 0 || rest >= 0 || kwn > 0) ok = 0;
-    if (argc > 4 || pn > 4) ok = 0;
+    if (on > 0 || postn > 0 || rest >= 0 || kwr >= 0) ok = 0;
+    if (npos > 4 || argc > 5 || pn > 4 || kwn > 4) ok = 0;
     /* Ruby's block auto-splat spreads a single Array value over two or more
        parameters; only a value that cannot be an Array avoids it. When the
        value is an Array literal of KNOWN length covering every parameter,
@@ -29532,6 +29562,37 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         if (splat < 0) ok = 0;
       }
     }
+    /* Each keyword parameter binds from the call's literal `key: value` pairs
+       by name: a supplied key takes its value, an omitted OPTIONAL key falls
+       back to the parameter's default expression, and an omitted required key
+       (Ruby binds nil, which the typed lambda cannot spell) keeps the
+       refusal. A `**h` at the call or in the block, a non-symbol key or a
+       computed key keeps it too. The analyzer renames a block's keyword
+       parameter (`k__bp19`), so the lookup goes through the record of the
+       written name. */
+    int kvals[4], kdef[4];
+    for (int i = 0; i < 4; i++) { kvals[i] = -1; kdef[i] = 0; }
+    if (ok && kwn > 0) {
+      int en = 0;
+      const int *els = kwh >= 0 ? nt_arr(g->nt, kwh, "elements", &en) : NULL;
+      if (kwh < 0) ok = 0;
+      for (int e = 0; ok && e < en; e++)
+        if (nt_kind(g->nt, els[e]) != NK_AssocNode ||
+            nt_kind(g->nt, nt_ref(g->nt, els[e], "key")) != NK_SymbolNode)
+          ok = 0;
+      for (int i = 0; ok && i < kwn; i++) {
+        const char *knm = nt_str(g->nt, kws[i], "name");
+        if (!knm) { ok = 0; break; }
+        kvals[i] = ie_kwhash_value(g->c, kwh, knm);
+        if (kvals[i] < 0 &&
+            nt_kind(g->nt, kws[i]) == NK_OptionalKeywordParameterNode) {
+          kvals[i] = nt_ref(g->nt, kws[i], "value");
+          kdef[i] = 1;
+        }
+        if (kvals[i] < 0) ok = 0;
+        else if (kdef[i] && !cr_ie_default_static(g->nt, kvals[i], 0)) ok = 0;
+      }
+    }
     int rcid = -1;
     {
       TyKind rrt = comp_ntype(g->c, recv);
@@ -29543,7 +29604,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     if (ok && cr_subtree_has_kind(g, block, NK_InstanceVariableReadNode)) {
       if (rcid < 0 || !cr_ie_ivars_ok(g, block, rcid, 0)) ok = 0;
     }
-    Buf lty[4]; memset(lty, 0, sizeof lty);
+    Buf lty[4], kty[4]; memset(lty, 0, sizeof lty); memset(kty, 0, sizeof kty);
     if (ok) {
       if (splat >= 0) {
         for (int i = 0; i < pn && i < 4; i++)
@@ -29553,9 +29614,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
           if (!cr_map_type(g, comp_ntype(g->c, is_eval ? recv : argv[i]), &lty[i]))
             ok = 0;
       }
+      for (int i = 0; i < kwn && i < 4 && kvals[i] >= 0; i++)
+        if (!cr_map_type(g, comp_ntype(g->c, kvals[i]), &kty[i])) ok = 0;
     }
     if (!ok) {
-      for (int i = 0; i < 4; i++) free(lty[i].p);
+      for (int i = 0; i < 4; i++) { free(lty[i].p); free(kty[i].p); }
       cr_mark_unsupported(g, id, "instance_eval/instance_exec with a block this "
                                  "backend cannot rebind (an instance variable "
                                  "write, an optional/rest/keyword parameter, an "
@@ -29570,15 +29633,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     snprintf(stm, sizeof stm, "__spie%d", t);
     buf_printf(b, "(begin; %s = ", stm);
     cr_emit_recv(g, recv, b);
-    /* Ruby evaluates the receiver, then every argument, then the body; a
-       surplus argument is bound to a temp and dropped. */
-    char ats[4][24];
-    for (int i = 0; i < argc && i < 4; i++) {
+    /* Ruby evaluates the receiver, then every positional argument, then the
+       keyword values, then the body; a surplus argument is bound to a temp and
+       dropped. */
+    char ats[4][24], kts[4][24];
+    for (int i = 0; i < npos && i < 4; i++) {
       snprintf(ats[i], sizeof ats[i], "__spie%da%d", t, i);
       buf_printf(b, "; %s = ", ats[i]);
       cr_emit_expr(g, argv[i], b);
     }
-    if (pn == 0) {
+    for (int i = 0; i < kwn && i < 4; i++) {
+      snprintf(kts[i], sizeof kts[i], "__spie%dk%d", t, i);
+      buf_printf(b, "; %s = ", kts[i]);
+      cr_emit_expr(g, kvals[i], b);
+    }
+    if (pn == 0 && kwn == 0) {
       buf_puts(b, "; ");
     } else {
       buf_puts(b, "; ->(");
@@ -29586,6 +29655,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         buf_printf(b, "%s%s : %s", i ? ", " : "",
                    cr_local(nt_str(g->nt, preq[i], "name")),
                    (splat >= 0 || i < nvals) && lty[i].p ? lty[i].p : "Nil");
+      for (int i = 0; i < kwn && i < 4; i++)
+        buf_printf(b, "%s%s : %s", (pn || i) ? ", " : "",
+                   cr_local(nt_str(g->nt, kws[i], "name")),
+                   kty[i].p ? kty[i].p : "Nil");
       buf_puts(b, ") {");
     }
     const char *saved_self = g->self_subst;
@@ -29607,7 +29680,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
     g->self_subst_class = saved_selfc;
     g->self_subst = saved_self;
     cr_pop_scope(g, sm);
-    if (pn == 0) {
+    if (pn == 0 && kwn == 0) {
       buf_puts(b, "end)");
     } else {
       buf_puts(b, "}.call(");
@@ -29618,9 +29691,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
         else if (is_eval) buf_puts(b, stm);
         else buf_puts(b, ats[i]);
       }
+      for (int i = 0; i < kwn && i < 4; i++)
+        buf_printf(b, "%s%s", (pn || i) ? ", " : "", kts[i]);
       buf_puts(b, "); end)");
     }
-    for (int i = 0; i < 4; i++) free(lty[i].p);
+    for (int i = 0; i < 4; i++) { free(lty[i].p); free(kty[i].p); }
     return 1;
   }
   /* Ruby's Struct#to_h WITH A BLOCK yields each (member_symbol, value) pair and

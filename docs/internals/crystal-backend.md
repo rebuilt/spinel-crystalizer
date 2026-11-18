@@ -24088,3 +24088,29 @@ regressions and 0 other status moves over the 213-program
 `instance_eval`/`instance_exec`/`instance_variable_set` subset. Gate green
 (agree=118 refuse=17 diverge=0). Counts at HEAD: PASS 2,077 / DIFF 32 /
 EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,938.
+
+Phase 2026-11-17 (iteration 25): `instance_eval`/`instance_exec` — KEYWORD
+block parameters. The arm refused a block carrying any keyword parameter; Ruby
+passes the call's literal `key:` arguments to the block as a trailing Hash and
+the block's keyword parameters bind from it BY NAME. The keyword hash is now
+split off the argument list (`nt_argv_kwh`, so `nvals` counts only the
+positional values and the surplus-argument temps stop evaluating the hash), each
+keyword parameter resolves to its `key: value` call-site node through the
+analyzer's `ie_kwhash_value` (which knows the shadow rename `k__bp19`), and an
+OMITTED OPTIONAL parameter falls back to its default expression node. The lambda
+grows one typed parameter per keyword and the call passes each value (or
+default) temp after the positional ones, in Ruby's evaluation order. An omitted
+REQUIRED key (Ruby binds nil, which the typed lambda cannot spell), a `**h`
+anywhere, a non-symbol or computed key, and more than four parameters per side
+keep the named refusal. A default expression that mentions `self`, an instance
+variable or a BARE call keeps it too (`cr_ie_default_static`): the temp is
+emitted in the enclosing scope, where those would bind to main rather than the
+rebound receiver. One REFUSED -> **PASS** byte-identical to CRuby
+(`instance_exec_kwargs`) on a manifest delta of exactly that program; the
+146-program `instance_eval`/`instance_exec` family subset goes 20 PASS / 126
+REFUSED -> 23 / 123 with 0 BUILDFAIL and 0 DIFF. Measured for the next rung:
+`instance_exec_builtin_receiver_method_names` still needs the keyword SPLAT
+argument (`instance_exec(5, **h)`), a builtin receiver (`self_subst_class ==
+-1`) and `self.length`/`frozen?` on it. Gate green (agree=118 refuse=17
+diverge=0). Counts at HEAD: PASS 2,078 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
+REFUSED 6,937.

@@ -1,5 +1,37 @@
 # Loop state
 
+Last updated: 2026-11-17 (driver iteration 25 of this loop run — **Item E
+third slice (c): KEYWORD parameters of an `instance_eval`/`instance_exec`
+block**): one REFUSED -> **PASS** byte-identical to CRuby
+(`instance_exec_kwargs`) on a manifest delta of exactly that program
+(2,221 -> 2,222 emitted), 0 PASS regressions and 0 other status moves over the
+146-program `instance_eval`/`instance_exec` family subset (20 PASS / 126
+REFUSED -> 23 / 123, 0 BUILDFAIL, 0 DIFF). The whole obstacle was the
+analyzer's block-parameter SHADOW RENAME: the emitter reads `name = k__bp19`
+for the block's keyword parameter, so a literal comparison against the call's
+`k` key never matched (found with an env-guarded debug print in the arm; the
+raw `--dump-ast` still says `k`). Three pieces. (1) `nt_argv_kwh` splits the
+trailing keyword hash off the argument list, so `nvals` counts only POSITIONAL
+values and the surplus-argument temps stop evaluating the hash itself. (2) Each
+keyword parameter resolves its call-site value node through the analyzer's
+existing `ie_kwhash_value` (which compares the WRITTEN name length via
+`block_param_written_len`); an OMITTED OPTIONAL parameter takes its own
+`value` default node. (3) The lambda grows one typed parameter per keyword
+(the renamed name the body already reads, typed by `cr_map_type` on the
+resolved node) and `.call(...)` passes each value/default temp after the
+positional ones in Ruby's evaluation order. Still refused by name: an omitted
+REQUIRED key (Ruby binds nil, which the typed lambda cannot spell), a `**h`
+anywhere, a non-symbol/computed key, more than four parameters per side, and a
+default expression that mentions `self`, an ivar or a BARE call (the temp is
+emitted in the enclosing scope, where those would bind to main instead of the
+rebound receiver — `cr_ie_default_static`).
+The second handoff target
+(`instance_exec_builtin_receiver_method_names`) is untouched and re-measured:
+it needs the keyword SPLAT argument, a builtin receiver (`self_subst_class ==
+-1`) and `self.length`/`frozen?` on it. Gate green (agree=118 refuse=17
+diverge=0). Counts at HEAD: **PASS 2,078 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+110 / REFUSED 6,937**, manifest **2,222 emitted / 9,159**.
+
 Last updated: 2026-11-17 (driver iteration 24 of this loop run — **Item E
 third slice (d): ivar WRITES in an `instance_eval`/`instance_exec` block**):
 two REFUSED -> **PASS** byte-identical to CRuby
@@ -3551,8 +3583,8 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,077 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
-6,938**, manifest **2,221 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,078 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,937**, manifest **2,222 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3566,33 +3598,30 @@ failing case.
 
 Next. Take ONE item.
 
-**Item E, third slice (c) — KEYWORD parameters of an
-`instance_eval`/`instance_exec` block.** The last of the four slices. Ruby
-passes the call's `key:` arguments to the block as a trailing Hash, and the
-block's keyword parameters bind by NAME from it (a required one from a missing
-key is nil; an optional one falls back to its default expression when the call
-omits the key). Measured refusals at HEAD:
+**Item E, third slice (b) — the KEYWORD SPLAT argument of an
+`instance_eval`/`instance_exec` call (`instance_exec(5, **h) { |a, k: 1| … }`).**
+The last refusal left in `test/instance_exec_builtin_receiver_method_names`
+before its builtin-receiver rung. Measured at HEAD: the call's keyword hash has
+one `NK_AssocSplatNode` element whose value is the Hash local `h`, and the arm
+refuses it in the element-type check (only `NK_AssocNode` with a SymbolNode key
+is claimed). The bind is no longer static per name, so each keyword parameter
+`k` must read the entry by name at run time: evaluate the splatted hash once
+into a temp and bind `k` as `(__h.has_key?(:"k") ? <unbox>(__h[:"k"]) : <default
+expr>)` — the box/unbox spelling depends on the emitted Hash type, so the
+cheapest experiment is a hand-patched `.cr` for
+`h = {k: 1}; p "abc".instance_exec(5, **h) { |a, k: 1| k }` (Ruby answers 1)
+before touching the emitter. An omitted REQUIRED key still binds nil (the
+existing refusal), and a receiver whose type is not a Hash keeps it too.
 
-* `test/instance_exec_kwargs.rb` — 4 refusals, first at line 18
-  (`{ |k:, j:| }`, `{ |k:, j: 5| }`, `{ |a, k:| }` mixed positional+keyword).
-  The arm's `ok` gate refuses at `kwn > 0` (and `on > 0` for an optional
-  parameter).
-* `test/instance_exec_builtin_receiver_method_names.rb` — 5 refusals, first at
-  line 8; it ALSO needs the keyword SPLAT argument (`instance_exec(5, **h)`),
-  a builtin (String/Array) receiver whose `self_subst_class` is -1, and
-  `self.length`/`frozen?` on it — size it as two or three rungs, not one.
-
-Cheapest first slice: build the keyword Hash from the call's literal `key:`
-arguments (as the `instance_exec` argument list already emits them, one temp
-per argument) and, with `kwn > 0`, emit `->(__kw : Hash(Symbol, SpValue)) { … }`
-whose body starts with `k = __kw[:"k"].raw.as(Int64)` per required keyword and
-`k = (__kw.has_key?(:"j") ? __kw[:"j"].raw.as(Int64) : <default expr>)` per
-optional one — the positional parameters keep their existing binding, and the
-splat/keyword-splat argument stays a named refusal until its own slice. Measure
-the emitted `.cr` byte-identical to CRuby with `ruby
-test/instance_exec_kwargs.rb` before landing, then run the 146-program family
-subset (`grep -l "instance_eval\|instance_exec" test/*.rb`) — the arm's
-`kwn > 0` gate is what keeps every currently refused keyword block honest.
+**The same program's builtin-receiver rung is SEPARATE and must not be mixed
+in:** `"abc".instance_exec { length }` / `[1,2].instance_exec { frozen? }` need
+`self_subst_class == -1` (a String/Array receiver has no program class), a
+bare call bound to the BUILTIN receiver's method (`String#length`, `frozen?`)
+ahead of a top-level def of the same name, and `cr_ie_bare_calls_ok` currently
+answers every bare call by walking a program-class chain. Note Ruby's rule it
+must reproduce: inside `"abc".instance_exec`, a receiverless `helper` finds the
+top-level `def helper` (Object's private methods) only AFTER the String has no
+such method, while `length` binds to `String#length` (99 is NOT printed).
 
 **Item D residual (unchanged):** `test/share_box_attr_reader_beside_def_reader`
 still refuses at `names.each { |s| s << "?" }` (an element-parameter handle over
@@ -3608,7 +3637,12 @@ Do NOT drop the `<temp>.name` prefix or the `cr_ie_bare_calls_ok` refusals
 without re-measuring the 146-program family subset: they are what keeps
 `instance_exec_break`, `instance_exec_next` and `method_version_instance_eval`
 honest, and the `g->self_subst` guard is what keeps `fail` emission in
-unrelated programs unchanged. A block that WRITES an ivar now goes through
+unrelated programs unchanged. A block that WRITES an ivar goes through
 `cr_ie_ivar_writes_ok` (iteration 24): keep the declared-slot and
 kind-agreement gates, and remember a nil write may only widen a slot no
-rebinding block READS.
+rebinding block READS. Keyword block parameters now bind from the call's
+literal `key:` pairs through `ie_kwhash_value` (iteration 25) — do not
+compare a parameter's `name` to a call key directly, it is the analyzer's
+shadow-renamed `k__bpNN`; `block_param_written_len` gives the written name.
+A keyword DEFAULT is emitted in the enclosing scope, so `cr_ie_default_static`
+refuses one that mentions `self`, an ivar or a bare call.
