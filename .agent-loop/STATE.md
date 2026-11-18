@@ -1,5 +1,33 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 34 of this loop run — **Item H: a
+call on a UNION receiver that no member answers, plus the handoff's fallback**):
+one BUILDFAIL -> **PASS** (`test_regex_capture_scan_toproc_count`,
+byte-identical to CRuby) over an emission delta of exactly three programs. (1)
+A call on a union receiver that no member answers now emits Ruby's
+`NoMethodError` (`cr_union_of_builtin_kinds` + the gated `sp_nomethod_union`)
+instead of a Crystal build error; it is claimed only for an element of a fresh
+array literal with 2+ distinct CORE scalar kinds (Integer/Float/String/Symbol/
+Bool/Nil) whose name neither the program (`method_missing` included) nor any
+Ruby core class defines. Two probes tightened it: `builtin_method_known_any`
+reads only the arity rows, so `nil?` was wrongly unknown and 8 baselined
+PASSes became DIFFs — the landed probe is `builtin_instance_name_known`; and
+the shared table has no stdlib rows, so a `Process::Tms` union
+(`test_boxed_tms_times`, a baselined PASS) must stay out of the arm. (2) The
+fallback: the no-argument `count` arm always answered the boxed `sp_count0`
+(one of its arms is a user class's own `count`), so a map whose block tail was
+`a.count` had an `Array(SpValue)` element and Crystal's `Enumerable#sum`
+failed on `type.zero`; when the analyzer types THAT call an Integer every arm
+that can run answers one, so it is emitted `sp_unbox_i(sp_count0(...))`. An
+extra piece was measured and REVERTED: an undefined constant read
+(`comp_const_undefined`) emitted as a Ruby `NameError` fixes the union anchor's
+SECOND build error (`h = -> { NoSuchConst }`) but is unsafe — `comp_const_undefined`
+speaks about the PROGRAM's constants, while `ARGF`, `OpenStruct` and a
+class-level `include Math`'s `PI` all resolve in Crystal (10 programs changed
+status, 8 baselined PASSes to DIFF). Gate green (agree=122 refuse=17
+diverge=0). Counts at HEAD: **PASS 2,099 / DIFF 33 / EXITDIFF 2 / BUILDFAIL
+113 / REFUSED 6,912**, manifest **2,247 emitted / 9,159**.
+
 Last updated: 2026-11-18 (driver iteration 33 of this loop run — **Item G
 slice 3: a safe-navigated `Integer#step` keeps Ruby's nil**): one BUILDFAIL ->
 **PASS** (`test_step_stmt_receiver_before_begin_arg`, byte-identical to CRuby)
@@ -3796,7 +3824,7 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,098 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 114 / REFUSED
+Counts at HEAD: **PASS 2,099 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 113 / REFUSED
 6,912**, manifest **2,247 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
@@ -3805,10 +3833,8 @@ only a driver-owned full run may re-baseline. **One inventory row is OWED at
 the next adoption** for iteration 30's remaining REFUSED->DIFF exposure
 (`test_gc_root_fixed_param_arg`; its constructor boxes its arguments, so
 `visit`'s `is_a?` chain answers 0 -- the boxed-ivar dispatch family).
-`test_proc_iterator_ends_value_begin` and
-`test_step_stmt_receiver_before_begin_arg` are now PASS, so neither row is
-added. The iteration-30 REFUSED->BUILDFAIL exposures are each at that program's
-next seam and need no row.
+`test_proc_iterator_ends_value_begin`, `test_step_stmt_receiver_before_begin_arg`
+and `test_regex_capture_scan_toproc_count` are now PASS, so no rows are added.
 
 The driver's full run `20261117-054040` (PASS 2,018 / DIFF 35, gate rc 1 on
 `test_issue_3016`/`test_issue_3116`) remains **NOT adoptable**; both programs
@@ -3818,40 +3844,45 @@ failing case.
 
 Next. Take ONE item.
 
-**Item H -- a call on a UNION receiver that no member answers raises Ruby's
-`NoMethodError`.** Anchor program: `test_proc_unknown_tail_raise` (17 lines,
-`# spinel: int64`). Iteration 33 closed the safe-nav `step` rung; the
-proc/lambda family now reads 14 PASS (of the 20 programs iteration 30 touched)
-and four BUILDFAILs, each measured at its FIRST build error this turn:
+**Item I -- measure `test_boxed_pair_sym_proc_in_proc`'s union value.** Its
+first build error at this HEAD is `type must be (Int64 | Nil), not
+(Array(Int64) | Int64 | Nil)`: `def pairs(i) = i == 0 ?
+[[1, 2], [3, 4]].each_with_index : [[5, 6]]` gives a value whose emitted type is
+an Array/Iterator/Nil union, and `pairs(i).map(&:first)` then cannot resolve.
+Measure first where the union comes from (the `each_with_index` arm answers
+nil where the analyzer expects the receiver? the mixed literal? the ternary
+fold?) and whether one narrow arm (`cr_call_returns_begin_union`-style, or a
+materialized `each_with_index` in a value position) closes it; if it needs the
+emitted-union MEMBER list, park it and take the next seam.
+`test_fallback_block_gets_the_missing_key` (`undefined method '<<' for String`
+on a mutable-String parameter) is the parked `String | SpStr` parameter model,
+not a rung of its own.
 
-| program | first build error |
-|---|---|
-| `test_proc_unknown_tail_raise` | `undefined method 'no_such_method_here' for Int64 (compile-time type is (Int64 \| String))` |
-| `test_boxed_pair_sym_proc_in_proc` | `type must be (Int64 \| Nil), not (Array(Int64) \| Int64 \| Nil)` |
-| `test_regex_capture_scan_toproc_count` | `undefined method 'zero' for SpValue.class` |
-| `test_fallback_block_gets_the_missing_key` | `undefined method '<<' for String` (`n__bp633.<<("?")` -- the parked mutable-String PARAMETER model, not a rung of its own) |
+**Measured and PARKED this turn (do not re-measure):**
+- the union anchor `test_proc_unknown_tail_raise` now emits its
+  `NoMethodError` and stops on `NoSuchConst`; a NameError emission for
+  `comp_const_undefined` reads was measured and REVERTED (8 baselined PASSes
+  to DIFF: `ARGF`, `OpenStruct` and a class-level `include Math`'s `PI` all
+  resolve in Crystal). The safe form needs a builtin/stdlib constant whitelist
+  the Crystal emitter does not have — see
+  `experiments/2026-11-18-union-nomethod.md`.
+- `test_range_poly_elem_ends` is still BUILDFAIL; the count unbox moved its
+  error to `expected argument #1 to 'String#<' to be String, not (String |
+  Symbol)` (a poly Range endpoint), which is its own item.
 
-`test_proc_unknown_tail_raise`: `x = [1, "a"].sample` then
-`g = -> { x.no_such_method_here }`, and the program prints `e.class` from the
-rescue. CRuby raises `NoMethodError` for BOTH union members, so the emission
-only has to raise it (the message text is not printed). Measure first: which
-kinds' own method tables are consulted, whether `cr_any_instance_method_named`
-already answers "no kind in the union defines it", and whether the gated
-`uses_no_method_error` helper (a `class NoMethodError` is already emitted by
-some rungs) can carry a `<Class>`-naming raise. A user class inside the union
-that DOES define the name must keep its dispatch -- so the arm may only claim a
-union whose every member is a builtin kind lacking the name, and whose program
-defines no method of that name. If the measurement shows that is not cheap,
-fall back to `test_regex_capture_scan_toproc_count` (`SpValue.class` compared
-with `0` -- a boxed `.class` value test, which may already be one arm short in
-`cr_class_of_boxed`) and record the union-receiver finding in
-`experiments/`.
+**Union-arm invariants to keep:** use `builtin_instance_name_known`, never
+`builtin_method_known_any` (that one reads only BAI/BAM and misses every BAS
+row such as `nil?`); keep `cr_union_of_builtin_kinds` to the CORE scalar
+whitelist (a stdlib kind the shared table does not cover, `Process::Tms`, is a
+real member and must not be claimed); `sp_nomethod_union` renders nil as
+`for nil` and every other kind as `for an instance of <Ruby class>`; the arm
+claims zero-argument, blockless calls only (arguments would need their own
+evaluation order before the raise).
 
-**Also measured this turn (do not re-measure):** the POLY safe-nav `step`
-residual (`sp_step0`/`sp_step1_i`/`sp_step2_i` on a nil receiver) moves no
-corpus program -- all six other `&.step` programs refuse earlier -- so it stays
-parked with the note in
-`experiments/2026-11-18-safe-nav-step.md`.
+**Also measured (do not re-measure):** the POLY safe-nav `step` residual
+(`sp_step0`/`sp_step1_i`/`sp_step2_i` on a nil receiver) moves no corpus
+program -- all six other `&.step` programs refuse earlier -- so it stays parked
+with the note in `experiments/2026-11-18-safe-nav-step.md`.
 
 **Iteration 30's lambda rules to keep:** a lambda's `.call` count must equal the
 literal's arity exactly (Ruby strictness; no nil-filling), a numbered-parameter

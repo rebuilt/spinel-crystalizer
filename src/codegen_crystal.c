@@ -31,6 +31,11 @@
    `Klass.ancestors` and `.name` render. */
 const char *class_ruby_name(Compiler *c, int ci);
 
+/* Does ANY builtin class have an INSTANCE method `m` (codegen_call.c, generated
+   from CRuby 4.0, the arity AND instance-count rows)? The Crystal backend asks
+   it whether a name can be a builtin instance method at all. */
+int builtin_instance_name_known(const char *m);
+
 /* ---- output buffer (defined in codegen_util.c, shared with the C backend) ---- */
 typedef struct { char *p; size_t len, cap; } Buf;
 void buf_putn(Buf *b, const char *s, size_t n);
@@ -708,6 +713,9 @@ typedef struct {
   int uses_no_method_error; /* a Ruby call that CRuby 4.0 answers with
                            NoMethodError was emitted; the class is appended
                            only then. */
+  int uses_nomethod_union; /* a call on a union receiver that no member
+                           answers was emitted; the runtime raise helper is
+                           appended only then. */
   int uses_splat_list; /* a poly/nilable array-literal splat was emitted; the
                            runtime spread dispatch is appended only then. */
   int uses_truthy_pred; /* a subjectless `case`/`when` condition was emitted;
@@ -27214,6 +27222,69 @@ static int cr_elem_read_literal(CrGen *g, int id) {
   return base;
 }
 
+/* The fresh array literal whose ELEMENT a union receiver holds: an element
+   read (`[...][i]`, `.sample`, `.first`, `.last`, `.shift`, `.pop`, `.min`,
+   `.max`) directly, or through a local whose only write is one. -1 when the
+   value is not statically an element of a fresh array literal. */
+static int cr_union_elem_literal(CrGen *g, int id) {
+  int r = id;
+  for (int d = 0; d < 4 && r >= 0 && nt_kind(g->nt, r) == NK_ParenthesesNode; d++)
+    r = nt_ref(g->nt, r, "body");
+  int w = cr_local_single_write_value(g, r);
+  if (w >= 0) r = w;
+  for (int d = 0; d < 4 && r >= 0 && nt_kind(g->nt, r) == NK_ParenthesesNode; d++)
+    r = nt_ref(g->nt, r, "body");
+  if (r < 0 || nt_kind(g->nt, r) != NK_CallNode) return -1;
+  const char *nm = nt_str(g->nt, r, "name");
+  if (!nm) return -1;
+  int recv = nt_ref(g->nt, r, "receiver");
+  if (recv < 0) return -1;
+  int argc = 0;
+  call_args(g->nt, r, &argc);
+  if (sp_streq(nm, "[]")) {
+    if (argc != 1) return -1;
+  } else if (sp_streq(nm, "sample") || sp_streq(nm, "first") ||
+             sp_streq(nm, "last") || sp_streq(nm, "shift") ||
+             sp_streq(nm, "pop") || sp_streq(nm, "min") ||
+             sp_streq(nm, "max")) {
+    if (argc != 0) return -1;
+  } else {
+    return -1;
+  }
+  return cr_array_literal_of(g, recv);
+}
+
+/* True when the union receiver `recv` is an element of a fresh array literal
+   with 2+ DISTINCT CORE SCALAR element kinds. Such a receiver's Crystal type
+   is exactly the union of those kinds, so a method none of them defines is a
+   run-time NoMethodError in Ruby. The kinds are restricted to the core classes
+   whose complete method surface the shared CRuby table carries
+   (`builtin_instance_name_known`); a stdlib kind the table does not cover
+   (Process::Tms's `stime`) keeps the old path instead of a wrong raise. */
+static int cr_union_of_builtin_kinds(CrGen *g, int recv) {
+  int lit = cr_union_elem_literal(g, recv);
+  if (lit < 0) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, lit, "elements", &n);
+  if (!els || n < 2) return 0;
+  TyKind first = TY_UNKNOWN;
+  int seen = 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
+    TyKind t = comp_ntype(g->c, els[i]);
+    switch (t) {
+      case TY_INT: case TY_FLOAT: case TY_STRING: case TY_STRBUF:
+      case TY_SYMBOL: case TY_BOOL: case TY_NIL:
+        break;
+      default:
+        return 0;
+    }
+    if (seen == 0) { first = t; seen = 1; }
+    else if (t != first) seen = 2;
+  }
+  return seen == 2;
+}
+
 /* Ruby's Range#include?/#member? on a NON-String range is the VALUE test
    (r_cover_p), and Range#=== is `cover?` semantics; Crystal's Range#includes?
    is that value test already for a comparable argument, but it cannot even
@@ -29788,9 +29859,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       !cr_user_method_ok_own(g, name, srt, 0)) {
     g->uses_count0 = 1;
     g->uses_no_method_error = 1;
+    /* sp_count0 answers a boxed SpValue because one of its arms is a user
+       class's own `count`, whose value can be any kind. When the analyzer
+       typed THIS call an Integer, every arm that can run here answers one
+       (an Array answers its size, the raising arms never return), so the box
+       is opened: a block's tail `a.count` over an array of arrays otherwise
+       makes the map's element type SpValue and a following `sum` cannot
+       resolve `type.zero` (Crystal's stdlib). */
+    int count_boxed = comp_ntype(g->c, id) != TY_INT &&
+                      comp_ntype(g->c, id) != TY_BIGINT;
+    if (!count_boxed) buf_puts(b, "sp_unbox_i(");
     buf_puts(b, "sp_count0(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
+    if (!count_boxed) buf_puts(b, ")");
     return 1;
   }
   /* One-argument `count` on a union/poly receiver: Ruby dispatches on the
@@ -39528,6 +39610,30 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       buf_puts(b, "nil");
       return;
     }
+    /* A call on a UNION receiver that no member answers: Crystal has no
+       dynamic dispatch for a plain union, so the call is a build error, while
+       Ruby raises NoMethodError for every member. Claimed only when the union
+       is statically an element of a fresh array literal with 2+ distinct
+       builtin kinds, the program defines no method of the name (a member class
+       that answers keeps its dispatch, and a user method_missing keeps the
+       call), and no Ruby builtin class has it (`builtin_instance_name_known`),
+       so every member's lookup misses. The receiver is evaluated once, exactly
+       as Ruby evaluates it before the lookup fails. Zero arguments and no block
+       only: an argument or block would need its own evaluation order. */
+    if (recv >= 0 && argc == 0 && block < 0 && name &&
+        cr_union_of_builtin_kinds(g, recv) &&
+        !cr_any_method_named(g, name) &&
+        !cr_any_method_named(g, "method_missing") &&
+        !builtin_instance_name_known(name)) {
+      g->uses_no_method_error = 1;
+      g->uses_nomethod_union = 1;
+      char tz[48];
+      snprintf(tz, sizeof tz, "__spnu%d", g->tmp_seq++);
+      buf_printf(b, "(begin %s = ", tz);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, "; sp_nomethod_union(\"%s\", %s); end)", name, tz);
+      return;
+    }
     /* A name Crystal spells differently (`prepend` is `unshift`, `kind_of?` is
        `is_a?`, ...) is a KNOWN method: the translation below rewrites it, so the
        allowlist asks about the Crystal spelling. */
@@ -47316,6 +47422,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
                           : "class NoMethodError < NameError\nend\n");
     }
   }
+  /* A call on a union receiver that no member answers: Ruby raises
+     NoMethodError naming the method and the RECEIVER's Ruby class (nil has its
+     own wording). Appended only when such a call was emitted. */
+  if (g.uses_nomethod_union) buf_puts(&b,
+    "def sp_nomethod_union(name : String, v) : NoReturn\n"
+    "  if v.nil?\n"
+    "    raise NoMethodError.new(\"undefined method '#{name}' for nil\")\n"
+    "  end\n"
+    "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of "
+    "#{sp_ruby_class_name(v)}\")\n"
+    "end\n\n");
   /* A nilable value used as a call receiver: Ruby raises NoMethodError naming
      the method (`undefined method 'each' for nil`), where Crystal's `.not_nil!`
      raises NilAssertionError with a different message. The helper narrows to

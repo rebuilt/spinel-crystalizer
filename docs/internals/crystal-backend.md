@@ -24316,3 +24316,33 @@ construct first, so that wrap would move nothing. A 112-program `.step`-named
 subset reports 27 PASS / 1 BUILDFAIL / 84 REFUSED with 0 PASS regressions; gate
 green (agree=122 refuse=17 diverge=0). Counts at HEAD: PASS 2,098 / DIFF 33 /
 EXITDIFF 2 / BUILDFAIL 114 / REFUSED 6,912 (manifest 2,247 emitted / 9,159).
+
+2026-11-18 (loop run, iteration 34 — **Item H: a call on a union receiver that
+no member answers, plus its fallback**). One BUILDFAIL -> **PASS**
+(`test_regex_capture_scan_toproc_count`, byte-identical to CRuby) over an
+emission delta of exactly three programs. Two measured pieces. (1) A call on a
+UNION receiver that no member answers now emits Ruby's `NoMethodError` instead
+of a Crystal build error: `cr_union_of_builtin_kinds` proves the receiver is an
+element of a fresh array literal with 2+ distinct CORE scalar kinds (Integer,
+Float, String, Symbol, Bool, Nil — no user class, no stdlib kind), and the call
+is claimed only when neither the program (`cr_any_method_named`, `method_missing`
+included) nor any Ruby core class (`builtin_instance_name_known`) defines the
+name; the gated `sp_nomethod_union` raises with Ruby's message for the runtime
+kind. Two probes tightened it: `builtin_method_known_any` reads only the arity
+rows, so `nil?` was wrongly unknown (8 baselined PASSes became DIFFs), and the
+table has no stdlib rows, so a `Process::Tms` union must stay out. (2) The
+fallback: Crystal's stdlib `Enumerable#sum` needs `type.zero` for an
+`Array(SpValue)` element, because the no-argument `count` arm always answers the
+boxed `sp_count0` (one arm is a user class's own `count`); when the analyzer
+types THAT call an Integer, every arm that can run answers one, so it is now
+emitted `sp_unbox_i(sp_count0(...))` — `test_regex_capture_scan_toproc_count`
+builds and prints byte-identically. An extra piece was measured and REVERTED:
+emitting a Ruby `NameError` for an undefined constant read
+(`comp_const_undefined`) fixes the union anchor's second first-build-error
+(`h = -> { NoSuchConst }`) but is unsafe — `comp_const_undefined` speaks about
+the PROGRAM's constants, while `ARGF`, `OpenStruct` and a class-level
+`include Math`'s `PI` all resolve in Crystal (10 programs changed status, 8
+baselined PASSes to DIFF), so the anchor's first build error is fixed and its
+second stays. Gate green (agree=122 refuse=17 diverge=0); counts at HEAD: PASS
+2,099 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 113 / REFUSED 6,912 (manifest 2,247
+emitted / 9,159).
