@@ -1,5 +1,35 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 29 of this loop run — **Item F
+slice 1: a `proc { }` / `Proc.new { }` LITERAL as a first-class value**): three
+REFUSED -> **PASS** (`duplicate_underscore_params`,
+`gc_minor_byref_param_same_name_cell`, `proc_body_inline_keeps_caller_renames`),
+manifest delta exactly those three programs, 0 PASS regressions; the 26
+sole-obstacle `proc` programs move 0 PASS / 26 REFUSED -> 3 / 23 with no
+BUILDFAIL and no DIFF. A literal `proc { }`/`Proc.new { }` bound to a local
+whose every use is a `.call` with the literal's own arity emits Crystal's
+`->(a : T, b : T) { body }`: `cr_scan_proc_literals` claims it, `cr_emit_call`
+spells it, and the parameter types come from the analyzer's call-site inference
+(read through the block BODY's scope — `comp_ntype` on the parameter node is
+UNKNOWN). Crystal needs every Proc parameter typed, rejects `Object` as a Proc
+argument type and reads `_` as a discard, so a `_` parameter is renamed
+`__spup<i>`. Gates, each measured over the 26: a body with
+`return`/`break`/`next`/`yield`/`super` (Ruby's non-local jump), a splat or
+optional/keyword parameter, a poly parameter type, a call argument that is a
+mutable String, a call whose count differs from the literal's arity (Ruby's
+PROC leniency), and any use other than `.call` keep the named
+`method 'proc' is not in the Crystal subset` refusal. A body that mutates a
+CAPTURED variable is refused unless that cell is never handed to another
+method: the ungated arm turned `string_param_mutate_byref` REFUSED -> DIFF (not
+through the proc — its SpStr handle mutation is right — but because the
+program's `.str`-side `.dup` handed to a mutating parameter is still emitted as
+an immutable String at HEAD), which is measured and recorded in
+`.agent-loop/experiments/2026-11-17-proc-literal-slice1.md`. The difference
+ledger's `proc` refusal is promoted to `expect_agree`, plus an arity-typed agree
+and a lenient-arity refusal. Gate green (agree=120 refuse=17 diverge=0). Counts
+at HEAD: **PASS 2,083 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,932**,
+manifest **2,227 emitted / 9,159**.
+
 Last updated: 2026-11-17 (driver iteration 28 of this loop run — **Item E
 third slice (f): an `instance_eval`/`instance_exec` block READING a
 mutable-String ivar**): one REFUSED -> **PASS** byte-identical to CRuby
@@ -3665,8 +3695,8 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,080 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
-6,935**, manifest **2,224 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,083 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,932**, manifest **2,227 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3680,27 +3710,24 @@ failing case.
 
 Next. Take ONE item.
 
-**Item F — a `proc { }` LITERAL as a first-class value, slice 1.** The
-iteration-28 obstacle sweep (`.agent-loop/experiments/` note names the script
-shape: `SPINEL_CRYSTAL_WHYS=1` over `scripts/crystal_corpus_list.sh`, keep the
-programs with exactly ONE distinct reason) finds `method 'proc' is not in the
-Crystal subset` the LARGEST single-method SOLE-obstacle bucket: 144 programs
-have "a method is not in the Crystal subset" as their only obstacle and 26 of
-them are `proc` alone; the whole `lambda/proc` family is 165 first-obstacle /
-85 sole-obstacle. The sole-obstacle `proc` programs are real Proc VALUES
-(`pr = proc { |a, b| ... }` then `pr.call(..)`, stored in an ivar, passed to
-`&`, used with `Hash#default_proc`), so the first slice is the narrowest
-measured shape: measure which of the 26 the emitter can translate with a
-LITERAL `proc { }`/`Proc.new { }` bound to a local whose only uses are `.call`
-with matching arity, `&local` as a block argument, and assignment into an
-ivar; a proc whose body `break`s/`return`s, whose arity is lenient at a call
-site, or whose value escapes into a container stays REFUSED by name (Ruby's
-lenient arity and non-local return are the two semantics Crystal's `->`
-cannot spell). Do the discriminating experiment first: emit `->(...)` and
-count, for the 26, PASS vs BUILDFAIL exposure vs new DIFF. Programs named as
-the bucket's samples: `test/duplicate_underscore_params.rb`,
-`test/int_unbox_nil_sentinel.rb`, `test/inlined_param_cell_binding.rb`,
-`test/hash_default_proc_gc_scan.rb`.
+**Item F slice 2 — the same arm for a `->(..) { }` / `lambda { }` LITERAL.**
+Iteration 29's slice covered the `proc { }` / `Proc.new { }` CALL shape; the
+obstacle sweep also shows **26 sole-obstacle** programs whose only reason is
+`a lambda/proc (`-> {}` / `lambda` / `proc`)`, i.e. an `NK_LambdaNode` (plus 2
+more refused on `method 'lambda'`). They are the same value shape —
+`f = ->(x) { ... }` then `f.call(...)`, a captured local mutated in the body, a
+`case ... when pr` matcher, `->(a, b) { }.curry` — so extend
+`cr_scan_proc_literals`/`cr_emit_proc_literal` to the LambdaNode form with the
+identical gates (arity-matching `.call` only, no `return`/`break`/`next`/
+`yield`/`super` in the body, typed parameters, no captured-cell mutation handed
+to a method) and re-measure. `lambda { }` (a CallNode named `lambda`) is the
+same shape and can ride the same arm if the measurement shows it. `curry`,
+`source_location` and a lambda stored in a CONTAINER stay refused. Ruby lambdas
+have STRICT arity, so `->(a, b) { }` called with the wrong count must still be
+refused until a measured shape needs it — do not add nil-filling for the lambda
+form. Same method: name the sweep list, patch, run the subset through
+`scripts/crystal_corpus.sh`, promote the ledger's `-> { 42 }` refusal to
+`expect_agree` if it compiles.
 
 **Item D residual (unchanged, PARKED):**
 `test/share_box_attr_reader_beside_def_reader` still refuses at
@@ -3739,3 +3766,12 @@ parameter's `name` to a call key directly, it is the analyzer's shadow-renamed
 `k__bpNN`; `block_param_written_len` gives the written name. A keyword DEFAULT
 is emitted in the enclosing scope, so `cr_ie_default_static` refuses one that
 mentions `self`, an ivar or a bare call.
+
+Iteration 29's proc arm: keep `cr_proc_body_mutates_outer`'s SCOPE test on the
+hand-off scan (`run`'s `emit(io)` is a different `io` than `other`'s captured
+cell) — without it `gc_minor_byref_param_same_name_cell` is refused. The
+`.str`-side `.dup`-handed-to-a-mutating-parameter gap it exposed
+(`string_param_mutate_byref`) is a real, unrunged emitter hole: a local bound to
+`"…".dup` and passed to a `String | SpStr` parameter is still emitted as an
+immutable String, so any rung that turns a program containing that shape from
+REFUSED to emitted must fix it first.

@@ -757,7 +757,14 @@ p "abcdef"[pick(2)]'
 
 expect_refuse "a \`for ... in\` loop"              'for x in [1,2]; p x; end'
 expect_refuse "a lambda/proc"                    'f = -> { 42 }; p f.call'
-expect_refuse "method 'proc' is not in the Crystal subset" 'f = proc { 42 }; p f.call'
+# A `proc { }`/`Proc.new { }` LITERAL bound to a local whose every use is a
+# `.call` with the literal's own arity is Crystal's `->(...) { }` (the Proc
+# parameter types come from the analyzer's call-site inference). Ruby's PROC
+# leniency and its non-local `return` keep their refusal.
+expect_agree "proc_literal_value" 'f = proc { 42 }; p f.call'
+expect_agree "proc_literal_params" 'cb = proc { |a, b| a * 10 + b }; p cb.call(3, 4)'
+# Ruby's PROC leniency (a short call binds nil) has no Crystal Proc form.
+expect_refuse "method 'proc' is not in the Crystal subset" 'cb = proc { |a, b| p b }; cb.call(1)'
 expect_refuse "method 'eval' is not in the Crystal subset" 'p eval("1+1")'
 expect_refuse "respond_to?' is not available on this receiver" 'p "a".respond_to?(:upcase)'
 # The regexp backreference globals $&, $1.., $` and $' are read from the same

@@ -197,6 +197,9 @@ typedef struct {
                          no scalar unbox (an Array, say): the helper answers a
                          boxed SpValue, so a boxed-only method (sum) dispatches
                          through the boxed fold. Keyed scope@name. */
+  NameSet proc_lits;     /* node ids ("n<id>") of `proc { }` / `Proc.new { }`
+                         LITERALS emitted as Crystal `->(...) { }`
+                         (cr_scan_proc_literals). */
   NameSet miss_locals;   /* locals DECLARED `T?` from a maybe-missing read: a
                             rebind takes the same nil-tolerant read. */
   NameSet nilable_locals; /* locals whose emitted value may be nil although the
@@ -1416,6 +1419,7 @@ static int cr_call_is_obj_ivar_get(CrGen *g, int id);
 static int cr_expr_is_dyn_ivar_get_read(CrGen *g, int id, int depth);
 static void cr_scan_ivar_get_shovel(CrGen *g);
 static void cr_scan_boxed_elem_shovel(CrGen *g);
+static void cr_scan_proc_literals(CrGen *g);
 static int cr_ty_is_struct_class(CrGen *g, TyKind t);
 static int cr_empty_literal_kind(CrGen *g, int id);
 static int cr_bare_empty_value(CrGen *g, int id);
@@ -21348,6 +21352,259 @@ static void cr_scan_self_hold_arrays(CrGen *g) {
   }
 }
 
+/* ---- `proc { }` / `Proc.new { }` as a first-class VALUE ----
+
+   A proc LITERAL bound to a local whose every use is a `.call` with the
+   literal's own arity becomes Crystal's `->(...) { }`. Crystal's Proc is the
+   lambda flavour, so the two Ruby PROC semantics it cannot spell decide the
+   gates: LENIENT ARITY at the call (a short call binds nil, a long one drops
+   the extras) and the non-local `return` (it leaves the defining method). Both
+   keep the named refusal rather than a wrong answer, and so does any value
+   that escapes (an ivar/slot store, a container, `&pr`, a bare use).
+
+   The parameter types come from the analyzer, which resolves them from the
+   call sites; a parameter it left unresolved (poly) or a call that passes a
+   mutable String cannot be spelled as one Crystal Proc type. */
+
+/* Is `id` a `proc { }` / `Proc.new { }` literal whose block a Crystal Proc can
+   carry? Answers the BLOCK node, or -1. The USE check is separate. */
+static int cr_proc_lit_block(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return -1;
+  const char *nm = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  int blk = nt_ref(g->nt, id, "block");
+  if (!nm || blk < 0 || nt_kind(g->nt, blk) != NK_BlockNode) return -1;
+  if (nt_ref(g->nt, id, "arguments") >= 0) return -1;
+  if (recv < 0) {
+    if (!sp_streq(nm, "proc")) return -1;
+  } else if (!(sp_streq(nm, "new") && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+               nt_str(g->nt, recv, "name") &&
+               sp_streq(nt_str(g->nt, recv, "name"), "Proc"))) {
+    return -1;
+  }
+  if (nt_safe_nav(g->nt, id)) return -1;
+  int body = nt_ref(g->nt, blk, "body");
+  if (body < 0) return -1;
+  /* Ruby's non-local jumps and `yield` have no Proc-literal form. */
+  static const NodeKind bad[] = {
+      NK_ReturnNode, NK_BreakNode, NK_NextNode, NK_YieldNode, NK_SuperNode,
+      NK_ForwardingSuperNode, NK_RedoNode, NK_RetryNode };
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+    if (cr_node_has_kind(g->nt, body, bad[i], 0)) return -1;
+  return blk;
+}
+
+/* The analyzer's type for a proc literal's parameter: the block BODY's scope
+   holds the binding (the parameters node's own scope is a different one). */
+static TyKind cr_proc_param_ty(CrGen *g, int blk, int par) {
+  const char *rn = nt_str(g->nt, par, "name");
+  Scope *bsc = comp_scope_of(g->c, nt_ref(g->nt, blk, "body"));
+  LocalVar *lv = bsc && rn ? scope_local(bsc, rn) : NULL;
+  return lv ? lv->type : comp_ntype(g->c, par);
+}
+
+/* The required parameters of a proc literal's block, or -1 when the block has
+   a parameter shape or type a Crystal Proc literal cannot spell. *preqs is the
+   parameter node array (the caller maps the types with cr_proc_param_ty). */
+static int cr_proc_params(CrGen *g, int blk, const int **preqs) {
+  int params = nt_ref(g->nt, blk, "parameters");
+  if (params < 0) { *preqs = NULL; return 0; }
+  const char *pty = nt_type(g->nt, params);
+  if (!pty) return -1;
+  int inner = params;
+  if (sp_streq(pty, "BlockParametersNode")) {
+    inner = nt_ref(g->nt, params, "parameters");
+    if (inner < 0) { *preqs = NULL; return 0; }
+    pty = nt_type(g->nt, inner);
+    if (!pty) return -1;
+  }
+  if (!sp_streq(pty, "ParametersNode")) return 0;   /* numbered params: no */
+  int on = 0, posts = 0, kw = 0;
+  nt_arr(g->nt, inner, "optionals", &on);
+  nt_arr(g->nt, inner, "posts", &posts);
+  nt_arr(g->nt, inner, "keywords", &kw);
+  if (on || posts || kw || nt_ref(g->nt, inner, "rest") >= 0 ||
+      nt_ref(g->nt, inner, "keyword_rest") >= 0 ||
+      nt_ref(g->nt, inner, "block") >= 0)
+    return -1;
+  int pn = 0;
+  const int *reqs = nt_arr(g->nt, inner, "requireds", &pn);
+  for (int i = 0; i < pn; i++) {
+    Buf t; memset(&t, 0, sizeof t);
+    int ok = cr_map_type(g, cr_proc_param_ty(g, blk, reqs[i]), &t);
+    free(t.p);
+    if (!ok) return -1;
+  }
+  *preqs = reqs;
+  return pn;
+}
+
+/* Is `id` (a read or an ancestor of one) inside `anc`? */
+static int cr_proc_inside(CrGen *g, int id, int anc) {
+  if (anc < 0 || !g->parent) return 0;
+  for (int guard = 0; id >= 0 && guard < 100000; guard++) {
+    if (id == anc) return 1;
+    id = g->parent[id];
+  }
+  return 0;
+}
+
+/* True when the proc body MUTATES a variable it captures. Ruby's captured
+   variable is one shared heap cell, so a mutation inside the proc must be seen
+   by every alias of it; the emitter only models that for a direct local whose
+   own writes it can see (a call handing the cell to a method that mutates a
+   COPY is the measured gap: test/string_param_mutate_byref). Kept out of this
+   slice rather than shipped as a wrong answer. */
+static int cr_proc_body_mutates_outer(CrGen *g, int body, int blk,
+                                      const int *reqs, int pn, Scope *wsc) {
+  const NodeTable *nt = g->nt;
+  (void)body;
+  for (int x = 0; x < nt->count; x++) {
+    NodeKind k = nt_kind(nt, x);
+    if ((k != NK_CallNode && k != NK_InstanceVariableWriteNode &&
+         k != NK_GlobalVariableWriteNode) ||
+        !cr_proc_inside(g, x, blk))
+      continue;
+    if (k != NK_CallNode) return 1;   /* a write to an outer slot */
+    const char *cn = nt_str(nt, x, "name");
+    if (!cn || !cr_spstr_mutator(cn) || sp_streq(cn, "[]")) continue;
+    int r9 = nt_ref(nt, x, "receiver");
+    if (r9 < 0 || nt_kind(nt, r9) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(nt, r9, "name");
+    if (!rn) continue;
+    int is_param = 0;
+    for (int i = 0; i < pn; i++) {
+      const char *pn2 = nt_str(nt, reqs[i], "name");
+      if (pn2 && sp_streq(pn2, rn)) is_param = 1;
+    }
+    if (is_param) continue;
+    /* Owned by the proc when some write to it is in the body; otherwise the
+       read names a CAPTURED variable. */
+    int owned = 0;
+    for (int wi = 0; wi < nt->count && !owned; wi++) {
+      if (nt_kind(nt, wi) != NK_LocalVariableWriteNode) continue;
+      const char *wn = nt_str(nt, wi, "name");
+      if (wn && sp_streq(wn, rn) && cr_proc_inside(g, wi, blk)) owned = 1;
+    }
+    if (owned) continue;
+    /* The captured cell is ALSO handed to a method: that method's parameter is
+       another alias of it, and a mutation the callee makes to a copy is the
+       measured gap. A cell only this proc mutates (and the enclosing code
+       reads) keeps the translation. */
+    {
+      int passed = 0;
+      for (int ai = 0; ai < nt->count && !passed; ai++) {
+        if (nt_kind(nt, ai) != NK_CallNode) continue;
+        int an = 0;
+        const int *av = call_args(nt, ai, &an);
+        for (int j = 0; j < an && !passed; j++) {
+          if (nt_kind(nt, av[j]) != NK_LocalVariableReadNode) continue;
+          const char *anm = nt_str(nt, av[j], "name");
+          if (anm && sp_streq(anm, rn) && !cr_proc_inside(g, av[j], blk) &&
+              comp_scope_of(g->c, av[j]) == wsc)
+            passed = 1;
+        }
+      }
+      if (passed) return 1;
+    }
+  }
+  return 0;
+}
+
+/* True when `name` declared in `sc` has exactly one write, `val`, and every
+   read of it is the receiver of a `.call` with `nparams` arguments. */
+static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
+                                 int nparams, int blk) {
+  const NodeTable *nt = g->nt;
+  int writes = 0;
+  for (int x = 0; x < nt->count; x++) {
+    if (nt_kind(nt, x) != NK_LocalVariableWriteNode) continue;
+    const char *xn = nt_str(nt, x, "name");
+    if (!xn || !sp_streq(xn, name) || comp_scope_of(g->c, x) != sc) continue;
+    if (x != val) writes++;
+  }
+  if (writes) return 0;
+  for (int x = 0; x < nt->count; x++) {
+    if (nt_kind(nt, x) != NK_LocalVariableReadNode) continue;
+    const char *xn = nt_str(nt, x, "name");
+    if (!xn || !sp_streq(xn, name)) continue;
+    Scope *xsc = comp_scope_of(g->c, x);
+    if (xsc != sc && scope_local(xsc, name)) continue;   /* another local */
+    if (cr_proc_inside(g, x, blk)) return 0;             /* recursion: refuse */
+    int p = g->parent ? g->parent[x] : -1;
+    if (p < 0 || nt_kind(nt, p) != NK_CallNode) return 0;
+    const char *pn2 = nt_str(nt, p, "name");
+    if (!pn2 || !sp_streq(pn2, "call") || nt_ref(nt, p, "receiver") != x ||
+        nt_ref(nt, p, "block") >= 0 || nt_safe_nav(nt, p))
+      return 0;
+    int ac = 0;
+    const int *av = call_args(nt, p, &ac);
+    if (ac != nparams) return 0;
+    for (int i = 0; i < ac; i++)
+      if (cr_value_is_spstr(g, av[i]) || cr_value_may_spstr(g, av[i])) return 0;
+  }
+  return 1;
+}
+
+static void cr_scan_proc_literals(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  if (cr_any_method_named(g, "proc")) return;
+  for (int ci = 0; ci < g->c->nclasses; ci++)
+    if (g->c->classes[ci].name && sp_streq(g->c->classes[ci].name, "Proc")) return;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_LocalVariableWriteNode) continue;
+    const char *name = nt_str(nt, id, "name");
+    int val = nt_ref(nt, id, "value");
+    if (!name || val < 0) continue;
+    int blk = cr_proc_lit_block(g, val);
+    if (blk < 0) continue;
+    Scope *sc = comp_scope_of(g->c, id);
+    if (!sc) continue;
+    const int *reqs = NULL;
+    int pn = cr_proc_params(g, blk, &reqs);
+    if (pn < 0) continue;
+    if (cr_proc_body_mutates_outer(g, nt_ref(nt, blk, "body"), blk, reqs, pn, sc))
+      continue;
+    if (!cr_proc_local_uses_ok(g, sc, name, id, pn, blk)) continue;
+    char k[24];
+    snprintf(k, sizeof k, "n%d", val);
+    nameset_add_copy(&g->proc_lits, k);
+  }
+}
+
+/* `id` was pinned by cr_scan_proc_literals. */
+static int cr_proc_lit(CrGen *g, int id) {
+  char k[24];
+  snprintf(k, sizeof k, "n%d", id);
+  return nameset_has(&g->proc_lits, k);
+}
+
+/* Emit a claimed proc literal as Crystal's `->(...) { }`. */
+static void cr_emit_proc_literal(CrGen *g, int id, Buf *b) {
+  int blk = nt_ref(g->nt, id, "block");
+  int body = nt_ref(g->nt, blk, "body");
+  const int *reqs = NULL;
+  int pn = cr_proc_params(g, blk, &reqs);
+  if (pn < 0) { buf_puts(b, "nil"); return; }
+  ScopeMark saved = cr_push_scope(g);
+  buf_puts(b, "->(");
+  for (int i = 0; i < pn; i++) {
+    const char *rn = nt_str(g->nt, reqs[i], "name");
+    Buf t; memset(&t, 0, sizeof t);
+    cr_map_type(g, cr_proc_param_ty(g, blk, reqs[i]), &t);
+    if (i) buf_puts(b, ", ");
+    /* Crystal reads `_` as a discard and refuses to type one in a Proc. */
+    if (rn && sp_streq(rn, "_")) buf_printf(b, "__spup%d : %s", i, t.p);
+    else buf_printf(b, "%s : %s", cr_local(rn), t.p);
+    free(t.p);
+    if (rn && !sp_streq(rn, "_")) nameset_add(&g->locals, rn);
+  }
+  buf_puts(b, ") {\n");
+  cr_emit_stmts(g, body, b, 1);
+  buf_puts(b, "}");
+  cr_pop_scope(g, saved);
+}
+
 /* The two helpers the ivar reflection needs at EMISSION time must be known
    BEFORE the helper section is written: the runtime dispatch for a `super`
    inside the program's own Object-level reflection method (Crystal types `self`
@@ -39557,6 +39814,13 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
   const char *nm = nt_str(g->nt, id, "name");
   const char *saved = g->recv_call_name;
   g->recv_call_name = nm;
+  /* A `proc { }` / `Proc.new { }` literal cr_scan_proc_literals claimed: Ruby's
+     Proc VALUE is Crystal's `->(...) { }`, and every use of it is a `.call`. */
+  if (cr_proc_lit(g, id)) {
+    cr_emit_proc_literal(g, id, b);
+    g->recv_call_name = saved;
+    return;
+  }
   /* A Hash mutation whose receiver may be frozen (the program contains a
      container `freeze`) is spelled `(SpFrz.check(recv); recv.mutator(...))`:
      the check asks the runtime registry and raises Ruby's FrozenError before
@@ -45421,6 +45685,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_hash_elem_key_boxing(&g);
   cr_scan_array_store_boxing(&g);
   cr_scan_fill_boxing(&g);
+  cr_scan_proc_literals(&g);
   cr_scan_self_hold_arrays(&g);
   cr_scan_rb_backtrace(&g);
   cr_scan_ie_ivars(&g);

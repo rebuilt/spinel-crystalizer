@@ -24190,3 +24190,33 @@ helper; a Float range keeps the catch-all because CRuby itself raises
 `TypeError: can't iterate from Float`. Gate green (agree=118 refuse=17
 diverge=0). Counts at HEAD: PASS 2,080 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
 REFUSED 6,935.
+
+2026-11-17/18 (loop run, iteration 29 — **Item F slice 1: a `proc { }` literal
+as a first-class VALUE**). Three REFUSED -> **PASS**
+(`duplicate_underscore_params`, `gc_minor_byref_param_same_name_cell`,
+`proc_body_inline_keeps_caller_renames`) with a manifest delta of exactly those
+three programs and 0 regressions; the 26 sole-obstacle `proc` programs move
+0 PASS / 26 REFUSED -> 3 / 23. A `proc { }` / `Proc.new { }` literal bound to a
+local whose every use is a `.call` with the literal's own arity is now Crystal's
+`->(a : T, b : T) { body }`: `cr_scan_proc_literals` claims the literal,
+`cr_emit_call` spells it, and the parameter types come from the analyzer's
+call-site inference (read through the block BODY's scope — `comp_ntype` on the
+parameter node answers UNKNOWN). Crystal needs every Proc parameter typed, has
+no `Object` argument type, and reads `_` as a discard, so a `_` parameter is
+renamed to `__spup<i>`. Gates (each measured over the 26): a body containing
+`return`/`break`/`next`/`yield`/`super` (Ruby's non-local jump), a splat or
+optional/keyword parameter, a parameter the analyzer left poly, a call whose
+argument is a mutable String, a call whose count differs from the literal's
+arity (Ruby's PROC leniency), and any use other than `.call` (an ivar store,
+`&pr`, a container) keep the named `method 'proc' is not in the Crystal
+subset` refusal. A body that mutates a CAPTURED variable is also refused unless
+that cell is never handed to another method: the ungated arm turned
+`string_param_mutate_byref` REFUSED -> DIFF, not through the proc (its SpStr
+handle mutation is right) but because the program's `.dup` of a String literal
+handed to a mutating parameter is still emitted as an immutable String at HEAD
+— measured, recorded in
+`experiments/2026-11-17-proc-literal-slice1.md`, and refused rather than
+shipped. The difference ledger's `proc` refusal is promoted to `expect_agree`
+and gains an arity-typed agree plus a lenient-arity refusal. Gate green
+(agree=120 refuse=17 diverge=0). Counts at HEAD: PASS 2,083 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,932 (manifest 2,227 emitted / 9,159).
