@@ -314,6 +314,12 @@ typedef struct {
      chain defines is spelled `<temp>.name` (Crystal would otherwise look the
      name up in the enclosing lexical scope). */
   int self_subst_class;
+  /* The receiver VALUE's kind for `self_subst` (TY_UNKNOWN when unresolved).
+     The analyzer types the `self` it puts in place of a receiverless call
+     POLY (it does not carry the rebinding), while the temp holds the call's
+     real receiver, so receiver-typed decisions (`length` -> size, `frozen?`'s
+     static answer) ask this instead of the SelfNode's own type. */
+  TyKind self_subst_ty;
   /* The receiver temp of an instance_eval/instance_exec block whose body reads
      the receiver's instance variables: Crystal's ivars are private, so such a
      read is spelled through the receiver's own `sp_ivar_get` (the boxed
@@ -13741,6 +13747,28 @@ static int cr_any_method_named(CrGen *g, const char *n) {
   return 0;
 }
 
+/* Like cr_any_method_named, but only for a method a CLASS (or module) defines.
+   Ruby reaches a top-level `def` as Object's PRIVATE method, which never wins
+   over a receiver's own method: `[1,2].length` is the Array's even when the
+   program defines `def length` at top level (probed: `def length = 99;
+   [1,2].length` answers 2, and `"abc".length` 3). So a receiver-typed rename
+   only fears a class's INSTANCE method of that name, not a top-level def. */
+static int cr_any_instance_method_named(CrGen *g, const char *n) {
+  if (!n) return 0;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->name && sc->class_id >= 0 && sp_streq(sc->name, n)) return 1;
+  }
+  for (int c = 0; c < g->c->nclasses; c++) {
+    ClassInfo *cl = &g->c->classes[c];
+    for (int i = 0; i < cl->nreaders; i++)
+      if (sp_streq(cl->readers[i], n)) return 1;
+    for (int i = 0; i < cl->nwriters; i++)
+      if (cl->writers[i] && sp_streq(cl->writers[i], n)) return 1;
+  }
+  return 0;
+}
+
 /* Is `id` a fresh-array-literal index read at a constant index whose selected
    element is a Symbol? (`[:sym, Named.new][0]` — the index emitter casts it to
    Symbol, so the receiver's Crystal type is Symbol even though the analyzer
@@ -13761,6 +13789,19 @@ static int cr_fresh_read_symbol(CrGen *g, int id) {
   if (ix < 0) ix += en;
   if (ix < 0 || ix >= en) return 0;
   return nt_kind(g->nt, els[(int)ix]) == NK_SymbolNode;
+}
+
+/* The type of a call's receiver VALUE. Inside an instance_eval/instance_exec
+   block the analyzer turns a receiverless call into `self.m`, but it types that
+   `self` POLY (it does not carry the rebinding); the emitted temp holds the
+   call's real receiver, so a receiver-typed decision asks this instead of the
+   SelfNode's own type. Every other receiver answers its own inferred kind. */
+static TyKind cr_recv_ty(CrGen *g, int recv) {
+  if (recv < 0) return TY_UNKNOWN;
+  if (g->self_subst && g->self_subst_ty != TY_UNKNOWN &&
+      nt_kind(g->nt, recv) == NK_SelfNode)
+    return g->self_subst_ty;
+  return comp_ntype(g->c, recv);
 }
 
 static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) {
@@ -13872,14 +13913,15 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
     /* A concrete user object that defines its own `length` keeps the Ruby name --
        the rename is for Array/Hash/String, and Crystal has no `length` on a user
        class (it would ship `undefined method 'size'` as a build error). */
-    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    TyKind rt = cr_recv_ty(g, recv);
     if (cr_user_method_ok(g, n, rt, recv < 0)) return n;
     /* A receiver whose class is not statically known can be a user object that
        defines its own `length`; the union's arms then spell the method two
        different ways and no single rename resolves it, so refuse by name rather
        than ship the build error. A widened ARRAY keeps the rename: Ruby's
        Array#length is the container's, whatever the elements are. */
-    if (recv >= 0 && (rt == TY_POLY || rt == TY_UNKNOWN) && cr_any_method_named(g, n))
+    if (recv >= 0 && (rt == TY_POLY || rt == TY_UNKNOWN) &&
+        cr_any_instance_method_named(g, n))
       cr_mark_unsupported(g, id, "a call to `length` on a receiver whose class is "
                                  "not statically known (the union's arms spell the "
                                  "method differently)");
@@ -29779,6 +29821,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     }
     const char *saved_self = g->self_subst;
     int saved_selfc = g->self_subst_class;
+    TyKind saved_selft = g->self_subst_ty;
     const char *saved_ie = g->ie_ivar_recv;
     int saved_iec = g->ie_ivar_class;
     int saved_tail = g->tail_value;
@@ -29786,6 +29829,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     int bbody = nt_ref(g->nt, block, "body");
     g->self_subst = stm;
     g->self_subst_class = rcid;
+    g->self_subst_ty = comp_ntype(g->c, recv);
     g->ie_ivar_recv = rcid >= 0 ? stm : NULL;
     g->ie_ivar_class = rcid;
     g->tail_value = cr_tail_stmt(g, bbody);
@@ -29793,6 +29837,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     g->tail_value = saved_tail;
     g->ie_ivar_class = saved_iec;
     g->ie_ivar_recv = saved_ie;
+    g->self_subst_ty = saved_selft;
     g->self_subst_class = saved_selfc;
     g->self_subst = saved_self;
     cr_pop_scope(g, sm);
@@ -38913,7 +38958,7 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
        emitter does not track per value. */
     if (!user_meth && argc == 0 && block < 0 && sp_streq(name, "frozen?") &&
         recv >= 0 && !cr_node_is_spvalue(g, recv)) {
-      TyKind frt = comp_ntype(g->c, recv);
+      TyKind frt = cr_recv_ty(g, recv);
       int imm = (frt == TY_NIL || frt == TY_INT || frt == TY_BIGINT ||
                  frt == TY_FLOAT || frt == TY_SYMBOL || frt == TY_BOOL ||
                  frt == TY_RATIONAL || frt == TY_COMPLEX);

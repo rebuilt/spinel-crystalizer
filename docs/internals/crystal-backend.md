@@ -24139,3 +24139,27 @@ refuses only on its builtin-receiver rung (bare `length`/`frozen?`), and
 `instance_exec_fresh_receiver_gc` drops 4 -> 2 refusals (both ivar reads). Gate
 green (agree=118 refuse=17 diverge=0). Counts at HEAD: PASS 2,078 / DIFF 32 /
 EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,937.
+
+2026-11-17 (loop run, iteration 27 — **Item E slice 3 (e): the BUILTIN-RECEIVER
+rung of an `instance_eval`/`instance_exec` block**). One REFUSED -> **PASS**
+byte-identical to CRuby (`instance_exec_builtin_receiver_method_names`) on an
+emission delta of exactly that program (2,222 -> 2,223 emitted), 0 PASS
+regressions: the 146-program `instance_eval`/`instance_exec` family subset moves
+23 PASS / 123 REFUSED -> 24 / 122 with the three canaries
+(`instance_exec_break`, `instance_exec_next`, `method_version_instance_eval`)
+still refused. Two measured pieces. (1) The analyzer rewrites a receiverless
+call inside such a block into `self.m` but types that `self` POLY (it does not
+carry the rebinding), so `cr_recv_ty` reports the block's RECEIVER kind
+(`self_subst_ty`, set beside `self_subst`) for a SelfNode receiver inside the
+rebinding block — a `def length = 99` at top level made `"abc".instance_exec {
+length }` refuse as "a call to `length` on a receiver whose class is not
+statically known". (2) That `length` refusal now asks
+`cr_any_instance_method_named` instead of `cr_any_method_named`: Ruby reaches a
+top-level `def` as Object's PRIVATE method, which never wins over a receiver's
+own method (probed: `def length = 99; [1,2].length` answers 2), so only a CLASS
+instance method of the name can shadow the rename — which also retires the
+`[[1,2], "abc"].each { |x| x.length }` site of the same program. Ruby's rule is
+reproduced exactly: the bare `length` binds to String#length (3) while `helper`
+falls through to the top-level def ("top"). Gate green (agree=118 refuse=17
+diverge=0). Counts at HEAD: PASS 2,079 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
+REFUSED 6,936.

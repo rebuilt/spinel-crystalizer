@@ -1,5 +1,28 @@
 # Loop state
 
+Last updated: 2026-11-17 (driver iteration 27 of this loop run — **Item E
+third slice (e): the BUILTIN-RECEIVER rung of an `instance_eval`/`instance_exec`
+block**): one REFUSED -> **PASS** byte-identical to CRuby
+(`instance_exec_builtin_receiver_method_names`) on an emission delta of exactly
+that program (2,222 -> 2,223 emitted), 0 PASS regressions; the 146-program
+family subset moves 23 PASS / 123 REFUSED -> 24 / 122 and the three canaries
+(`instance_exec_break`, `instance_exec_next`, `method_version_instance_eval`)
+stay refused. Two measured pieces. (1) The analyzer rewrites a receiverless
+call inside such a block into `self.m` but types that `self` POLY (a debug
+print in the `length` arm shows `recv=27 kind=NK_SelfNode rt=TY_POLY` while
+`--dump-ast` says the source `receiver -1`), so `cr_recv_ty` reports the
+block's RECEIVER kind (`self_subst_ty`, set beside `self_subst`) for a SelfNode
+receiver inside the rebinding block. (2) That `length` refusal now asks
+`cr_any_instance_method_named` instead of `cr_any_method_named`: a top-level
+`def` is Object's PRIVATE method and never wins over a receiver's own method
+(probed: `def length = 99; [1,2].length` answers 2), so only a CLASS instance
+method can shadow the rename — which also retires the
+`[[1,2], "abc"].each { |x| x.length }` site of the same program. Ruby's rule is
+reproduced exactly: the bare `length` binds to String#length (3) while `helper`
+falls through to the top-level def ("top"). Gate green (agree=118 refuse=17
+diverge=0). Counts at HEAD: **PASS 2,079 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+110 / REFUSED 6,936** (the driver's next full run must confirm).
+
 Last updated: 2026-11-17 (driver iteration 26 of this loop run — **Item E
 third slice (b): the KEYWORD SPLAT argument `instance_exec(5, **h)`**): a
 measured PREREQUISITE with **0 PASS gain and 0 regressions** — no corpus
@@ -3608,8 +3631,8 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,078 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
-6,937**, manifest **2,222 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,079 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,936**, manifest **2,223 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3623,34 +3646,29 @@ failing case.
 
 Next. Take ONE item.
 
-**Item E, slice 3 (e) — the BUILTIN-RECEIVER rung of an
-`instance_eval`/`instance_exec` block (`"abc".instance_exec { length }`,
-`[1,2].instance_eval { [length, frozen?] }`).** Slice (b) landed at iteration
-26, so `test/instance_exec_builtin_receiver_method_names` now refuses ONLY here:
-measured at HEAD its 9 refusals are 8 x "a call to `length` on a receiver whose
-class is not statically known (the union's arms spell the method differently)"
-(first at the line-8 block; the program has `classes=0`, no program class at
-all) and 1 x "method 'frozen?' is not available on this receiver". So the bare
-call inside the block is NOT routed through the rebound receiver when
-`rcid < 0`: `self_subst_class == -1` (a String/Array/Range receiver has no
-program class) while `cr_ie_bare_calls_ok` answers every bare call by walking a
-program-class chain, and the emitted call then lands on a receiver the arm
-cannot type. Measure first WHICH of the two it is: the `self_subst` spelling is
-`NK_SelfNode`, while a receiverless call is a different node kind that may never
-see it.
+**Item E, slice 3 (f) — an `instance_eval`/`instance_exec` block that READS a
+mutable-String ivar slot (`@name` assigned `+"uu"`).** Measured at iteration 27:
+`test/instance_exec_fresh_receiver_gc` refuses only here (2 refusals, the arm
+reports line 12). A debug print at the arm's three subtree gates prints
+`bare=1 write=1 ivars=0` for the reduced program
+`K.new(u1).instance_exec { x = M.new(u2).instance_exec { 7 }; [x, @name] }`
+with `u1 = +"uu"` — so it is `cr_ie_ivars_ok`'s `cr_ivar_is_spstr(g, ci, nm)`
+arm refusing the slot (the analyzer typed `@name : String | SpStr`), NOT the
+nesting (the same shape with `"uu"` as a plain String emits). Unblock: give
+`cr_ie_ivars_ok` an SpStr-slot arm (the generated `sp_ivar_get` boxes the
+handle, so the read must come back as an SpStr/to_s and be usable for the
+program's `p [.., @name]` rendering), and check `sp_ivar_get`'s declared slot
+type at the emission site. `instance_exec_fresh_receiver_gc` also needs
+`sum` on a Range receiver and `keys.map(&:to_s)` — measure its next seam after
+that arm lands, and do not widen `cr_ie_ivars_ok` for a POLY slot (that is the
+parked boxed-container model).
 
-Ruby's rule to reproduce: inside `"abc".instance_exec`, a receiverless `length`
-binds to `String#length` (3), while a receiverless `helper` finds the top-level
-`def helper` (Object's private methods) only AFTER the String has no such
-method — so `def length = 99` at top level does NOT win (99 is not printed), but
-`helper` answers "top". Both shapes are in that one program; a block with a
-`**kw` rest keeps its refusal.
-
-**Item D residual (unchanged):** `test/share_box_attr_reader_beside_def_reader`
-still refuses at `names.each { |s| s << "?" }` (an element-parameter handle over
-an array a reader built), and `test/string_container_store_unaffected` needs the
-global poly-value-hash literal (`$g15 = {a: +"y"}`) plus the boxed-element
-operator dispatch — both PARKED shapes of the boxed-container model.
+**Item D residual (unchanged, PARKED):**
+`test/share_box_attr_reader_beside_def_reader` still refuses at
+`names.each { |s| s << "?" }` (an element-parameter handle over an array a
+reader built), and `test/string_container_store_unaffected` needs the global
+poly-value-hash literal (`$g15 = {a: +"y"}`) plus the boxed-element operator
+dispatch — both PARKED shapes of the boxed-container model.
 
 Do NOT re-attempt the literal-receiver / literal-argument String mutator arm
 (measured corpus-dead at iteration 17: 14 sites, 0 programs refused solely on
@@ -3659,6 +3677,15 @@ re-attempt the keyword-splat work of iteration 26 (landed): a `**h` is claimed
 only for ONE unmutated Symbol-keyed hash literal whose every key names an
 OPTIONAL keyword parameter, and `cr_local_container_mutated` is what stops a
 later `h[:z] = 4` from slipping an unknown keyword past the gate.
+
+Iteration 27 added two emitter rules to keep: `cr_recv_ty` (a SelfNode receiver
+inside a rebinding block reports `self_subst_ty`, the call's receiver kind —
+the analyzer types the injected `self` POLY) and
+`cr_any_instance_method_named` (a top-level `def` is Object's PRIVATE method
+and cannot shadow a receiver's own method, so the `length` rename's refusal
+only counts a CLASS instance method of that name). Do not widen
+`self_subst_ty` beyond a SelfNode receiver — every other receiver's own
+inferred kind is the right answer.
 
 Do NOT drop the `<temp>.name` prefix or the `cr_ie_bare_calls_ok` refusals
 without re-measuring the 146-program family subset: they are what keeps

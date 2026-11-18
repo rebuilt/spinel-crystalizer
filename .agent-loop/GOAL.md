@@ -3963,7 +3963,16 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       `instance_exec_valuetype`) over a six-program manifest delta, 0 other
       status moves on the 146-program family subset (old binary 6/140, new
       9/137), so HEAD reads **PASS 2,064 / DIFF 32 / BUILDFAIL 110 / REFUSED
-      6,951**.
+      6,951**. Iteration 27 of the 2026-11-17 run lands the builtin-receiver
+      rung: `cr_recv_ty` reports the call's receiver kind for the `self` the
+      analyzer injects for a receiverless call inside a rebinding block, and
+      the `length` rename refuses only for a CLASS instance method of the name
+      (a top-level `def` is Object's private method and never shadows a
+      receiver's own). One REFUSED→**PASS**
+      (`instance_exec_builtin_receiver_method_names`, byte-identical) over an
+      exactly one-program manifest delta; the 146-program family subset moves
+      23/123 to 24/122 with the three canaries still refused, so HEAD reads
+      **PASS 2,079 / DIFF 32 / BUILDFAIL 110 / REFUSED 6,936**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
