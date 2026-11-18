@@ -1,5 +1,43 @@
 # Loop state
 
+Last updated: 2026-11-17 (driver iteration 24 of this loop run — **Item E
+third slice (d): ivar WRITES in an `instance_eval`/`instance_exec` block**):
+two REFUSED -> **PASS** byte-identical to CRuby
+(`instance_eval_nil_write_result`, `instance_exec_dynamic_ivar`) on a manifest
+delta of exactly those two programs (2,219 -> 2,221 emitted), 0 PASS
+regressions and 0 other status moves over the 213-program
+`instance_eval`/`instance_exec`/`instance_variable_set` subset (33 PASS before,
+34 after; the rest are the pre-HEAD credit). Four pieces. (1) The arm's blanket
+`cr_subtree_has_kind(… NK_InstanceVariableWriteNode)` refusal is replaced by
+`cr_ie_ivar_writes_ok`: every write in the block must resolve through the
+receiver's superclass chain to a DECLARED slot (Ruby's dynamically created ivar
+has no Crystal spelling), the slot must be neither poly nor a mutable-String
+handle, and the assigned value's kind must agree with the slot's because the
+per-class writer unboxes with the slot's own function (`cr_ie_slot_accepts`;
+`TY_STRBUF` slot + `TY_STRING` value is accepted — that is the shape an ivar
+assigned a String literal gets, and `sp_unbox_s` is what stores it; the reverse
+would copy where Ruby shares and keeps the refusal). (2) `cr_scan_ie_ivar_writes`
+registers the name in `ivar_set_names` (the per-class writer's `case` labels)
+and, for a NIL write, the declaring class's `nilable_ivars` key — both settle
+before any class body is emitted; a nil write is accepted only when
+`cr_ivar_reads_accept_nil` holds AND no block that rebinds self to that class
+READS the same slot (`cr_ie_read_of_ivar`: such a read goes through the
+per-kind unboxing reader, which asserts on nil). (3) The statement and
+VALUE-position ivar-write arms now spell
+`<receiver temp>.sp_ivar_set(:"@x", sp_box(<value>))` when `g->ie_ivar_recv` is
+set — before the top-level `cr_refuse_ivar_context`, since the write is the
+RECEIVER's ivar, not main's — and value position binds the value once
+(`(begin; __spivwN = <value>; …sp_ivar_set(…, sp_box(__spivwN)); __spivwN; end)`)
+so the answer is the assigned value as in Ruby. (4) `cr_scan_ie_ivars` now sets
+`uses_ivar_get` for a block that READS beside a write the write gate accepts.
+`test/instance_eval_ivar_table_write` still refuses at its first seam (the
+analyzer's poly `State#@t`, not the block write), and the second target PASSes
+although it writes ivars no method declares — the class lift DOES register them,
+so the "new ivar must stay refused" premise of the handoff was wrong and the
+gate resolves through the chain instead. Gate green
+(agree=118 refuse=17 diverge=0). Counts at HEAD: **PASS 2,077 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,938**.
+
 Last updated: 2026-11-17 (driver iteration 23 of this loop run — **Item E
 third slice (a): Ruby's block AUTO-SPLAT and the bare-call allowlist for a
 rebound receiver**): eleven REFUSED -> **PASS**, byte-identical to CRuby
@@ -3513,8 +3551,8 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,075 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
-6,940**, manifest **2,219 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,077 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,938**, manifest **2,221 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3526,43 +3564,35 @@ re-ran PASS here and the `sp_lgamma_sign` table matches `ruby 4.0.9` exactly at
 every pole. **Do not flip that polarity a third time** without a reproducible
 failing case.
 
-
 Next. Take ONE item.
 
-**Item E, third slice (d) — ivar WRITES in an `instance_eval`/`instance_exec`
-block.** Iteration 23 landed (a) auto-splat and (b) the builtin-receiver
-`instance_eval` shape (item (b) of the handoff came with (a) — all eleven
-gainers include `instance_eval_builtin_receiver`), so (d) is the next cheapest
-and (c) keywords stays last. The arm still refuses any block containing
-`NK_InstanceVariableWriteNode` (`cr_subtree_has_kind` near the arm's `ok`
-checks). Targets: `test/instance_eval_nil_write_result`,
-`test/instance_exec_dynamic_ivar`, `test/instance_eval_ivar_table_write`.
+**Item E, third slice (c) — KEYWORD parameters of an
+`instance_eval`/`instance_exec` block.** The last of the four slices. Ruby
+passes the call's `key:` arguments to the block as a trailing Hash, and the
+block's keyword parameters bind by NAME from it (a required one from a missing
+key is nil; an optional one falls back to its default expression when the call
+omits the key). Measured refusals at HEAD:
 
-The read side already spells `<temp>.sp_ivar_get(:"@x")` through the receiver's
-generated per-class helper (`g->ie_ivar_recv`/`g->ie_ivar_class`,
-`cr_ie_ivars_ok`). The write side needs the sibling `sp_ivar_set`:
+* `test/instance_exec_kwargs.rb` — 4 refusals, first at line 18
+  (`{ |k:, j:| }`, `{ |k:, j: 5| }`, `{ |a, k:| }` mixed positional+keyword).
+  The arm's `ok` gate refuses at `kwn > 0` (and `on > 0` for an optional
+  parameter).
+* `test/instance_exec_builtin_receiver_method_names.rb` — 5 refusals, first at
+  line 8; it ALSO needs the keyword SPLAT argument (`instance_exec(5, **h)`),
+  a builtin (String/Array) receiver whose `self_subst_class` is -1, and
+  `self.length`/`frozen?` on it — size it as two or three rungs, not one.
 
-* confirm the helper's exact signature and gating (`uses_ivar_set`) — iteration
-  785/914 landed it for `instance_variable_set`, so it likely already exists;
-* a slot the class ALREADY declares is reachable; `@w = 7` creating a NEW ivar
-  is the parked dynamic-ivar shape and must stay a named refusal (check
-  `ci->ivars` in the receiver's chain, as `cr_ie_ivars_ok` does for reads);
-* the value must be assignable to the declared slot (a mutable-String slot and
-  a poly slot keep the refusal, as they do on the read side);
-* a write in VALUE position answers the assigned value in Ruby — verify the
-  emitted expression answers it, not the helper's return.
-
-Measure each target first with `bin/spinel --target crystal test/<file>.rb -S`
-and `SPINEL_CRYSTAL_WHYS=1`; if the first refusal is the write, emit the helper
-call and hand-patch the `.cr` byte-identical to CRuby before landing. Check
-whether `cr_ie_ivars_ok`'s read gate rejects a program whose only new shape is
-the write, and if so extend it symmetrically.
-
-**Or, if the write slice stalls on the helper's slot typing:** (c) keyword
-parameters (`test/instance_exec_kwargs`,
-`test/instance_exec_builtin_receiver_method_names`) — Ruby passes kwargs as a
-Hash to the block, so `|k:, j: 5|` binds a Hash lookup. Largest of the four;
-leave last.
+Cheapest first slice: build the keyword Hash from the call's literal `key:`
+arguments (as the `instance_exec` argument list already emits them, one temp
+per argument) and, with `kwn > 0`, emit `->(__kw : Hash(Symbol, SpValue)) { … }`
+whose body starts with `k = __kw[:"k"].raw.as(Int64)` per required keyword and
+`k = (__kw.has_key?(:"j") ? __kw[:"j"].raw.as(Int64) : <default expr>)` per
+optional one — the positional parameters keep their existing binding, and the
+splat/keyword-splat argument stays a named refusal until its own slice. Measure
+the emitted `.cr` byte-identical to CRuby with `ruby
+test/instance_exec_kwargs.rb` before landing, then run the 146-program family
+subset (`grep -l "instance_eval\|instance_exec" test/*.rb`) — the arm's
+`kwn > 0` gate is what keeps every currently refused keyword block honest.
 
 **Item D residual (unchanged):** `test/share_box_attr_reader_beside_def_reader`
 still refuses at `names.each { |s| s << "?" }` (an element-parameter handle over
@@ -3575,8 +3605,10 @@ Do NOT re-attempt the literal-receiver / literal-argument String mutator arm
 it; the argument variant changed the manifest by zero programs).
 
 Do NOT drop the `<temp>.name` prefix or the `cr_ie_bare_calls_ok` refusals
-without re-measuring the 146-program family subset
-(`grep -l "instance_eval\|instance_exec" test/*.rb`): they are what keeps
+without re-measuring the 146-program family subset: they are what keeps
 `instance_exec_break`, `instance_exec_next` and `method_version_instance_eval`
 honest, and the `g->self_subst` guard is what keeps `fail` emission in
-unrelated programs unchanged.
+unrelated programs unchanged. A block that WRITES an ivar now goes through
+`cr_ie_ivar_writes_ok` (iteration 24): keep the declared-slot and
+kind-agreement gates, and remember a nil write may only widen a slot no
+rebinding block READS.

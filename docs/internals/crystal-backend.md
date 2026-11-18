@@ -24059,3 +24059,32 @@ REFUSED -> **PASS** byte-identical to CRuby (`instance_exec_autosplat`,
 146-program family subset goes 9 PASS / 137 REFUSED -> 20 / 126 with 0
 BUILDFAIL and 0 DIFF. Gate green (agree=118 refuse=17 diverge=0). Counts at
 HEAD: PASS 2,075 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,940.
+
+Phase 2026-11-17 (iteration 24): `instance_eval`/`instance_exec` — instance
+variable WRITES inside the rebinding block. The arm refused any block holding an
+`NK_InstanceVariableWriteNode`; Ruby's rebound `self` makes the write land in the
+RECEIVER's slot, which Crystal cannot name (ivars are private), so the write now
+goes through the receiver's generated per-class `sp_ivar_set` (the writer
+`instance_variable_set` already had): `<receiver temp>.sp_ivar_set(:"@x",
+sp_box(<value>))`. A new gate `cr_ie_ivar_writes_ok` keeps the shapes the writer
+cannot answer refused by name: a slot the receiver's superclass chain does not
+DECLARE, a poly or mutable-String slot, and a value whose kind disagrees with the
+slot's (the writer's per-kind arm unboxes with the slot's own function; a
+`TY_STRBUF` slot takes a `TY_STRING` value through `sp_unbox_s`, the reverse
+would copy where Ruby shares). `cr_scan_ie_ivar_writes` registers the name in
+`ivar_set_names` and, for a nil write, the declaring class's nilable flag before
+any class body is emitted — a nil write is accepted only when the class's reads
+tolerate nil AND no block rebinding self to that class reads the same slot
+(that read goes through the per-kind unboxing reader, which asserts on nil).
+Value position binds the value once and answers it, as Ruby does
+(`p recv.instance_eval { @x = 1 }` is 1), and the top-level "main has no object"
+refusal no longer fires for these writes because the slot is the receiver's, not
+main's. `cr_scan_ie_ivars` sets `uses_ivar_get` for a block that reads beside an
+accepted write. Two REFUSED -> **PASS** byte-identical to CRuby
+(`instance_eval_nil_write_result`, `instance_exec_dynamic_ivar`; the second
+writes ivars no method declares and still passes, because the class lift does
+register them) on a manifest delta of exactly those two programs; 0 PASS
+regressions and 0 other status moves over the 213-program
+`instance_eval`/`instance_exec`/`instance_variable_set` subset. Gate green
+(agree=118 refuse=17 diverge=0). Counts at HEAD: PASS 2,077 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,938.

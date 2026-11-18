@@ -1456,6 +1456,9 @@ static TyKind cr_call_param_array_ty(CrGen *g, int recv);
 static int cr_rb_bt_frame(CrGen *g, int id, Buf *b);
 static void cr_scan_rb_backtrace(CrGen *g);
 static void cr_scan_ie_ivars(CrGen *g);
+static void cr_scan_ie_ivar_writes(CrGen *g);
+static int cr_ie_ivar_writes_ok(CrGen *g, int id, int cid, int depth);
+static int cr_ivar_reads_accept_nil(CrGen *g, ClassInfo *ci, const char *name);
 static void cr_scan_random(CrGen *g);
 static void cr_scan_argf(CrGen *g);
 static void cr_scan_file_errno(CrGen *g);
@@ -17331,6 +17334,18 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
         return;
       }
       int *par = an_parent_map(g->nt);
+      /* Inside an instance_eval/instance_exec block the write lands in the
+         RECEIVER's slot through its per-class writer (Ruby rebinds self), and
+         Ruby's answer in value position is the assigned value -- bind it once,
+         store it boxed, answer it. */
+      if (g->ie_ivar_recv) {
+        int t9 = g->tmp_seq++;
+        buf_printf(b, "(begin; __spivw%d = ", t9);
+        cr_emit_expr(g, ival, b);
+        buf_printf(b, "; %s.sp_ivar_set(:\"%s\", sp_box(__spivw%d)); __spivw%d; end)",
+                   g->ie_ivar_recv, inm, t9, t9);
+        return;
+      }
       int shape_ok = 0;
       if (par) {
         int pk = par[id];
@@ -25247,9 +25262,129 @@ static void cr_scan_ie_ivars(CrGen *g) {
     int b = nt_ref(g->nt, id, "block");
     if (b < 0 || nt_kind(g->nt, b) != NK_BlockNode) continue;
     if (!cr_subtree_has_kind(g, b, NK_InstanceVariableReadNode)) continue;
-    if (cr_subtree_has_kind(g, b, NK_InstanceVariableWriteNode)) continue;
+    if (cr_subtree_has_kind(g, b, NK_InstanceVariableWriteNode)) {
+      /* A read BESIDE a supported write still needs the reader; the write gate
+         decides whether the block is emittable at all. */
+      int recv = nt_ref(g->nt, id, "receiver");
+      if (recv < 0) continue;
+      TyKind rt = comp_ntype(g->c, recv);
+      if (!ty_is_object(rt)) continue;
+      if (!cr_ie_ivar_writes_ok(g, b, ty_object_class(rt), 0)) continue;
+    }
     g->uses_ivar_get = 1;
     return;
+  }
+}
+
+/* The instance variable `nm` as seen from class `cid`: the nearest declaration
+   in the superclass chain. Answers its class index in *decl and the analyzer's
+   kind in *out. */
+static int cr_ie_decl_ivar(CrGen *g, int cid, const char *nm, int *decl,
+                           TyKind *out) {
+  if (cid < 0 || cid >= g->c->nclasses) return 0;
+  for (int p = cid, guard = 0;
+       p >= 0 && p < g->c->nclasses && guard < 64;
+       p = g->c->classes[p].parent, guard++) {
+    ClassInfo *ci = &g->c->classes[p];
+    for (int i = 0; i < ci->nivars; i++) {
+      if (!ci->ivars[i] || !sp_streq(ci->ivars[i], nm)) continue;
+      *decl = p;
+      *out = ci->ivar_types[i];
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int cr_ie_subtree_reads_ivar(CrGen *g, int id, const char *nm,
+                                    int depth) {
+  if (id < 0 || depth > 24) return 0;
+  if (nt_kind(g->nt, id) == NK_InstanceVariableReadNode) {
+    const char *rn = nt_str(g->nt, id, "name");
+    if (rn && sp_streq(rn, nm)) return 1;
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_ie_subtree_reads_ivar(g, nt_ref_at(g->nt, id, i), nm, depth + 1))
+      return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_ie_subtree_reads_ivar(g, a[j], nm, depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* Does a block that REBINDS self to a `ci` object READ the instance variable
+   `nm`? Such a read spells the slot through the per-kind unboxing reader
+   (`sp_unbox_i(...)`), which cannot answer the nil a widening write put there,
+   so a nil write beside such a read keeps the refusal. */
+static int cr_ie_read_of_ivar(CrGen *g, int ci, const char *nm) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || (!sp_streq(n, "instance_eval") && !sp_streq(n, "instance_exec")))
+      continue;
+    int b = nt_ref(g->nt, id, "block");
+    if (b < 0 || nt_kind(g->nt, b) != NK_BlockNode) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0) continue;
+    TyKind rt = comp_ntype(g->c, recv);
+    if (!ty_is_object(rt)) continue;
+    int decl = -1; TyKind t = TY_UNKNOWN;
+    if (!cr_ie_decl_ivar(g, ty_object_class(rt), nm, &decl, &t)) continue;
+    if (decl != ci) continue;
+    if (cr_ie_subtree_reads_ivar(g, b, nm, 0)) return 1;
+  }
+  return 0;
+}
+
+/* Pre-emission: register the slot surface of an instance_eval/instance_exec
+   block's instance-variable WRITES. Each accepted write is spelled through the
+   receiver's generated per-class `sp_ivar_set` (Crystal's ivars are private);
+   the writer's `case` needs the name in `ivar_set_names` and the declaration
+   needs the nilable flag, both settled before any class body is emitted. */
+static void cr_ie_register_writes(CrGen *g, int id, int cid, int depth) {
+  if (id < 0 || depth > 24) return;
+  if (nt_kind(g->nt, id) == NK_InstanceVariableWriteNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    int val = nt_ref(g->nt, id, "value");
+    int decl = -1; TyKind t = TY_UNKNOWN;
+    if (nm && val >= 0 && cr_ie_decl_ivar(g, cid, nm, &decl, &t)) {
+      nameset_add(&g->ivar_set_names, nm);
+      if (nt_kind(g->nt, val) == NK_NilNode) {
+        char key[192];
+        snprintf(key, sizeof key, "c%d@%s", decl, nm);
+        cr_ns_add_key(&g->nilable_ivars, key, NULL);
+      }
+    }
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    cr_ie_register_writes(g, nt_ref_at(g->nt, id, i), cid, depth + 1);
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      cr_ie_register_writes(g, a[j], cid, depth + 1);
+  }
+}
+
+static void cr_scan_ie_ivar_writes(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || (!sp_streq(n, "instance_eval") && !sp_streq(n, "instance_exec")))
+      continue;
+    int b = nt_ref(g->nt, id, "block");
+    if (b < 0 || nt_kind(g->nt, b) != NK_BlockNode) continue;
+    if (!cr_subtree_has_kind(g, b, NK_InstanceVariableWriteNode)) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0) continue;
+    TyKind rt = comp_ntype(g->c, recv);
+    if (!ty_is_object(rt)) continue;
+    int rcid = ty_object_class(rt);
+    if (!cr_ie_ivar_writes_ok(g, b, rcid, 0)) continue;
+    g->uses_ivar_set = 1;
+    g->uses_no_method_error = 1;
+    cr_ie_register_writes(g, b, rcid, 0);
   }
 }
 
@@ -26780,6 +26915,66 @@ static int cr_ie_ivars_ok(CrGen *g, int id, int cid, int depth) {
     int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
     for (int j = 0; j < n; j++)
       if (!cr_ie_ivars_ok(g, a[j], cid, depth + 1)) return 0;
+  }
+  return 1;
+}
+
+/* Whether a value of kind `vt` may be stored into an ivar the analyzer typed
+   `t` through the per-class writer, whose per-kind arm unboxes with the slot's
+   own function: the two kinds must agree (a Nil value is handled separately --
+   it widens the slot). */
+static int cr_ie_slot_accepts(TyKind t, TyKind vt) {
+  if (t == vt) return 1;
+  if ((t == TY_INT && vt == TY_BIGINT) || (t == TY_BIGINT && vt == TY_INT))
+    return 1;
+  /* An ivar assigned a String literal is typed TY_STRBUF (a storage
+     refinement of String), and the writer's arm unboxes with sp_unbox_s; a
+     plain String VALUE is exactly what it stores. The reverse (a mutable
+     handle into a plain String slot) would copy where Ruby shares, so it
+     keeps the refusal. */
+  if (t == TY_STRBUF && vt == TY_STRING) return 1;
+  if (ty_is_object(t) && ty_is_object(vt))
+    return ty_object_class(t) == ty_object_class(vt);
+  return 0;
+}
+
+/* Every instance-variable WRITE in `id`'s subtree is spellable through the
+   receiver class `cid`'s generated per-class `sp_ivar_set`: the slot is
+   DECLARED in its chain (Ruby's dynamically created ivar has no Crystal
+   spelling), it is not a poly/mutable-String slot, and the assigned value's
+   kind agrees with the slot's (the writer's arm unboxes with the slot's own
+   function). A nil assignment widens the slot to nilable, so it is accepted
+   only when the class's reads tolerate nil AND no block that rebinds self to
+   that class reads the same slot (that read would go through the per-kind
+   unboxing reader, which asserts on nil). */
+static int cr_ie_ivar_writes_ok(CrGen *g, int id, int cid, int depth) {
+  if (id < 0) return 1;
+  if (depth > 24) return 0;
+  if (nt_kind(g->nt, id) == NK_InstanceVariableWriteNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    int val = nt_ref(g->nt, id, "value");
+    if (!nm || val < 0) return 0;
+    int decl = -1; TyKind t = TY_UNKNOWN;
+    if (!cr_ie_decl_ivar(g, cid, nm, &decl, &t)) return 0;
+    ClassInfo *dcl = &g->c->classes[decl];
+    if (cr_is_poly(t) || cr_ivar_is_spstr(g, dcl, nm) ||
+        cr_ivar_spstr_array(g, dcl, nm))
+      return 0;
+    if (nt_kind(g->nt, val) == NK_NilNode) {
+      if (!cr_ivar_reads_accept_nil(g, dcl, nm)) return 0;
+      if (cr_ie_read_of_ivar(g, decl, nm)) return 0;
+    } else {
+      if (!cr_unbox_fn(t)) return 0;
+      if (!cr_ie_slot_accepts(t, comp_ntype(g->c, val))) return 0;
+    }
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (!cr_ie_ivar_writes_ok(g, nt_ref_at(g->nt, id, i), cid, depth + 1))
+      return 0;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (!cr_ie_ivar_writes_ok(g, a[j], cid, depth + 1)) return 0;
   }
   return 1;
 }
@@ -29343,7 +29538,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {
       if (ty_is_object(rrt)) rcid = ty_object_class(rrt);
     }
     if (ok && !cr_ie_bare_calls_ok(g->nt, g->c, block, rcid, 0)) ok = 0;
-    if (ok && cr_subtree_has_kind(g, block, NK_InstanceVariableWriteNode)) ok = 0;
+    if (ok && cr_subtree_has_kind(g, block, NK_InstanceVariableWriteNode))
+      if (rcid < 0 || !cr_ie_ivar_writes_ok(g, block, rcid, 0)) ok = 0;
     if (ok && cr_subtree_has_kind(g, block, NK_InstanceVariableReadNode)) {
       if (rcid < 0 || !cr_ie_ivars_ok(g, block, rcid, 0)) ok = 0;
     }
@@ -40645,9 +40841,22 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
     case NK_InstanceVariableWriteNode: {
       /* an Int64 ivar fed a zero-argument size/length/bytesize, which Crystal
          answers as Int32 */
-      if (cr_refuse_ivar_context(g, id)) { buf_puts(b, "\n"); return; }
       const char *name = nt_str(g->nt, id, "name");   /* includes the leading @ */
       int val = nt_ref(g->nt, id, "value");
+      /* Inside an instance_eval/instance_exec block Ruby's self is the
+         RECEIVER, so the write lands in the receiver's slot, reachable only
+         through its generated per-class writer (Crystal's ivars are private).
+         The arm accepted this write (declared slot, agreeing kind), and the
+         pre-scan registered the name and any nilable widening. This is NOT
+         main's ivar, so the top-level context refusal does not apply. */
+      if (g->ie_ivar_recv && name && val >= 0) {
+        cr_indent(b, indent);
+        buf_printf(b, "%s.sp_ivar_set(:\"%s\", sp_box(", g->ie_ivar_recv, name);
+        cr_emit_expr(g, val, b);
+        buf_puts(b, "))\n");
+        return;
+      }
+      if (cr_refuse_ivar_context(g, id)) { buf_puts(b, "\n"); return; }
       /* A bare empty literal pins the ivar to the boxed container, the same
          first-binding policy the local wedges follow: register the class-keyed
          ivar name so reads, stores and index writes box. The decl emitter asks
@@ -44942,6 +45151,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_self_hold_arrays(&g);
   cr_scan_rb_backtrace(&g);
   cr_scan_ie_ivars(&g);
+  cr_scan_ie_ivar_writes(&g);
   cr_scan_random(&g);
   cr_scan_argf(&g);
   cr_scan_file_errno(&g);
