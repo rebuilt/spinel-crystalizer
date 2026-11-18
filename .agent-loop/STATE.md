@@ -1,5 +1,39 @@
 # Loop state
 
+Last updated: 2026-11-17 (driver iteration 28 of this loop run — **Item E
+third slice (f): an `instance_eval`/`instance_exec` block READING a
+mutable-String ivar**): one REFUSED -> **PASS** byte-identical to CRuby
+(`instance_exec_fresh_receiver_gc`), manifest delta exactly 14 rows (the 13
+`sp_sum_any` helper users plus the target, which is NEW-EMIT), 0 PASS
+regressions; the 159-program family subset moves 24 PASS / 135 REFUSED ->
+25 / 134 with no other transition and no BUILDFAIL/DIFF. Two pieces, both
+probe-verified before landing. (1) `cr_ie_ivars_ok` accepts a mutable-String
+slot: the class's generated `sp_ivar_get` boxes the slot with `sp_box(@name)`
+and `SpValue::Raw` already includes `SpStr`, so the box carries the HANDLE
+itself and the read spells `.raw.as(String | SpStr)` (`.as?` when the
+declaration carries the nil arm) — exactly the type a plain read of the slot
+has, so `@name.upcase`/`@name << "x"` inside the block keep the arms they have
+inside the class (probed: `p [1, k.name]` renders `[1, "uu"]` identically to
+CRuby; note and probes in
+`.agent-loop/experiments/2026-11-17-ie-spstr-ivar-read.md`). The slot's nil arm
+now comes from ONE helper, `cr_ivar_decl_nilable`,
+shared by the class declaration and this reader (a reader outside a method body
+must not disagree with the declaration); the extraction is emission-neutral
+(every other program's manifest hash is unchanged). A POLY slot and an
+`Array(SpStr)` slot stay refused (the parked boxed-container model). (2) The
+target's next seam was `sum` on a RANGE receiver: the poly `sp_sum_any`
+dispatch had only Array arms, so `p((1..4).instance_exec(**h) { |k: 1| [k, sum] })`
+raised Crystal's `NoMethodError` (Crystal's `Range` has no `sum`). Ruby's
+integer `Range#sum` is the closed form — `(a+b)*n//2` inclusive, `(a+b-1)*n//2`
+exclusive, 0 when `n <= 0` — now an arm of that gated helper (probed against
+CRuby: `(1..4)`=10, `(2..5)`=14, `(1...3)`=6, `(4..1)`=0); a Float range keeps
+the catch-all because CRuby itself raises `TypeError: can't iterate from
+Float`. Gate green (agree=118 refuse=17 diverge=0). Counts at HEAD: **PASS
+2,080 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,935**, manifest
+**2,224 / 9,159**. The same turn re-ran the obstacle sweep at HEAD for the
+NEXT item (2,381 sole-obstacle programs; the largest single-method bucket is
+`proc`, 26 sole).
+
 Last updated: 2026-11-17 (driver iteration 27 of this loop run — **Item E
 third slice (e): the BUILTIN-RECEIVER rung of an `instance_eval`/`instance_exec`
 block**): one REFUSED -> **PASS** byte-identical to CRuby
@@ -3631,8 +3665,8 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,079 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
-6,936**, manifest **2,223 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,080 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,935**, manifest **2,224 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3646,22 +3680,27 @@ failing case.
 
 Next. Take ONE item.
 
-**Item E, slice 3 (f) — an `instance_eval`/`instance_exec` block that READS a
-mutable-String ivar slot (`@name` assigned `+"uu"`).** Measured at iteration 27:
-`test/instance_exec_fresh_receiver_gc` refuses only here (2 refusals, the arm
-reports line 12). A debug print at the arm's three subtree gates prints
-`bare=1 write=1 ivars=0` for the reduced program
-`K.new(u1).instance_exec { x = M.new(u2).instance_exec { 7 }; [x, @name] }`
-with `u1 = +"uu"` — so it is `cr_ie_ivars_ok`'s `cr_ivar_is_spstr(g, ci, nm)`
-arm refusing the slot (the analyzer typed `@name : String | SpStr`), NOT the
-nesting (the same shape with `"uu"` as a plain String emits). Unblock: give
-`cr_ie_ivars_ok` an SpStr-slot arm (the generated `sp_ivar_get` boxes the
-handle, so the read must come back as an SpStr/to_s and be usable for the
-program's `p [.., @name]` rendering), and check `sp_ivar_get`'s declared slot
-type at the emission site. `instance_exec_fresh_receiver_gc` also needs
-`sum` on a Range receiver and `keys.map(&:to_s)` — measure its next seam after
-that arm lands, and do not widen `cr_ie_ivars_ok` for a POLY slot (that is the
-parked boxed-container model).
+**Item F — a `proc { }` LITERAL as a first-class value, slice 1.** The
+iteration-28 obstacle sweep (`.agent-loop/experiments/` note names the script
+shape: `SPINEL_CRYSTAL_WHYS=1` over `scripts/crystal_corpus_list.sh`, keep the
+programs with exactly ONE distinct reason) finds `method 'proc' is not in the
+Crystal subset` the LARGEST single-method SOLE-obstacle bucket: 144 programs
+have "a method is not in the Crystal subset" as their only obstacle and 26 of
+them are `proc` alone; the whole `lambda/proc` family is 165 first-obstacle /
+85 sole-obstacle. The sole-obstacle `proc` programs are real Proc VALUES
+(`pr = proc { |a, b| ... }` then `pr.call(..)`, stored in an ivar, passed to
+`&`, used with `Hash#default_proc`), so the first slice is the narrowest
+measured shape: measure which of the 26 the emitter can translate with a
+LITERAL `proc { }`/`Proc.new { }` bound to a local whose only uses are `.call`
+with matching arity, `&local` as a block argument, and assignment into an
+ivar; a proc whose body `break`s/`return`s, whose arity is lenient at a call
+site, or whose value escapes into a container stays REFUSED by name (Ruby's
+lenient arity and non-local return are the two semantics Crystal's `->`
+cannot spell). Do the discriminating experiment first: emit `->(...)` and
+count, for the 26, PASS vs BUILDFAIL exposure vs new DIFF. Programs named as
+the bucket's samples: `test/duplicate_underscore_params.rb`,
+`test/int_unbox_nil_sentinel.rb`, `test/inlined_param_cell_binding.rb`,
+`test/hash_default_proc_gc_scan.rb`.
 
 **Item D residual (unchanged, PARKED):**
 `test/share_box_attr_reader_beside_def_reader` still refuses at

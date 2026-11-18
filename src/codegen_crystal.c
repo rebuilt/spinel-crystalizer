@@ -1389,6 +1389,9 @@ static int cr_any_method_named(CrGen *g, const char *name);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
 static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name);
 static int cr_ivar_spstr_array(CrGen *g, ClassInfo *ci, const char *name);
+/* Whether class `ci`'s declared ivar `i` carries the nil arm in its slot
+   declaration (see the definition). */
+static int cr_ivar_decl_nilable(CrGen *g, ClassInfo *ci, int i, int synth_init);
 static int cr_ivar_reads_safe(CrGen *g, ClassInfo *ci, const char *name);
 /* A `self.m(...)` call inside `initialize` is emitted as a bare call (Crystal
    cannot type the self-receiver value while the class is still open). */
@@ -1462,6 +1465,10 @@ static TyKind cr_call_param_array_ty(CrGen *g, int recv);
 static int cr_rb_bt_frame(CrGen *g, int id, Buf *b);
 static void cr_scan_rb_backtrace(CrGen *g);
 static void cr_scan_ie_ivars(CrGen *g);
+/* The declaring class of an ivar seen from `cid` (the nearest superclass-chain
+   declaration), with the analyzer's kind. */
+static int cr_ie_decl_ivar(CrGen *g, int cid, const char *nm, int *decl,
+                           TyKind *out);
 static void cr_scan_ie_ivar_writes(CrGen *g);
 static int cr_ie_ivar_writes_ok(CrGen *g, int id, int cid, int depth);
 static int cr_ivar_reads_accept_nil(CrGen *g, ClassInfo *ci, const char *name);
@@ -16733,6 +16740,24 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
          reflection reader the class emits) and is unboxed back to the declared
          kind the arm resolved. */
       if (g->ie_ivar_recv && n) {
+        /* A mutable-String slot is declared `String | SpStr` (or with the nil
+           arm): the box carries the SpStr HANDLE itself, so the read answers
+           exactly the declared type -- a kind-independent unboxing would copy
+           the buffer where Ruby shares it. */
+        int decl = -1;
+        TyKind dk = TY_UNKNOWN;
+        if (cr_ie_decl_ivar(g, g->ie_ivar_class, n, &decl, &dk) && decl >= 0 &&
+            cr_ivar_is_spstr(g, &g->c->classes[decl], n) &&
+            (dk == TY_STRING || dk == TY_STRBUF)) {
+          ClassInfo *dci = &g->c->classes[decl];
+          int di = -1;
+          for (int i = 0; i < dci->nivars; i++)
+            if (dci->ivars[i] && sp_streq(dci->ivars[i], n)) { di = i; break; }
+          int nilable = di >= 0 && cr_ivar_decl_nilable(g, dci, di, 0);
+          buf_printf(b, "(%s.sp_ivar_get(:\"%s\").raw.%s(String | SpStr))",
+                     g->ie_ivar_recv, n, nilable ? "as?" : "as");
+          return;
+        }
         const char *uf = cr_unbox_fn(cr_class_ivar_kind(g, g->ie_ivar_class, n));
         if (uf) { buf_printf(b, "%s(%s.sp_ivar_get(:\"%s\"))", uf, g->ie_ivar_recv, n); return; }
       }
@@ -26946,9 +26971,11 @@ static int cr_range_count_arg_raise(CrGen *g, const char *name, int recv,
 /* Every instance-variable READ in `id`'s subtree resolves on class `cid` (its
    superclass chain) to a declared kind with an unboxing reader, so an
    instance_eval/instance_exec block can read its receiver's ivars through the
-   generated `sp_ivar_get` (a private ivar is unreadable in Crystal). A read of
-   an undeclared ivar, of a mutable-String slot (the box holds the SpStr handle,
-   not a String) or of a kind with no unboxing reader answers 0. */
+   generated `sp_ivar_get` (a private ivar is unreadable in Crystal). A
+   mutable-String slot is accepted only through the handle-preserving read the
+   emission site spells (the box holds the SpStr itself). A read of an
+   undeclared ivar, of a POLY or Array(SpStr) slot, or of a kind with no
+   unboxing reader answers 0. */
 static int cr_ie_ivars_ok(CrGen *g, int id, int cid, int depth) {
   if (id < 0) return 1;
   if (depth > 24) return 0;
@@ -26962,9 +26989,12 @@ static int cr_ie_ivars_ok(CrGen *g, int id, int cid, int depth) {
       for (int i = 0; i < ci->nivars; i++) {
         if (!ci->ivars[i] || !sp_streq(ci->ivars[i], nm)) continue;
         TyKind t = ci->ivar_types[i];
-        if (cr_is_poly(t) || cr_ivar_is_spstr(g, ci, nm) ||
-            cr_ivar_spstr_array(g, ci, nm) || !cr_unbox_fn(t))
-          return 0;
+        if (cr_is_poly(t) || cr_ivar_spstr_array(g, ci, nm)) return 0;
+        /* A mutable-String slot is declared `String | SpStr` (or its nil arm);
+           the read keeps the handle and answers exactly that union. */
+        if (cr_ivar_is_spstr(g, ci, nm) && (t == TY_STRING || t == TY_STRBUF))
+          return 1;
+        if (!cr_unbox_fn(t)) return 0;
         return 1;
       }
     }
@@ -42777,6 +42807,36 @@ static int cr_ivar_gets_nilable_param(CrGen *g, ClassInfo *ci, const char *name)
   return cr_ivar_nilable_write(g, body, name, s, 0);
 }
 
+/* Whether class `ci`'s declared ivar `i` carries the nil arm in its slot
+   declaration. One place for the rule, because a reader that materializes the
+   slot OUTSIDE a method body -- the instance_eval/instance_exec block's
+   `sp_ivar_get` arm -- must spell exactly the declared type. `synth_init` is
+   the caller's class-level "Crystal gets a synthesized no-argument
+   constructor" fact (it is redundant with the last disjunct for a class that
+   has no `initialize`, and a caller that cannot compute it passes 0). */
+static int cr_ivar_decl_nilable(CrGen *g, ClassInfo *ci, int i, int synth_init) {
+  if (!ci || i < 0 || i >= ci->nivars || !ci->ivars[i]) return 0;
+  const char *nm = ci->ivars[i];
+  int inherited = cr_class_inherits_ivar(g, ci, nm);
+  /* A poly ivar is the boxed SpValue slot; its nil handling belongs to the
+     boxing path, so the nil-argument widening applies only to a concrete ivar. */
+  int nilparam = !cr_is_poly(ci->ivar_types[i]) &&
+                 cr_ivar_gets_nilable_param(g, ci, nm);
+  int subskip = !ci->is_struct && cr_subclass_init_skips_ivar(g, ci, nm);
+  /* A Struct/Data member a constructor site hands nil holds it, and a Struct
+     ivar that is NOT a member is not assigned by the constructor at all. */
+  int member_nil = ci->is_struct && cr_member_arg_may_nil(g, ci, i);
+  int struct_extra = ci->is_struct && !ci->is_data && i >= ci->nmembers;
+  int nilable = synth_init || nilparam || subskip || member_nil ||
+                struct_extra ||
+                (!ci->is_struct && !inherited &&
+                 !cr_ivar_assigned_in_init(g, ci, nm));
+  char nk[192];
+  snprintf(nk, sizeof nk, "c%d@%s", (int)(ci - g->c->classes), nm);
+  if (nameset_has(&g->nilable_ivars, nk)) nilable = 1;
+  return nilable;
+}
+
 /* Remove a key a two-phase scan added back (`nilable_ivars` is a plain
    strdup'd name set with no removal helper of its own). */
 static void cr_ns_del_key(NameSet *s, const char *key) {
@@ -43361,31 +43421,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          body count: a write nested in an if/unless/while/case/rescue does not
          cover every path. */
       int inherited = cr_class_inherits_ivar(g, ci, ci->ivars[i]);
-      /* A poly ivar is the boxed SpValue slot; its nil handling belongs to the
-         boxing path (`sp_or(@msg)` requires an SpValue), so the nil-argument
-         widening applies only to a concrete-type ivar. */
-      int nilparam = !cr_is_poly(ci->ivar_types[i]) &&
-                     cr_ivar_gets_nilable_param(g, ci, ci->ivars[i]);
-      int subskip = !ci->is_struct &&
-                    cr_subclass_init_skips_ivar(g, ci, ci->ivars[i]);
-      /* A Struct/Data member a constructor site hands nil holds it (Ruby's
-         member is a plain slot), so the declaration carries the nil arm. */
-      int member_nil = ci->is_struct && cr_member_arg_may_nil(g, ci, i);
-      /* A Struct ivar that is NOT a member (an attr_writer's, or one only
-         instance_variable_set creates) is not assigned by the constructor, so
-         Ruby reads it as nil until a write; the emitted slot carries the arm. */
-      int struct_extra = ci->is_struct && !ci->is_data && i >= ci->nmembers;
-      int nilable = synth_init || nilparam || subskip || member_nil ||
-                    struct_extra ||
-                    (!ci->is_struct && !inherited &&
-                     !cr_ivar_assigned_in_init(g, ci, ci->ivars[i]));
-      /* A nil assigned through instance_variable_set (pre-scanned) widens the
-         declaration exactly as a nil in initialize would. */
-      {
-        char nk[192];
-        snprintf(nk, sizeof nk, "c%d@%s", (int)(ci - g->c->classes), ci->ivars[i]);
-        if (nameset_has(&g->nilable_ivars, nk)) nilable = 1;
-      }
+      int nilable = cr_ivar_decl_nilable(g, ci, i, synth_init);
       /* The empty-literal pin overrides the narrowing-based annotation: the
          init writer emits the boxed spelling, so the decl must say Array(SpValue)
          / Hash(SpValue, SpValue) too. Before the pin, this exact shape mapped
@@ -48616,14 +48652,30 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "class TypeError < Exception\nend\n\n");
 
   /* `sum` on a poly/union receiver: Ruby's accumulator starts at Integer 0, so
-     an empty Float array answers 0, not Crystal's 0.0. Appended only when
-     used. */
+     an empty Float array answers 0, not Crystal's 0.0. A RANGE sums its
+     elements -- Ruby's integer form is the closed form below, so a long range
+     costs no memory (Crystal's Range has no `sum` at all). An omitted arm for
+     a Float range keeps the catch-all's answer, as it was before. Appended only
+     when used. */
   if (g.uses_sum_any) buf_puts(&b,
     "def sp_sum_any(x : Array)\n"
     "  x.empty? ? 0 : x.sum\n"
     "end\n"
     "def sp_sum_any(x : Array, seed)\n"
     "  x.sum(seed)\n"
+    "end\n"
+    "def sp_sum_any(x : Range(Int, Int)) : Int64\n"
+    "  a = x.begin.to_i64\n"
+    "  b = x.end.to_i64\n"
+    "  if x.excludes_end?\n"
+    "    n = b - a\n"
+    "    return 0_i64 if n <= 0\n"
+    "    (a + b - 1) * n // 2\n"
+    "  else\n"
+    "    n = b - a + 1\n"
+    "    return 0_i64 if n <= 0\n"
+    "    (a + b) * n // 2\n"
+    "  end\n"
     "end\n"
     "def sp_sum_any(x, *args)\n"
     "  raise NoMethodError.new(\"undefined method 'sum' for an instance of #{x.class}\")\n"

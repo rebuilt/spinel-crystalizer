@@ -24163,3 +24163,30 @@ reproduced exactly: the bare `length` binds to String#length (3) while `helper`
 falls through to the top-level def ("top"). Gate green (agree=118 refuse=17
 diverge=0). Counts at HEAD: PASS 2,079 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
 REFUSED 6,936.
+
+2026-11-17 (loop run, iteration 28 — **Item E slice 3 (f): an
+`instance_eval`/`instance_exec` block READING a mutable-String ivar**). One
+REFUSED -> **PASS** byte-identical to CRuby
+(`instance_exec_fresh_receiver_gc`) with a manifest delta of exactly 14 rows
+(13 `sp_sum_any` helper users plus the target, which starts emitting), 0 PASS
+regressions; the 159-program family subset (the 146 programs naming
+`instance_eval`/`instance_exec` plus those 13) moves 24 PASS / 135 REFUSED ->
+25 / 134. Two pieces. (1) `cr_ie_ivars_ok` accepts a mutable-String slot: the
+class's generated `sp_ivar_get` boxes the slot, `SpValue::Raw` already includes
+`SpStr`, so the box carries the HANDLE and the read spells
+`.raw.as(String | SpStr)` (`.as?` when the declaration carries the nil arm) —
+exactly the type a plain read of the slot has, so a later `upcase`/`<<` on it
+keeps the union's own arms. The slot's nil arm now comes from one helper,
+`cr_ivar_decl_nilable`, which the class declaration and this reader share (so a
+reader outside a method body cannot disagree with the declaration); the
+extraction is emission-neutral for every other program. A POLY slot and an
+`Array(SpStr)` slot stay refused (the parked boxed-container model). (2) The
+target's next seam was `sum` on a RANGE receiver: the poly `sp_sum_any`
+dispatch had only Array arms, so `p((1..4).instance_exec(**h) { |k: 1| [k, sum]
+})` raised Crystal's NoMethodError. Ruby's integer `Range#sum` is the closed
+form `(a+b)*n//2` for an inclusive end and `(a+b-1)*n//2` for an exclusive one,
+0 when `n <= 0` (Crystal's `Range` has no `sum`), now an arm of that gated
+helper; a Float range keeps the catch-all because CRuby itself raises
+`TypeError: can't iterate from Float`. Gate green (agree=118 refuse=17
+diverge=0). Counts at HEAD: PASS 2,080 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
+REFUSED 6,935.
