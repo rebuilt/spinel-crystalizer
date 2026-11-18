@@ -24509,3 +24509,54 @@ so removing the `fileno` row exposes nothing at this HEAD), and the 35-program
 Dir/File/tell/fileno/pos subset reports 35 PASS over 34 PASS / 1 BUILDFAIL.
 Gate green (agree=122 refuse=17 diverge=0); counts at HEAD: PASS 2,113 / DIFF 33
 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED 6,908 (manifest 2,251 emitted / 9,159).
+
+Phase: respond_to?(:literal) on a builtin receiver, from CRuby's own census
+(iteration 42 of the 2026-11-17 loop run). 232 corpus programs carried the
+`method 'respond_to?' is not available on this receiver` refusal; 21 had it as
+their only obstacle. The fold answers from RUBY's table, not from what either
+emitter can dispatch: the generated `builtin_arity.inc` facts rows (included
+as data, in the analyzer's own `.inc` style), whose rows for a class already
+carry the mixins Ruby answers through (Enumerable's for Array, the
+Comparable/Numeric surface for Integer and Float) — complete for every claimed
+kind, measured against the corpus's CRuby — plus Object's generated public
+surface for the universal names, the program's reopening of that builtin
+class, a method the program defines on Object, and, to the literal-true second
+argument, Object's private surface (Kernel's receiverless functions, the
+initialize family) and every top-level def (a private method of Object). The
+census carries stdlib hooks plain CRuby does not answer (to_json/parse_csv/
+to_csv and `require "time"`'s Time readers): denied per class. CRuby 4.0's
+Enumerable `to_set`/`chain`/`zip` and `MatchData#values_at` postdate the
+4.0-generated rows and are patched in (each measured true against the oracle).
+TY_BOOL answers from TrueClass/FalseClass's identical own surface plus
+Object's; a rescued TY_EXCEPTION stands down when a program exception class
+defines the name; an IO handle keeps its refusal (the facts rows live under
+"File" without IO's own surface), as does a class value (the sibling
+class-object reflection bucket). The BOXED arm (`sp_respond_any`) gains the
+same census at run time: per-class `SpRespond*` name arrays plus the shared
+Object-surface array, keyed by the runtime class name normalised from
+Crystal's (`Regex`, `SpStr`, `Array(Int64)`-style generics), with a program
+reopening's names folded into its class's array and every program-class arm
+ORing the Object surface in. A program defining its own
+`respond_to?`/`respond_to_missing?` stands both arms down: Ruby asks the
+override, whose answer for the defining class's values a name table cannot
+reproduce. The CONCRETE-USER arm (iteration 744) gains the Object surface,
+String literal names and the same include_all rule. The analyzer's
+respond_to? probes widen a nil local to TY_POLY, so the fold narrows through
+`cr_expr_definite_nil` (fixing a latent bug on the way: iteration 812's
+definite-nil call arm raised Ruby's NoMethodError for `respond_to?` itself —
+a method nil HAS — so `x = nil; x.respond_to?(:to_a)` shipped a raise) and
+through a constant-index element read of an unmutated literal. 9 REFUSED ->
+PASS over the 237-program respond_to? family subset (the eight byte-validated
+targets plus `test_instance_eval_bare_object_methods`), 0 PASS lost, 0 new
+DIFF, 2 REFUSED -> BUILDFAIL exposures at the programs' real next seams
+(`test_boxed_respond_to_size_values_at` stops at `a.values_at(1)` on the poly
+element local; `test_poly_str_search_oint_beside_user_method` at the now-taken
+`String.include(anonymous module)` branch), and the previously-boxed
+`sp_respond_any` user re-emits and stays PASS. The union-member shapes
+(a disagreeing parameter, a ternary phi, a block parameter over a mixed
+literal, a method-returned element read) stay refused — the parked
+union-member model; so do the program-override value model, the per-class
+exception dispatch, the IO surface and bare calls. Gate green (agree=123
+refuse=16 diverge=0, the ledger's `p "a".respond_to?(:upcase)` row promoted
+from expect_refuse to expect_agree); counts at HEAD: PASS 2,122 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,897 (manifest 2,261 emitted / 9,159).

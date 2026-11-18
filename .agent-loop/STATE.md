@@ -1,5 +1,50 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 42 of this loop run -- **respond_to?
+on a builtin receiver, from CRuby's own census**): 9 REFUSED -> **PASS** over
+the 237-program respond_to? family subset (`test_respond_to_primitive`,
+`test_respond_to_primitives`, `test_respond_to_nil_slot`,
+`test_respond_to_send`, `test_time_respond_to`,
+`test_nonnumeric_reflection_sign_predicates`,
+`test_respond_to_static_enum_methods`,
+`test_respond_to_toplevel_def_include_all` and the un-credited
+`test_instance_eval_bare_object_methods`), all byte-identical to CRuby, with
+0 PASS lost and 0 new DIFF. The static fold answers `recv.respond_to?
+(:literal)` from the generated `builtin_arity.inc` facts rows (INCLUDED AS
+DATA, the analyzer's own `.inc` style -- no shared source touched) plus
+Object's generated public surface, the program's reopening of that class, a
+program method on Object, and to the literal-true second argument Object's
+private surface plus every top-level def; the census is complete for the
+claimed kinds (measured against the corpus's CRuby), with the json/csv/
+require-"time" hooks the rows carry denied per class and 4.0's Enumerable
+to_set/chain/zip plus MatchData#values_at patched in. The BOXED arm
+(`sp_respond_any`) gains the same census at run time (per-class SpRespond*
+arrays plus the shared Object-surface array, the runtime class name
+normalised from Crystal's Regex/SpStr/Array(Int64) spellings), and BOTH arms
+stand down when the program defines its own respond_to?/respond_to_missing?.
+The analyzer's respond_to? probes widen a nil local to TY_POLY, so the fold
+narrows through cr_expr_definite_nil and a constant-index element read of an
+unmutated literal -- fixing a LATENT BUG: iteration 812's definite-nil call
+arm raised Ruby's NoMethodError for respond_to? ITSELF (a method nil HAS),
+so `x = nil; x.respond_to?(:to_a)` shipped a raise where CRuby answers true.
+Two REFUSED -> BUILDFAIL exposures landed at their real next seams
+(`test_boxed_respond_to_size_values_at` stops at a.values_at(1) on the poly
+element local; `test_poly_str_search_oint_beside_user_method` at the
+now-taken String.include(anonymous module) branch, which Crystal
+type-checks even though the folded condition leaves it dead). Manifest
+delta 11 rows (9 new emits + the sp_respond_any user
+test_singleton_parent_object_poly_dispatch, which re-emits and stays PASS);
+the difference ledger's `p "a".respond_to?(:upcase)` row was promoted from
+expect_refuse to expect_agree. Gate green (agree=123 refuse=16 diverge=0).
+Counts at HEAD: **PASS 2,122 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
+REFUSED 6,897** expected, manifest **2,261 emitted / 9,159**. The
+union-member shapes (a disagreeing parameter, a ternary phi, a block
+parameter over a mixed literal, a method-returned element read), the
+program-override value model, the per-class exception dispatch, the IO
+surface and the bare-call fold stay refused on their named seams -- see
+`experiments/2026-11-18-respond-to-builtin.md`.
+
+
 Last updated: 2026-11-18 (driver iteration 39 of this loop run -- **the
 multi-argument `concat` on a plain String**): 1 BUILDFAIL -> **PASS**
 (`test_string_concat_rebound_receiver`, byte-identical to CRuby). Crystal 1.21
@@ -3939,62 +3984,125 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,113 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED
-6,908**, manifest **2,251 emitted / 9,159**, inventory at **32 rows as
-committed (26 structural, 6 environmental, 0 fixable)**; `test_gc_root_fixed_param_arg`'s
-row is still OWED (the iteration-30 REFUSED->DIFF exposure) and is ADDED at the
-next adoption -- which is why the run reads DIFF 33 against 32 rows.
+Counts at HEAD: **PASS 2,122 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
+REFUSED 6,897** expected (the 237-program respond_to? family subset measured
+**9 REFUSED -> PASS, 0 PASS lost, 0 new DIFF, 2 REFUSED -> BUILDFAIL
+exposures** against the committed baseline; the driver's full run must
+confirm). Inventory still at **32 rows as committed (26 structural, 6
+environmental, 0 fixable)**; `test_gc_root_fixed_param_arg`'s row is still
+OWED (the iteration-30 REFUSED->DIFF exposure) and is ADDED at the next
+adoption -- which is why the last run reads DIFF 33 against 32 rows. Manifest
+**2,261 emitted / 9,159** after this rung.
 
-**Iteration 41 landed** `test/boxed_dir_io_names` (BUILDFAIL -> PASS,
-byte-identical) in the three sized pieces: `cr_fresh_literal_elem_ty` now spells
-a `TY_DIR` element of a mixed literal as `Dir` and a `TY_IO` one as `File` when
-the element is a call on that class's OWN constant (`[Dir.open(dir), 0][0]`) and
-no program class carries the name; `tell`/`pos`/`fileno` on a definite or folded
-Dir are claimed and ask for a gated reopen binding `telldir(3)`/`dirfd(3)`
-(Crystal's LibC binds NEITHER, so `LibC.telldir` alone is `undefined fun`),
-sharing the gated `class IOError < IO::Error` shim -- which also makes the
-never-reached `sp_dir_pos_set` raise buildable -- and the zero-argument IO `read`
-arm now accepts `cr_local_folded_elem_ty(g, recv) == TY_IO`. The stale
-`{TY_DIR, "fileno"}` refusal row is gone and the emitted/refused totals did not
-move, so it exposed nothing. Manifest delta exactly that program; the 35-program
-Dir/File/tell/fileno/pos subset 35 PASS over 34 PASS / 1 BUILDFAIL. See
-`experiments/2026-11-18-boxed-dir-io-names.md` (probed side by side with CRuby:
-the reopen answers Ruby's own `telldir(3)` cookie, and a class body MAY follow
-its call site, so the reopen sits in the appended helper region).
+**Iteration 42 landed** `respond_to?(:literal)` on a BUILTIN receiver in three
+pieces (see `experiments/2026-11-18-respond-to-builtin.md`, every answer
+byte-compared against the corpus oracle): a static fold answering from
+RUBY's own census -- the generated `builtin_arity.inc` facts rows INCLUDED AS
+DATA (the analyzer's own `.inc` style, no shared source touched; BAK/BAC rows
+contribute nothing) whose per-class rows carry the mixins Ruby answers
+through, plus Object's generated public surface, the program's reopening of
+that class, a program method on Object, and to the literal-true second
+argument Object's private surface plus every top-level def; the census is
+COMPLETE for the claimed kinds (measured against the corpus's CRuby), with
+the json/csv/`require "time"` hooks the rows carry DENIED per class and 4.0's
+Enumerable `to_set`/`chain`/`zip` plus `MatchData#values_at` patched in; TY_BOOL
+answers from TrueClass/FalseClass's identical own surface, a rescued
+TY_EXCEPTION stands down when a program exception class defines the name, and
+an IO/class receiver keeps its refusal. Second piece: the same census at RUN
+TIME -- `sp_respond_any` gains per-class `SpRespond*` arrays plus the shared
+Object-surface array, keyed by the runtime class name normalised from
+Crystal's (`Regex`, `SpStr`, `Array(Int64)`-style generics), a program
+reopening's names folded into its class's array, every program-class arm
+ORing the Object surface in, and BOTH arms standing down when the program
+defines its own `respond_to?`/`respond_to_missing?` (Ruby asks the override;
+a name table cannot reproduce it). Third piece: the analyzer's respond_to?
+probes WIDEN a nil local to TY_POLY, so the fold narrows through
+`cr_expr_definite_nil` and through a constant-index element read of an
+unmutated literal -- which fixed a LATENT BUG: iteration 812's definite-nil
+call arm raised Ruby's NoMethodError for `respond_to?` itself (a method nil
+HAS), so `x = nil; x.respond_to?(:to_a)` shipped a raise where CRuby answers
+true. The CONCRETE-USER arm (744) gained the Object surface (so
+`S.new(1).respond_to?(:send)` is true), String literal names and the same
+include_all rule. Manifest delta is 11 rows (9 new emits + the
+`sp_respond_any` user `test_singleton_parent_object_poly_dispatch`, which
+re-emits and stays PASS byte-identical); the 237-program family subset reads
+22 PASS / 2 BUILDFAIL / 213 REFUSED with the 2 exposures at their next seams
+(`test_boxed_respond_to_size_values_at` stops at `a.values_at(1)` on the poly
+element local; `test_poly_str_search_oint_beside_user_method` at the
+now-taken `String.include(SpinelAnonClass1)` branch -- Crystal type-checks
+the body the folded `false` condition leaves dead). The difference ledger's
+`p "a".respond_to?(:upcase)` row was PROMOTED from expect_refuse to
+expect_agree. Gate green (agree=123 refuse=16 diverge=0).
 
-**Item (iteration 42) -- `respond_to?(:LITERAL)` on a BUILTIN receiver.**
-Sized this turn over the whole corpus (`SPINEL_CRYSTAL_WHYS=1`, all reasons,
-sole-obstacle): **232** programs carry the refusal
-`method 'respond_to?' is not available on this receiver (Crystal's Object has no
-such method)` somewhere and **21** have it as their ONLY obstacle:
-boxed_respond_to_override_answers, boxed_respond_to_size_values_at,
-boxed_respond_to_with_override, io_respond_to_winsize_no_console,
-nonnumeric_reflection_sign_predicates, object_reopen_predicate_any_value,
-poly_str_search_oint_beside_user_method, range_respond_to_empty,
-respond_to_boxed_regexp, respond_to_exception_own_class,
-respond_to_generated_tables, respond_to_nil_slot, respond_to_primitive,
-respond_to_poly, respond_to_primitives, respond_to_toplevel_def_include_all,
-respond_to_user_definition, respond_to_static_enum_methods, respond_to_send,
-string_handle_assign_raise_gate, time_respond_to. A sibling bucket,
-`(Ruby's class-object reflection has no Crystal equivalent)`, is 29 programs /
-**6** sole: class_named_like_monitor, core_class_respond_to_private, gc_count,
-gc_total_time, object_new_singleton_reopened_object, respond_to_struct_data --
-the SECOND argument `respond_to?(name, true)` ("include privates") shows up
-there, and it is also what `respond_to_toplevel_def_include_all` asks.
-Receivers asked: Integer, String, Symbol, Range, Time, Struct, a rescued
-Exception, `$stdout`, the `GC`/`Monitor`/`Struct` class values, a boxed value and
-a nil. What already exists -- build on it, do not duplicate:
-`cr_class_answers_method` (iteration 744/745: the fold
-for a CONCRETE user object, plus Comparable's surface), `sp_respond_any` (750:
-the per-class name table for a boxed value), and `builtin_instance_name_known`
-for the builtin surface (NEVER `builtin_method_known_any`: it reads only BAI/BAM
-and misses every BAS row such as `nil?`). The answer must come from RUBY's table
-(`cr_dir_known_method` is the Dir-shaped example of one), the second argument
-`respond_to?(name, true)` means "include privates" (see
-`core_class_respond_to_private`, `respond_to_toplevel_def_include_all`), and a
-program or class that defines its own `respond_to?` keeps its method (744's
-`cr_user_method_ok` gate, `respond_to_user_definition`,
-`respond_to_toplevel_def_include_all`).
+**Item (iteration 43) -- `respond_to?(:LITERAL)` on a CLASS-VALUE receiver
+(the sibling class-object reflection bucket).** Sized last turn at **29
+programs / 6 sole-obstacle**: class_named_like_monitor,
+core_class_respond_to_private, gc_count, gc_total_time,
+object_new_singleton_reopened_object, respond_to_struct_data -- the refusal
+there reads `(Ruby's class-object reflection has no Crystal equivalent)`.
+The measured shapes: `String.respond_to?(:private)` false / `(:private,
+true)` true (Module's private surface answers only to include_all),
+`String.respond_to?(:inherited, true)`, `Comparable.respond_to?(
+:module_function, true)`, `Kernel.respond_to?(:extend_object, true)`,
+`Integer.respond_to?(:remove_const, true)` (core_class_respond_to_private);
+`Struct.respond_to?(:new)` / `S.respond_to?(:members)` with
+`S = Struct.new(:x, :y)` / `Data.respond_to?(:define)` /
+`Array.respond_to?(:new)` / `Hash.respond_to?(:[])` /
+`S.respond_to?(:no_such_method)` false (respond_to_struct_data); and
+`GC.respond_to?(:count)` / `GC.respond_to?(:total_time)` (gc_count /
+gc_total_time -- note these two programs also CALL `GC.count` /
+`GC.total_time`, whose Integer values are the rung's other half; measure
+whether the emitter can answer them before claiming the respond_to? lines).
+What exists to build on: `class_responds_to` is the C backend's per-class
+answer (codegen_call.c, the constant-receiver fold there); the Crystal side
+has `cr_class_answers_method` (744), the Class/Module surface question is
+`class_object_universal_method` / `class_object_private_method` in shared
+code (check they are exported; the C fold's shapes are in
+respond_to_static_answer's ConstantReadNode arm around codegen_call.c
+31579-31629 -- the Special-cases list: `Struct`/`Data`'s own cmethods,
+`members` belongs to the GENERATED subclass not Struct itself,
+`Symbol.all_symbols`, Module-only names excluded from a module object). A
+program class constant (`S`) folds from its cmethod chain plus Class's
+universal surface; a program-defined singleton method of the class answers
+true; `def Klass.m` (749) and the `__sg_` object-singleton classes (750)
+already emit. PROBE FIRST (do not assume): which of the 29 refuse on the
+respond_to? line alone, and what comp_ntype reports for a
+ConstantReadNode receiver (`TY_CLASS`? then gate on `nt_kind == NK_Constant
+ReadNode/ConstantPathNode` and resolve `comp_class_index`, not on the kind
+alone, because a class VALUE in a local/container stays the parked
+class-value model). Do not claim `class_named_like_monitor` (a stdlib
+`Monitor` instance the backend does not model) or
+`object_new_singleton_reopened_object` (a `def pattern.=~` singleton on an
+Object.new -- the singleton-scan seam) unless the probe says they are
+reachable.
+
+**Residuals measured this turn (do not re-measure):**
+- The union-member respond_to? shapes are the PARKED union-member model:
+  `respond_to_poly` (an unannotated parameter whose call sites disagree --
+  the emitted Crystal parameter IS the call-site union, `def coerce(value)`
+  with no annotation), `respond_to_boxed_regexp` (a `Regexp | String`
+  ternary phi, plus `md = ... : nil` a MatchData phi),
+  `range_respond_to_empty` (a block parameter over a mixed literal whose
+  members ARE enumerable -- the narrowest of the four),
+  `respond_to_generated_tables` (a method-returned element read). The
+  emitter-side member enumeration plus a per-member `case` is the unblock;
+  a same-answer fold (every member answers the same constant) is the
+  cheapest first slice.
+- `respond_to_user_definition` needs the BOXED arm to CALL a program's own
+  `respond_to?` (Bool-tailed or not, the table answers the class's METHOD
+  LIST, not the override's answer) -- the value-typed override model, which
+  is also what `boxed_respond_to_override_answers`,
+  `boxed_respond_to_with_override` and `object_reopen_predicate_any_value`
+  (it also needs the bare-call fold inside a reopened Object method) wait
+  on. `string_handle_assign_raise_gate` is the same bare-call shape.
+- `respond_to_exception_own_class` needs the per-class runtime exception
+  dispatch (the emitter's iteration-793 machinery answers zero-argument
+  user methods on a rescued exception; respond_to? is the same shape).
+- `io_respond_to_winsize_no_console` needs an IO surface the facts rows do
+  not carry (they are keyed "File" without IO's own 77 methods); a
+  hand-verified IO list in the style of `cr_dir_known_method` is the
+  unblock, and the oracle there is `[false, false]` for
+  `winsize`/`winsize=` on a pipe and on `$stdout`.
 
 **Other items measured (do not re-measure):**
 - `test/hash_chunk_pair_params`: `kv[1_i64]` on a Crystal Tuple returns the
@@ -4025,22 +4133,22 @@ OpenStruct program sets `uses_frozen_model`/`uses_frozen_error` in
 `cr_scan_openstruct` and emits the frozen model); and an OpenStruct value inside
 an ARRAY literal is a NAMED refusal, because the generic render of a container
 element prints the backing `Hash` (measured: `test_boxed_openstruct_to_s`).
-`sp_ostruct_inspect` renders `#<OpenStruct k=v, …>` (insertion order, `nil` for
+`sp_ostruct_inspect` renders `#<OpenStruct k=v, ...>` (insertion order, `nil` for
 an unset value) from the boxed values' own `inspect`.
 
-**Item I (measured and parked this turn -- see above, do not re-measure).**
+**Item I (measured and parked -- do not re-measure).**
 The union is the two branches' Array types and Crystal cannot call a
 block-carrying method on a union of two different Array types; the two seams
 behind it (a two-value `&:m` through a user method's return, an eager `map`
 over a blockless Enumerator) are unrelated rungs.
 
-**Measured and PARKED this turn (do not re-measure):**
+**Measured and PARKED (do not re-measure):**
 - the union anchor `test_proc_unknown_tail_raise` now emits its
   `NoMethodError` and stops on `NoSuchConst`; a NameError emission for
   `comp_const_undefined` reads was measured and REVERTED (8 baselined PASSes
   to DIFF: `ARGF`, `OpenStruct` and a class-level `include Math`'s `PI` all
   resolve in Crystal). The safe form needs a builtin/stdlib constant whitelist
-  the Crystal emitter does not have — see
+  the Crystal emitter does not have -- see
   `experiments/2026-11-18-union-nomethod.md`. CORRECTION (iteration 35): the
   bare `OpenStruct.new` constant does NOT resolve in Crystal (5 programs' first
   build error was `undefined constant OpenStruct`), but resolving the constant
@@ -4059,6 +4167,22 @@ real member and must not be claimed); `sp_nomethod_union` renders nil as
 `for nil` and every other kind as `for an instance of <Ruby class>`; the arm
 claims zero-argument, blockless calls only (arguments would need their own
 evaluation order before the raise).
+
+**Respond_to? invariants to keep (iteration 42):** the census rows are
+INCLUDED AS DATA from `builtin_arity.inc` (local BAI/BAM/BAS macros, BAK/BAC
+contribute nothing) -- never re-implement a name list by hand; deny the
+stdlib hooks per class (`cr_respond_stdlib_hook`: to_json/parse_csv/to_csv,
+Time's require-"time" readers) and patch in 4.0's Enumerable
+`to_set`/`chain`/`zip` plus `MatchData#values_at`
+(`cr_respond_census_patch`, each measured true against the corpus oracle);
+keep the census-arm gate `comp_ntype(call) == TY_BOOL` (a program's
+respond_to? widened a call's type) and the
+`cr_program_respond_override` stand-down on BOTH arms (a Bool-tailed
+override still answers false for its own LISTED names); TY_BOOL answers only
+from the TrueClass/FalseClass intersection, a rescued TY_EXCEPTION stands
+down when a program exception class defines the name, and TY_IO/TY_CLASS/
+TY_ENUMERATOR/TY_RANDOM keep their refusals (no complete rows -- the IO rows
+live under "File" without IO's own surface).
 
 **Also measured (do not re-measure):** the POLY safe-nav `step` residual
 (`sp_step0`/`sp_step1_i`/`sp_step2_i` on a nil receiver) moves no corpus
@@ -4100,7 +4224,7 @@ hand-off scan (`run`'s `emit(io)` is a different `io` than `other`'s captured
 cell) -- without it `gc_minor_byref_param_same_name_cell` is refused. The
 `.str`-side `.dup`-handed-to-a-mutating-parameter gap
 (`string_param_mutate_byref`) is a real, unrunged emitter hole: a local bound to
-`"…".dup` and passed to a `String | SpStr` parameter is still emitted as an
+`"...".dup` and passed to a `String | SpStr` parameter is still emitted as an
 immutable String, so any rung that turns a program containing that shape from
 REFUSED to emitted must fix it first.
 
@@ -4118,6 +4242,6 @@ it NARROW -- the broad `TY_POLY && !cr_node_is_spvalue` union-size arm measured
 
 Iteration 33 added: `cr_emit_numeric_step` owns every numeric `step` spelling
 and takes an optional already-bound receiver spelling; a safe-navigated
-Int/Float `step` MUST be wrapped as `(<recv>).try { |t| … }` (nil answers nil,
+Int/Float `step` MUST be wrapped as `(<recv>).try { |t| ... }` (nil answers nil,
 no argument or block evaluated). Keep the value-position `tap` wrap and its
 `__spstnN_b` block parameter name.

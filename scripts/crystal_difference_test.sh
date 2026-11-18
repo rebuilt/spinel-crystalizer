@@ -770,7 +770,11 @@ expect_refuse "a lambda/proc" 'f = ->(a, b) { a + b }; p f.call(1)'
 # Ruby's PROC leniency (a short call binds nil) has no Crystal Proc form.
 expect_refuse "method 'proc' is not in the Crystal subset" 'cb = proc { |a, b| p b }; cb.call(1)'
 expect_refuse "method 'eval' is not in the Crystal subset" 'p eval("1+1")'
-expect_refuse "respond_to?' is not available on this receiver" 'p "a".respond_to?(:upcase)'
+# `respond_to?(:literal)` on a builtin receiver is folded from CRuby's own
+# census (the generated facts rows plus Object's public surface), so it now
+# agrees byte-for-byte; the remaining respond_to? refusals are the boxed
+# program-override and bare-call shapes the ledger's corpus files keep.
+expect_agree "respond_to_literal_builtin" 'p "a".respond_to?(:upcase)'
 # The regexp backreference globals $&, $1.., $` and $' are read from the same
 # per-program backref slot as Regexp.last_match (a program with a gsub/sub/scan
 # producer, or a case/when on a Regexp, keeps its refusal), so they agree now.

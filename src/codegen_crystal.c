@@ -35,6 +35,18 @@ const char *class_ruby_name(Compiler *c, int ci);
    from CRuby 4.0, the arity AND instance-count rows)? The Crystal backend asks
    it whether a name can be a builtin instance method at all. */
 int builtin_instance_name_known(const char *m);
+/* Does builtin class `cls` have an instance method `m` (the same generated
+   table, the BAM/BAS rows included)? A respond_to? fold reads it as CRuby's
+   own census: the rows for a class carry the mixins Ruby answers through
+   (Enumerable's for Array, the Comparable/Numeric surface for Integer and
+   Float), so a miss for a covered class is CRuby's false. */
+int builtin_instance_method_known(const char *cls, const char *m);
+/* Object's generated method-name surfaces (analyze_desugar.c): the public
+   instance methods every object answers, and those plus Object's private ones
+   (Kernel's receiverless functions -- puts, raise, format -- which a
+   respond_to?(name, true) also answers). */
+int object_public_method_name(const char *n);
+int object_instance_method_name(const char *n);
 
 /* ---- output buffer (defined in codegen_util.c, shared with the C backend) ---- */
 typedef struct { char *p; size_t len, cap; } Buf;
@@ -64,6 +76,36 @@ int is_builtin_reopen(const char *name);
    walks the superclass chain to a builtin exception name. Used to carry a
    Crystal exception base for a user exception class whose Ruby base has none. */
 int class_is_exc_subclass(Compiler *c, int ci);
+
+/* CRuby's own method census for a respond_to? fold: the same generated facts
+   the C backend's arity checks read (builtin_arity.inc, from CRuby 4.0), read
+   here as one (class, instance-method) row per pair. The rows for a class
+   carry the mixins Ruby answers through (Enumerable's for Array, the
+   Comparable/Numeric surface for Integer and Float), so for a covered class a
+   miss is CRuby's false. Included as data in the analyzer's own style
+   (analyze_desugar.c does the same with core_method_names.inc); BAK/BAC are
+   class-method facts, not an instance surface, so they contribute no row. */
+#define BAI(c,m,...) {c,m},
+#define BAM(c,m,a) {c,m},
+#define BAS(c,m,...) {c,m},
+#define BAC(...)
+#define BAK(...)
+static const struct { const char *cls; const char *m; } cr_respond_rows[] = {
+#include "builtin_arity.inc"
+  {NULL, NULL}
+};
+#undef BAI
+#undef BAM
+#undef BAS
+#undef BAC
+#undef BAK
+
+/* Object's public instance method names (generated from CRuby, the same
+   table object_public_method_name reads): the surface every value answers,
+   emitted once as the runtime array the boxed fold reads. */
+static const char *const cr_objpub_rows[] = {
+#include "object_public_method_names.inc"
+  NULL };
 
 /* ---- emitter state ---- */
 typedef struct { char **names; int n, cap; } NameSet;
@@ -26667,6 +26709,185 @@ static int cr_class_answers_method(CrGen *g, int ci, const char *m) {
   return 0;
 }
 
+/* The Ruby class whose method census answers `respond_to?` for a receiver of
+   TyKind `rt`, or NULL for a kind the emitter will not claim: an IO handle's
+   facts rows live under "File" without IO's own surface, a class value is the
+   class-object reflection bucket, and Enumerator/Random/Complex have no
+   complete rows. The rows for a covered class carry the mixins Ruby answers
+   through, so the census alone answers. */
+static const char *cr_respond_kind_cls(TyKind rt) {
+  if (rt == TY_STRING || rt == TY_STRBUF) return "String";
+  if (rt == TY_INT) return "Integer";
+  if (rt == TY_FLOAT) return "Float";
+  if (rt == TY_SYMBOL) return "Symbol";
+  if (rt == TY_RANGE || rt == TY_FLOAT_RANGE || rt == TY_STR_RANGE) return "Range";
+  if (rt == TY_TIME) return "Time";
+  if (rt == TY_NIL) return "NilClass";
+  if (rt == TY_REGEX) return "Regexp";
+  if (rt == TY_MATCHDATA) return "MatchData";
+  if (rt == TY_PROC) return "Proc";
+  if (rt == TY_DIR) return "Dir";
+  if (rt == TY_EXCEPTION) return "Exception";
+  if (ty_is_array(rt) || ty_is_obj_array(rt)) return "Array";
+  if (ty_is_hash(rt)) return "Hash";
+  return NULL;
+}
+
+/* The receiver's OWN kind, looking through the widenings the analyzer leaves
+   on a value whose kind is still decidable: a local the respond_to? probes
+   widened to TY_POLY may be provably nil (cr_expr_definite_nil, as the
+   nil-call raise arm already asks), and a constant-index element read of an
+   unmutated array literal holds exactly the selected element's kind. Answers
+   TY_UNKNOWN when no narrowing applies. */
+static TyKind cr_respond_recv_narrow_ty(CrGen *g, int recv) {
+  int r = recv;
+  for (int d = 0; d < 4 && r >= 0 && nt_kind(g->nt, r) == NK_ParenthesesNode; d++)
+    r = nt_ref(g->nt, r, "body");
+  if (r < 0) return TY_UNKNOWN;
+  /* a local bound to one expression reads through that write */
+  if (nt_kind(g->nt, r) == NK_LocalVariableReadNode) {
+    int w = cr_local_single_write_value(g, r);
+    if (w >= 0) r = cr_single_expr(g->nt, w);
+  }
+  if (cr_expr_definite_nil(g, r, 0)) return TY_NIL;
+  if (r < 0 || nt_kind(g->nt, r) != NK_CallNode) return TY_UNKNOWN;
+  if (!sp_streq(nt_str(g->nt, r, "name") ? nt_str(g->nt, r, "name") : "", "[]"))
+    return TY_UNKNOWN;
+  int ac = 0;
+  const int *av = call_args(g->nt, r, &ac);
+  if (ac != 1 || nt_kind(g->nt, av[0]) != NK_IntegerNode) return TY_UNKNOWN;
+  int rr = nt_ref(g->nt, r, "receiver");
+  int arr = -1;
+  if (rr >= 0 && nt_kind(g->nt, rr) == NK_ArrayNode) arr = rr;
+  else if (rr >= 0 && nt_kind(g->nt, rr) == NK_LocalVariableReadNode &&
+           cr_local_literal_array(g, rr, &arr)) { /* arr set */ }
+  else return TY_UNKNOWN;
+  int n = 0;
+  const int *els = nt_arr(g->nt, arr, "elements", &n);
+  long long v = nt_int(g->nt, av[0], "value", 0);
+  if (v < 0) v += n;
+  if (v < 0 || v >= n || !els) return TY_UNKNOWN;
+  if (nt_kind(g->nt, els[(int)v]) == NK_SplatNode) return TY_UNKNOWN;
+  return comp_ntype(g->c, els[(int)v]);
+}
+
+/* Names the generated facts carry for a class that plain CRuby answers only
+   after a stdlib require (the json/csv surfaces, `require "time"`'s Time
+   readers): respond_to? answers false for them, measured against the
+   corpus's CRuby, so the fold denies them per class. */
+static int cr_respond_stdlib_hook(const char *cls, const char *m) {
+  static const char *const hooks[] = {
+    "String", "parse_csv",  "String", "to_json",
+    "Integer", "to_json",   "Float", "to_json",
+    "Array", "to_csv",      "Array", "to_json",
+    "Hash", "to_json",      "NilClass", "to_json",
+    "TrueClass", "to_json",
+    "Time", "httpdate",     "Time", "rfc2822",   "Time", "rfc822",
+    "Time", "to_date",      "Time", "to_datetime", "Time", "to_time",
+    NULL
+  };
+  for (int i = 0; hooks[i]; i += 2)
+    if (sp_streq(hooks[i], cls) && sp_streq(hooks[i + 1], m)) return 1;
+  return 0;
+}
+
+/* CRuby 4.0 moved `to_set`, `chain` and `zip` into Enumerable, and MatchData
+   grew `values_at`; the 4.0-generated facts rows do not carry them, and the
+   corpus oracle is the newer CRuby (each answer measured true against it), so
+   the fold adds them back for the classes it claims. */
+static int cr_respond_census_patch(const char *cls, const char *m) {
+  if (sp_streq(m, "to_set") || sp_streq(m, "chain") || sp_streq(m, "zip")) {
+    return sp_streq(cls, "Array") || sp_streq(cls, "Hash") ||
+           sp_streq(cls, "Range") || sp_streq(cls, "Dir");
+  }
+  return sp_streq(cls, "MatchData") && sp_streq(m, "values_at");
+}
+
+/* A program reopening of the builtin class (`class String; def shout; end`)
+   adds instance methods CRuby's census cannot name: Ruby answers true for
+   them, so the reopen's own table wins. */
+static int cr_respond_builtin_reopen_defines(CrGen *g, const char *cls,
+                                              const char *m) {
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (!sc->name || !sp_streq(sc->name, m) || sc->is_cmethod) continue;
+    if (sc->class_id < 0 || sc->class_id >= g->c->nclasses) continue;
+    const char *cn = g->c->classes[sc->class_id].name;
+    if (cn && sp_streq(cn, cls) && is_builtin_reopen(cn)) return 1;
+  }
+  return 0;
+}
+
+/* A top-level `def` is a private method of Object: every receiver answers it
+   to respond_to?(name, true) and only then (the C backend's rule, probed in
+   test/respond_to_toplevel_def_include_all.rb). A hoisted `module Kernel`
+   module_function lands the same way. */
+static int cr_toplevel_defines_method(CrGen *g, const char *m) {
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->name && sc->def_node >= 0 && sc->class_id < 0 &&
+        !sc->is_cmethod && !sc->is_proc_form && sp_streq(sc->name, m))
+      return 1;
+  }
+  return 0;
+}
+
+/* True when the program defines its own `respond_to?` (or
+   `respond_to_missing?`) anywhere: Ruby then asks THAT method, whose answer
+   for the defining class's values is whatever it returns -- a name table
+   cannot reproduce it (a Bool-tailed override still answers false for its
+   own listed names). Both respond_to? arms stand down so the call keeps its
+   named refusal instead of shipping the table's answer. */
+static int cr_program_respond_override(CrGen *g) {
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->name && sc->def_node >= 0 &&
+        (sp_streq(sc->name, "respond_to?") ||
+         sp_streq(sc->name, "respond_to_missing?")))
+      return 1;
+  }
+  return 0;
+}
+
+/* `recv.respond_to?(:literal)` for a receiver whose TyKind maps to a builtin
+   class: CRuby's own census answers -- the generated facts rows for the
+   class, Object's public surface for the universal names, the program's
+   reopening of that class, a program method defined on Object, and, to
+   include_all, Object's private surface (Kernel's receiverless functions and
+   the initialize family) plus every top-level def. The census is complete for
+   the claimed kinds, so a miss answers false. Answers 1/0, or -1 when the
+   kind is not claimed. */
+static int cr_respond_to_static(CrGen *g, TyKind rt, const char *qm,
+                                int include_all) {
+  if (!qm || !*qm) return -1;
+  if (rt == TY_BOOL) {
+    /* TY_BOOL covers true and false, whose own surfaces agree exactly
+       (measured): a name answers only when both classes have it. */
+    static const char *const bool_own[] = {
+      "&", "|", "^", "===", "inspect", "to_s", NULL };
+    if (object_public_method_name(qm)) return 1;
+    for (int i = 0; bool_own[i]; i++)
+      if (sp_streq(qm, bool_own[i])) return 1;
+    if (include_all &&
+        (object_instance_method_name(qm) || cr_toplevel_defines_method(g, qm)))
+      return 1;
+    return 0;
+  }
+  const char *cls = cr_respond_kind_cls(rt);
+  if (!cls) return -1;
+  if (cr_respond_builtin_reopen_defines(g, cls, qm)) return 1;
+  if (builtin_instance_method_known(cls, qm) &&
+      !cr_respond_stdlib_hook(cls, qm))
+    return 1;
+  if (cr_respond_census_patch(cls, qm)) return 1;
+  if (object_public_method_name(qm)) return 1;
+  if (cr_program_object_method(g, qm)) return 1;
+  if (include_all &&
+      (object_instance_method_name(qm) || cr_toplevel_defines_method(g, qm)))
+    return 1;
+  return 0;
+}
+
 /* A Crystal-safe accessor suffix for a constant's runtime-defined flag (Crystal
    method names are lowercase identifiers; `$globals` are unsupported). */
 static void cr_cd_key(const char *name, char *out, size_t cap) {
@@ -28380,10 +28601,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   }
   /* `respond_to?(:name)` on a BOXED value: the runtime name table answers from
      the box's class (Crystal has no respond_to? and the per-class sp_box_send
-     arms are zero-argument only). */
+     arms are zero-argument only). The table cannot reproduce a program's own
+     respond_to?/respond_to_missing?, so a program that defines either keeps
+     the call on its refusal path (cr_program_respond_override). */
   if (recv >= 0 && block < 0 && argc == 1 && name &&
       sp_streq(name, "respond_to?") &&
       nt_kind(g->nt, argv[0]) == NK_SymbolNode &&
+      !cr_program_respond_override(g) &&
       (cr_node_is_spvalue(g, recv) || cr_recv_boxed(g, recv))) {
     const char *sname = nt_str(g->nt, argv[0], "value");
     if (sname) {
@@ -28392,6 +28616,54 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       cr_emit_recv(g, recv, b);
       buf_printf(b, ", \"%s\")", sname);
       return 1;
+    }
+  }
+  /* `respond_to?(:name)` on a receiver whose TyKind maps to a builtin class:
+     CRuby's own census answers statically (cr_respond_to_static), so the
+     Boolean is exact, as the two arms around this one already answer. A
+     rescued exception stands down when a program exception class defines the
+     name (the answer is then per-runtime-class), and a call the analyzer did
+     not type Bool (a program's respond_to? widened it) keeps the refusal. */
+  if (recv >= 0 && block < 0 && name && sp_streq(name, "respond_to?") &&
+      argc >= 1 && argc <= 2 &&
+      (nt_kind(g->nt, argv[0]) == NK_SymbolNode ||
+       nt_kind(g->nt, argv[0]) == NK_StringNode) &&
+      comp_ntype(g->c, id) == TY_BOOL &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int inc = 0, unfold2 = 0;
+    if (argc == 2) {
+      NodeKind k1 = nt_kind(g->nt, argv[1]);
+      if (k1 == NK_TrueNode) inc = 1;
+      else if (k1 != NK_FalseNode) unfold2 = 1;
+    }
+    if (!unfold2) {
+      const char *qm = nt_kind(g->nt, argv[0]) == NK_SymbolNode
+                          ? nt_str(g->nt, argv[0], "value")
+                          : nt_str(g->nt, argv[0], "content");
+      if (!qm && nt_kind(g->nt, argv[0]) == NK_StringNode)
+        qm = nt_str(g->nt, argv[0], "unescaped");
+      TyKind rt = comp_ntype(g->c, recv);
+      /* A receiver the analyzer widened to poly may still be decidable: a
+         provably-nil local or a constant-index element read narrows to the
+         value's own kind (cr_respond_recv_narrow_ty). */
+      if (rt == TY_POLY || rt == TY_UNKNOWN) {
+        TyKind nrt = cr_respond_recv_narrow_ty(g, recv);
+        if (nrt != TY_UNKNOWN && nrt != TY_POLY) rt = nrt;
+      }
+      int claim = 1;
+      if (rt == TY_EXCEPTION) {
+        for (int k = 0; k < g->c->nclasses && claim; k++) {
+          if (!class_is_exc_subclass(g->c, k)) continue;
+          if (cr_class_answers_method(g, k, qm)) claim = 0;
+        }
+      }
+      if (claim && qm) {
+        int ans = cr_respond_to_static(g, rt, qm, inc);
+        if (ans >= 0) {
+          buf_puts(b, ans ? "true" : "false");
+          return 1;
+        }
+      }
     }
   }
   /* `const_defined?(:LITERAL)` on a statically known class (bare/self, or a
@@ -28493,16 +28765,34 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   }
   /* `respond_to?(:name)` on a CONCRETE user object: the method table answers
      statically (a def, a reader, a writer, or a synthesized Struct member), so
-     Ruby's Boolean is exact. A program-defined respond_to? wins; a poly,
-     class, or builtin receiver keeps the existing path. */
+     Ruby's Boolean is exact. The object's Object surface answers too (send,
+     tap, frozen?, ...), and a literal-true second argument adds Object's
+     private surface and every top-level def, as the builtin fold does. A
+     program-defined respond_to? wins; a poly, class, or unclaimable receiver
+     keeps the existing path. */
   if (recv >= 0 && block < 0 && (argc == 1 || argc == 2) &&
       sp_streq(name, "respond_to?") && ty_is_object(comp_ntype(g->c, recv)) &&
-      nt_kind(g->nt, argv[0]) == NK_SymbolNode &&
+      (nt_kind(g->nt, argv[0]) == NK_SymbolNode ||
+       nt_kind(g->nt, argv[0]) == NK_StringNode) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
-    const char *m = nt_str(g->nt, argv[0], "value");
-    int has = cr_class_answers_method(g, ty_object_class(comp_ntype(g->c, recv)), m);
-    buf_puts(b, has ? "true" : "false");
-    return 1;
+    int inc = 0, unfold2 = 0;
+    if (argc == 2) {
+      NodeKind k1 = nt_kind(g->nt, argv[1]);
+      if (k1 == NK_TrueNode) inc = 1;
+      else if (k1 != NK_FalseNode) unfold2 = 1;
+    }
+    const char *m = nt_kind(g->nt, argv[0]) == NK_SymbolNode
+                        ? nt_str(g->nt, argv[0], "value")
+                        : nt_str(g->nt, argv[0], "content");
+    if (m && !unfold2) {
+      int has = cr_class_answers_method(g, ty_object_class(comp_ntype(g->c, recv)), m) ||
+                object_public_method_name(m) ||
+                cr_program_object_method(g, m) ||
+                (inc && (object_instance_method_name(m) ||
+                         cr_toplevel_defines_method(g, m)));
+      buf_puts(b, has ? "true" : "false");
+      return 1;
+    }
   }
   /* `pr.call(k)` where `pr = HASH.to_proc`: Ruby's proc answers the value for
      the key (nil on a miss), i.e. exactly the hash read. */
@@ -38514,6 +38804,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       !sp_streq(name, "-@") && !sp_streq(name, "+@") &&
       !sp_streq(name, "=~") && !sp_streq(name, "!~") &&
       !(id >= 0 && nt_safe_nav(g->nt, id)) &&
+      /* respond_to? is a method nil HAS (Object#respond_to?), so the census
+         arms in cr_emit_call_special answer it, never this raise: Ruby
+         answers nil.respond_to?(:to_a) true. */
+      !sp_streq(name, "respond_to?") &&
       !sp_streq(name, "nil?") && !sp_streq(name, "to_s") &&
       !sp_streq(name, "inspect") && !sp_streq(name, "to_a") &&
       !sp_streq(name, "to_h") && !sp_streq(name, "to_i") &&
@@ -49350,14 +49644,83 @@ char *codegen_program_crystal(const NodeTable *nt) {
      (public instance methods, readers, writers and Struct members, through the
      ancestor chain). A raw scalar answers false for a user method. */
   if (g.uses_respond_any) {
+    /* The runtime name tables the boxed fold reads: Object's public surface
+       (true for every value) and, per builtin class, the generated CRuby
+       census rows -- the same fold the static arm answers, minus Object's
+       names (each builtin arm ORs the shared array in), minus the stdlib
+       hooks plain CRuby does not answer, plus the 4.0 Enumerable names
+       (cr_respond_census_patch). A program reopening of the class adds its
+       own method names to its class's array. */
+    static const struct { const char *cls; const char *arr; } bcls[] = {
+      { "String", "SpRespondString" },   { "Integer", "SpRespondInteger" },
+      { "Float", "SpRespondFloat" },     { "Symbol", "SpRespondSymbol" },
+      { "Array", "SpRespondArray" },     { "Hash", "SpRespondHash" },
+      { "Range", "SpRespondRange" },     { "Time", "SpRespondTime" },
+      { "NilClass", "SpRespondNilClass" },
+      { "Regexp", "SpRespondRegexp" },   { "MatchData", "SpRespondMatchData" },
+      { "Proc", "SpRespondProc" },       { "Dir", "SpRespondDir" },
+      { NULL, NULL }
+    };
+    int nbcls = (int)(sizeof bcls / sizeof bcls[0]) - 1;
+    int bseen[16] = {0};
+    buf_puts(&b, "SpRespondObj = [");
+    for (int i = 0; cr_objpub_rows[i]; i++)
+      buf_printf(&b, "%s\"%s\"", i ? ", " : "", cr_objpub_rows[i]);
+    buf_puts(&b, "] of String\n");
+    for (int k = 0; bcls[k].cls; k++) {
+      buf_printf(&b, "%s = [", bcls[k].arr);
+      int first = 1;
+      for (int i = 0; cr_respond_rows[i].cls; i++) {
+        if (!sp_streq(cr_respond_rows[i].cls, bcls[k].cls)) continue;
+        const char *m = cr_respond_rows[i].m;
+        if (!m || object_public_method_name(m) ||
+            cr_respond_stdlib_hook(bcls[k].cls, m))
+          continue;
+        buf_printf(&b, "%s\"%s\"", first ? "" : ", ", m);
+        first = 0;
+      }
+      /* 4.0's Enumerable names, and MatchData#values_at: measured true
+         against the corpus's CRuby (cr_respond_census_patch). */
+      {
+        static const char *const enum40[] = { "to_set", "chain", "zip", NULL };
+        for (int i = 0; enum40[i]; i++)
+          if (cr_respond_census_patch(bcls[k].cls, enum40[i])) {
+            buf_printf(&b, "%s\"%s\"", first ? "" : ", ", enum40[i]);
+            first = 0;
+          }
+      }
+      /* A program reopening of this builtin class contributes its own
+         instance methods, which the census cannot name. */
+      for (int s2 = 1; s2 < g.c->nscopes; s2++) {
+        Scope *sc = &g.c->scopes[s2];
+        if (!sc->name || sc->is_cmethod || sc->def_node < 0 ||
+            sc->name[0] == '_') continue;
+        if (sc->class_id < 0 || sc->class_id >= g.c->nclasses) continue;
+        const char *cn = g.c->classes[sc->class_id].name;
+        if (!cn || !sp_streq(cn, bcls[k].cls) || !is_builtin_reopen(cn)) continue;
+        buf_printf(&b, "%s\"%s\"", first ? "" : ", ", sc->name);
+        first = 0;
+      }
+      buf_puts(&b, "] of String\n");
+    }
+    buf_puts(&b, "SpRespondBool = [\"&\", \"|\", \"^\", \"===\", \"inspect\", \"to_s\"] of String\n\n");
     buf_puts(&b, "def sp_respond_any(v : SpValue, name : String) : Bool\n"
                  "  r = v.raw\n"
                  "  r = r.val if r.is_a?(SpBox)\n"
-                 "  cname = sp_ruby_class_name(r)\n"
-                 "  if (sgi = cname.index(\"__sg_\"))\n"
-                 "    cname = cname[0, sgi]\n"
+                 "  k = sp_ruby_class_name(r)\n"
+                 "  if (sgi = k.index(\"__sg_\"))\n"
+                 "    k = k[0, sgi]\n"
                  "  end\n"
-                 "  case cname\n");
+                 /* Crystal names its types differently from Ruby: normalise
+                    onto the census names the arrays are keyed by (a Regexp is
+                    "Regex", a mutable String handle is "SpStr", and a
+                    container's class name carries its type parameters). */
+                 "  k = \"Regexp\" if k == \"Regex\"\n"
+                 "  k = \"String\" if k == \"SpStr\"\n"
+                 "  k = \"Array\" if k.starts_with?(\"Array(\")\n"
+                 "  k = \"Hash\" if k.starts_with?(\"Hash(\")\n"
+                 "  k = \"Range\" if k.starts_with?(\"Range(\")\n"
+                 "  case k\n");
     for (int ci = 0; ci < g.c->nclasses; ci++) {
       ClassInfo *cl = &g.c->classes[ci];
       if (cl->is_native_class || !cl->name || !cl->name[0] ||
@@ -49411,9 +49774,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
             first = 0;
           }
       }
-      buf_puts(&b, "].includes?(name)\n");
+      buf_puts(&b, "].includes?(name)");
+      /* A program class named like a builtin class is a reopening: its
+         runtime values answer the census too, and the reopen's own names are
+         already folded into that array. */
+      for (int k = 0; k < nbcls; k++)
+        if (sp_streq(rn, bcls[k].cls)) {
+          buf_printf(&b, " || %s.includes?(name)", bcls[k].arr);
+          bseen[k] = 1;
+        }
+      buf_puts(&b, " || SpRespondObj.includes?(name)\n");
     }
-    buf_puts(&b, "  else false\n  end\nend\n\n");
+    for (int k = 0; k < nbcls; k++)
+      if (!bseen[k])
+        buf_printf(&b, "  when \"%s\" then %s.includes?(name) || SpRespondObj.includes?(name)\n",
+                   bcls[k].cls, bcls[k].arr);
+    buf_puts(&b, "  when \"TrueClass\" then SpRespondBool.includes?(name) || SpRespondObj.includes?(name)\n"
+                 "  when \"FalseClass\" then SpRespondBool.includes?(name) || SpRespondObj.includes?(name)\n"
+                 "  else false\n  end\nend\n\n");
   }
 
   /* A computed `const_defined?(sym)`: a runtime flag per top-level literal
