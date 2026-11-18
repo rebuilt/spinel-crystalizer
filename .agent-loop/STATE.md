@@ -1,5 +1,32 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 36 of this loop run — **the rest of
+the OpenStruct surface**): 4 REFUSED -> **PASS**
+(`test_class_named_like_open_struct`, `test_issue_3270`,
+`test_ostruct_nil_union_to_h`, `test_issue_3272`, all byte-identical to CRuby)
+over a manifest delta of exactly the ten `uses_openstruct` programs. The turn's
+assigned measurement was first: the surface names alone move NO corpus program
+(no emit log's FIRST obstacle is the surface) — the family's biggest shared
+obstacle was `a keyword-argument hash in a positional position`, i.e. Ruby's
+`OpenStruct.new(a: 1)`. Five pieces land: the keyword constructor (a
+Symbol-keyed Hash literal handed to `sp_ostruct_new`), `inspect`/`to_s`
+(`#<OpenStruct a=1, b="x">`, insertion order, nil rendering as nil does), the
+member SETTER `o.x = v` (previously emitted `(o.x=(1) 1)`, a Crystal build
+error), `freeze`/`frozen?` through the existing `SpFrz` identity registry with
+`sp_ostruct_put` calling `SpFrz.check` (so a write after a freeze raises
+`FrozenError`), and `to_h` — a Symbol-keyed Hash in Ruby, and Crystal cannot
+intern a Symbol from a run-time String, so `cr_scan_ostruct_keys` collects the
+program's literal key sites and emits `sp_ostruct_sym` as a `case` over exactly
+those; any non-literal key site keeps `to_h` a named refusal. One measured
+correction: with the constructor and setter in, `test_boxed_openstruct_to_s`
+compiled and DIVERGED (an OpenStruct read out of a container is not marked, so
+`puts`/`p`/`format`/`join`/interpolation print the backing Hash) — an OpenStruct
+value inside an ARRAY literal is therefore a NAMED refusal. 0 regressions over
+the 39 OpenStruct programs (6 PASS / 33 REFUSED -> 10 PASS / 29 REFUSED, 0 DIFF,
+0 BUILDFAIL). Gate green (agree=122 refuse=17 diverge=0). Counts at HEAD: **PASS
+2,108 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,908**, manifest
+**2,251 emitted / 9,159**.
+
 Last updated: 2026-11-18 (driver iteration 35 of this loop run — **Ruby's
 `OpenStruct` as a String-keyed table**): 5 BUILDFAIL -> **PASS**
 (`test_issue_3193`, `test_issue_3194`, `test_issue_3197`, `test_issue_3201`,
@@ -3852,8 +3879,8 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,104 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
-6,912**, manifest **2,247 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,108 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
+6,908**, manifest **2,251 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
@@ -3861,8 +3888,8 @@ only a driver-owned full run may re-baseline. **One inventory row is OWED at
 the next adoption** for iteration 30's remaining REFUSED->DIFF exposure
 (`test_gc_root_fixed_param_arg`; its constructor boxes its arguments, so
 `visit`'s `is_a?` chain answers 0 -- the boxed-ivar dispatch family).
-Iterations 32-35 add no DIFF rows (iteration 35's five OpenStruct programs are
-PASS).
+Iterations 32-36 add no DIFF rows (iteration 35's five and iteration 36's four
+OpenStruct programs are PASS).
 
 The driver's full run `20261117-054040` (PASS 2,018 / DIFF 35, gate rc 1 on
 `test_issue_3016`/`test_issue_3116`) remains **NOT adoptable**; both programs
@@ -3872,27 +3899,41 @@ failing case.
 
 Next. Take ONE item.
 
-**Item -- the remaining OpenStruct surface, or the next BUILDFAIL cluster.**
-Iteration 35 landed the *member* surface of Ruby's `OpenStruct`
-(`OpenStruct.new`, `new(h)`, `o[:k]`, `o[:k] = v`, `o.k`, `o.k = v`) as a
-`Hash(String, SpValue)`; the names in `cr_ostruct_surface` are NAMED refusals
-today (`to_h`, `each_pair`, `inspect`, `to_s`, `==`, `eql?`, `hash`, `dig`,
-`delete_field`, `class`, `==`, `size`, `each`, ...). The cheapest extension is
-`to_h` + `each_pair` + `inspect`/`to_s` (each is a pure function of the table:
-Ruby's `inspect` is `#<OpenStruct a=1>`, `to_h` converts the String keys back
-to Symbols — and a Symbol cannot be created from a run-time String in Crystal,
-so `to_h` needs a static key set or the emitted-program key list: measure it
-FIRST, hand-patched, before writing any emitter arm).
-The frontier beyond that is a long tail: at HEAD 108 BUILDFAILs, the largest
-first-error clusters are 5 `undefined constant OpenStruct` (now 0 -- the five
-are PASS), 2 `undefined method '[]' for Int64`
-(`test_dup_untyped_index_write_shape`), 2
-`expected argument #2 to 'Hash(Symbol, Array(…))#[]=' to be Array(…), not
-String` (`test_string_hash_alias_block_param_store`, the parked
-`String | SpStr` parameter model), 2 `Pointer#copy_from` (nil-extension), 2
-`Array(…)#<<` Int64-vs-String (`test_value_leaves_logic`, the poly-parameter
-widen wall) and 100 singletons. Re-run
-`bash scripts/crystal_buildfail_survey.sh <newest-run>` before picking.
+**Item -- the next BUILDFAIL rung, from a re-survey of the tail.**
+Iteration 36 finished the OpenStruct surface the handoff named (the member
+SETTER, `inspect`/`to_s`, the keyword constructor, `to_h` on the program's
+static key set, and `freeze`/`frozen?`): 4 REFUSED -> PASS. What is left of that
+family is measured and PARKED -- do not re-attempt it piecemeal:
+- `each_pair` is corpus-dead (no refused program mentions it) and `to_h` on a
+  DYNAMIC key set is impossible (Crystal cannot intern a run-time String), so a
+  non-literal key site keeps the surface refusal by design.
+- `test_boxed_openstruct_to_s` needs the emitted-union MEMBER list (an OpenStruct
+  read out of a container is unmarked, so every generic render prints the
+  backing Hash) -- the same parked model as `test_boxed_pair_sym_proc_in_proc`.
+- `issue_3135` (`to_h` + `class` + `respond_to?`), `issue_3155` (`class` + a bare
+  `raise` outside a rescue), `ostruct_size_beside_class` / `ostruct_case_when`
+  (an OpenStruct in a container + the union length / `when OpenStruct` arms) and
+  `ostruct_dup_clone` (poly ivar + `dup`/`clone` + freeze) each need at least one
+  other parked model, so none is a cheap rung.
+The frontier is the BUILDFAIL tail (108 at HEAD; re-run
+`bash scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261118-025750`):
+the largest first-error clusters are TWO programs each and every one touches a
+parked model (`undefined method '[]' for Int64` on
+`test_dup_untyped_index_write_shape` / `test_local_read_before_widen` -- the
+nil-extension element model; `Hash(Symbol, Array)#[]=` String-vs-Array -- the
+`String | SpStr` parameter model; `Pointer#copy_from` -- nil-extension;
+`Array#<<` Int64-vs-String -- the poly-parameter widen wall), then 100
+singletons. So the next item is a SINGLETON whose first error is a
+receiver/typing seam rather than a parked model: read its `.build` log,
+hand-patch the emitted program to CRuby's answer FIRST, and land only the piece
+that moves it. Candidates worth a first look:
+`test_cmethod_bare_new_beside_yielding_instance_new` (`'P.new' is not expected to
+be invoked with a block`), `test_string_ivar_sequence_value` (`ivar '@r' of H
+must be …, not Nil`), `test_array_op_to_ary_typed` (`Array#zip` with a wrapper
+type), `test_srange_step_enum_roots` (`undefined method '>' for SpStr`).
+Do NOT re-attempt `RUBY_VERSION`/`RUBY_ENGINE_VERSION`: this machine's oracle is
+4.0.9 while `test/ruby_version_value.rb.expected` pins 4.0.7, a measured
+oracle-drift DIFF.
 **Parked, do not re-measure:** `test_boxed_pair_sym_proc_in_proc` needs the
 emitted-union MEMBER list AND a two-value `&:m` desugar through a user method's
 return AND an eager `map` over a blockless Enumerator (see
@@ -3909,7 +3950,17 @@ marked, and keep the surface-name refusal so no other name is silently
 different; the table key is a String (never a run-time Symbol) and a member key
 must be an identifier literal (`cr_ostruct_key_name`); the helpers use
 `SpNamedError` (set `uses_named_error`), never a Crystal exception class, so
-Ruby's class name is what `sp_exc_name` renders.
+Ruby's class name is what `sp_exc_name` renders. Iteration 36 added: the member
+setter, `inspect`/`to_s`, `freeze`/`frozen?` and `to_h` arms all sit behind
+`cr_recv_is_openstruct`; `to_h` is claimed ONLY when `ostruct_keys_ok` (every key
+site literal -- see `cr_scan_ostruct_keys`), and `sp_ostruct_sym` is the
+program's own key `case`; `sp_ostruct_put` calls `SpFrz.check` (so every
+OpenStruct program sets `uses_frozen_model`/`uses_frozen_error` in
+`cr_scan_openstruct` and emits the frozen model); and an OpenStruct value inside
+an ARRAY literal is a NAMED refusal, because the generic render of a container
+element prints the backing `Hash` (measured: `test_boxed_openstruct_to_s`).
+`sp_ostruct_inspect` renders `#<OpenStruct k=v, …>` (insertion order, `nil` for
+an unset value) from the boxed values' own `inspect`.
 
 **Item I (measured and parked this turn -- see above, do not re-measure).**
 The union is the two branches' Array types and Crystal cannot call a

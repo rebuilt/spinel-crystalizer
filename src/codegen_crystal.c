@@ -273,6 +273,11 @@ typedef struct {
   NameSet ostruct_locals; /* "scope@name" keys for locals bound to a value that
                              may be an OpenStruct: their [] / []= and member
                              reads and writes translate to the runtime table. */
+  NameSet ostruct_keys; /* the literal member names the program can put in an
+                            OpenStruct table; `to_h` needs the Symbol of each,
+                            and Crystal cannot intern a run-time String. */
+  int ostruct_keys_ok; /* every table key of the program is a literal (so the
+                          emited sp_ostruct_sym case covers them all) */
   int uses_openstruct; /* the program constructs an OpenStruct (and declares no
                           class of that name): the String-keyed Hash model and
                           its helpers are emitted */
@@ -1507,6 +1512,9 @@ static int cr_ivar_reads_accept_nil(CrGen *g, ClassInfo *ci, const char *name);
 static void cr_scan_random(CrGen *g);
 static void cr_scan_argf(CrGen *g);
 static void cr_scan_openstruct(CrGen *g);
+static void cr_scan_ostruct_keys(CrGen *g);
+static const char *cr_ostruct_key_name(CrGen *g, int key);
+static int cr_ostruct_surface(const char *n);
 static int cr_recv_is_openstruct(CrGen *g, int id);
 static int cr_ostruct_call(CrGen *g, int id, Buf *b);
 static void cr_scan_file_errno(CrGen *g);
@@ -17011,6 +17019,17 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
       return;
     case NK_ArrayNode: {
       int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+      /* An OpenStruct value inside a container: the model is a plain
+         Hash(String, SpValue), so a generic render of the element (puts, p,
+         format, join, an interpolation) would print the Hash instead of Ruby's
+         `#<OpenStruct ...>`. Refused by name rather than answered wrongly. */
+      for (int i = 0; i < n; i++)
+        if (cr_recv_is_openstruct(g, els[i])) {
+          cr_mark_unsupported(g, id,
+            "an OpenStruct value inside an Array literal (its rendering through "
+            "a generic print, join or interpolation is not modelled)");
+          break;
+        }
       /* A direct argument of a parameter emitted `Array(SpValue)` must be the
          boxed carrier too, or the call cannot typecheck. */
       if (cr_arg_is_poly_array_param(g, id)) {
@@ -25765,6 +25784,10 @@ static void cr_scan_openstruct(CrGen *g) {
     }
   }
   if (!g->uses_openstruct) return;
+  /* A table write honours Ruby's frozen state, and the helpers call SpFrz:
+     emit the model (and FrozenError) for every program that builds one. */
+  g->uses_frozen_model = 1;
+  g->uses_frozen_error = 1;
   for (int guard = 0; guard < 8; guard++) {
     changed = 0;
     for (int id = 0; id < g->nt->count; id++) {
@@ -25781,6 +25804,85 @@ static void cr_scan_openstruct(CrGen *g) {
       changed = 1;
     }
     if (!changed) break;
+  }
+  cr_scan_ostruct_keys(g);
+}
+
+/* A member name that can be spelled as a Crystal Symbol literal (`:name`). */
+static int cr_ostruct_ident_ok(const char *s) {
+  if (!s || !*s) return 0;
+  for (const char *p = s; *p; p++)
+    if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+          (*p >= '0' && *p <= '9') || *p == '_'))
+      return 0;
+  return 1;
+}
+
+/* Record a table key. A key that is not an identifier leaves `to_h` refused. */
+static void cr_ostruct_add_key(CrGen *g, const char *k) {
+  if (!k) return;
+  if (!cr_ostruct_ident_ok(k)) { g->ostruct_keys_ok = 0; return; }
+  nameset_add_copy(&g->ostruct_keys, k);
+}
+
+/* The keys the program's translation can put in an OpenStruct table, so that
+   `to_h` can map each back to a Symbol. Only a program whose every key site is
+   a literal (and whose constructor arguments are literal key lists) keeps the
+   set complete; anything else leaves `to_h` a named refusal. */
+static void cr_scan_ostruct_keys(CrGen *g) {
+  g->ostruct_keys_ok = 1;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    int recv = nt_ref(g->nt, id, "receiver");
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (cr_ostruct_construct(g, id)) {
+      if (argc == 0) continue;
+      if (argc != 1) { g->ostruct_keys_ok = 0; continue; }
+      NodeKind ak = nt_kind(g->nt, argv[0]);
+      if (ak != NK_KeywordHashNode && ak != NK_HashNode) {
+        g->ostruct_keys_ok = 0;
+        continue;
+      }
+      int n = 0; const int *els = nt_arr(g->nt, argv[0], "elements", &n);
+      for (int i = 0; i < n; i++) {
+        if (nt_kind(g->nt, els[i]) != NK_AssocNode) {
+          g->ostruct_keys_ok = 0;
+          continue;
+        }
+        int key = nt_ref(g->nt, els[i], "key");
+        NodeKind kk = key >= 0 ? nt_kind(g->nt, key) : NK_NilNode;
+        const char *kn = (kk == NK_SymbolNode) ? nt_str(g->nt, key, "value")
+                         : (kk == NK_StringNode) ? nt_str(g->nt, key, "content")
+                         : NULL;
+        if (kn) cr_ostruct_add_key(g, kn);
+        else { g->ostruct_keys_ok = 0; }
+      }
+      continue;
+    }
+    if (recv < 0 || !cr_recv_is_openstruct(g, recv)) continue;
+    if (nm && (sp_streq(nm, "[]") || sp_streq(nm, "[]="))) {
+      const char *k = argc >= 1 ? cr_ostruct_key_name(g, argv[0]) : NULL;
+      if (k) cr_ostruct_add_key(g, k);
+      else { g->ostruct_keys_ok = 0; }
+      continue;
+    }
+    if (!nm) continue;
+    if (argc == 1) {
+      size_t ln = strlen(nm);
+      if (ln >= 2 && nm[ln - 1] == '=') {
+        char base[128];
+        snprintf(base, sizeof base, "%.*s", (int)(ln - 1), nm);
+        cr_ostruct_add_key(g, base);
+      }
+      continue;
+    }
+    if (argc == 0) {
+      if (sp_streq(nm, "inspect") || sp_streq(nm, "to_s") ||
+          sp_streq(nm, "to_h") || cr_ostruct_surface(nm))
+        continue;
+      cr_ostruct_add_key(g, nm);
+    }
   }
 }
 
@@ -25805,7 +25907,7 @@ static const char *cr_ostruct_key_name(CrGen *g, int key) {
    named refusal instead of a silently different answer. */
 static int cr_ostruct_surface(const char *n) {
   static const char *names[] = {
-    "to_h", "each_pair", "inspect", "to_s", "==", "!=", "eql?", "hash", "dig",
+    "to_h", "each_pair", "==", "!=", "eql?", "hash", "dig",
     "delete_field", "table", "modifiable", "freeze", "frozen?", "dup", "clone",
     "class", "nil?", "is_a?", "kind_of?", "instance_of?", "respond_to?",
     "object_id", "equal?", "send", "method", "methods", "instance_variables",
@@ -25836,6 +25938,34 @@ static int cr_ostruct_call(CrGen *g, int id, Buf *b) {
       return 0;
     }
     if (argc == 0) { buf_puts(b, "sp_ostruct_new()"); return 1; }
+    /* `OpenStruct.new(a: 1, b: 2)` passes Ruby a Symbol-keyed Hash in a
+       positional position; the table's constructor normalizes the keys. */
+    if (nt_kind(g->nt, argv[0]) == NK_KeywordHashNode) {
+      int kn = 0; const int *ke = nt_arr(g->nt, argv[0], "elements", &kn);
+      int ok = 1;
+      for (int e = 0; e < kn; e++) {
+        int key = nt_ref(g->nt, ke[e], "key");
+        if (nt_kind(g->nt, ke[e]) != NK_AssocNode || key < 0 ||
+            nt_kind(g->nt, key) != NK_SymbolNode) { ok = 0; break; }
+      }
+      if (!ok) {
+        cr_mark_unsupported(g, id,
+          "OpenStruct.new with a non-literal keyword member list (the model "
+          "normalizes literal keys only)");
+        return 0;
+      }
+      buf_puts(b, "sp_ostruct_new({ ");
+      for (int e = 0; e < kn; e++) {
+        int key = nt_ref(g->nt, ke[e], "key");
+        int val = nt_ref(g->nt, ke[e], "value");
+        if (e) buf_puts(b, ", ");
+        cr_emit_hash_key(g, key, b);
+        buf_puts(b, " => ");
+        cr_emit_operand(g, val, b);
+      }
+      buf_puts(b, " })");
+      return 1;
+    }
     buf_puts(b, "sp_ostruct_new(");
     cr_emit_arg1(g, argv[0], NULL, 0, -1, b);
     buf_puts(b, ")");
@@ -25843,6 +25973,55 @@ static int cr_ostruct_call(CrGen *g, int id, Buf *b) {
   }
   if (recv < 0 || !cr_recv_is_openstruct(g, recv)) return 0;
   if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  /* `o.inspect` / `o.to_s` render the member table (an unset or nil value
+     renders as nil does). */
+  if (nm && argc == 0 &&
+      (sp_streq(nm, "inspect") || sp_streq(nm, "to_s"))) {
+    buf_puts(b, sp_streq(nm, "inspect") ? "sp_ostruct_inspect("
+                                       : "sp_ostruct_to_s(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's `freeze`/`frozen?` on the table: the identity registry answers
+     both, and sp_ostruct_put honours it. */
+  if (nm && argc == 0 &&
+      (sp_streq(nm, "freeze") || sp_streq(nm, "frozen?"))) {
+    buf_puts(b, sp_streq(nm, "freeze") ? "SpFrz.freeze(" : "SpFrz.frozen?(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* `to_h` answers a Symbol-keyed Hash in Ruby; Crystal cannot intern a
+     run-time String, so the keys must be the program's own literal set
+     (cr_scan_ostruct_keys). */
+  if (nm && argc == 0 && sp_streq(nm, "to_h") && g->ostruct_keys_ok) {
+    buf_puts(b, "sp_ostruct_to_h(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* A member setter: Ruby's `o.k = v` stores the member. `==`/`!==`-style
+     spellings fail the identifier test below. */
+  if (nm && argc == 1) {
+    size_t ln = strlen(nm);
+    if (ln >= 2 && nm[ln - 1] == '=') {
+      int ident = 1;
+      for (size_t i = 0; i + 1 < ln; i++) {
+        char c = nm[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_')) { ident = 0; break; }
+      }
+      if (ident) {
+        buf_puts(b, "sp_ostruct_put(");
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ", \"%.*s\", ", (int)(ln - 1), nm);
+        cr_emit_arg1(g, argv[0], NULL, 1, -1, b);
+        buf_puts(b, ")");
+        return 1;
+      }
+    }
+  }
   if (nm && sp_streq(nm, "[]") && argc == 1) {
     const char *k = cr_ostruct_key_name(g, argv[0]);
     if (!k) return 0;
@@ -48371,12 +48550,53 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "def sp_ostruct_put(v, name : String, val)\n"
       "  case v\n"
       "  when Hash\n"
+      "    SpFrz.check(v)\n"
       "    v[name] = sp_box(val)\n"
       "    val\n"
       "  when Nil then raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}=' for nil\")\n"
       "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}=' for an instance of #{sp_ruby_class_name(v)}\")\n"
       "  end\n"
+      "end\n"
+      "def sp_ostruct_inspect(v) : String\n"
+      "  case v\n"
+      "  when Hash\n"
+      "    return \"#<OpenStruct>\" if v.empty?\n"
+      "    \"#<OpenStruct \" + v.map { |k, val| \"#{k}=#{val.inspect}\" }.join(\", \") + \">\"\n"
+      "  when Nil then \"nil\"\n"
+      "  else v.inspect\n"
+      "  end\n"
+      "end\n"
+      "def sp_ostruct_to_s(v) : String\n"
+      "  case v\n"
+      "  when Hash then sp_ostruct_inspect(v)\n"
+      "  when Nil then \"\"\n"
+      "  else v.to_s\n"
+      "  end\n"
       "end\n\n");
+    /* `to_h` needs each table key's Symbol, and Crystal cannot make one from a
+       run-time String: the case spells the program's own literal key set. */
+    if (g.ostruct_keys_ok) {
+      buf_puts(&b,
+        "def sp_ostruct_sym(k : String) : Symbol\n"
+        "  case k\n");
+      for (int i = 0; i < g.ostruct_keys.n; i++)
+        buf_printf(&b, "  when \"%s\" then :%s\n",
+                   g.ostruct_keys.names[i], g.ostruct_keys.names[i]);
+      buf_puts(&b,
+        "  else raise SpNamedError.new(\"NameError\", \"no member '#{k}'\")\n"
+        "  end\n"
+        "end\n"
+        "def sp_ostruct_to_h(v) : Hash(Symbol, SpValue)\n"
+        "  r = Hash(Symbol, SpValue).new\n"
+        "  case v\n"
+        "  when Hash\n"
+        "    v.each { |k, val| r[sp_ostruct_sym(k)] = val }\n"
+        "  when Nil then raise SpNamedError.new(\"NoMethodError\", \"undefined method 'to_h' for nil\")\n"
+        "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method 'to_h' for an instance of #{sp_ruby_class_name(v)}\")\n"
+        "  end\n"
+        "  r\n"
+        "end\n\n");
+    }
   }
 
   /* `Object.new`: Crystal's Object is abstract, so the program's Object

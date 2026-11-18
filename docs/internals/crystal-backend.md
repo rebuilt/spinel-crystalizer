@@ -24371,3 +24371,31 @@ PASS, byte-identical to CRuby, 0 regressions over the 39 OpenStruct programs (33
 REFUSED and 1 PASS unchanged). Gate green (agree=122 refuse=17 diverge=0);
 counts at HEAD: PASS 2,104 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
 6,912 (manifest 2,247 emitted / 9,159).
+
+Phase: the rest of the OpenStruct surface (iteration 36 of the 2026-11-17 loop
+run). The member surface landed at iteration 35; this phase adds the pieces a
+program reads off the table. `cr_ostruct_call` now claims a member SETTER
+(`o.x = v`, which previously emitted `(o.x=(1) 1)`, a Crystal build error behind
+the refusal), `inspect`/`to_s` (Ruby's `#<OpenStruct a=1, b="x">`, entries in
+insertion order, an unset or nil value rendering as nil does), a
+`keyword_init`-style constructor (`OpenStruct.new(a: 1)` passes a Symbol-keyed
+Hash positionally, which the generic walker refused), `freeze`/`frozen?`
+through the existing `SpFrz` identity registry with `sp_ostruct_put` calling
+`SpFrz.check` (so a write after a freeze raises `FrozenError`), and `to_h`.
+`to_h` answers a Symbol-keyed Hash in Ruby and Crystal cannot intern a Symbol
+from a run-time String, so `cr_scan_ostruct_keys` collects the program's own
+literal key sites (constructor literal key lists, literal `[]`/`[]=` keys,
+identifier member reads and setters) and emits `sp_ostruct_sym` as a `case` over
+exactly those; if ANY key site is not a literal, `to_h` keeps its named
+refusal. One measured correction: with the constructor and the setter in place,
+`test_boxed_openstruct_to_s` compiled and DIVERGED, because an OpenStruct read
+out of a container (`x = [o, 0][0]`) is not marked and every generic render
+(puts/p/format/join/interpolation) prints the backing Hash; an OpenStruct value
+inside an ARRAY literal is therefore a NAMED refusal (no baselined PASS stores
+one). Four REFUSED -> PASS (`class_named_like_open_struct`, `issue_3270`,
+`ostruct_nil_union_to_h`, `issue_3272`), byte-identical to CRuby, over a
+39-program OpenStruct subset that moves 6 PASS / 33 REFUSED to 10 PASS / 29
+REFUSED with 0 DIFF and 0 BUILDFAIL. The manifest delta is exactly the ten
+`uses_openstruct` programs. Gate green (agree=122 refuse=17 diverge=0); counts
+at HEAD: PASS 2,108 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,908
+(manifest 2,251 emitted / 9,159).
