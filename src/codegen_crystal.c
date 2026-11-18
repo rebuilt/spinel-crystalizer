@@ -35270,7 +35270,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
        cr_call_returns_begin_union(g, recv) ||
        (nt_kind(g->nt, recv) == NK_CallNode && cr_call_may_nil(g, recv))) &&
       !nt_safe_nav(g->nt, id) &&
-      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+      !cr_user_method_ok(g, name, TY_POLY, 0) &&
+      /* A receiver statically typed as a program class that defines the name
+         answers through its own method (the normal path, asserting a maybe-nil
+         receiver exactly as Ruby raises on nil); sp_len_any's generic arm only
+         knows the builtin kinds. */
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     g->uses_len_any = 1;
     buf_puts(b, "sp_len_any(");
     cr_emit_recv(g, recv, b);
@@ -38895,6 +38900,59 @@ static int cr_emit_data_with(CrGen *g, int recv, const int *argv, int argc,
   return 1;
 }
 
+/* Ruby's `Class#new` hands its block to `initialize`, and an `initialize` that
+   never yields (no `yield`, no `block_given?`, no block parameter) never looks
+   at it -- so `P.new { }` and `P.new` are the same call. Crystal's `Class#new`
+   REJECTS a block outright ("'P.new' is not expected to be invoked with a
+   block"), so such a constructor call is emitted without it. Only a PROGRAM
+   `initialize` found along the class's emitted chain proves this: a class whose
+   constructor comes from a builtin ancestor (Hash's default-block form,
+   Array's generator) keeps its block. */
+static int cr_ctor_ignores_block(CrGen *g, int recv) {
+  int cid = -1;
+  if (recv >= 0) {
+    if (nt_kind(g->nt, recv) != NK_ConstantReadNode) return 0;
+    const char *cn = nt_str(g->nt, recv, "name");
+    if (!cn) return 0;
+    cid = comp_class_index(g->c, cn);
+    if (cid < 0 || cid >= g->c->nclasses) return 0;
+  } else {
+    /* A bare `new` inside a class method's body is `self.new`, and `self` is
+       the class -- Ruby's Class#new. */
+    if (g->cur_class < 0 || !g->cur_meth || !g->cur_meth->is_cmethod) return 0;
+    cid = g->cur_class;
+  }
+  if (comp_class_is_module(g->c, &g->c->classes[cid])) return 0;
+  /* A program `def self.new` (on the class or an ancestor's singleton) takes
+     the block itself: leave the call alone. */
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c]))
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *q = &g->c->scopes[s];
+      if (q->class_id == c && q->is_cmethod && q->name && sp_streq(q->name, "new"))
+        return 0;
+    }
+  /* The nearest program `initialize` along the chain decides; two definitions
+     in one class (a reopened declaration) make the body unknowable here. */
+  Scope *ini = NULL;
+  for (int c = cid; c >= 0 && c < g->c->nclasses && !ini;
+       c = cr_emitted_parent(g, &g->c->classes[c]))
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *q = &g->c->scopes[s];
+      if (q->class_id != c || q->is_cmethod || !q->name ||
+          !sp_streq(q->name, "initialize"))
+        continue;
+      if (ini) return 0;
+      ini = q;
+    }
+  if (!ini || ini->body < 0) return 0;
+  if (cr_subtree_has_kind(g, ini->body, NK_YieldNode)) return 0;
+  if (cr_subtree_reads_block_given(g, ini->body, 0)) return 0;
+  for (int i = 0; i < ini->nlocals; i++)
+    if (ini->locals[i].is_block_param) return 0;
+  return 1;
+}
+
 static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
@@ -40490,7 +40548,10 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       comp_ntype(g->c, recv) == TY_ENUMERATOR)
     g->uses_enum_count = 1;
 
-  if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
+  /* Ruby's Class#new ignores a block its `initialize` cannot see; Crystal's
+     rejects one. Dropped here, after the callee's arguments are emitted. */
+  if (block >= 0 && !(sp_streq(name, "new") && cr_ctor_ignores_block(g, recv)))
+    cr_emit_block(b, g, block, 0, recv, name);
 
   /* `select { |v| v.is_a?(C) }` over a MIXED array literal keeps only
      instances of the program class C, so the result holds that class alone.

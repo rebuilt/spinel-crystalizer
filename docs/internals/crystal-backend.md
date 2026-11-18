@@ -24414,3 +24414,26 @@ analyzer change, so the C backend is untouched; the manifest delta is exactly
 CRuby over a 60-program `to_ary`/`zip` subset with no other transition. Gate
 green (agree=122 refuse=17 diverge=0); counts at HEAD: PASS 2,109 / DIFF 33 /
 EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,908 (manifest 2,251 emitted / 9,159).
+
+Phase: `Class#new`'s ignored block, and `size` on a maybe-nil program class
+(iteration 38 of the 2026-11-17 loop run). Ruby's `Class#new` hands its block
+to `initialize`, and an `initialize` that never yields never looks at it, while
+Crystal's `Class#new` rejects a block outright ("'P.new' is not expected to be
+invoked with a block"). `cr_ctor_ignores_block` drops the block from a `new`
+call whose receiver is a program class constant (or the class `self` of a
+class-method body) when the nearest program `initialize` along the emitted chain
+has no `yield`, no `block_given?` read and no block parameter, and the class (or
+an ancestor's singleton) defines no `def self.new`; a class whose constructor
+comes from a builtin ancestor (Hash's default block, Array's generator) keeps
+its block. The same program exposed a second seam: `P.new.new.size` reached
+`sp_len_any`'s generic arm, because `cr_call_may_nil` fires for the instance
+method `new` (its tail's `yield self`) and the union `size`/`length` arm asked
+`cr_user_method_ok` with `TY_POLY` only -- it now also asks with the receiver's
+own `comp_ntype`, so a statically-typed program class answers through its own
+method (the normal path, which asserts a maybe-nil receiver exactly where Ruby
+raises). `test_cmethod_bare_new_beside_yielding_instance_new` goes BUILDFAIL ->
+PASS byte-identically to CRuby over a 57-program new/ctor/init subset (57 PASS,
+no other transition); the manifest delta is exactly that program and the emitted
+SET is unchanged, so no other program's Crystal moved. Gate green (agree=122
+refuse=17 diverge=0); counts at HEAD: PASS 2,110 / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 106 / REFUSED 6,908 (manifest 2,251 emitted / 9,159).

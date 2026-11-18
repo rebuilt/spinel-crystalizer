@@ -1,5 +1,28 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 38 of this loop run — **Class#new's
+ignored block, and `size` on a maybe-nil program class**): 1 BUILDFAIL ->
+**PASS** (`test_cmethod_bare_new_beside_yielding_instance_new`, byte-identical to
+CRuby) with the manifest delta exactly that program. Ruby's `Class#new` hands
+its block to `initialize`, and an `initialize` that never yields never looks at
+it, while Crystal's `Class#new` REJECTS a block outright ("'P.new' is not
+expected to be invoked with a block"). `cr_ctor_ignores_block` drops the block
+from a `new` call whose receiver is a program class constant (or the class
+`self` of a class-method body) when the nearest program `initialize` along the
+emitted chain has no `yield`, no `block_given?` read and no block parameter, and
+no program `def self.new` exists; a class whose constructor comes from a builtin
+ancestor (Hash's default block, Array's generator) keeps its block. The same
+program exposed a second seam: `P.new.new.size` reached `sp_len_any`'s generic
+raising arm because `cr_call_may_nil` fires for the instance method `new` and the
+union `size`/`length` arm asked `cr_user_method_ok` with `TY_POLY` only -- it now
+also asks with the receiver's own `comp_ntype`, so a statically-typed program
+class answers through its own method (the normal path asserts a maybe-nil
+receiver exactly where Ruby raises). The emitted SET is unchanged (only that one
+program's Crystal moved), so the 57-program new/ctor/init subset reports 57 PASS
+with no other transition. Gate green (agree=122 refuse=17 diverge=0). Counts at
+HEAD: **PASS 2,110 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,908**,
+manifest **2,251 emitted / 9,159**.
+
 Last updated: 2026-11-18 (driver iteration 37 of this loop run — **the Array
 operator's `to_ary` operand: `zip` and the nil TypeError**): 1 BUILDFAIL ->
 **PASS** (`test_array_op_to_ary_typed`, byte-identical to CRuby) over a manifest
@@ -3895,28 +3918,23 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,109 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+Counts at HEAD: **PASS 2,110 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED
 6,908**, manifest **2,251 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 
-**Item (iteration 38) -- the next tail singleton, from the BUILDFAIL survey.**
-Iteration 37 finished `test_array_op_to_ary_typed` (zip's `to_ary` operand plus
-the nil operand's TypeError): 1 BUILDFAIL->PASS, manifest delta exactly that
-program (see `experiments/2026-11-18-array-op-to-ary-nil-and-zip.md`). The
-remaining candidates the last survey named, in the order worth a first look:
-- `test/cmethod_bare_new_beside_yielding_instance_new` -- the class method
-  `self.fresh = new { |q| q.size }` emits `new() do |q| … end` on Crystal's
-  `Class#new`, which REJECTS a block ("'P.new' is not expected to be invoked
-  with a block"), while Ruby's `Class#new` passes it to `initialize` and an
-  `initialize` that never yields ignores it. Measure first: hand-patch the
-  emitted `.cr` to drop that block and check the whole program against CRuby
-  (the instance-method `new { }` call must keep its block). The gate must prove
-  the target class's `initialize` cannot use the block (no `yield`/
-  `block_given?`), or the block must not be droppable.
+**Item (iteration 39) -- the next tail singleton, from the BUILDFAIL survey.**
+Iteration 38 finished `test_cmethod_bare_new_beside_yielding_instance_new`
+(Class#new's ignored block plus `size` on a maybe-nil program class): 1
+BUILDFAIL->PASS, manifest delta exactly that program, no other program's
+emission moved (see
+`experiments/2026-11-18-bare-new-block-and-class-size.md`). The remaining
+candidates the last survey named, in the order worth a first look:
 - `test/srange_step_enum_roots` -- `undefined method '>' for SpStr` inside
   Crystal's `Range#step` over a String Range whose elements are mutable Strings
-  (`String.new("a")`, `+"x" + "a"`); likely needs SpStr comparison/succ, so size
-  it before implementing.
+  (`String.new("a")`, `+"x" + "a"`). Size it FIRST: read its `.build` log and
+  hand-patch the emitted `.cr` to CRuby's answer; a `Range(SpStr)` needs
+  `succ`/`<=>` on the mutable buffer, so it may be a value-model rung rather
+  than a dispatch seam. Do not implement until the patch reproduces CRuby.
 - `test/string_ivar_sequence_value` -- `ivar '@r' of H must be (SpStr | String),
   not Nil`: the nilable-ivar/attr-writer family, probably several seams.
 The rest of the frontier is measured and PARKED (below) -- do not re-measure
@@ -3936,13 +3954,9 @@ re-ran PASS here and the `sp_lgamma_sign` table matches `ruby 4.0.9` exactly at
 every pole. **Do not flip that polarity a third time** without a reproducible
 failing case.
 
-Previous item (iteration 37's assignment, now closed).
-
-**Item -- the next BUILDFAIL rung, from a re-survey of the tail.**
-Iteration 36 finished the OpenStruct surface the handoff named (the member
-SETTER, `inspect`/`to_s`, the keyword constructor, `to_h` on the program's
-static key set, and `freeze`/`frozen?`): 4 REFUSED -> PASS. What is left of that
-family is measured and PARKED -- do not re-attempt it piecemeal:
+Previous items (iterations 36-38's assignments, now closed). What is left of
+the OpenStruct family is measured and PARKED -- do not re-attempt it
+piecemeal:
 - `each_pair` is corpus-dead (no refused program mentions it) and `to_h` on a
   DYNAMIC key set is impossible (Crystal cannot intern a run-time String), so a
   non-literal key site keeps the surface refusal by design.
@@ -3954,7 +3968,7 @@ family is measured and PARKED -- do not re-attempt it piecemeal:
   (an OpenStruct in a container + the union length / `when OpenStruct` arms) and
   `ostruct_dup_clone` (poly ivar + `dup`/`clone` + freeze) each need at least one
   other parked model, so none is a cheap rung.
-The frontier is the BUILDFAIL tail (108 at HEAD; re-run
+The frontier is the BUILDFAIL tail (106 at HEAD; re-run
 `bash scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261118-025750`):
 the largest first-error clusters are TWO programs each and every one touches a
 parked model (`undefined method '[]' for Int64` on
@@ -3966,10 +3980,15 @@ singletons. So the next item is a SINGLETON whose first error is a
 receiver/typing seam rather than a parked model: read its `.build` log,
 hand-patch the emitted program to CRuby's answer FIRST, and land only the piece
 that moves it. Candidates worth a first look:
-`test_cmethod_bare_new_beside_yielding_instance_new` (`'P.new' is not expected to
-be invoked with a block`), `test_string_ivar_sequence_value` (`ivar '@r' of H
-must be …, not Nil`), `test_array_op_to_ary_typed` (`Array#zip` with a wrapper
-type), `test_srange_step_enum_roots` (`undefined method '>' for SpStr`).
+`test_srange_step_enum_roots` (`undefined method '>' for SpStr`),
+`test_string_ivar_sequence_value` (`ivar '@r' of H must be …, not Nil`).
+Iteration 38's rules to keep: a `new` call's block is dropped only when a
+PROGRAM `initialize` in the emitted chain proves the block invisible (no
+`yield`, no `block_given?`, no block parameter) and no program `def self.new`
+exists -- a builtin ancestor's constructor (Hash's default block, Array's
+generator) keeps its block; and the union `size`/`length` arm must ask
+`cr_user_method_ok` with the receiver's own `comp_ntype` (a statically-typed
+program class answers through its own method).
 Do NOT re-attempt `RUBY_VERSION`/`RUBY_ENGINE_VERSION`: this machine's oracle is
 4.0.9 while `test/ruby_version_value.rb.expected` pins 4.0.7, a measured
 oracle-drift DIFF.
