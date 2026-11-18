@@ -24220,3 +24220,34 @@ shipped. The difference ledger's `proc` refusal is promoted to `expect_agree`
 and gains an arity-typed agree plus a lenient-arity refusal. Gate green
 (agree=120 refuse=17 diverge=0). Counts at HEAD: PASS 2,083 / DIFF 32 /
 EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,932 (manifest 2,227 emitted / 9,159).
+
+2026-11-18 (loop run, iteration 30 — **Item F slice 2: a `->(..) { }` /
+`lambda { }` literal as a first-class VALUE**). Twelve REFUSED -> **PASS**
+(`case_local_in_lambda`, `closure_capture_float`,
+`issue_3309_lambda_param_reassign`, `lambda_arrow_string_return`,
+`lambda_float_captures_with_float_param`, `massign_cell_captured_target`,
+`multi_arg_lambda`, `proc_call_value_return`,
+`proc_cell_opassign_returns_new_value`, `proc_lambda_array_of_param`,
+`proc_range_time_return`, `srange_inspect_holds_begin`) over an emission delta
+of exactly 20 programs, all REFUSED in the driver's last run (6 BUILDFAIL and 2
+DIFF exposures at each program's next, unrelated seam; their inventory rows are
+owed at the next adoption). The iteration-29 proc arm is extended to the
+`NK_LambdaNode` shape (`->(a, b) { }`) and to a bare `lambda { }` call:
+`cr_proc_lit_block` answers the block-ish node (the LambdaNode itself, or the
+CallNode's BlockNode), `cr_emit_expr` emits a claimed LambdaNode through
+`cr_emit_proc_literal`, and that emitter sets `g->tail_value` to the body's tail
+so a self-returning iterator tail answers the receiver (without it
+`->(h) { h.each { } }` answered nil). A numbered-parameter lambda is refused
+(the emitter has no local for the discards) and a bare `lambda` call is claimed
+only when the program defines no `lambda` method; `proc` keeps its exact-arity,
+use-shape and captured-mutation gates, and a numbered-parameter `proc` was left
+on its existing path. Ruby lambda STRICT arity needs no new gate: every `.call`
+must still carry the literal's own count. The difference ledger's `-> { 42 }`
+refusal is promoted to `expect_agree`, with an arity-typed agree and a
+strict-arity refusal. The iteration-28 sweep's 26 sole-obstacle `->` programs
+produce 0 PASS at HEAD — only 3 are claimable and each has a second, unrelated
+defect the refusal hid (measured in
+`experiments/2026-11-18-lambda-literal-slice2.md`); the gains come from the
+wider `->`/`lambda` surface. Gate green (agree=122 refuse=17 diverge=0).
+Counts at HEAD: PASS 2,095 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,912 (manifest 2,247 emitted / 9,159).

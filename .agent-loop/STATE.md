@@ -1,5 +1,35 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 30 of this loop run — **Item F
+slice 2: a `->(..) { }` / `lambda { }` LITERAL as a first-class value**):
+twelve REFUSED -> **PASS** (`case_local_in_lambda`,
+`closure_capture_float`, `issue_3309_lambda_param_reassign`,
+`lambda_arrow_string_return`, `lambda_float_captures_with_float_param`,
+`massign_cell_captured_target`, `multi_arg_lambda`, `proc_call_value_return`,
+`proc_cell_opassign_returns_new_value`, `proc_lambda_array_of_param`,
+`proc_range_time_return`, `srange_inspect_holds_begin`) over an emission delta
+of exactly 20 programs, all REFUSED in run `20261117-220119`, plus 6
+REFUSED->BUILDFAIL and 2 REFUSED->DIFF exposures at each program's next,
+unrelated seam (inventory rows OWED at the next adoption; see the frontier
+block at the end of this file). The iteration-29 gate set is reused for the
+`NK_LambdaNode` shape; `cr_emit_expr` emits a claimed LambdaNode,
+`cr_proc_lit_block` answers the block-ish node, and `cr_emit_proc_literal` sets
+`g->tail_value` to the body tail so `->(h) { h.each { } }` answers the receiver
+(it answered nil). A numbered-parameter lambda is refused, a bare `lambda { }`
+is claimed only when no `lambda` method is defined, and Ruby lambda STRICT
+arity needs no new gate (every `.call` must carry the literal's own count). The
+measured trap: the iteration-28 sweep's 26 sole-obstacle `->` programs give
+**0 PASS** — only 3 are claimable and each has a second, unrelated defect the
+refusal hid (`each_pair` and `if true` self-return, boxed constructor args, the
+mutable-String block-parameter `<<` gap), recorded in
+`.agent-loop/experiments/2026-11-18-lambda-literal-slice2.md`. The gains came
+from scanning the wider `->`/`lambda` surface (744 REFUSED programs mention the
+words; 21 claim, 20 change emission). Ledger: `-> { 42 }` refusal promoted to
+`expect_agree` plus an arity-typed agree and a strict-arity refusal. Gate green
+(agree=122 refuse=17 diverge=0). Counts at HEAD: **PASS 2,095 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 116 / REFUSED 6,912**, manifest **2,247 emitted /
+9,159**.
+
 Last updated: 2026-11-18 (driver iteration 29 of this loop run — **Item F
 slice 1: a `proc { }` / `Proc.new { }` LITERAL as a first-class value**): three
 REFUSED -> **PASS** (`duplicate_underscore_params`,
@@ -3695,12 +3725,19 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,083 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
-6,932**, manifest **2,227 emitted / 9,159**, inventory at **32 rows as
+Counts at HEAD: **PASS 2,095 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,912**, manifest **2,247 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
-only a driver-owned full run may re-baseline.
+only a driver-owned full run may re-baseline. **Two inventory rows are OWED at
+the next adoption** for iteration 30's REFUSED->DIFF exposures
+(`test_gc_root_fixed_param_arg`, `test_iterator_tail_returns_receiver`); the six
+REFUSED->BUILDFAIL exposures are each at that program's next seam
+(`boxed_pair_sym_proc_in_proc`, `fallback_block_gets_the_missing_key`,
+`proc_iterator_ends_value_begin`, `proc_unknown_tail_raise`,
+`regex_capture_scan_toproc_count`, `step_stmt_receiver_before_begin_arg`) and
+need no row.
 
 The driver's full run `20261117-054040` (PASS 2,018 / DIFF 35, gate rc 1 on
 `test_issue_3016`/`test_issue_3116`) remains **NOT adoptable**; both programs
@@ -3710,24 +3747,30 @@ failing case.
 
 Next. Take ONE item.
 
-**Item F slice 2 — the same arm for a `->(..) { }` / `lambda { }` LITERAL.**
-Iteration 29's slice covered the `proc { }` / `Proc.new { }` CALL shape; the
-obstacle sweep also shows **26 sole-obstacle** programs whose only reason is
-`a lambda/proc (`-> {}` / `lambda` / `proc`)`, i.e. an `NK_LambdaNode` (plus 2
-more refused on `method 'lambda'`). They are the same value shape —
-`f = ->(x) { ... }` then `f.call(...)`, a captured local mutated in the body, a
-`case ... when pr` matcher, `->(a, b) { }.curry` — so extend
-`cr_scan_proc_literals`/`cr_emit_proc_literal` to the LambdaNode form with the
-identical gates (arity-matching `.call` only, no `return`/`break`/`next`/
-`yield`/`super` in the body, typed parameters, no captured-cell mutation handed
-to a method) and re-measure. `lambda { }` (a CallNode named `lambda`) is the
-same shape and can ride the same arm if the measurement shows it. `curry`,
-`source_location` and a lambda stored in a CONTAINER stay refused. Ruby lambdas
-have STRICT arity, so `->(a, b) { }` called with the wrong count must still be
-refused until a measured shape needs it — do not add nil-filling for the lambda
-form. Same method: name the sweep list, patch, run the subset through
-`scripts/crystal_corpus.sh`, promote the ledger's `-> { 42 }` refusal to
-`expect_agree` if it compiles.
+**Item G slice 1 — the Hash `each_pair` and folded-`if` SELF-RETURN value.**
+Iteration 30 turned `test/iterator_tail_returns_receiver.rb` REFUSED->DIFF with
+its lambda arm; the two divergent lines are NOT the lambda. `p ep({...})` where
+`def ep(h) = h.each_pair { |k, v| nil }` and `p each006({...})` where
+`def each006(h) = if true then h.each { |k, v| nil } else h end` both answer
+nil in the emitted program and the hash in CRuby (probe-verified with the
+lambda lines removed). `each_pair` IS in `cr_iter_returns_self` and
+`cr_emit_self_return_wrap`, so the suspected cause is the analyzer's lowering
+(an earlier arm consumes the call before the wrap) — measure the AST and the
+emitted call first. The `if true` line is the fold arm: the tail is the IfNode,
+so `tail_value` names the IfNode and the taken branch's call is emitted with
+`ctx.value = 0`; a fold that emits the taken branch as the value should set
+`tail_value` to the branch's tail. Fixing both converts that program
+DIFF->PASS; re-run the 20-program iteration-30 set plus the ledger.
+
+**Iteration 30's lambda rules to keep:** a lambda's `.call` count must equal the
+literal's arity exactly (Ruby strictness; no nil-filling), a numbered-parameter
+lambda (`-> { _1 }`) stays refused, a bare `lambda { }` is claimed only when the
+program defines no `lambda` method, and `cr_emit_proc_literal` MUST set
+`g->tail_value` to the body's tail (without it a self-returning iterator tail
+answers nil). Do not claim a lambda whose body uses an outer local with a
+poly/union type, whose String block parameter is mutated, or whose program has a
+boxed constructor argument — those are the measured REFUSED->BUILDFAIL/DIFF
+exposures above and they belong to the boxed-container / mutable-String models.
 
 **Item D residual (unchanged, PARKED):**
 `test/share_box_attr_reader_beside_def_reader` still refuses at
@@ -3737,40 +3780,23 @@ poly-value-hash literal (`$g15 = {a: +"y"}`) plus the boxed-element operator
 dispatch — both PARKED shapes of the boxed-container model.
 
 Do NOT re-attempt the literal-receiver / literal-argument String mutator arm
-(measured corpus-dead at iteration 17: 14 sites, 0 programs refused solely on
-it; the argument variant changed the manifest by zero programs). Do NOT
-re-attempt the keyword-splat work of iteration 26 (landed): a `**h` is claimed
-only for ONE unmutated Symbol-keyed hash literal whose every key names an
-OPTIONAL keyword parameter, and `cr_local_container_mutated` is what stops a
-later `h[:z] = 4` from slipping an unknown keyword past the gate.
+(measured corpus-dead at iteration 17) or the keyword-splat work of iteration 26
+(landed).
 
 Iteration 27 added two emitter rules to keep: `cr_recv_ty` (a SelfNode receiver
-inside a rebinding block reports `self_subst_ty`, the call's receiver kind —
-the analyzer types the injected `self` POLY) and
-`cr_any_instance_method_named` (a top-level `def` is Object's PRIVATE method
-and cannot shadow a receiver's own method, so the `length` rename's refusal
-only counts a CLASS instance method of that name). Do not widen
-`self_subst_ty` beyond a SelfNode receiver — every other receiver's own
-inferred kind is the right answer.
-
-Do NOT drop the `<temp>.name` prefix or the `cr_ie_bare_calls_ok` refusals
-without re-measuring the 146-program family subset: they are what keeps
-`instance_exec_break`, `instance_exec_next` and `method_version_instance_eval`
-honest, and the `g->self_subst` guard is what keeps `fail` emission in
-unrelated programs unchanged. A block that WRITES an ivar goes through
-`cr_ie_ivar_writes_ok` (iteration 24): keep the declared-slot and
-kind-agreement gates, and remember a nil write may only widen a slot no
-rebinding block READS. Keyword block parameters bind from the call's literal
-`key:` pairs through `ie_kwhash_value` (iteration 25) — do not compare a
-parameter's `name` to a call key directly, it is the analyzer's shadow-renamed
-`k__bpNN`; `block_param_written_len` gives the written name. A keyword DEFAULT
-is emitted in the enclosing scope, so `cr_ie_default_static` refuses one that
-mentions `self`, an ivar or a bare call.
+inside a rebinding block reports `self_subst_ty`) and
+`cr_any_instance_method_named` (a top-level `def` is Object's PRIVATE method and
+cannot shadow a receiver's own method). Do not widen `self_subst_ty` beyond a
+SelfNode receiver. Keep the `<temp>.name` prefix and the `cr_ie_bare_calls_ok`
+refusals (they keep `instance_exec_break`, `instance_exec_next` and
+`method_version_instance_eval` honest), `cr_ie_ivar_writes_ok`'s declared-slot
+and kind-agreement gates, the `ie_kwhash_value` binding (a parameter's `name` is
+the analyzer's `k__bpNN`), and `cr_ie_default_static`.
 
 Iteration 29's proc arm: keep `cr_proc_body_mutates_outer`'s SCOPE test on the
 hand-off scan (`run`'s `emit(io)` is a different `io` than `other`'s captured
 cell) — without it `gc_minor_byref_param_same_name_cell` is refused. The
-`.str`-side `.dup`-handed-to-a-mutating-parameter gap it exposed
+`.str`-side `.dup`-handed-to-a-mutating-parameter gap
 (`string_param_mutate_byref`) is a real, unrunged emitter hole: a local bound to
 `"…".dup` and passed to a `String | SpStr` parameter is still emitted as an
 immutable String, so any rung that turns a program containing that shape from

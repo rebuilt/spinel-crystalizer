@@ -1362,6 +1362,8 @@ static int cr_cn_overflow;
 
 /* ---- forward declarations ---- */
 static void cr_emit_expr(CrGen *g, int id, Buf *b);
+static int cr_proc_lit(CrGen *g, int id);
+static void cr_emit_proc_literal(CrGen *g, int id, Buf *b);
 static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_spstr_array(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name);
@@ -16460,6 +16462,12 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
   /* Ruby prints a first-class Enumerator as a labelled value, not as the
      collection it walks (see cr_emit_enum_label). */
   if (cr_emit_enum_label(g, id, b)) return;
+  /* A `->(..) { }` literal `cr_scan_proc_literals` claimed: Ruby's Proc VALUE
+     is Crystal's `->(...) { }` and every use of it is a `.call`. */
+  if (k == NK_LambdaNode && cr_proc_lit(g, id)) {
+    cr_emit_proc_literal(g, id, b);
+    return;
+  }
 
   switch (k) {
     case NK_IntegerNode: {
@@ -21366,17 +21374,43 @@ static void cr_scan_self_hold_arrays(CrGen *g) {
    call sites; a parameter it left unresolved (poly) or a call that passes a
    mutable String cannot be spelled as one Crystal Proc type. */
 
-/* Is `id` a `proc { }` / `Proc.new { }` literal whose block a Crystal Proc can
-   carry? Answers the BLOCK node, or -1. The USE check is separate. */
+/* Is `id` a `proc { }` / `Proc.new { }` / `->(..) { }` / `lambda { }` literal
+   whose body a Crystal Proc can carry? Answers the block-ish node (a BlockNode
+   for the call forms, the LambdaNode itself), or -1. The USE check is
+   separate. */
 static int cr_proc_lit_block(CrGen *g, int id) {
-  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return -1;
+  if (id < 0) return -1;
+  if (nt_kind(g->nt, id) == NK_LambdaNode) {
+    /* A numbered-parameter lambda (`-> { _1 }`) binds names this emitter has
+       no local for, so the body would not compile: refuse it by name. */
+    int lp = nt_ref(g->nt, id, "parameters");
+    if (lp >= 0 && nt_type(g->nt, lp) &&
+        sp_streq(nt_type(g->nt, lp), "NumberedParametersNode"))
+      return -1;
+    int body = nt_ref(g->nt, id, "body");
+    if (body < 0) return -1;
+    static const NodeKind bad[] = {
+        NK_ReturnNode, NK_BreakNode, NK_NextNode, NK_YieldNode, NK_SuperNode,
+        NK_ForwardingSuperNode, NK_RedoNode, NK_RetryNode };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+      if (cr_node_has_kind(g->nt, body, bad[i], 0)) return -1;
+    return id;
+  }
+  if (nt_kind(g->nt, id) != NK_CallNode) return -1;
   const char *nm = nt_str(g->nt, id, "name");
   int recv = nt_ref(g->nt, id, "receiver");
   int blk = nt_ref(g->nt, id, "block");
   if (!nm || blk < 0 || nt_kind(g->nt, blk) != NK_BlockNode) return -1;
   if (nt_ref(g->nt, id, "arguments") >= 0) return -1;
   if (recv < 0) {
-    if (!sp_streq(nm, "proc")) return -1;
+    /* A program-defined method of the name wins over `Kernel#proc`/`#lambda`. */
+    if (sp_streq(nm, "proc")) {
+      if (cr_any_method_named(g, "proc")) return -1;
+    } else if (sp_streq(nm, "lambda")) {
+      if (cr_any_method_named(g, "lambda")) return -1;
+    } else {
+      return -1;
+    }
   } else if (!(sp_streq(nm, "new") && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
                nt_str(g->nt, recv, "name") &&
                sp_streq(nt_str(g->nt, recv, "name"), "Proc"))) {
@@ -21548,7 +21582,6 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
 
 static void cr_scan_proc_literals(CrGen *g) {
   const NodeTable *nt = g->nt;
-  if (cr_any_method_named(g, "proc")) return;
   for (int ci = 0; ci < g->c->nclasses; ci++)
     if (g->c->classes[ci].name && sp_streq(g->c->classes[ci].name, "Proc")) return;
   for (int id = 0; id < nt->count; id++) {
@@ -21581,7 +21614,8 @@ static int cr_proc_lit(CrGen *g, int id) {
 
 /* Emit a claimed proc literal as Crystal's `->(...) { }`. */
 static void cr_emit_proc_literal(CrGen *g, int id, Buf *b) {
-  int blk = nt_ref(g->nt, id, "block");
+  int blk = id;
+  if (nt_kind(g->nt, id) == NK_CallNode) blk = nt_ref(g->nt, id, "block");
   int body = nt_ref(g->nt, blk, "body");
   const int *reqs = NULL;
   int pn = cr_proc_params(g, blk, &reqs);
@@ -21600,7 +21634,14 @@ static void cr_emit_proc_literal(CrGen *g, int id, Buf *b) {
     if (rn && !sp_streq(rn, "_")) nameset_add(&g->locals, rn);
   }
   buf_puts(b, ") {\n");
+  /* The body's TAIL is the Proc's value: without this the enclosing
+     expression's (discarded) value context leaks in and a self-returning
+     iterator tail (`->(h) { h.each { } }`) answers nil instead of the
+     receiver. */
+  int saved_tail = g->tail_value;
+  g->tail_value = cr_tail_stmt(g, body);
   cr_emit_stmts(g, body, b, 1);
+  g->tail_value = saved_tail;
   buf_puts(b, "}");
   cr_pop_scope(g, saved);
 }

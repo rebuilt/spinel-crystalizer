@@ -3973,6 +3973,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       exactly one-program manifest delta; the 146-program family subset moves
       23/123 to 24/122 with the three canaries still refused, so HEAD reads
       **PASS 2,079 / DIFF 32 / BUILDFAIL 110 / REFUSED 6,936**.
+      Iteration 30 of the 2026-11-17 run extends the proc arm to the
+      `->(..) { }` / `lambda { }` literal: **12 REFUSED→PASS** over an emission
+      delta of exactly 20 programs, with 6 REFUSED→BUILDFAIL and 2
+      REFUSED→DIFF exposures at each program's next unrelated seam (two
+      inventory rows owed at the next adoption), so HEAD reads **PASS 2,095 /
+      DIFF 34 / BUILDFAIL 116 / REFUSED 6,912**. The iteration-28 sweep's 26
+      sole-obstacle `->` programs give 0 PASS — each claimable one hides a
+      second, unrelated defect — and the gains come from the wider lambda
+      surface (measured in `experiments/2026-11-18-lambda-literal-slice2.md`).
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
