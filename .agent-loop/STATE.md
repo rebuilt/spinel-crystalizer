@@ -1,5 +1,26 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 39 of this loop run -- **the
+multi-argument `concat` on a plain String**): 1 BUILDFAIL -> **PASS**
+(`test_string_concat_rebound_receiver`, byte-identical to CRuby). Crystal 1.21
+removed `String#concat`, and `sp_concat_n` is instantiated per receiver type, so
+a slot declared `String | SpStr?` (the generated initialize seeds nil) did not
+build. A gated `String | SpStr` overload (`uses_concat_n_str`) appends by value
+on the String arm and mutates in place on the SpStr handle, and it stays more
+specific than the unrestricted generic so Array receivers keep their arm; a
+nilable receiver (an ivar whose DECLARED slot carries `?`, via the new
+`cr_ivar_recv_decl_nilable`) is wrapped in `sp_nil_recv(..., "concat")`, so
+Ruby's NoMethodError is raised where the nil seed would otherwise be a Crystal
+dispatch failure. Manifest delta is 8 programs (the `sp_concat_n` users whose
+receiver may be a String); a targeted subset over the 11 `sp_concat_n` programs
+reports 9 PASS / 2 BUILDFAIL, the target the only transition. The same turn
+sized `test/srange_step_enum_roots` and deferred it (three pieces, two of them
+an Enumerator value model -- see
+`experiments/2026-11-18-concat-string-arm-and-srange-sizing.md`). Gate green
+(agree=122 refuse=17 diverge=0). Counts at HEAD: **PASS 2,111 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,908**, manifest **2,251 emitted /
+9,159**.
+
 Last updated: 2026-11-18 (driver iteration 38 of this loop run — **Class#new's
 ignored block, and `size` on a maybe-nil program class**): 1 BUILDFAIL ->
 **PASS** (`test_cmethod_bare_new_beside_yielding_instance_new`, byte-identical to
@@ -3918,88 +3939,51 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,110 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED
+Counts at HEAD: **PASS 2,111 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED
 6,908**, manifest **2,251 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 
-**Item (iteration 39) -- the next tail singleton, from the BUILDFAIL survey.**
-Iteration 38 finished `test_cmethod_bare_new_beside_yielding_instance_new`
-(Class#new's ignored block plus `size` on a maybe-nil program class): 1
-BUILDFAIL->PASS, manifest delta exactly that program, no other program's
-emission moved (see
-`experiments/2026-11-18-bare-new-block-and-class-size.md`). The remaining
-candidates the last survey named, in the order worth a first look:
-- `test/srange_step_enum_roots` -- `undefined method '>' for SpStr` inside
-  Crystal's `Range#step` over a String Range whose elements are mutable Strings
-  (`String.new("a")`, `+"x" + "a"`). Size it FIRST: read its `.build` log and
-  hand-patch the emitted `.cr` to CRuby's answer; a `Range(SpStr)` needs
-  `succ`/`<=>` on the mutable buffer, so it may be a value-model rung rather
-  than a dispatch seam. Do not implement until the patch reproduces CRuby.
-- `test/string_ivar_sequence_value` -- `ivar '@r' of H must be (SpStr | String),
-  not Nil`: the nilable-ivar/attr-writer family, probably several seams.
-The rest of the frontier is measured and PARKED (below) -- do not re-measure
-it.
+**Item (iteration 40) -- the next tail singleton, from the BUILDFAIL survey.**
+Iteration 39 closed `test_string_concat_rebound_receiver` (Crystal 1.21's
+removed `String#concat` under `sp_concat_n`): 1 BUILDFAIL->PASS, manifest delta
+8 `sp_concat_n` programs, targeted subset clean (see
+`experiments/2026-11-18-concat-string-arm-and-srange-sizing.md`). The rules it
+added: at a multi-argument `concat` on a receiver that may be a plain Crystal
+String, emit the `String | SpStr` overload (`uses_concat_n_str`) and wrap a
+NILABLE receiver in `sp_nil_recv(..., "concat")`; an ivar's nilability comes
+from its DECLARED slot (`cr_ivar_recv_decl_nilable`), not from `nilable_ivars`
+(the generated initialize's nil seed never lands in that set -- the String
+overload must stay more specific than the unrestricted generic so Array
+receivers keep their arm).
+`test/srange_step_enum_roots` was SIZED and deferred (do not re-measure): the
+hand-patched emitted `.cr` reproduces CRuby only with three pieces -- a `.to_s`
+SpStr Range bound, a `step` value whose `inspect` is Ruby's
+`#<Enumerator: range:step(n)>`, and a blockless `gsub` match Enumerator; two of
+the three are an Enumerator value model. `test_string_ivar_sequence_value` is
+the nilable-ivar + attr-writer + Struct/Data-member nil model (several seams).
+**So the item is the next singleton from the BUILDFAIL survey** (105 at HEAD;
+re-run `bash scripts/crystal_buildfail_survey.sh <newest run>`): the largest
+first-error clusters are TWO programs each and every one touches a parked model
+(nil-extension element model, `String | SpStr` parameter model, the
+poly-parameter widen wall), then 100 singletons. Take a SINGLETON whose first
+error is a receiver/typing seam, read its `.build` log, hand-patch the emitted
+program to CRuby's answer FIRST, and land only the piece that moves it.
+Candidates iteration 39 did not size: `test_hash_chunk_pair_params` (`even?` on
+a pair-element union), `test_poly_string_method_vs_class_method`,
+`test_struct_member_arg_rooted`, `test_boxed_dir_io_names`; skip
+`test_ctor_block_return_spliced_caller` (the yield-splice model, likely large).
+Do NOT re-attempt `RUBY_VERSION`/`RUBY_ENGINE_VERSION` (this machine's oracle is
+4.0.9 while the expected file pins 4.0.7 -- a measured oracle-drift DIFF).
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
-`20261115-042058`); the uncounted gains since it are "credit against HEAD" and
-only a driver-owned full run may re-baseline. **One inventory row is OWED at
-the next adoption** for iteration 30's remaining REFUSED->DIFF exposure
+`20261115-042058`); the uncounted gains since are credit against HEAD and only a
+driver-owned full run may re-baseline. **One inventory row is OWED at the next
+adoption** for iteration 30's remaining REFUSED->DIFF exposure
 (`test_gc_root_fixed_param_arg`; its constructor boxes its arguments, so
 `visit`'s `is_a?` chain answers 0 -- the boxed-ivar dispatch family).
-Iterations 32-36 add no DIFF rows (iteration 35's five and iteration 36's four
-OpenStruct programs are PASS).
+The driver's full run `20261117-054040` remains NOT adoptable; both lgamma
+programs re-ran PASS and the `sp_lgamma_sign` table matches `ruby 4.0.9`. Do
+not flip that polarity a third time without a reproducible failing case.
 
-The driver's full run `20261117-054040` (PASS 2,018 / DIFF 35, gate rc 1 on
-`test_issue_3016`/`test_issue_3116`) remains **NOT adoptable**; both programs
-re-ran PASS here and the `sp_lgamma_sign` table matches `ruby 4.0.9` exactly at
-every pole. **Do not flip that polarity a third time** without a reproducible
-failing case.
-
-Previous items (iterations 36-38's assignments, now closed). What is left of
-the OpenStruct family is measured and PARKED -- do not re-attempt it
-piecemeal:
-- `each_pair` is corpus-dead (no refused program mentions it) and `to_h` on a
-  DYNAMIC key set is impossible (Crystal cannot intern a run-time String), so a
-  non-literal key site keeps the surface refusal by design.
-- `test_boxed_openstruct_to_s` needs the emitted-union MEMBER list (an OpenStruct
-  read out of a container is unmarked, so every generic render prints the
-  backing Hash) -- the same parked model as `test_boxed_pair_sym_proc_in_proc`.
-- `issue_3135` (`to_h` + `class` + `respond_to?`), `issue_3155` (`class` + a bare
-  `raise` outside a rescue), `ostruct_size_beside_class` / `ostruct_case_when`
-  (an OpenStruct in a container + the union length / `when OpenStruct` arms) and
-  `ostruct_dup_clone` (poly ivar + `dup`/`clone` + freeze) each need at least one
-  other parked model, so none is a cheap rung.
-The frontier is the BUILDFAIL tail (106 at HEAD; re-run
-`bash scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261118-025750`):
-the largest first-error clusters are TWO programs each and every one touches a
-parked model (`undefined method '[]' for Int64` on
-`test_dup_untyped_index_write_shape` / `test_local_read_before_widen` -- the
-nil-extension element model; `Hash(Symbol, Array)#[]=` String-vs-Array -- the
-`String | SpStr` parameter model; `Pointer#copy_from` -- nil-extension;
-`Array#<<` Int64-vs-String -- the poly-parameter widen wall), then 100
-singletons. So the next item is a SINGLETON whose first error is a
-receiver/typing seam rather than a parked model: read its `.build` log,
-hand-patch the emitted program to CRuby's answer FIRST, and land only the piece
-that moves it. Candidates worth a first look:
-`test_srange_step_enum_roots` (`undefined method '>' for SpStr`),
-`test_string_ivar_sequence_value` (`ivar '@r' of H must be …, not Nil`).
-Iteration 38's rules to keep: a `new` call's block is dropped only when a
-PROGRAM `initialize` in the emitted chain proves the block invisible (no
-`yield`, no `block_given?`, no block parameter) and no program `def self.new`
-exists -- a builtin ancestor's constructor (Hash's default block, Array's
-generator) keeps its block; and the union `size`/`length` arm must ask
-`cr_user_method_ok` with the receiver's own `comp_ntype` (a statically-typed
-program class answers through its own method).
-Do NOT re-attempt `RUBY_VERSION`/`RUBY_ENGINE_VERSION`: this machine's oracle is
-4.0.9 while `test/ruby_version_value.rb.expected` pins 4.0.7, a measured
-oracle-drift DIFF.
-**Parked, do not re-measure:** `test_boxed_pair_sym_proc_in_proc` needs the
-emitted-union MEMBER list AND a two-value `&:m` desugar through a user method's
-return AND an eager `map` over a blockless Enumerator (see
-`experiments/2026-11-18-boxed-pair-sym-proc-and-openstruct.md`);
-`test_fallback_block_gets_the_missing_key` is the parked `String | SpStr`
-parameter model; `test_int_step_blockless_enumerator` needs an `SpIntEnum`
-value model; `test_method_object_poly_builtin_receiver` needs the Method value
-model.
 **OpenStruct invariants to keep:** claim only when `uses_openstruct` (a
 construction site exists and the program declares no `OpenStruct` class); the
 scan closes over CALLS by method NAME (`ostruct_mnames`), so it is coarse by

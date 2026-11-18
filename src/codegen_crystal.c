@@ -1045,6 +1045,9 @@ typedef struct {
                           the `T?` helpers (Ruby answers nil on empty). */
   int uses_concat_n;   /* a multi-argument `concat` went through sp_concat_n (it
                           snapshots each argument before appending, as Ruby does). */
+  int uses_concat_n_str; /* a multi-argument `concat` whose receiver may be a
+                          plain (immutable) Crystal String: the String | SpStr
+                          overload, since Crystal 1.21 removed String#concat. */
   int uses_concat_maybe_nil; /* `concat` with a nilable array operand emitted
                            the explicit nil guard (and its TypeError). */
   int uses_concat_any; /* `concat` onto the boxed carrier went through
@@ -1428,6 +1431,9 @@ static int cr_ivar_spstr_array(CrGen *g, ClassInfo *ci, const char *name);
 /* Whether class `ci`'s declared ivar `i` carries the nil arm in its slot
    declaration (see the definition). */
 static int cr_ivar_decl_nilable(CrGen *g, ClassInfo *ci, int i, int synth_init);
+/* Whether an ivar RECEIVER's declared slot carries the nil arm (see the
+   definition). */
+static int cr_ivar_recv_decl_nilable(CrGen *g, int recv);
 static int cr_ivar_reads_safe(CrGen *g, ClassInfo *ci, const char *name);
 /* A `self.m(...)` call inside `initialize` is emitted as a bare call (Crystal
    cannot type the self-receiver value while the class is still open). */
@@ -32254,8 +32260,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                  cr_recv_is_self_hold_boxed(g, recv);
     if (pinned) g->uses_concat_n_any = 1;
     else g->uses_concat_n = 1;
+    /* Crystal 1.21 removed String#concat, and the generic helper spells the
+       append through it. A receiver that is a plain (immutable) Crystal
+       String -- statically, or because a nilable ivar slot holds one -- takes
+       the String | SpStr overload; a nil receiver raises Ruby's NoMethodError
+       through sp_nil_recv before the helper sees it (the slot is nilable only
+       from the generated initialize's nil seed). */
+    int rnil = !pinned && (cr_recv_nilable_ivar(g, recv) ||
+                           cr_ivar_recv_decl_nilable(g, recv) ||
+                           cr_recv_nilable_reader(g, recv) ||
+                           (nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+                            cr_local_write_may_nil(g, recv)));
+    if (!pinned && (rnil || comp_ntype(g->c, recv) == TY_STRING))
+      g->uses_concat_n_str = 1;
     buf_puts(b, pinned ? "sp_concat_n_any(" : "sp_concat_n(");
-    cr_emit_recv(g, recv, b);
+    if (rnil) {
+      g->uses_nil_recv = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "sp_nil_recv(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", \"concat\")");
+    } else {
+      cr_emit_recv(g, recv, b);
+    }
     for (int i = 0; i < argc; i++) {
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[i], b);
@@ -43903,6 +43930,29 @@ static void cr_ns_del_key(NameSet *s, const char *key) {
   }
 }
 
+/* The DECLARED slot of an ivar receiver carries the nil arm (`String?`), so the
+   value it reads is nilable even when `nilable_ivars` never saw a write: the
+   generated initialize seeds `nil`, a subclass's initialize skips it, or a
+   member is handed nil. Keyed by the enclosing class chain so the same name in
+   another class cannot answer. */
+static int cr_ivar_recv_decl_nilable(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_InstanceVariableReadNode) return 0;
+  const char *name = nt_str(g->nt, recv, "name");
+  if (!name) return 0;
+  int cid = g->cur_class;
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (sc && sc->class_id >= 0) cid = sc->class_id;
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    ClassInfo *cl = &g->c->classes[c];
+    for (int i = 0; i < cl->nivars; i++)
+      if (cl->ivars[i] && sp_streq(cl->ivars[i], name) &&
+          cr_ivar_decl_nilable(g, cl, i, 0))
+        return 1;
+  }
+  return 0;
+}
+
 /* Every READ of the ivar must be able to hold nil before its DECLARATION may be
    widened: the emitter has no nil check at an argument position, so
    `File.open(@path, "w")` would stop compiling the moment `@path` became
@@ -53036,6 +53086,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_arr_shift2(a : Array(T)) : T? forall T\n"
     "  a.shift?\n"
+    "end\n\n");
+
+  /* A multi-argument `concat` whose receiver may be a plain Crystal String:
+     Crystal 1.21 has no String#concat, so the String arm appends by value (the
+     immutable-String model sp_str_shovel uses) while an SpStr handle mutates in
+     place and answers itself. A nil receiver never reaches here (sp_nil_recv
+     raised Ruby's NoMethodError at the call site). */
+  if (g.uses_concat_n_str) buf_puts(&b,
+    "def sp_concat_n(r : String | SpStr, *args) : String | SpStr\n"
+    "  d = args.map { |x| x.dup }\n"
+    "  if r.is_a?(SpStr)\n"
+    "    d.each { |x| r.concat(x) }\n"
+    "    r\n"
+    "  else\n"
+    "    s = r\n"
+    "    d.each { |x| s = s + x.to_s }\n"
+    "    s\n"
+    "  end\n"
     "end\n\n");
 
   /* A multi-argument `concat`: Ruby snapshots every argument before appending,

@@ -24437,3 +24437,27 @@ no other transition); the manifest delta is exactly that program and the emitted
 SET is unchanged, so no other program's Crystal moved. Gate green (agree=122
 refuse=17 diverge=0); counts at HEAD: PASS 2,110 / DIFF 33 / EXITDIFF 2 /
 BUILDFAIL 106 / REFUSED 6,908 (manifest 2,251 emitted / 9,159).
+
+Phase: multi-argument `concat` on a plain String (iteration 39 of the
+2026-11-17 loop run). `test/string_concat_rebound_receiver` stopped inside
+`sp_concat_n` with `undefined method 'concat' for String (compile-time type is
+(SpStr | String | Nil))`: Crystal 1.21 removed `String#concat`, and the generic
+helper is instantiated per receiver type, so a slot declared `String | SpStr?`
+(seeded nil by the generated initialize) hit the removed method. A gated
+`sp_concat_n(r : String | SpStr, *args)` overload appends by value on the String
+arm (the immutable-String model `sp_str_shovel` already uses) and mutates in
+place on the SpStr handle; because it is more specific than the unrestricted
+generic, Array receivers keep their arm. A nilable receiver -- an ivar whose
+DECLARED slot carries the nil arm, found by the new
+`cr_ivar_recv_decl_nilable` rather than the write-based `nilable_ivars` -- is
+wrapped in `sp_nil_recv(..., "concat")`, so Ruby's NoMethodError is raised where
+the nil seed would otherwise be a Crystal dispatch failure. `test_string_concat_rebound_receiver`
+goes BUILDFAIL -> PASS byte-identically to CRuby; the manifest delta is 8
+programs (every `sp_concat_n` user whose receiver may be a String), re-run as a
+subset with 9 PASS / 2 BUILDFAIL over the 11 `sp_concat_n` users and no
+regression. The same turn sized `test/srange_step_enum_roots` and deferred it:
+a hand-patched emitted `.cr` reproduces CRuby only with THREE pieces (a `.to_s`
+SpStr Range bound, a `step` Enumerator whose `inspect` is Ruby's label, and a
+blockless `gsub` match Enumerator), two of which are an Enumerator value model.
+Gate green (agree=122 refuse=17 diverge=0); counts at HEAD: PASS 2,111 / DIFF 33
+/ EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,908 (manifest 2,251 emitted / 9,159).
