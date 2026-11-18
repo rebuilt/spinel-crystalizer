@@ -1,5 +1,30 @@
 # Loop state
 
+Last updated: 2026-11-17 (driver iteration 26 of this loop run — **Item E
+third slice (b): the KEYWORD SPLAT argument `instance_exec(5, **h)`**): a
+measured PREREQUISITE with **0 PASS gain and 0 regressions** — no corpus
+program is refused on that check alone (an instrumented sweep of the
+146-program `instance_eval`/`instance_exec` family shows every one keeps
+another obstacle). The arm now claims one `NK_AssocSplatNode` keyword element
+whose value is a Symbol-keyed Hash literal (or a local whose only write is one,
+with no `[]=`/mutator call on it — `cr_local_container_mutated`, because an
+index store is not a `LocalVariableWriteNode` and a later `h[:z] = 4` would
+otherwise slip an unknown keyword past the gate), evaluates the hash into a temp
+after the positional arguments, and binds each keyword parameter as
+`(__h.has_key?(:"k") ? __h[:"k"] : <default>)` — `has_key?`, not `[]?`, because
+a stored nil binds nil while a missing key takes the default. Gated: every
+literal key must name one of the block's keyword parameters (Ruby raises
+`ArgumentError: unknown keyword: :j` otherwise — probed), every keyword
+parameter must be OPTIONAL with a static default of the hash's own value kind,
+and the key must be a Symbol. Still refused: a required keyword, a mixed
+literal+splat keyword hash, a non-Symbol key, an empty hash, a value kind
+disagreeing with the default, and a mutated hash local. Manifest unchanged
+(2,222 emitted / 6,937 refused); the 146-program family subset holds at 23 PASS
+/ 123 REFUSED. The assigned target now refuses ONLY on its builtin-receiver
+rung, and `instance_exec_fresh_receiver_gc` drops 4 -> 2 refusals (both ivar
+reads). Gate green (agree=118 refuse=17 diverge=0). Counts at HEAD: **PASS
+2,078 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,937**.
+
 Last updated: 2026-11-17 (driver iteration 25 of this loop run — **Item E
 third slice (c): KEYWORD parameters of an `instance_eval`/`instance_exec`
 block**): one REFUSED -> **PASS** byte-identical to CRuby
@@ -3598,30 +3623,28 @@ failing case.
 
 Next. Take ONE item.
 
-**Item E, third slice (b) — the KEYWORD SPLAT argument of an
-`instance_eval`/`instance_exec` call (`instance_exec(5, **h) { |a, k: 1| … }`).**
-The last refusal left in `test/instance_exec_builtin_receiver_method_names`
-before its builtin-receiver rung. Measured at HEAD: the call's keyword hash has
-one `NK_AssocSplatNode` element whose value is the Hash local `h`, and the arm
-refuses it in the element-type check (only `NK_AssocNode` with a SymbolNode key
-is claimed). The bind is no longer static per name, so each keyword parameter
-`k` must read the entry by name at run time: evaluate the splatted hash once
-into a temp and bind `k` as `(__h.has_key?(:"k") ? <unbox>(__h[:"k"]) : <default
-expr>)` — the box/unbox spelling depends on the emitted Hash type, so the
-cheapest experiment is a hand-patched `.cr` for
-`h = {k: 1}; p "abc".instance_exec(5, **h) { |a, k: 1| k }` (Ruby answers 1)
-before touching the emitter. An omitted REQUIRED key still binds nil (the
-existing refusal), and a receiver whose type is not a Hash keeps it too.
+**Item E, slice 3 (e) — the BUILTIN-RECEIVER rung of an
+`instance_eval`/`instance_exec` block (`"abc".instance_exec { length }`,
+`[1,2].instance_eval { [length, frozen?] }`).** Slice (b) landed at iteration
+26, so `test/instance_exec_builtin_receiver_method_names` now refuses ONLY here:
+measured at HEAD its 9 refusals are 8 x "a call to `length` on a receiver whose
+class is not statically known (the union's arms spell the method differently)"
+(first at the line-8 block; the program has `classes=0`, no program class at
+all) and 1 x "method 'frozen?' is not available on this receiver". So the bare
+call inside the block is NOT routed through the rebound receiver when
+`rcid < 0`: `self_subst_class == -1` (a String/Array/Range receiver has no
+program class) while `cr_ie_bare_calls_ok` answers every bare call by walking a
+program-class chain, and the emitted call then lands on a receiver the arm
+cannot type. Measure first WHICH of the two it is: the `self_subst` spelling is
+`NK_SelfNode`, while a receiverless call is a different node kind that may never
+see it.
 
-**The same program's builtin-receiver rung is SEPARATE and must not be mixed
-in:** `"abc".instance_exec { length }` / `[1,2].instance_exec { frozen? }` need
-`self_subst_class == -1` (a String/Array receiver has no program class), a
-bare call bound to the BUILTIN receiver's method (`String#length`, `frozen?`)
-ahead of a top-level def of the same name, and `cr_ie_bare_calls_ok` currently
-answers every bare call by walking a program-class chain. Note Ruby's rule it
-must reproduce: inside `"abc".instance_exec`, a receiverless `helper` finds the
-top-level `def helper` (Object's private methods) only AFTER the String has no
-such method, while `length` binds to `String#length` (99 is NOT printed).
+Ruby's rule to reproduce: inside `"abc".instance_exec`, a receiverless `length`
+binds to `String#length` (3), while a receiverless `helper` finds the top-level
+`def helper` (Object's private methods) only AFTER the String has no such
+method — so `def length = 99` at top level does NOT win (99 is not printed), but
+`helper` answers "top". Both shapes are in that one program; a block with a
+`**kw` rest keeps its refusal.
 
 **Item D residual (unchanged):** `test/share_box_attr_reader_beside_def_reader`
 still refuses at `names.each { |s| s << "?" }` (an element-parameter handle over
@@ -3631,7 +3654,11 @@ operator dispatch — both PARKED shapes of the boxed-container model.
 
 Do NOT re-attempt the literal-receiver / literal-argument String mutator arm
 (measured corpus-dead at iteration 17: 14 sites, 0 programs refused solely on
-it; the argument variant changed the manifest by zero programs).
+it; the argument variant changed the manifest by zero programs). Do NOT
+re-attempt the keyword-splat work of iteration 26 (landed): a `**h` is claimed
+only for ONE unmutated Symbol-keyed hash literal whose every key names an
+OPTIONAL keyword parameter, and `cr_local_container_mutated` is what stops a
+later `h[:z] = 4` from slipping an unknown keyword past the gate.
 
 Do NOT drop the `<temp>.name` prefix or the `cr_ie_bare_calls_ok` refusals
 without re-measuring the 146-program family subset: they are what keeps
@@ -3640,9 +3667,9 @@ honest, and the `g->self_subst` guard is what keeps `fail` emission in
 unrelated programs unchanged. A block that WRITES an ivar goes through
 `cr_ie_ivar_writes_ok` (iteration 24): keep the declared-slot and
 kind-agreement gates, and remember a nil write may only widen a slot no
-rebinding block READS. Keyword block parameters now bind from the call's
-literal `key:` pairs through `ie_kwhash_value` (iteration 25) — do not
-compare a parameter's `name` to a call key directly, it is the analyzer's
-shadow-renamed `k__bpNN`; `block_param_written_len` gives the written name.
-A keyword DEFAULT is emitted in the enclosing scope, so `cr_ie_default_static`
-refuses one that mentions `self`, an ivar or a bare call.
+rebinding block READS. Keyword block parameters bind from the call's literal
+`key:` pairs through `ie_kwhash_value` (iteration 25) — do not compare a
+parameter's `name` to a call key directly, it is the analyzer's shadow-renamed
+`k__bpNN`; `block_param_written_len` gives the written name. A keyword DEFAULT
+is emitted in the enclosing scope, so `cr_ie_default_static` refuses one that
+mentions `self`, an ivar or a bare call.

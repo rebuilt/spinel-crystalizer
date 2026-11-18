@@ -24114,3 +24114,28 @@ argument (`instance_exec(5, **h)`), a builtin receiver (`self_subst_class ==
 -1`) and `self.length`/`frozen?` on it. Gate green (agree=118 refuse=17
 diverge=0). Counts at HEAD: PASS 2,078 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
 REFUSED 6,937.
+
+Phase 2026-11-17 (iteration 26): `instance_eval`/`instance_exec` — the KEYWORD
+SPLAT argument (`instance_exec(5, **h) { |a, k: 1| ... }`). The arm refused a
+keyword hash carrying an `NK_AssocSplatNode`, because the keyword names are no
+longer static. It now claims ONE splat element whose value is a Symbol-keyed
+Hash literal (or a local whose only write is one, with no `[]=`/mutator call on
+it — `cr_local_container_mutated`, since an index store is not a
+`LocalVariableWriteNode`), binds the hash to a temp where Ruby evaluates it
+(after the positional arguments), and binds each keyword parameter as
+`(__h.has_key?(:"k") ? __h[:"k"] : <default>)` — `has_key?` rather than `[]?`
+because Ruby's stored nil must bind nil while a missing key takes the default.
+Gated: every literal key must name one of the block's keyword parameters
+(Ruby raises `ArgumentError: unknown keyword: :j` otherwise — probed), every
+keyword parameter must be OPTIONAL with a static default of the hash's own
+value kind, and the key must be a Symbol. Still refused: a required keyword, a
+mixed literal+splat keyword hash, a non-Symbol key, an empty hash, a value
+kind disagreeing with the default, and a mutated hash local. One measured
+prerequisite, no PASS: no corpus program is refused on this check alone (an
+instrumented sweep of the 146-program family shows every one keeps another
+obstacle), so the 146-program subset holds at 23 PASS / 123 REFUSED and the
+manifest is unchanged (2,222 emitted / 6,937 refused). The assigned target now
+refuses only on its builtin-receiver rung (bare `length`/`frozen?`), and
+`instance_exec_fresh_receiver_gc` drops 4 -> 2 refusals (both ivar reads). Gate
+green (agree=118 refuse=17 diverge=0). Counts at HEAD: PASS 2,078 / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,937.

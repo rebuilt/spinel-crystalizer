@@ -6912,6 +6912,25 @@ static int cr_container_mutator_name(const char *n) {
   return 0;
 }
 
+/* Does any call in the program store into (or otherwise mutate) the local
+   `name`? An index store is not a LocalVariableWriteNode, so a local's single
+   write can still be its literal while a later `h[:k] = v` changed what a
+   `**h` splat carries -- Ruby would then see a key the literal never had. */
+static int cr_local_container_mutated(CrGen *g, const char *name) {
+  if (!name) return 0;
+  for (int i = 0; i < g->nt->count; i++) {
+    if (nt_kind(g->nt, i) != NK_CallNode) continue;
+    int recv = nt_ref(g->nt, i, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, name)) continue;
+    const char *cn = nt_str(g->nt, i, "name");
+    if (!cn) continue;
+    if (sp_streq(cn, "[]=") || cr_container_mutator_name(cn)) return 1;
+  }
+  return 0;
+}
+
 /* True when evaluating the node has no observable effect, so the frozen check
    (Ruby runs it inside the method, after the arguments) may be spelled before
    it. Literals, plain reads and container literals of those qualify. */
@@ -29572,17 +29591,95 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
        written name. */
     int kvals[4], kdef[4];
     for (int i = 0; i < 4; i++) { kvals[i] = -1; kdef[i] = 0; }
+    /* A `**h` argument leaves the keyword names unknown at compile time, so
+       each keyword parameter reads its entry from the hash by name at run
+       time. Claimed only for a single splat element whose value the emitter
+       can type as a Symbol-keyed Hash of one value kind (a literal, or a local
+       whose only write is one): that keeps the run-time key a Symbol literal
+       Crystal's Hash#has_key? accepts, and the read's type the lambda's. */
+    int ksplat = -1;
+    Buf ksty; memset(&ksty, 0, sizeof ksty);
     if (ok && kwn > 0) {
       int en = 0;
       const int *els = kwh >= 0 ? nt_arr(g->nt, kwh, "elements", &en) : NULL;
       if (kwh < 0) ok = 0;
-      for (int e = 0; ok && e < en; e++)
+      if (ok && en == 1 && nt_kind(g->nt, els[0]) == NK_AssocSplatNode) {
+        int sv = nt_ref(g->nt, els[0], "value");
+        int lit = sv;
+        if (lit >= 0 && nt_kind(g->nt, lit) == NK_LocalVariableReadNode) {
+          const char *ln = nt_str(g->nt, lit, "name");
+          if (cr_local_container_mutated(g, ln)) ok = 0;
+          int lw = cr_local_single_write_value(g, lit);
+          if (lw >= 0 && nt_kind(g->nt, lw) == NK_HashNode) lit = lw;
+        }
+        int hn = 0;
+        const int *hels = lit >= 0 && nt_kind(g->nt, lit) == NK_HashNode
+                            ? nt_arr(g->nt, lit, "elements", &hn) : NULL;
+        if (!hels || hn < 1) ok = 0;
+        for (int e = 0; ok && e < hn; e++) {
+          if (nt_kind(g->nt, hels[e]) != NK_AssocNode ||
+              nt_kind(g->nt, nt_ref(g->nt, hels[e], "key")) != NK_SymbolNode) {
+            ok = 0;
+            break;
+          }
+          Buf vt; memset(&vt, 0, sizeof vt);
+          if (!cr_map_type(g, comp_ntype(g->c, nt_ref(g->nt, hels[e], "value")),
+                           &vt) || !vt.p) {
+            free(vt.p);
+            ok = 0;
+            break;
+          }
+          if (e == 0) ksty = vt;
+          else {
+            if (!ksty.p || !sp_streq(vt.p, ksty.p)) ok = 0;
+            free(vt.p);
+          }
+        }
+        /* Ruby raises ArgumentError for a keyword the block has no parameter
+           for (there is no `**rest` here), so every key the literal carries
+           must name one of the block's keyword parameters. */
+        for (int e = 0; ok && e < hn; e++) {
+          const char *kn = nt_str(g->nt, nt_ref(g->nt, hels[e], "key"), "value");
+          int hit = 0;
+          for (int i = 0; kn && i < kwn; i++) {
+            const char *pnm = nt_str(g->nt, kws[i], "name");
+            size_t wl = pnm ? block_param_written_len(g->c, pnm) : 0;
+            if (wl && strlen(kn) == wl && !strncmp(kn, pnm, wl)) hit = 1;
+          }
+          if (!hit) ok = 0;
+        }
+        if (ok) ksplat = sv;
+        else { free(ksty.p); memset(&ksty, 0, sizeof ksty); }
+      }
+      for (int e = 0; ok && ksplat < 0 && e < en; e++)
         if (nt_kind(g->nt, els[e]) != NK_AssocNode ||
             nt_kind(g->nt, nt_ref(g->nt, els[e], "key")) != NK_SymbolNode)
           ok = 0;
       for (int i = 0; ok && i < kwn; i++) {
         const char *knm = nt_str(g->nt, kws[i], "name");
         if (!knm) { ok = 0; break; }
+        if (ksplat >= 0) {
+          /* From a splat only an OPTIONAL parameter can be bound: an omitted
+             required key answers nil, which the typed lambda cannot spell.
+             The default is emitted in this (enclosing) scope, so it must not
+             mention self, an ivar or a bare call, and its kind must agree with
+             the hash's values. */
+          if (nt_kind(g->nt, kws[i]) != NK_OptionalKeywordParameterNode) {
+            ok = 0;
+            break;
+          }
+          int dv = nt_ref(g->nt, kws[i], "value");
+          if (dv < 0 || !cr_ie_default_static(g->nt, dv, 0)) { ok = 0; break; }
+          Buf dt; memset(&dt, 0, sizeof dt);
+          if (!cr_map_type(g, comp_ntype(g->c, dv), &dt) || !dt.p ||
+              !ksty.p || !sp_streq(dt.p, ksty.p))
+            ok = 0;
+          free(dt.p);
+          if (!ok) break;
+          kvals[i] = dv;
+          kdef[i] = 1;
+          continue;
+        }
         kvals[i] = ie_kwhash_value(g->c, kwh, knm);
         if (kvals[i] < 0 &&
             nt_kind(g->nt, kws[i]) == NK_OptionalKeywordParameterNode) {
@@ -29619,6 +29716,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     }
     if (!ok) {
       for (int i = 0; i < 4; i++) { free(lty[i].p); free(kty[i].p); }
+      free(ksty.p);
       cr_mark_unsupported(g, id, "instance_eval/instance_exec with a block this "
                                  "backend cannot rebind (an instance variable "
                                  "write, an optional/rest/keyword parameter, an "
@@ -29642,10 +29740,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       buf_printf(b, "; %s = ", ats[i]);
       cr_emit_expr(g, argv[i], b);
     }
+    char khs[24];
+    khs[0] = 0;
+    if (ksplat >= 0) {
+      /* the splatted hash, evaluated once where Ruby evaluates it (after the
+         positional arguments) */
+      snprintf(khs, sizeof khs, "__spie%dkw", t);
+      buf_printf(b, "; %s = ", khs);
+      cr_emit_expr(g, ksplat, b);
+    }
     for (int i = 0; i < kwn && i < 4; i++) {
       snprintf(kts[i], sizeof kts[i], "__spie%dk%d", t, i);
       buf_printf(b, "; %s = ", kts[i]);
-      cr_emit_expr(g, kvals[i], b);
+      if (ksplat >= 0) {
+        const char *knm = nt_str(g->nt, kws[i], "name");
+        int wl = (int)block_param_written_len(g->c, knm);
+        buf_printf(b, "(%s.has_key?(:\"%.*s\") ? %s[:\"%.*s\"] : ",
+                   khs, wl, knm ? knm : "", khs, wl, knm ? knm : "");
+        cr_emit_expr(g, kvals[i], b);
+        buf_puts(b, ")");
+      } else {
+        cr_emit_expr(g, kvals[i], b);
+      }
     }
     if (pn == 0 && kwn == 0) {
       buf_puts(b, "; ");
@@ -29696,6 +29812,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       buf_puts(b, "); end)");
     }
     for (int i = 0; i < 4; i++) { free(lty[i].p); free(kty[i].p); }
+    free(ksty.p);
     return 1;
   }
   /* Ruby's Struct#to_h WITH A BLOCK yields each (member_symbol, value) pair and
