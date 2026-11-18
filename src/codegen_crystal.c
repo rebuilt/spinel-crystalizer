@@ -287,6 +287,11 @@ typedef struct {
                          discarded read -- and turning a trailing read into `[]?`
                          would silently widen the return type to a union that
                          every caller then has to absorb. */
+  int fold_tail;      /* node id of the taken branch's tail when a statically
+                         folded `if` is itself a value. It answers the value, so
+                         cr_emit_stmt emits it in value position, but it is not
+                         the body tail: a trailing index read keeps its nil
+                         tolerance. */
   int box_block_tail; /* the next block body must answer an SpValue: a
                          default-proc Hash in the boxed Hash(SpValue, SpValue)
                          carrier stores its block's answer as a value, so the
@@ -18116,8 +18121,24 @@ static int cr_static_cmp(CrGen *g, int pred) {
 
 /* Emit ONLY the taken branch of a statically decided `if` (value position is
    the same: the branch expression is the answer). */
+static int cr_stmt_count(CrGen *g, int stmts);
 static void cr_emit_if_folded(CrGen *g, int then, int sub, Buf *b, int indent) {
-  if (then >= 0) { cr_emit_stmts(g, then, b, indent); return; }
+  if (then >= 0) {
+    /* A folded branch in a VALUE position is the node's value. cr_emit_stmt
+       sets `value` for the CURRENT body tail -- here the IfNode, not this
+       statement -- so name the branch's tail as a fold tail too; a
+       self-returning iterator and the other value-only arms then fire. It is
+       NOT the body tail: an index read keeps the nil tolerance a discarded
+       statement gets (Ruby answers nil, not a raise). */
+    int saved_fold = g->fold_tail;
+    if (g->cur_ctx.value && cr_stmt_count(g, then) == 1) {
+      int one = cr_tail_stmt(g, then);
+      if (one >= 0) g->fold_tail = one;
+    }
+    cr_emit_stmts(g, then, b, indent);
+    g->fold_tail = saved_fold;
+    return;
+  }
   if (sub >= 0) {
     NodeKind k = nt_kind(g->nt, sub);
     if (k == NK_IfNode) { cr_emit_if(g, sub, b, indent); return; }
@@ -32461,9 +32482,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   if (recv >= 0 && block >= 0 && sp_streq(name, "each_pair") &&
       ty_is_hash(srt) && !cr_user_method_ok(g, name, srt, 0) &&
       cr_block_is_plain_pair(g, block)) {
-    cr_emit_recv(g, recv, b);
-    buf_puts(b, ".each");
+    /* Ruby's each_pair answers the HASH; Crystal's Hash#each answers Nil. In
+       a value position wrap the call in `tap`, which evaluates the receiver
+       once and answers it. A block that can `break` keeps the plain form: the
+       break value is then the whole answer on the paths that break, and `tap`
+       would answer the receiver instead. */
+    int selfret = g->cur_ctx.value &&
+                  !cr_node_has_kind(g->nt, block, NK_BreakNode, 0);
+    char srtmp[48];
+    srtmp[0] = '\0';
+    if (selfret) {
+      snprintf(srtmp, sizeof srtmp, "__cr_ret%d", g->tmp_seq++);
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ").tap { |%s| %s.each", srtmp, srtmp);
+    } else {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".each");
+    }
     cr_emit_block(b, g, block, 0, recv, "each_pair");
+    if (selfret) buf_puts(b, " }");
     return 1;
   }
 
@@ -41865,8 +41903,9 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           id != g->tail_value)
         g->nil_ok = 1;
       /* A discarded expression statement's value is unused -- unless it is the
-         body's tail, whose value is the method/block return. */
-      g->ctx.value = (id == g->tail_value) ? 1 : 0;
+         body's tail, whose value is the method/block return, or the tail of a
+         statically folded `if` in value position. */
+      g->ctx.value = (id == g->tail_value || id == g->fold_tail) ? 1 : 0;
       cr_emit_expr(g, id, b);
       g->nil_ok = savs;
       buf_puts(b, "\n");

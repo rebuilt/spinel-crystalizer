@@ -24251,3 +24251,25 @@ defect the refusal hid (measured in
 wider `->`/`lambda` surface. Gate green (agree=122 refuse=17 diverge=0).
 Counts at HEAD: PASS 2,095 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,912 (manifest 2,247 emitted / 9,159).
+
+2026-11-18 (loop run, iteration 31 — **Item G slice 1: the Hash `each_pair`
+and folded-`if` SELF-RETURN value**). One DIFF -> **PASS**
+(`test_iterator_tail_returns_receiver`, byte-identical to CRuby), manifest delta
+exactly that program. The two divergent lines iteration 30's lambda arm exposed
+were two independent holes in the self-return wrapping: (1) the `Hash#each_pair`
+alias arm in `cr_emit_call_special` returned before
+`cr_emit_self_return_wrap`, so in a value position it stayed a plain `recv.each`
+that answers nil in Crystal — it now wraps in `(<recv>).tap { |r| r.each do … }`
+when the value is used and the block cannot `break`; (2) a statically folded `if`
+emitted its taken branch through `cr_emit_stmts`, where `cr_emit_stmt` decides
+value position from `id == g->tail_value` — and the body tail is the IfNode, not
+the branch, so the branch's `each` was emitted as a discarded statement. The new
+`g->fold_tail` names the branch's single-statement tail as a value position.
+`fold_tail` is deliberately NOT `tail_value`: the body-tail rule suppresses the
+nil-tolerant `[]?` on a trailing index read, and reusing it changed
+`test_splat_typed_scalar_into_builtin`'s emission from `__splr87[0]?` to
+`__splr87[0]` (right for that in-range index, but the wrong rule in general).
+The 20-program iteration-30 set moves 12/6/1 -> 13/6/1 (only transition is the
+target); gate green (agree=122 refuse=17 diverge=0). Counts at HEAD: PASS 2,096
+/ DIFF 33 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED 6,912 (manifest 2,247 emitted
+/ 9,159).

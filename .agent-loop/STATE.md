@@ -1,5 +1,30 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 31 of this loop run — **Item G
+slice 1: the Hash `each_pair` and folded-`if` SELF-RETURN value**): one DIFF ->
+**PASS** (`test_iterator_tail_returns_receiver`, byte-identical to CRuby) over
+an emission delta of exactly that program. The two divergent lines iteration
+30's lambda arm exposed were two separate holes in the self-return wrapping.
+(1) The `Hash#each_pair` alias arm in `cr_emit_call_special` returned before
+`cr_emit_self_return_wrap`, so in a value position it stayed a plain `recv.each`
+(answers nil in Crystal); it now emits `(<recv>).tap { |r| r.each do … }` when
+the value is used and the block cannot `break` (a break value is Ruby's answer,
+which `tap` cannot express). (2) A statically folded `if` emitted its taken
+branch through `cr_emit_stmts`, and `cr_emit_stmt` decides value position from
+`id == g->tail_value` -- but the body tail is the IfNode, not the branch, so the
+branch's `each` was emitted as a discarded statement. The new `g->fold_tail`
+names the branch's single-statement tail as a value position; it is deliberately
+NOT `tail_value`, because the body-tail rule is what suppresses the nil-tolerant
+`[]?` on a trailing index read and reusing it changed
+`test_splat_typed_scalar_into_builtin`'s emission from `__splr87[0]?` to
+`__splr87[0]` (right for that in-range index, wrong as a rule). The 20-program
+iteration-30 set moves 12 PASS / 6 BUILDFAIL / 2 DIFF -> 13 / 6 / 1 (the
+experiment note's "5 BUILDFAIL" was a miscount; the list has six names). Gate
+green (agree=122 refuse=17 diverge=0). Counts at HEAD: **PASS 2,096 / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 116 / REFUSED 6,912**, manifest **2,247 emitted /
+9,159**; `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption, so
+the gain is credit against HEAD until a driver-owned full run re-baselines.
+
 Last updated: 2026-11-18 (driver iteration 30 of this loop run — **Item F
 slice 2: a `->(..) { }` / `lambda { }` LITERAL as a first-class value**):
 twelve REFUSED -> **PASS** (`case_local_in_lambda`,
@@ -3725,19 +3750,18 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,095 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+Counts at HEAD: **PASS 2,096 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,912**, manifest **2,247 emitted / 9,159**, inventory at **32 rows as
 committed (26 structural, 6 environmental, 0 fixable)**.
 `test/crystal_corpus_baseline.txt` still equals the 1,991 adoption (run
 `20261115-042058`); the uncounted gains since it are "credit against HEAD" and
-only a driver-owned full run may re-baseline. **Two inventory rows are OWED at
-the next adoption** for iteration 30's REFUSED->DIFF exposures
-(`test_gc_root_fixed_param_arg`, `test_iterator_tail_returns_receiver`); the six
-REFUSED->BUILDFAIL exposures are each at that program's next seam
-(`boxed_pair_sym_proc_in_proc`, `fallback_block_gets_the_missing_key`,
-`proc_iterator_ends_value_begin`, `proc_unknown_tail_raise`,
-`regex_capture_scan_toproc_count`, `step_stmt_receiver_before_begin_arg`) and
-need no row.
+only a driver-owned full run may re-baseline. **One inventory row is OWED at
+the next adoption** for iteration 30's remaining REFUSED->DIFF exposure
+(`test_gc_root_fixed_param_arg`; its constructor boxes its arguments, so
+`visit`'s `is_a?` chain answers 0 — the boxed-ivar dispatch family).
+`test_iterator_tail_returns_receiver` is now PASS, so its owed row is NOT
+added. The six REFUSED->BUILDFAIL exposures are each at that program's next
+seam and need no row.
 
 The driver's full run `20261117-054040` (PASS 2,018 / DIFF 35, gate rc 1 on
 `test_issue_3016`/`test_issue_3116`) remains **NOT adoptable**; both programs
@@ -3747,20 +3771,25 @@ failing case.
 
 Next. Take ONE item.
 
-**Item G slice 1 — the Hash `each_pair` and folded-`if` SELF-RETURN value.**
-Iteration 30 turned `test/iterator_tail_returns_receiver.rb` REFUSED->DIFF with
-its lambda arm; the two divergent lines are NOT the lambda. `p ep({...})` where
-`def ep(h) = h.each_pair { |k, v| nil }` and `p each006({...})` where
-`def each006(h) = if true then h.each { |k, v| nil } else h end` both answer
-nil in the emitted program and the hash in CRuby (probe-verified with the
-lambda lines removed). `each_pair` IS in `cr_iter_returns_self` and
-`cr_emit_self_return_wrap`, so the suspected cause is the analyzer's lowering
-(an earlier arm consumes the call before the wrap) — measure the AST and the
-emitted call first. The `if true` line is the fold arm: the tail is the IfNode,
-so `tail_value` names the IfNode and the taken branch's call is emitted with
-`ctx.value = 0`; a fold that emits the taken branch as the value should set
-`tail_value` to the branch's tail. Fixing both converts that program
-DIFF->PASS; re-run the 20-program iteration-30 set plus the ledger.
+**Item G slice 2 — a `begin` used as a VALUE must emit its body tail in value
+position.** Iteration 30's exposure `test/proc_iterator_ends_value_begin`
+(emitted now, BUILDFAIL) is measured: `y = begin; n.times { |i| i }; rescue; 0;
+end` emits the `times` call unwrapped, so Crystal types the begin
+`(Int64 | Nil)` and `y + 1` fails ("undefined method '+' for Nil"). Ruby's
+begin value is its body tail, and `times` answers its receiver. `cr_emit_rescue`
+emits its body with `cr_emit_stmts` and never names the body tail, so
+`cr_emit_self_return_wrap` never sees a value position. The fix is the same
+shape iteration 31 used for folded `if`: while emitting the body of a begin
+whose value is used, name the body's tail as a value-only tail (a `fold_tail`-
+style field, NOT `tail_value`, so an index read keeps its `[]?` tolerance).
+Measure first which `ctx.value` the begin sees at its call sites (the assignment
+RHS in `y = begin … end`); the same seam should be probed on
+`p1 = proc { |a| begin; a.each { } rescue; 0 end }` (the begin is the proc's
+tail). Then re-run all 20 iteration-30 programs plus the 8 `begin`-value
+assertions in `test/proc_iterator_ends_value_begin.rb` and the ledger. Also try
+`test/step_stmt_receiver_before_begin_arg` (its `step` on a Nil local may be
+the same begin-value seam) and `test/proc_unknown_tail_raise` only if the
+measured diff is the same one — one item, one seam.
 
 **Iteration 30's lambda rules to keep:** a lambda's `.call` count must equal the
 literal's arity exactly (Ruby strictness; no nil-filling), a numbered-parameter
@@ -3801,3 +3830,8 @@ cell) — without it `gc_minor_byref_param_same_name_cell` is refused. The
 `"…".dup` and passed to a `String | SpStr` parameter is still emitted as an
 immutable String, so any rung that turns a program containing that shape from
 REFUSED to emitted must fix it first.
+
+Iteration 31 added two emitter rules to keep: `g->fold_tail` (a folded `if`'s
+taken-branch tail answers the value, but is not the body tail, so an index read
+keeps `[]?`) and the `each_pair` tap wrapper (skipped only when the block
+cannot `break`).
