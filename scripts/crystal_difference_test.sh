@@ -1574,6 +1574,27 @@ expect_agree "mutable_string_render" 'p +"x"
 puts +"x"
 p "#{+"y"}"'
 
+# An index write through a READER of a mutable-String ivar: the slot is the
+# union `String | SpStr` and the reader hands out the object it stores, so the
+# store dispatches on `is_a?(SpStr)` at run time and reaches the ivar -- and
+# every alias taken from the reader beforehand. Ruby's bounds check for the
+# integer index names the ORIGINAL index; the (start, length) pair and the
+# String key keep the same handle.
+expect_agree "mutable_string_reader_index_write" 'class C
+  attr_reader :name
+  def initialize
+    @name = +"ab"
+  end
+end
+c = C.new
+x = c.name
+c.name[0] = "X"
+p x, c.name
+c.name[1, 1] = "z"
+p x
+p(c.name["z"] = "Q")
+p x.equal?(c.name), x'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

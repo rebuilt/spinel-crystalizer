@@ -49014,9 +49014,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     buf_puts(&b, "class TypeError < Exception\nend\n");
   /* The helpers below build Ruby's NoMethodError; declare it (and the NameError
      parent Ruby gives it, so `rescue NameError` catches one) unless the program
-     declares a class of that name itself. */
+     declares a class of that name itself. The mutable-String helpers' immutable
+     receiver arm names the method too, so every program that emits one of those
+     blocks needs the declaration as well. */
   if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op ||
-      g.uses_len_any || g.uses_sum_any || g.uses_no_method_error) {
+      g.uses_len_any || g.uses_sum_any || g.uses_no_method_error ||
+      g.uses_mut_aset || g.uses_mut_insert || g.uses_mut_prepend ||
+      g.uses_mut_prepend_n) {
     int u_name = comp_class_index(g.c, "NameError") >= 0;
     int u_nm = comp_class_index(g.c, "NoMethodError") >= 0;
     if (!u_nm) {
@@ -51358,6 +51362,41 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  v\n"
     "end\n"
     "def sp_mut_aset(s : SpStr, r : Range, v)\n"
+    "  s[r] = v\n"
+    "  v\n"
+    "end\n"
+    /* The receiver may be the ivar/parameter SLOT the emitter spells
+       `String | SpStr` (a mutable String beside an immutable one): the stored
+       value is already Ruby's same object, so the store dispatches at run time.
+       A plain Crystal String cannot be written in place -- Ruby's answer for
+       that arm is a raise, never a silently dropped store. */
+    "def sp_mut_aset(s : String | SpStr, i : Int, v)\n"
+    "  unless s.is_a?(SpStr)\n"
+    "    raise NoMethodError.new(\"undefined method '[]=' for an instance of String\")\n"
+    "  end\n"
+    "  sz = s.size\n"
+    "  raise IndexError.new(\"index #{i} out of string\") if i > sz || i < -sz\n"
+    "  s[i] = v.to_s\n"
+    "  v\n"
+    "end\n"
+    "def sp_mut_aset(s : String | SpStr, start : Int, length : Int, v)\n"
+    "  unless s.is_a?(SpStr)\n"
+    "    raise NoMethodError.new(\"undefined method '[]=' for an instance of String\")\n"
+    "  end\n"
+    "  s[start, length] = v\n"
+    "  v\n"
+    "end\n"
+    "def sp_mut_aset(s : String | SpStr, pat : String, v)\n"
+    "  unless s.is_a?(SpStr)\n"
+    "    raise NoMethodError.new(\"undefined method '[]=' for an instance of String\")\n"
+    "  end\n"
+    "  s[pat] = v\n"
+    "  v\n"
+    "end\n"
+    "def sp_mut_aset(s : String | SpStr, r : Range, v)\n"
+    "  unless s.is_a?(SpStr)\n"
+    "    raise NoMethodError.new(\"undefined method '[]=' for an instance of String\")\n"
+    "  end\n"
     "  s[r] = v\n"
     "  v\n"
     "end\n\n");

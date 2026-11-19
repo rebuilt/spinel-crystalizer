@@ -24901,3 +24901,48 @@ refuse=16 diverge=0, inventory 32 rows clean. Counts at HEAD: PASS 2,137 / DIFF
 driver's next run — which must re-verify every emitted program, because the
 prelude changed. Probe and the sign table:
 `experiments/2026-11-19-lgamma-pole-sign.md`.
+
+## Phase n5d: the index-write helpers take the `String | SpStr` receiver (1 BUILDFAIL→PASS, 2026-11-19)
+
+Phase n5b made a reader over a mutable-String ivar a definite mutator receiver,
+so `c.name[0] = "X"` now reaches the `[]=` arm — and stopped one step later:
+the ivar slot for a mutable String is emitted `String | SpStr`, and every
+`sp_mut_aset` overload took `s : SpStr`. The value Crystal holds in that slot is
+already Ruby's same object, so what was missing was the overload, not the value:
+the four index-write shapes (the single integer index with Ruby's bounds check
+naming the ORIGINAL index, the `(start, length)` pair, the String key, the
+Range) each gained a `s : String | SpStr` arm that dispatches `is_a?(SpStr)` and
+raises Ruby's `NoMethodError` for the immutable arm — a plain Crystal String
+cannot be written in place, and a silently dropped store is the divergence this
+backend refuses to hide. That is iteration 893's shape on `sp_mut_insert`,
+applied to the index writes.
+
+Building the patched program named the second, latent half: `undefined constant
+NoMethodError`. That class is emitted by a gate over a hand-written list of
+`uses_*` flags, and none of the mutable-String blocks that RAISE it is on it —
+so 893's `sp_mut_insert(s : String | SpStr, …)` arm and 792's
+`sp_mut_prepend`/`sp_mut_prepend_n` arms already raise a constant many programs
+never declare. The gate now takes `uses_mut_aset`, `uses_mut_insert`,
+`uses_mut_prepend` and `uses_mut_prepend_n` too (a program that also fires the
+other declaration site is fine: Crystal reopens a class whose superclass
+matches, probed).
+
+The union overloads can only be chosen where the `SpStr` ones do not type check,
+so no baselined PASS changes resolution; the class declaration is new text for
+**11 programs** (manifest re-hash, emitted/refused split unchanged at 2,278 /
+6,881 — nothing newly emitted or refused). All 11 re-ran: 8 PASS / 3 BUILDFAIL
+against 7 / 2 / 2, so `test_string_ivar_reader_alias` goes BUILDFAIL→**PASS**
+(byte-identical) and the seven baselined PASSes hold. The three remaining
+BUILDFAILs are each at their own next seam — `undefined method '[]' for Int64`
+(`dup_untyped_index_write_shape`), an `(Int64 | SpStr)` *argument* to
+`sp_mut_insert` (`string_boxed_local_iterator_element`), and `Array(String)#[]=`
+refusing an SpStr (`array_const_aset_reaches_no_user_aset`, the parked
+mutable-String VALUE model for a container store). **0 PASS regressions, 0 new
+DIFF.** A new ledger case `mutable_string_reader_index_write` pins the shape;
+gate green: agree=128 refuse=16 diverge=0, inventory 32 rows clean. Counts at
+HEAD: PASS 2,138 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,881
+expected. Left unrunged and recorded: the 2-argument `[]=` with a **String or
+Range key in statement position** still emits the native `recv[key] = v`, which
+does not compile on the union — routing that statement arm through the (now
+union-capable) helper is its own rung. Probe, the class-gate measurement and the
+11-program run: `experiments/2026-11-19-mut-aset-union-receiver.md`.

@@ -1,5 +1,31 @@
 # Loop state
 
+Last updated: 2026-11-19 (driver iteration 7 of this loop run -- **the
+`String | SpStr` receiver on the index-write helpers**): the reader over a
+mutable-String ivar hands out the object the `String | SpStr` slot stores, so
+phase n5b's `c.name[0] = "X"` stopped only on the helper's overload set --
+`expected argument #1 to 'sp_mut_aset' to be SpStr, not (SpStr | String)`. All
+four index-write shapes now carry iteration 893's `s : String | SpStr` arm (the
+`is_a?(SpStr)` dispatch, Ruby's `NoMethodError` for the immutable arm: a plain
+Crystal String cannot be written in place, and a silently dropped store is a
+hidden divergence). Building the patch named the second,
+**latent** half: `class NoMethodError < NameError` is emitted from a gate over a
+hand-written `uses_*` list that never included `uses_mut_aset`,
+`uses_mut_insert`, `uses_mut_prepend` or `uses_mut_prepend_n`, so 893's and
+792's raising union arms already reference a constant many programs never
+declare. **1 BUILDFAIL -> PASS** (`test_string_ivar_reader_alias`,
+byte-identical) over an exactly 11-program manifest delta: its seven baselined
+PASSes all held, three BUILDFAILs held at their own next seam, 0 new DIFF, and
+nothing was newly emitted or refused (2,278 / 6,881 unchanged) -- so a delta run
+now re-verifies only those 11 programs. New ledger case
+`mutable_string_reader_index_write`; gate green: agree=128 refuse=16 diverge=0,
+inventory 32 rows clean. Counts at HEAD: **PASS 2,138 / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 105 / REFUSED 6,881** expected. Next item: the String/Range-key `[]=`
+in STATEMENT position on that same union receiver (the helper arms are ready;
+the emitter sends only VALUE position through them).
+`experiments/2026-11-19-mut-aset-union-receiver.md` carries the probe, the
+class-gate measurement and the 11-program run.
+
 Last updated: 2026-11-19 (driver iteration 6 of this loop run -- **BASELINE
 RESTORE: `Math.lgamma`'s sign at a negative integer pole**): the run
 `20261119-094104` failed the corpus gate with two regressions,
@@ -4062,27 +4088,45 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Counts at HEAD: **PASS 2,137 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 106 /
-	REFUSED 6,881** expected. The driver's run `20261119-094104` read **PASS
-	2,135 / DIFF 35 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,881** with TWO
-	regressions (`test_issue_3016`, `test_issue_3116`: PASS -> DIFF) -- **phase
-	n5c restored both**, so the next run gains exactly those two DIFF->PASS.
-	**The next run must re-verify every emitted program**: `sp_lgamma_sign`
-	sits in the unconditional prelude, so phase n5c re-hashes all **2,278
-	emitted** programs (the manifest is regenerated; 2,278 rows changed, none
-	flipping between a hash and `-`, the emitted/refused split still 2,278 /
-	6,881). A delta run therefore cannot reuse any verdict -- budget it like a
-	full run.
+	Counts at HEAD: **PASS 2,138 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
+	REFUSED 6,881** expected. **Phase n5d landed** the `String | SpStr` receiver
+	on the index-write helpers: `sp_mut_aset`'s four shapes (integer index with
+	Ruby's bounds check naming the ORIGINAL index, the `(start, length)` pair,
+	the String key, the Range) each gained a `s : String | SpStr` arm that
+	dispatches `is_a?(SpStr)` and raises Ruby's `NoMethodError` for the immutable
+	arm -- the reader over a mutable-String ivar hands out the object the
+	`String | SpStr` slot stores, so only the overload set was too narrow
+	(iteration 893's shape on `sp_mut_insert`). Building the patch named a second,
+	LATENT bug: `class NoMethodError < NameError` is emitted by a gate over a
+	hand-written flag list that never included `uses_mut_aset`, `uses_mut_insert`,
+	`uses_mut_prepend` or `uses_mut_prepend_n`, so 893's and 792's raising union
+	arms reference a constant many programs never declare -- the gate takes those
+	four flags now (a duplicate declaration where the other site also fires is a
+	legal Crystal reopen, probed). `test_string_ivar_reader_alias` BUILDFAIL ->
+	**PASS**, byte-identical, over an exactly **11-program** manifest delta: the
+	seven baselined PASSes in it all held, three BUILDFAILs held at their own
+	next seam (`undefined method '[]' for Int64`; an `(Int64 | SpStr)` ARGUMENT to
+	`sp_mut_insert`; `Array(String)#[]=` refusing an SpStr, the parked
+	mutable-String container-store VALUE model), 0 new DIFF. **A delta run
+	re-verifies only those 11 programs** -- no other emitted text moved since
+	`2282a5327`; it is n5c (`sp_lgamma_sign` in the unconditional prelude) that
+	had to re-verify all 2,278. Do NOT restore iteration 886's `-1` pole arm:
+	`sp_lgamma_sign` answers `+1` at every negative integer pole on this oracle
+	(`experiments/2026-11-19-lgamma-pole-sign.md`). Gate green: agree=128
+	refuse=16 diverge=0 (new ledger case `mutable_string_reader_index_write`),
+	inventory 32 rows clean. `experiments/2026-11-19-mut-aset-union-receiver.md`.
+
 	**Baseline staleness to settle at the next adoption:** the committed
-	`test/crystal_corpus_baseline.txt` holds **PASS 1,991 / DIFF 32 / EXITDIFF
-	2 / BUILDFAIL 110 / REFUSED 7,024** over its 9,159 rows, while the two most
-	recent runs report 2,112 and 2,135 PASS -- i.e. ~140 programs that now PASS
-	are still recorded REFUSED/BUILDFAIL, because each adoption has rewritten
-	only the rows its run changed. That is not a bar-lowering direction (the
-	gate only ever checks baseline-PASS rows), but it does mean a PASS that was
-	never recorded can regress silently. The next ADOPTION should rewrite the
-	baseline from its results.txt **in full (all 9,159 rows)**, not just the
-	changed rows, and only from a run with 0 regressions.
+	`test/crystal_corpus_baseline.txt` holds **PASS 1,991 / DIFF 32 / EXITDIFF 2
+	/ BUILDFAIL 110 / REFUSED 7,024** over its 9,159 rows, while the recent runs
+	report 2,112 and 2,135 PASS -- i.e. ~140 programs that now PASS are still
+	recorded REFUSED/BUILDFAIL, because each adoption has rewritten only the rows
+	its run changed. That is not a bar-lowering direction (the gate only ever
+	checks baseline-PASS rows), but it does mean a PASS that was never recorded
+	can regress silently. The next ADOPTION should rewrite the baseline from its
+	results.txt **in full (all 9,159 rows)**, not just the changed rows, and only
+	from a run with 0 regressions.
+
 	Inventory still at **32 rows as committed (26 structural, 6 environmental,
 	0 fixable)**; `test_gc_root_fixed_param_arg`'s row is still OWED (iteration
 	30's REFUSED->DIFF exposure; measured cause: `Add`'s POLY ivars emit `@l :
@@ -4093,57 +4137,18 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	REFUSED, so an early row fails the gate as a stale row. That is why the last
 	run reads DIFF 33 (post-n5c) against 32 rows.
 
-	**Phase n5c is the baseline restore the driver asked for, and it is NOT
-	iteration 886's story.** 886 had set the exact-pole arm of
-	`sp_lgamma_sign` to -1 believing CRuby answers -1 at every negative integer
-	pole. Probing the oracle over 23 values (`.expected` untouched -- CRuby's
-	answer already said `1`, and the run's own `ref.out` said `1`): the sign is
-	-1 at `-0.0` ONLY, +1 for every `x >= 0`, **+1 at EVERY negative integer
-	pole** (an integer-valued `-1e300` included), and for a non-integral `x < 0`
-	it flips once per unit interval (-1 where `floor(x)` is odd). The arm is
-	`return 1 if f == x`, and it must stay AHEAD of the interval arm's
-	`f.to_i` -- `(-1e300).floor.to_i` overflows Int64. Do not "restore" 886's
-	-1: it is measured wrong against this oracle. Table + commands:
-	`experiments/2026-11-19-lgamma-pole-sign.md`.
-
-	**Phase n5b landed** the two immutable-String receiver shapes that were the
-	emitter's gate and not its value model. (i) The ALIAS taken from a reader:
-	the ivar slot for a mutable String emits `String | SpStr` and the reader
-	returns it, so `t = c.name` already holds Ruby's same `SpStr` object --
-	`cr_local_write_is_spstr_reader` (a local whose single write answers a
-	mutable-string ivar, or a value the emitter spells `SpStr`) joins the
-	may-SpStr mutator arm, which emits `sp_mut_shovel(t, x)` and dispatches on
-	`is_a?(SpStr)` at run time. (ii) The bare CONSTANT: `S = +"ab"` emits
-	`S = SpStr.wrap("ab")`, so the Crystal constant holds the buffer;
-	`cr_const_read_is_spstr` claims a `ConstantReadNode` whose leaf is written
-	exactly once, in the reading node's own class scope, by a value
-	`cr_value_is_spstr` recognises, and joins `cr_spstr_mutator_recv`, so
-	`<<`/`concat`/`[]=`/`insert` all see it (the class-scope test is what keeps
-	`Q::SEPARATOR` -- a `ConstantPathReadNode` -- and the builtin
-	`File::SEPARATOR` out of a same-leaf capture). The manifest delta is exactly
-	FIVE programs, ALL newly emitted -- no already-emitted program's Crystal
-	changed, so no baselined verdict moves through the text -- and all five
-	re-ran: 3 REFUSED->PASS (`boxed_reader_alias_after_dup`,
-	`string_alias_from_reader_mutated`, `scan_constant_subject_mutated_in_block`)
-	and 2 REFUSED->BUILDFAIL at their named next seams, 0 PASS regressions, 0 new
-	DIFF. Gate green: agree=127 refuse=16 diverge=0, inventory 32 rows clean.
-	Probes, the 79-program bucket map and both exposures:
-	`experiments/2026-11-19-mutator-alias-and-constant-receivers.md`.
-
-	**Item (next in this family, measured at phase n5b) -- the `String | SpStr`
-	arm on the index-write helpers.** `test/string_ivar_reader_alias` now emits
-	`sp_mut_aset(c.name(), 0_i64, "X")` and stops at `expected argument #1 to
-	'sp_mut_aset' to be SpStr, not (SpStr | String)`: the helper has only `SpStr`
-	overloads. Iteration 893 added exactly this arm to `sp_mut_prepend`/
-	`sp_mut_insert` (`s : String | SpStr`, the `is_a?(SpStr)` dispatch, nil for
-	the immutable arm) and `sp_mut_upcase`'s generic arm already covers
-	`upcase!`, so the shape is known; what makes it a measurement of its own is
-	that `sp_mut_aset` is emitted for EVERY program that writes a String index,
-	so the targeted run must cover that whole family before landing.
-	`sp_mut_insert` needs the same arm for that program's `f.name.insert(1, "-")`
-	line. The other exposure, `test/array_const_aset_reaches_no_user_aset`
-	(`LAST[0_i64] = s` storing an `SpStr` into `Array(String)`), is the parked
-	mutable-String VALUE model for a container store -- a different rung.
+	**Item (next in this family, measured at phase n5d) -- the String/Range-key
+	`[]=` in STATEMENT position on a union receiver.** The 2-argument `[]=` arm
+	sends a String or Range key through `sp_mut_aset` only in VALUE position
+	("the statement form keeps the native spelling"), so a statement
+	`c.name["z"] = "Q"` still emits `c.name()["z"] = "Q"` and dies with
+	`undefined method '[]=' for String (compile-time type is (SpStr | String))`.
+	The helper arms it needs are now in place (n5d), and in statement position
+	the answer is discarded, so `sp_mut_aset(recv, key, value)` is exactly right
+	there too; the gate is "the emitted receiver is not a definite SpStr"
+	(`cr_read_is_spstr`/`cr_value_is_spstr` both false) so a definite handle
+	keeps its native spelling. Size it from the manifest delta before landing --
+	this is the emitter-site half of a rung whose runtime half already exists.
 
 	**Item -- the rest of the immutable-String family** (74 sole-obstacle
 	programs left after phase n5b; the bucket map is in the n5b note). The ones
