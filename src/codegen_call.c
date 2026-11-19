@@ -18839,8 +18839,10 @@ void emit_responds_name(Compiler *c, int k, const char *nm, Buf *pub, Buf *priv)
 
 /* The Class/Module surface every class object carries, `new` included (a
    MODULE object answers everything here except `new`, which its callers gate).
-   One list, so a core class object and a user one answer alike (#3494). */
-static int class_object_universal_method(const char *qm) {
+   One list, so a core class object and a user one answer alike (#3494).
+   Not static: the Crystal backend's class-object respond_to? fold answers
+   from the same lists (codegen_crystal.c). */
+int class_object_universal_method(const char *qm) {
   /* Class's public instance methods beyond Object's, from ruby 4.0.1 */
   static const char *const cls_uni[] = {
     "new", "allocate", "attached_object", "subclasses", "superclass",
@@ -18861,15 +18863,16 @@ static int class_object_universal_method(const char *qm) {
   return 0;
 }
 /* The ones a module object does not have: they are Class's own. */
-static int class_only_method(const char *qm) {
+int class_only_method(const char *qm) {
   return sp_streq(qm, "new") || sp_streq(qm, "allocate") || sp_streq(qm, "attached_object") ||
          sp_streq(qm, "subclasses") || sp_streq(qm, "superclass");
 }
 /* Class's or Module's private instance methods beyond Object's, which a
    class object answers only to respond_to?(name, true). Not
    ruby2_keywords, which spinel refuses (docs/limitations.md): code guarded
-   by respond_to?(:ruby2_keywords, true) skips it. */
-static int class_object_private_method(const char *qm, int is_module) {
+   by respond_to?(:ruby2_keywords, true) skips it. Not static for the same
+   reason as class_object_universal_method. */
+int class_object_private_method(const char *qm, int is_module) {
   static const char *const both[] = {
     "const_added", "extended", "included", "method_added", "method_removed",
     "method_undefined", "prepended", "private", "protected", "public", "remove_const",

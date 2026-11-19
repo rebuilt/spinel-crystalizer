@@ -24560,3 +24560,58 @@ exception dispatch, the IO surface and bare calls. Gate green (agree=123
 refuse=16 diverge=0, the ledger's `p "a".respond_to?(:upcase)` row promoted
 from expect_refuse to expect_agree); counts at HEAD: PASS 2,122 / DIFF 33 /
 EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,897 (manifest 2,261 emitted / 9,159).
+
+Phase: `respond_to?(:literal)` on a CLASS-VALUE receiver (iteration 43). The
+sibling class-object reflection bucket the census arm left refused: 41 corpus
+programs query a capitalized constant's `respond_to?`, all REFUSED on that
+line. The fold (`cr_respond_class_static`) answers statically, gated on a
+receiver that IS the constant (a class VALUE in a local or a container stays
+the class-value model), a literal Symbol/String name, an optional literal-Bool
+include_all, `comp_ntype(call) == TY_BOOL`, and the same
+`cr_program_respond_override` stand-down iteration 42 uses. The answer reads:
+the three facts (Struct builds the generated subclass so its own `members` is
+false and `new` is true, `Data.define`, `Symbol.all_symbols`), the program's
+own cmethod chain (`def self.m`, `module_function` rows, `def Klass.m`, a
+`class << self` attr reader/writer, each through `comp_cmethod_vis_declared`,
+plus a Struct/Data class object's `members`), the builtin cmethod census
+included as data from `builtin_arity.inc`'s BAC rows (keyed by name, so a
+reopen of a builtin answers the builtin's own class methods), Class's own
+names as `!is_module`, the universal Class/Module surface, Object's public
+surface, and to include_all the receiver-kind's private list (the OTHER
+kind's is CRuby's exact false), Object's private surface and every top-level
+def. A miss is exact false for a program class; for a core receiver it is
+false only where CRuby's own `singleton_methods(false)` is covered
+(measured: String, Integer, Float, Array, Range, Symbol, Mutex, Comparable,
+Enumerable, Struct, Data, Time, NilClass, TrueClass, FalseClass, MatchData,
+Rational, Queue, Proc, Object), and every other core receiver (Hash, Fiber,
+Thread, Kernel, Math, IO, Process, GC, Regexp, Random, Dir, File, ...) keeps
+its named refusal — the BAC rows are not a complete cmethod census (Hash's
+`ruby2_keywords_hash`, Fiber's `blocking?`, Math's `expm1`). The three
+Class-surface helpers (`class_object_universal_method`,
+`class_only_method`, `class_object_private_method`) are exported from
+codegen_call.c rather than duplicated. Ruby's `GC.count`/`GC.total_time`
+become named refusals (Crystal's `GC.stats` carries heap sizes only, no
+collections counter), so `test_gc_count`/`test_gc_total_time` stay REFUSED
+instead of building into a guaranteed "undefined method 'count' for
+GC:Module".
+
+6 REFUSED -> PASS over the 41-program bucket subset
+(`test_core_class_respond_to_private`, `test_respond_to_struct_data` —
+the two sole-obstacle targets — plus `test_respond_to_class_builtins`,
+`test_respond_to_core_class_and_module`,
+`test_respond_to_core_class_surface`,
+`test_respond_to_def_self_method`), 0 PASS lost, 0 new DIFF, 0 BUILDFAIL
+exposures (the other 35 keep their refusals: `class_named_like_monitor`
+needs a stdlib Monitor model, `object_new_singleton_reopened_object` the
+singleton-scan seam, and the Math/Kernel/Process receivers their incomplete
+censuses). `make test` after the codegen_call.c export shows only
+rbs-seed-test's `untyped_recv_string_surface` failing, reproduced identically
+at HEAD with the change stashed (pre-existing). Gate green (agree=124
+refuse=16 diverge=0, with a new `respond_to_literal_class_object`
+expect_agree row); counts at HEAD: PASS 2,128 / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 105 / REFUSED 6,891 expected (manifest 2,267 emitted / 9,159;
+`test_gc_count`/`test_gc_total_time`'s named refusals do not move their
+status). `experiments/2026-11-18-respond-to-class-object.md` records the
+probes: the completeness whitelist measurement, the private-surface split
+that makes `String.respond_to?(:module_function, true)` answer false, and
+why `Warning`/`Process`/`GC` receivers are not claimed.

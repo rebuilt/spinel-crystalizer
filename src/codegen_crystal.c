@@ -100,6 +100,29 @@ static const struct { const char *cls; const char *m; } cr_respond_rows[] = {
 #undef BAC
 #undef BAK
 
+/* BAC only: the builtin CLASS/MODULE methods, the cmethod census the
+   class-object fold (cr_respond_class_static) reads. The rows are not a
+   complete census of any core class's cmethods (CRuby's own
+   singleton_methods(false) carries more for Hash, Fiber, Thread, Kernel,
+   Math, IO, Process, GC, Regexp, Random, Dir and File), so the fold answers
+   a miss only where it measured the coverage complete
+   (cr_respond_class_complete). BAI/BAM/BAS are instance facts and BAK's
+   keyword-positional rows are instance ones too, so neither contributes. */
+#define BAC(c,m,...) {c,m},
+#define BAI(...)
+#define BAM(...)
+#define BAS(...)
+#define BAK(...)
+static const struct { const char *cls; const char *m; } cr_respond_crows[] = {
+#include "builtin_arity.inc"
+  {NULL, NULL}
+};
+#undef BAC
+#undef BAI
+#undef BAM
+#undef BAS
+#undef BAK
+
 /* Object's public instance method names (generated from CRuby, the same
    table object_public_method_name reads): the surface every value answers,
    emitted once as the runtime array the boxed fold reads. */
@@ -14348,6 +14371,8 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
   struct { const char *recv; const char *meth; const char *why; } const t[] = {
     { "GC",      "start", "Crystal's GC has no start" },
     { "GC",      "stat",  "Crystal's GC has no stat; timing is Process.monotonic_time" },
+    { "GC",      "count", "Crystal's GC exposes no collections counter (GC.stats has heap sizes only); Ruby's GC.count cannot be answered" },
+    { "GC",      "total_time", "Crystal's GC exposes no time spent collecting; Ruby's GC.total_time cannot be answered" },
     { "Thread",  "value", "Crystal's Thread has no value; join then read a field" },
     { "File",    "stat",  "Crystal's File has no class-level stat; use File.info" },
     { "File",    "mtime", "Crystal's File has no class-level mtime; use File.info(path).modification_time" },
@@ -26888,6 +26913,96 @@ static int cr_respond_to_static(CrGen *g, TyKind rt, const char *qm,
   return 0;
 }
 
+/* A core class or module object whose OWN class-method surface the fold's
+   tables cover completely: measured against the corpus's CRuby
+   (singleton_methods(false) for each name), so a miss on one of these
+   answers CRuby's exact false. Hash, Fiber, Thread, Kernel, Math, IO,
+   Process, GC, Regexp, Random, Dir, File, Exception, Enumerator and Complex
+   each own methods the BAC rows do not carry (Hash's ruby2_keywords_hash,
+   Fiber's blocking?, Math's expm1), so a miss on one of those keeps the
+   call's named refusal instead of guessing. */
+static int cr_respond_class_complete(const char *cn) {
+  static const char *const complete[] = {
+    "String", "Integer", "Float", "Array", "Range", "Symbol", "Mutex",
+    "Comparable", "Enumerable", "Struct", "Data", "Time", "NilClass",
+    "TrueClass", "FalseClass", "MatchData", "Rational", "Queue", "Proc",
+    "Object", NULL
+  };
+  for (int i = 0; complete[i]; i++) if (sp_streq(cn, complete[i])) return 1;
+  return 0;
+}
+
+/* `Const.respond_to?(:name[, include_all])` where the constant names a class
+   or a module: the class-object twin of the builtin-receiver census
+   (cr_respond_to_static), answering the object's own surface statically.
+   The receiver must BE the constant -- a class VALUE held in a local or a
+   container stays the class-value model. A program class's cmethod chain is
+   enumerable, so a miss there is CRuby's exact false; a core class or module
+   object answers false only where its own census is complete
+   (cr_respond_class_complete), and every other core miss answers -1 so the
+   call keeps its named refusal. Answers 1/0, or -1 when neither the
+   receiver nor the name is decidable. */
+static int cr_respond_class_static(CrGen *g, const char *cn, const char *qm,
+                                   int include_all) {
+  if (!cn || !*cn || !qm || !*qm) return -1;
+  int ci = comp_class_index(g->c, cn);
+  int is_module = ci >= 0 ? comp_class_is_module(g->c, &g->c->classes[ci])
+                          : is_builtin_module_name(cn);
+  if (ci < 0 && !is_module && builtin_class_id(cn) == 0) return -1;
+  /* The class objects the facts do not describe, answered the way the C
+     backend's fold answers them (#3482, #3494): `Struct.new` builds the
+     generated subclass, so `members` belongs to that subclass and not to
+     Struct itself; `Data.define` is Data's builder; `all_symbols` is
+     Symbol's own. */
+  if (ci < 0) {
+    if (sp_streq(cn, "Struct") &&
+        (sp_streq(qm, "new") || sp_streq(qm, "members")))
+      return sp_streq(qm, "new");
+    if (sp_streq(cn, "Data") && sp_streq(qm, "define")) return 1;
+    if (sp_streq(cn, "Symbol") && sp_streq(qm, "all_symbols")) return 1;
+  }
+  /* The program's own singleton methods (`def self.m`, a module's
+     module_function rows, `def Klass.m`, a `class << self` attr
+     reader/writer), each answered through its declared visibility; a Struct
+     or Data class object carries the member list its instances do. */
+  if (ci >= 0) {
+    ClassInfo *cl = &g->c->classes[ci];
+    if (comp_cmethod_in_chain(g->c, ci, qm, NULL) >= 0)
+      return include_all ||
+             comp_cmethod_vis_declared(g->c, ci, qm, NULL) == SP_VIS_PUBLIC;
+    char base[256];
+    if (name_is_plain_setter(qm)) {
+      if (setter_base_name(qm, base, sizeof base) &&
+          comp_is_sg_writer(cl, base)) return 1;
+    } else if (comp_is_sg_reader(cl, qm)) return 1;
+    if ((cl->is_struct || cl->is_data) && sp_streq(qm, "members")) return 1;
+  }
+  /* The builtin cmethod census, keyed by name so a program reopen of a
+     builtin answers the builtin's own class methods too. */
+  for (int i = 0; cr_respond_crows[i].cls; i++)
+    if (sp_streq(cr_respond_crows[i].cls, cn) &&
+        sp_streq(cr_respond_crows[i].m, qm))
+      return 1;
+  /* Class's own methods (`new`, `superclass`, ...) are a class object's and
+     never a module's; the rest of Class's/Module's public surface answers
+     any class or module object. */
+  if (class_only_method(qm)) return !is_module;
+  if (class_object_universal_method(qm)) return 1;
+  /* Object's public surface and a program method on Object answer any
+     object; a private name of the RECEIVER's kind answers to include_all
+     and one of the OTHER kind's is CRuby's exact false; and to include_all
+     Object's private surface plus every top-level def answer too. */
+  if (object_public_method_name(qm)) return 1;
+  if (cr_program_object_method(g, qm)) return 1;
+  if (class_object_private_method(qm, is_module)) return include_all;
+  if (class_object_private_method(qm, !is_module)) return 0;
+  if (include_all &&
+      (object_instance_method_name(qm) || cr_toplevel_defines_method(g, qm)))
+    return 1;
+  if (ci >= 0) return 0;
+  return cr_respond_class_complete(cn) ? 0 : -1;
+}
+
 /* A Crystal-safe accessor suffix for a constant's runtime-defined flag (Crystal
    method names are lowercase identifiers; `$globals` are unsupported). */
 static void cr_cd_key(const char *name, char *out, size_t cap) {
@@ -28616,6 +28731,42 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       cr_emit_recv(g, recv, b);
       buf_printf(b, ", \"%s\")", sname);
       return 1;
+    }
+  }
+  /* `Const.respond_to?(:name[, bool])` where the constant names a class or a
+     module: the class-object twin of the census arm below, answering the
+     object's own surface statically (cr_respond_class_static). The receiver
+     must BE the constant -- a class VALUE in a local or a container stays
+     the class-value model -- and the name and the include_all flag must be
+     literals. A name the tables cannot decide on a core receiver answers -1
+     there, so the call keeps its named refusal instead of guessing. */
+  if (recv >= 0 && block < 0 && name && sp_streq(name, "respond_to?") &&
+      argc >= 1 && argc <= 2 &&
+      (nt_kind(g->nt, argv[0]) == NK_SymbolNode ||
+       nt_kind(g->nt, argv[0]) == NK_StringNode) &&
+      comp_ntype(g->c, id) == TY_BOOL &&
+      !cr_program_respond_override(g)) {
+    int inc = 0, unfold2 = 0;
+    if (argc == 2) {
+      NodeKind k1 = nt_kind(g->nt, argv[1]);
+      if (k1 == NK_TrueNode) inc = 1;
+      else if (k1 != NK_FalseNode) unfold2 = 1;
+    }
+    int rp = cr_def_recv_peel(g->nt, recv);
+    if (!unfold2 && rp >= 0 &&
+        (nt_kind(g->nt, rp) == NK_ConstantReadNode ||
+         nt_kind(g->nt, rp) == NK_ConstantPathNode)) {
+      const char *qm = nt_kind(g->nt, argv[0]) == NK_SymbolNode
+                          ? nt_str(g->nt, argv[0], "value")
+                          : nt_str(g->nt, argv[0], "content");
+      if (!qm && nt_kind(g->nt, argv[0]) == NK_StringNode)
+        qm = nt_str(g->nt, argv[0], "unescaped");
+      const char *cn = nt_str(g->nt, rp, "name");
+      int ans = cr_respond_class_static(g, cn, qm, inc);
+      if (qm && ans >= 0) {
+        buf_puts(b, ans ? "true" : "false");
+        return 1;
+      }
     }
   }
   /* `respond_to?(:name)` on a receiver whose TyKind maps to a builtin class:

@@ -775,6 +775,13 @@ expect_refuse "method 'eval' is not in the Crystal subset" 'p eval("1+1")'
 # agrees byte-for-byte; the remaining respond_to? refusals are the boxed
 # program-override and bare-call shapes the ledger's corpus files keep.
 expect_agree "respond_to_literal_builtin" 'p "a".respond_to?(:upcase)'
+# `respond_to?(:literal)` on a class or module CONSTANT is the class-object
+# twin of the fold above: Class's/Module's public and private surfaces, the
+# builtin cmethod census (BAC) and the program's own cmethod chain answer, so
+# a module object's `new` is false and a class's private names answer only
+# to the literal-true second argument. A core miss the tables cannot decide
+# keeps its named refusal.
+expect_agree "respond_to_literal_class_object" 'p String.respond_to?(:new), String.respond_to?(:private), String.respond_to?(:private, true), Comparable.respond_to?(:new), Integer.respond_to?(:sqrt)'
 # The regexp backreference globals $&, $1.., $` and $' are read from the same
 # per-program backref slot as Regexp.last_match (a program with a gsub/sub/scan
 # producer, or a case/when on a Regexp, keeps its refusal), so they agree now.

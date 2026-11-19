@@ -3183,6 +3183,27 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       keeps `struct_member_array_literal_element` honest instead of shipping a
       raising read), so HEAD reads **1,953 PASS, DIFF 33, BUILDFAIL 104,
       REFUSED 7,067**.
+      Iterations 41–42 (2026-11-18) land the respond_to? family: the
+      builtin-receiver census (the generated facts rows as data, Object's
+      public surface, the per-class runtime `sp_respond_any` tables) reads
+      **9 REFUSED→PASS** with 2 exposures, and iteration 43 the CLASS-OBJECT
+      twin — a peeled ConstantReadNode/ConstantPathNode receiver answered
+      from the three facts, the program cmethod chain with its declared
+      visibility, the BAC cmethod census included as data, `class_only_method`
+      as `!is_module`, the exported Class/Module surface lists, and a
+      MEASURED completeness whitelist (String/Integer/Float/Array/Range/
+      Symbol/Mutex/Comparable/Enumerable/Struct/Data/Time/NilClass/
+      TrueClass/FalseClass/MatchData/Rational/Queue/Proc/Object) whose
+      misses answer CRuby's exact false while every other core receiver
+      (Hash/Fiber/Thread/Kernel/Math/IO/Process/GC/Regexp/Random/Dir/File)
+      keeps its named refusal, with `GC.count`/`GC.total_time` named as
+      unanswerable — **6 REFUSED→PASS** over the 41-program bucket
+      (`core_class_respond_to_private`, `respond_to_struct_data`,
+      `respond_to_class_builtins`, `respond_to_core_class_and_module`,
+      `respond_to_core_class_surface`, `respond_to_def_self_method`),
+      0 PASS lost, 0 new DIFF, 0 BUILDFAIL exposures, so HEAD reads
+      **PASS 2,128 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,891
+      expected** (manifest 2,267 emitted / 9,159; gate green, agree=124).
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made
