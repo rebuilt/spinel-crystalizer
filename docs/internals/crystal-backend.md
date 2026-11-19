@@ -24703,3 +24703,41 @@ expected. `experiments/2026-11-19-respond-to-rescued-exception.md` records the
 probes, the five gates and the measured cause of the owed
 `test_gc_root_fixed_param_arg` row (a poly ivar emitted as `SpValue` whose reader
 hands the box to `node.is_a?(Num)`).
+
+`String#prepend`'s arity, and a mutator chain that runs through an ivar
+(iteration 46). Ruby's `concat` and `prepend` take any number of arguments --
+including none, where each is a no-op that answers the receiver -- while
+Crystal's `SpStr` mutator takes exactly one, and the immutable `String` has no
+`prepend` at all. Both facts were refusals with a lone program each. The
+multi-argument form on a definite mutable String now emits `sp_mut_prepend_n`,
+which is one `concat` per argument and so converts each one exactly as Ruby's
+`concat` does. The zero-argument form is not a helper call but the receiver
+expression on its own, which is exactly Ruby's answer; it is claimed only for a
+String-ish receiver that the emitter already knows may be the mutable
+representation (the POLY/UNKNOWN receiver keeps its own `sp_prepend_none`
+run-time dispatch, so the two arms are disjoint), and it stands down when the
+program calls `freeze` at all -- CRuby 4.0.9 raises `can't modify frozen String:
+"a"` for `+"a".freeze.concat`, the frozen bit being the one thing the receiver
+itself cannot show -- or when the program defines `concat`/`prepend` of its own.
+The second program, `r = @s << "x"; r.prepend "p", "q"`, needed one more fact:
+the chain's value is the ivar read, and `cr_value_may_spstr` -- the predicate
+that asks whether a value may be the mutable representation, and which the
+call-site mutator marking already consults for an ivar assignment and for a
+reader -- had no answer for a zero-argument read that is itself a mutator's
+receiver, so `@s << "x"` was spelled as a `String` method and the chain's next
+link was refused at Ruby's line. Asking the "may" predicate and not
+`cr_value_is_spstr` is deliberate: that one also picks an `Array(SpStr)` element
+type, where a false positive would mis-type a container. Both programs build and
+print byte-identical to CRuby (`test_issue_3339_zero_arg_string_mutators`,
+`test_string_append_chain_prepend`; the chain answers the handle itself, so
+`r.equal?(@s)` is true). The 368-program `prepend`/`<<`/`append`/`concat` subset
+gains exactly those two and loses no PASS; its one REFUSED -> BUILDFAIL row,
+`test_array_concat_frozen_misfit_fallback`, re-emits with the committed HEAD
+binary's exact hash, so it predates this rung. Measured and left refused: the
+frozen-String `concat` raise through a union element, and a zero-argument
+`Array#prepend`. Gate green: agree=126 refuse=16 diverge=0, inventory 32 rows
+clean. Counts at HEAD: PASS 2,132 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
+REFUSED 6,887 expected (manifest 2,271 emitted / 9,159).
+`experiments/2026-11-19-string-prepend-arity.md` records the CRuby probes, the
+non-building zero-argument calls, and the hand-patch that showed the ivar scan
+was the chain's only missing fact.

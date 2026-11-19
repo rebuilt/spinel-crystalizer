@@ -1,5 +1,31 @@
 # Loop state
 
+Last updated: 2026-11-19 (driver iteration 46 of this loop run -- **`String#prepend`'s
+arity, and a mutator chain through an ivar**): 2 REFUSED -> **PASS**
+(`test/issue_3339_zero_arg_string_mutators`,
+`test/string_append_chain_prepend`, both byte-identical to CRuby), manifest delta
+exactly those two programs (2,271 emitted / 9,159), 0 PASS lost, 0 new DIFF, and
+0 status moves other than the two targets across the 368-program
+`prepend`/`<<`/`append`/`concat` subset (92 PASS). Ruby's `concat`/`prepend` take
+ANY number of arguments and with none are a no-op that answers the receiver;
+Crystal's `SpStr` mutator takes exactly one and `String` has no `prepend`, so
+both shapes were refusals with a lone program each. The multi-argument form is
+`sp_mut_prepend_n` (one `concat` per argument, so every argument is converted
+Ruby's way); the zero-argument form is the RECEIVER EXPRESSION with no call --
+gated off any program that calls `freeze` (CRuby 4.0.9: `can't modify frozen
+String: "a"` for `+"a".freeze.concat`) and off a program defining either name --
+with the POLY/UNKNOWN receiver keeping its `sp_prepend_none` dispatch, so the
+arms are disjoint. The chain program needed a second fact: `cr_value_may_spstr`
+had no answer for a zero-argument read that is itself a mutator's receiver, so
+`@s << "x"` was emitted as a `String` method and `r.prepend` was refused; asking
+the "may" predicate and not `cr_value_is_spstr` keeps the `Array(SpStr)` element
+choice intact. The subset's one REFUSED->BUILDFAIL row
+(`test_array_concat_frozen_misfit_fallback`) re-emits with HEAD's exact hash, so
+it predates this rung. Gate green: agree=126 refuse=16 diverge=0, inventory 32
+rows clean. Counts at HEAD: **PASS 2,132 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105
+/ REFUSED 6,887** expected. `experiments/2026-11-19-string-prepend-arity.md`
+records the CRuby probes and the hand-patch that isolated the ivar scan.
+
 Last updated: 2026-11-18 (driver iteration 44 of this loop run -- **respond_to?
 on a plain IO handle**): 1 REFUSED -> **PASS**
 (`test/io_respond_to_winsize_no_console`, byte-identical to CRuby, manifest
@@ -4011,82 +4037,84 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,130 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
-REFUSED 6,889** expected (the 67-program `*respond_to*` subset measured
-**1 REFUSED -> PASS, 0 PASS lost, 0 new DIFF, 0 BUILDFAIL exposures** against
-the committed baseline; the driver's full run must confirm). Inventory still at
-**32 rows as committed (26 structural, 6 environmental, 0 fixable)**;
-`test_gc_root_fixed_param_arg`'s row is still OWED (iteration 30's
-REFUSED->DIFF exposure; measured cause: `Add`'s POLY ivars emit `@l : SpValue`,
-so its reader hands the BOX to `node.is_a?(Num)` and `visit` answers 0 -- the
-parked boxed-slot / class-value model) and is ADDED at the next adoption, NOT
-now: `crystal_diff_inventory.sh` with no args validates the rows against the
-committed baseline, which still calls that program REFUSED, so an early row
-fails the gate as a stale row. That is why the last run reads DIFF 33 against
-32 rows. Manifest **2,269 emitted / 9,159** after this rung (its delta is
-exactly the target program).
+Counts at HEAD: **PASS 2,132 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
+REFUSED 6,887** expected (manifest **2,271 emitted / 9,159**; this rung's delta
+is exactly its two target programs). The driver's last full run
+(`20261119-041012`) was taken BEFORE iterations 45 and 46 landed, so it must be
+re-run to confirm. Inventory still at **32 rows as committed (26 structural, 6
+environmental, 0 fixable)**; `test_gc_root_fixed_param_arg`'s row is still OWED
+(iteration 30's REFUSED->DIFF exposure; measured cause: `Add`'s POLY ivars emit
+`@l : SpValue`, so its reader hands the BOX to `node.is_a?(Num)` and `visit`
+answers 0 -- the parked boxed-slot / class-value model) and is ADDED at the next
+adoption, NOT now: `crystal_diff_inventory.sh` with no args validates the rows
+against the committed baseline, which still calls that program REFUSED, so an
+early row fails the gate as a stale row. That is why the last run reads DIFF 33
+against 32 rows.
 
-**Iteration 45 landed** `respond_to?` on a rescued exception:
-`test/respond_to_exception_own_class` REFUSED -> PASS, byte-identical. The
-analyzer types a `rescue => e` binding -- and a parameter called with one --
-`TY_EXCEPTION`, and the census arm stood down (a named refusal) as soon as any
-program exception class answered the name, because neither Exception's own
-surface nor the class a literal names is the answer for every runtime class the
-binding can hold. `cr_respond_exc_class` now answers that stand-down: it takes
-`cr_respond_to_static(TY_EXCEPTION, ...)` as the base (every exception class
-inherits Exception's surface, so a base answer of true needs no test at all),
-collects the emitted program exception classes that answer the name -- the same
-class filter iteration 793's zero-argument dispatch uses -- and emits that
-dispatch's runtime class test `(<tmp> = (recv); (<tmp>.is_a?(WidgetError) ||
-...))`; `is_a?` is the test a `when` arm performs, so one class covers its
-subclasses. When every class that holds the name holds it PRIVATELY the answer
-is the base for every runtime class too, which is what `e.respond_to?(:hidden)`
-needs (CRuby: false, and true only for the literal-`true` include_all form) --
-visibility comes from `comp_method_vis_in_chain`. Five gates, all on the new
-path only so no baselined PASS can newly refuse: the program owns
-`respond_to?`/`respond_to_missing?`; the receiver may be nil or emits an
-`SpValue`; a program MODULE defines the name while some exception class includes
-or prepends a module (`cr_respond_exc_mod_risk`, since
-`cr_class_answers_method`'s walk sees only the superclass chain); a class
-`undef`s the name; an answering class has no emitted name to test. Gate green:
-build, refusal gate, manifest, inventory, difference ledger agree=126 refuse=16
-diverge=0 with the new `respond_to_exception_class` expect_agree row. Probes
-and the five gates: `experiments/2026-11-19-respond-to-rescued-exception.md`.
-Iterations 42-44's respond_to? rungs keep their invariants below and their
-detail in the phase entry and `experiments/2026-11-18-respond-to-class-object.md`
-and `-io-surface.md`.
+**Iteration 46 landed** Ruby's `String#prepend`/`#concat` arity, plus the ivar
+link of a mutator chain: `test/issue_3339_zero_arg_string_mutators` and
+`test/string_append_chain_prepend` REFUSED -> PASS, both byte-identical to
+CRuby. Ruby takes any number of arguments and with NONE answers the receiver
+unchanged; Crystal's `SpStr` mutator takes exactly one and the immutable
+`String` has no `prepend`, so each shape was a named refusal with a lone
+program. The multi-argument form on a definite mutable String is
+`sp_mut_prepend_n` (one `concat` per argument, so each argument is converted
+Ruby's way); the zero-argument form is the RECEIVER EXPRESSION with no call --
+gated off any program that calls `freeze` (CRuby 4.0.9: `can't modify frozen
+String: "a"` for `+"a".freeze.concat`) and off a program defining either name,
+with the POLY/UNKNOWN receiver keeping `sp_prepend_none`, so the arms stay
+disjoint; and `cr_value_may_spstr` now answers a zero-argument read that is
+itself a mutator's receiver from `cr_scan_is_spstr`, which is what let
+`(@s << "x").prepend("p", "q")` reach the existing chain arm and answer the
+handle itself (`r.equal?(@s)` is true). The "may" predicate was extended and NOT
+`cr_value_is_spstr`, which also picks an `Array(SpStr)` element type. The
+368-program `prepend`/`<<`/`append`/`concat` subset gains exactly the two
+targets, 0 PASS regressions; its one REFUSED->BUILDFAIL row
+(`test_array_concat_frozen_misfit_fallback`) re-emits with HEAD's exact hash, so
+it predates this rung and is the next item below. Validate the family with
+`grep -rlE '\.prepend|\.concat|<<' test/*.rb`. Gate green: agree=126 refuse=16
+diverge=0, inventory clean. Probes and the hand-patch:
+`experiments/2026-11-19-string-prepend-arity.md`. Iterations 42-45's respond_to?
+rungs keep their invariants below and their detail in the phase entry and
+`experiments/2026-11-18-respond-to-class-object.md`, `-io-surface.md`,
+`2026-11-19-respond-to-rescued-exception.md`.
 
-**Item (iteration 46) -- Ruby's `String#prepend` arity and receiver surface**
-(two programs, each refused on EXACTLY ONE node, both REFUSED in the committed
-baseline). Measured at iteration 45's frontier survey
-(`/tmp/exp/obst` holds the per-program WHYS logs at this HEAD):
-- `test/issue_3339_zero_arg_string_mutators.rb` -- a zero-argument `prepend` on
-  a DEFINITE String (`f2 = "hello"; f2.prepend`). CRuby 4.0.9 PROBED: Ruby 4.0
-  takes ZERO arguments and answers self with NO mutation, so `"abc".prepend`
-  and `+"abc".prepend` both answer the receiver and raise nothing (the program
-  prints `"hello"` three times). The emitter already routes the zero-argument
-  form on a POLY/UNKNOWN receiver through `sp_prepend_none` (~33427) and the
-  `+"literal"` site reaches it; the DEFINITE String/SpStr receiver is the gap.
-  A no-op that answers its receiver once is EXACTLY Ruby for every String-ish
-  receiver -- the frozen bit and mutability do not matter when nothing is
-  written -- so emit the receiver expression alone (no helper). Keep the
-  `cr_user_method_ok` guard.
-- `test/string_append_chain_prepend.rb` -- a MULTI-argument `prepend` whose
-  receiver is a mutator call over an IVAR mutable String
-  (`@s = +"a"; (@s << "x").prepend("p", "q")`, and `r.equal?(@s)` must answer
-  true). `sp_mut_prepend_n` and its backwards-chain/snapshot semantics EXIST
-  (~33610, iteration 792) and the LOCAL form (`s = +"a"; (s << "x").prepend(...)`)
-  already reaches the arm, so the only gap is the maybe-SpStr predicate: it must
-  see a `<<`/`concat`/`prepend` CALL whose own receiver is a mutable-string IVAR
-  (`cr_scan_is_spstr` on `@s`), not just a local or a getter call.
-  Ruby prepends the arguments IN the order given (`s.prepend("p","q")` is
-  "pq"+s), which the existing backwards chain already spells.
-Gates to keep: a DEFINITE immutable String with a NON-zero argument count stays
-refused (that is the parked immutable-String mutation family, 73 sole-obstacle
-programs); a program that defines `prepend` keeps its own method
-(`cr_any_method_named`); an Array receiver keeps the `unshift` arm (~22861).
-Both shapes are refused TODAY, so no baselined PASS can newly refuse; validate
-with a `*prepend*`/`*shovel*`/`*append*` subset.
+**Item (iteration 47) -- close the parenthesis the frozen-array mutator arm
+forgets** (1 PASS, and it is this iteration's only status move outside the two
+targets: `test_array_concat_frozen_misfit_fallback` is a BUILDFAIL whose ONLY
+remaining error is `can't use variable name 'r' inside assignment to variable
+'r'`, re-emitted with HEAD's exact hash, so it predates this rung). The cause is
+measured: the `cr_frz_static_array_mutator` arm (src/codegen_crystal.c ~41584)
+emits `"("`, then the arguments and `SpFrz.raise_frz(...)`, and NO closing `)`.
+In STATEMENT position Crystal's parser still accepts that -- the following
+`rescue` clause is absorbed into the open paren, which is why the program's
+first half builds today -- but in VALUE position (`r = a.concat(src, arg)`) the
+open paren swallows the NEXT statement, so `p(r)` lands inside the assignment's
+expression and Crystal reports the name error. Hand-patched with one `)` after
+each of the two emitted raise expressions the program builds and prints
+BYTE-IDENTICAL to CRuby (`/tmp/exp/fm.cr` at the time of writing). The fix is to
+close the paren in the arm; validate it over every program that emits
+`SpFrz.raise_frz` (a `grep -rlE '\.freeze' test/*.rb` subset), because the
+unclosed paren is what makes the STATEMENT shape parse today -- the careful form
+is to close it and re-run those programs, not to assume the parser tolerates
+either. The larger sibling shape, not yet measured: Ruby's frozen bit on a
+CONTAINER ELEMENT (`xs = [+"a"]; xs[0].freeze; xs[0] << "x"`), which needs the
+run-time `SpFrz` registry rather than `cr_recv_is_frozen_str_value`/
+`cr_recv_is_frozen_string`, since those prove only an inline `<x>.freeze` or a
+single-write local.
+
+
+**Item (the big one) -- the immutable-String mutation family** (~73 sole-obstacle
+programs: the largest coherent bucket at this HEAD, and the reason
+`frozen?`/`freeze` on String/Range/Regexp stay refused). A receiver the emitter
+spells as a plain `String` but Ruby treats as mutable (`x = "a"; x << "b"`) is
+refused by name today. The named first slice, measured at iteration 45: let the
+`cr_scan_spstr_params`-style marking claim a DEFINITE `TY_STRING` local that a
+mutator call mutates, so the local is emitted as the shared `SpStr` buffer and
+the mutation is in place -- Ruby's aliasing (`y = x; x << "b"; p y`) then comes
+out right, which is also what the `Hash#[]=` mutable-value cluster (7 programs)
+waits on. Every earlier attempt there died on the identity of the stored VALUE,
+so start from a local with NO container store.
 
 **Residuals measured before iteration 44 (do not re-measure; still parked):**
 - The union-member respond_to? shapes are the PARKED union-member model:

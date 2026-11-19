@@ -3005,6 +3005,7 @@ static int cr_spstr_mutator(const char *n) {
 static int cr_value_mut_container(CrGen *g, int id);
 static int cr_value_reads_spstr(CrGen *g, int id);
 static int cr_read_is_spstr(CrGen *g, int recv);
+static int cr_read_may_spstr(CrGen *g, int recv);
 static int cr_str_elems_value(CrGen *g, int id, int depth);
 
 static int cr_value_is_spstr(CrGen *g, int id) {
@@ -3145,6 +3146,12 @@ static int cr_value_may_spstr(CrGen *g, int id) {
     const char *nm = nt_str(g->nt, id, "name");
     if (nm && (sp_streq(nm, "[]") || sp_streq(nm, "first") || sp_streq(nm, "last")))
       return cr_value_may_spstr(g, nt_ref(g->nt, id, "receiver"));
+    /* A Ruby String mutator ANSWERS its receiver, so the chained call
+       `(@s << "x")` may hold the mutable handle exactly when the slot it
+       mutates may: the mutator dispatch hands the SAME object back. */
+    if (nm && (sp_streq(nm, "<<") || sp_streq(nm, "concat") ||
+               sp_streq(nm, "prepend")))
+      return cr_read_may_spstr(g, nt_ref(g->nt, id, "receiver"));
   }
   if (k == NK_ArrayNode) {
     int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
@@ -33422,6 +33429,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, "sp_sort_any(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's `String#concat` and `String#prepend` read their arguments and THEN
+     mutate the receiver, so with NO argument there is nothing to write: the
+     call answers the receiver UNCHANGED (measured on CRuby 4.0.9 -- `s =
+     "abc"; p s.concat; p s.prepend; p s` is "abc" three times, and the same on
+     the mutable `+"abc"`). Crystal spells neither name at zero arguments
+     (`String#concat` needs one, and so does the emitted SpStr buffer), so the
+     call is emitted as its RECEIVER alone: evaluated once, and the very object
+     Ruby answers. Claimed only for a program that freezes nothing -- a frozen
+     String raises FrozenError even for this no-op form, and the frozen bit is
+     only partly modelled -- and only for a String-ish receiver, so an Array's
+     `concat`/`prepend` and a poly value keep their own paths. */
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "concat") || sp_streq(name, "prepend")) &&
+      !g->has_freeze_call && !cr_any_method_named(g, name) &&
+      (srt == TY_STRING || srt == TY_STRBUF ||
+       cr_ivar_read_is_spstr(g, recv) ||
+       cr_call_returns_spstr_ivar(g, recv))) {
+    cr_emit_recv(g, recv, b);
     return 1;
   }
   /* A zero-argument `prepend` on a POLY/UNKNOWN receiver (a `yield`, a mixed
