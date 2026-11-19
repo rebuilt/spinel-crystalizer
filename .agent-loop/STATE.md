@@ -4037,11 +4037,12 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Counts at HEAD: **PASS 2,133 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 104 /
-	REFUSED 6,887** expected (manifest **2,271 emitted / 9,159** -- iteration 47's
-	rung moves one program from BUILDFAIL to PASS, so nothing is newly emitted or
-	newly refused). The driver's last full run (`20261119-041012`) was taken BEFORE
-	iterations 45, 46 and 47 landed, so it must be re-run to confirm. Inventory
+	Counts at HEAD: **PASS 2,135 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 104 /
+	REFUSED 6,885** expected (manifest **2,273 emitted / 9,159** -- iteration 48's
+	rung moves two programs from REFUSED to PASS, so two are newly emitted and
+	nothing is newly refused). The driver's last full run (`20261119-041012`) was
+	taken BEFORE iterations 45, 46, 47 and 48 landed, so it must be re-run to
+	confirm. Inventory
 	still at **32 rows as committed (26 structural, 6 environmental, 0 fixable)**;
 	`test_gc_root_fixed_param_arg`'s row is still OWED (iteration 30's
 	REFUSED->DIFF exposure; measured cause: `Add`'s POLY ivars emit `@l : SpValue`,

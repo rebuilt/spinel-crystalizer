@@ -1479,6 +1479,7 @@ static int cr_param_is_poly_hash(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
 static TyKind cr_arg_param_type(CrGen *g, int id);
 static void cr_scan_spstr_params(CrGen *g);
+static int cr_local_write_is_mut_str(CrGen *g, int id, int val);
 static int cr_iter_returns_self(const char *n);
 static int cr_call_may_nil(CrGen *g, int call);
 static int cr_recv_is_spstr_slice(CrGen *g, int recv);
@@ -4660,7 +4661,12 @@ static void cr_scan_spstr_params(CrGen *g) {
       if (nt_kind(g->nt, id) != NK_LocalVariableWriteNode) continue;
       const char *n = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
-      if (!n || !cr_scan_is_spstr(g, val, &locals)) continue;
+      /* A local bound to the mutable buffer, or to a String literal the
+         analyzer promoted into that slot (`acc = ""; acc << line`), hands the
+         handle to a callee's `String | SpStr` parameter. */
+      if (!n || (!cr_scan_is_spstr(g, val, &locals) &&
+                 !cr_local_write_is_mut_str(g, id, val)))
+        continue;
       char key[192];
       cr_pin_scope_key(key, sizeof key, comp_scope_of(g->c, id), n);
       if (!nameset_has(&locals, key)) {
@@ -39454,6 +39460,97 @@ static int cr_node_file_freezes_lits(CrGen *g, int id) {
   return nt_file_frozen_lit(g->nt, (int)nt_int(g->nt, id, "node_file", 0));
 }
 
+/* Does the subtree read this local? (Used to see a value handed to a method
+   that could mutate it.) */
+static int cr_subtree_reads_local(CrGen *g, int id, const char *name, int depth) {
+  if (id < 0 || depth > 12) return 0;
+  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+    const char *rn = nt_str(g->nt, id, "name");
+    return rn && sp_streq(rn, name);
+  }
+  int nr = nt_num_refs(g->nt, id);
+  for (int i = 0; i < nr; i++)
+    if (cr_subtree_reads_local(g, nt_ref_at(g->nt, id, i), name, depth + 1)) return 1;
+  int na = nt_num_arrs(g->nt, id);
+  for (int i = 0; i < na; i++) {
+    int n = 0;
+    const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int k = 0; k < n; k++)
+      if (cr_subtree_reads_local(g, a[k], name, depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* Ruby treats a String literal as mutable (the corpus oracle runs CRuby without
+   `--enable-frozen-string-literal`), and the analyzer promotes the local that a
+   mutator names into its mutable-string slot (`LocalVar.type` becomes TY_STRBUF)
+   while the READ node keeps TY_STRING, so the receiver-typed refusal table reads
+   the accumulator `x = ""; x << line` as an immutable String. The Crystal emitter
+   gives that slot the shared buffer instead, which also makes Ruby's aliasing
+   come out right (`y = x; x << "b"; p y` prints "ab").
+   Claimed for the local the ANALYZER itself promotes, and only from a literal
+   value; refused where the program asks the object's IDENTITY -- the analyzer's
+   own handle demands (a container store, `equal?`) or an explicit freeze/clone --
+   because that is the parked shared-handle model. */
+static int cr_local_write_is_mut_str(CrGen *g, int id, int val) {
+  if (val < 0) return 0;
+  NodeKind vk = nt_kind(g->nt, val);
+  if (vk != NK_StringNode && vk != NK_InterpolatedStringNode) return 0;
+  /* The pragma decides Ruby's answer: with `# frozen_string_literal: true` the
+     literal IS frozen and `x << "b"` raises FrozenError, which this arm does not
+     model; without it the oracle's literal is mutable. */
+  if (vk == NK_StringNode && cr_node_file_freezes_lits(g, val)) return 0;
+  const char *name = nt_str(g->nt, id, "name");
+  Scope *sc = name ? comp_scope_of(g->c, id) : NULL;
+  LocalVar *lv = name && sc ? scope_local(sc, name) : NULL;
+  if (!lv || lv->type != TY_STRBUF) return 0;
+  if (!cr_local_mutated_string(g, sc, name)) return 0;
+  /* Every write must be a literal this arm can spell as the buffer: a rebind to
+     any other value would assign a Crystal String into the SpStr slot. */
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, name) || comp_scope_of(g->c, w) != sc) continue;
+    int wv = nt_ref(g->nt, w, "value");
+    NodeKind wk = wv >= 0 ? nt_kind(g->nt, wv) : (NodeKind)0;
+    if (wk != NK_StringNode && wk != NK_InterpolatedStringNode) return 0;
+    if (wk == NK_StringNode && cr_node_file_freezes_lits(g, wv)) return 0;
+  }
+  for (int o = 0; o < g->nt->count; o++) {
+    if (nt_kind(g->nt, o) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, o, "name");
+    if (!rn || !sp_streq(rn, name)) continue;
+    /* "hand out the live object": a read the analyzer marked because its value
+       must stay ONE object with the mutated local. */
+    if (g->c->strbuf_box[o] || g->c->strbuf_handle_demand[o]) return 0;
+  }
+  for (int o = 0; o < g->nt->count; o++) {
+    if (nt_kind(g->nt, o) != NK_CallNode) continue;
+    const char *mn = nt_str(g->nt, o, "name");
+    if (!mn || !(sp_streq(mn, "freeze") || sp_streq(mn, "clone"))) continue;
+    int r = nt_ref(g->nt, o, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (rn && sp_streq(rn, name)) return 0;
+  }
+  /* A value handed to a PROGRAM method as an argument: that method may mutate
+     its parameter (`def f(x); x << "b"; end; s = "a"; f(s); p s` answers "ab"),
+     and the parameter widening that would keep one object is the parked byref
+     rung, so the copy this arm spells would answer silently wrong. */
+  for (int o = 0; o < g->nt->count; o++) {
+    if (nt_kind(g->nt, o) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, o, "name");
+    if (!cn || !cr_program_defines_method(g, cn)) continue;
+    int args = nt_ref(g->nt, o, "arguments");
+    if (args < 0 || !sp_streq(nt_type(g->nt, args), "ArgumentsNode")) continue;
+    int an = 0;
+    const int *av = nt_arr(g->nt, args, "arguments", &an);
+    for (int i = 0; i < an; i++)
+      if (cr_subtree_reads_local(g, av[i], name, 0)) return 0;
+  }
+  return 1;
+}
+
 static int cr_str_frozen_static(CrGen *g, int id, int depth) {
   if (id < 0 || depth > 6) return -1;
   NodeKind k = nt_kind(g->nt, id);
@@ -42624,6 +42721,18 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           nameset_add(&g->spstr_locals, name);
           return;
         }
+      }
+      /* A String literal (or interpolation) bound to a local the analyzer
+         promotes to its mutable-string slot: Ruby mutates that object in place,
+         so the slot is the shared buffer, not Crystal's immutable String. */
+      if (name && cr_local_write_is_mut_str(g, id, val)) {
+        cr_indent(b, indent);
+        buf_printf(b, "%s = SpStr.wrap(", cr_local(name));
+        cr_emit_expr(g, val, b);
+        buf_puts(b, ")\n");
+        nameset_add(&g->locals, name);
+        nameset_add(&g->spstr_locals, name);
+        return;
       }
       /* Track the Ruby-mutable String shapes so a later read can use SpStr's
          mutation methods without tripping the String-immutability gate. */

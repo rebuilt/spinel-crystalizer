@@ -73,9 +73,12 @@ expect_refuse "method 'start' is not available on this receiver" 'x = GC.start; 
 expect_refuse "method 'stat' is not available on this receiver"  'p GC.stat'
 expect_refuse "method 'value' is not available on this receiver" 'Thread.new { 1 }.value'
 expect_refuse "method 'locked?' is not available on this receiver" 'm = Mutex.new; p m.locked?'
-# String is immutable, so the in-place append has no Crystal form...
-expect_refuse "method '<<' is not available on this receiver" 's = "a"; s << "b"'
-# ...while the same name on an Array is fine, so the rule must be receiver-aware.
+# A String literal a mutator names becomes the shared mutable buffer (the corpus
+# oracle runs CRuby without `--enable-frozen-string-literal`), but a container
+# ELEMENT keeps the refusal: handing the live object out of a slot is the parked
+# mutable-String value model.
+expect_refuse "method '<<' is not available on this receiver" 's = "a"; [s][0] << "b"'
+# ...while the same name on an Array is fine, so the rule is receiver-aware.
 if ! "$SPINEL" --target crystal -e 'a = [1]; a << 2' -S >/dev/null 2>&1; then
   echo "FAIL: Array#<< was refused; the rule must be per-receiver, not per-name"
   ok=0

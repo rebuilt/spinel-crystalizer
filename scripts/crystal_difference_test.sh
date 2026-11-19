@@ -286,6 +286,16 @@ expect_agree "index_nil_on_miss" 'h = {a: 1}; p h[:b]'
 # are char literals in Crystal); backslashes are re-escaped so \n stays literal.
 expect_agree "string_quoting" "p 'abc'"
 
+# A Ruby String literal is the object `<<` mutates in place, so the local a
+# mutator names is the shared buffer: the append is visible through every name
+# that holds the same object, and `puts` keeps Ruby's trailing-newline rule.
+expect_agree "string_literal_mutable_local" 's = "a"; t = s
+s << "b"
+s << "c"
+p t
+p s
+puts s'
+
 # attr_accessor/reader/writer become property/getter/setter; we emit explicit
 # def/def x= methods, and a call to the generated accessor (c.x / c.x = v) must
 # resolve against the class's readers[]/writers[], not just its def scopes.

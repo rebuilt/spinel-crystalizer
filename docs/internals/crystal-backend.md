@@ -24772,3 +24772,51 @@ on a CONTAINER ELEMENT (`xs = [+"a"]; xs[0].freeze; xs[0] << "x"`), which needs
 the run-time `SpFrz` registry rather than the static `cr_recv_is_frozen_str*`
 proofs. `experiments/2026-11-19-frozen-array-raise-paren.md` records the build
 error, the hand-patch, the raise-site census and the subset run.
+
+## Phase n5a: a String literal the analyzer promotes becomes the buffer (2026-11-19)
+
+`acc = ""; acc << line` was refused as `method '<<' is not available on this
+receiver (Crystal's String is immutable ...)`, and the census called it a rung:
+105 programs carry that reason as their FIRST obstacle, 71 as their ONLY one.
+The analyzer already decides the shape -- `src/analyze.c` ~52306 promotes the
+local a mutator names to `TY_STRBUF` (excluding a reassigning mutator, a cell,
+or a byref parameter) while the READ node keeps `TY_STRING`, and that stale read
+type is exactly why the receiver-typed refusal table fires. The emitter now
+reads the analyzer's own decision: `cr_local_write_is_mut_str` claims the local
+write only when the value is a `StringNode`/`InterpolatedStringNode`, the file
+carries no `# frozen_string_literal: true` (there CRuby itself freezes, because
+it honours a pragma inside the file it runs), the local is promoted and
+`cr_local_mutated_string` agrees, EVERY write of it is such a literal (a rebind
+would assign a Crystal String into the `SpStr` slot), and nothing asks the
+object's identity -- no read carries `strbuf_box`/`strbuf_handle_demand`, no
+`freeze`/`clone` names it, and it is not an argument of a program-defined
+method (`cr_program_defines_method` + `cr_subtree_reads_local`: that method may
+mutate its parameter, and the parameter widening that would keep one object is
+the parked byref rung, so the copy this arm spells would answer silently wrong).
+The write emits `s = SpStr.wrap("a")`; `SpStr` is a Crystal `class`, so an alias
+shares the buffer and Ruby's shared-mutation answer comes out right for free
+(`s = "a"; t = s; s << "b"; p t` is `"ab"` in both languages). Oracle note:
+`crystal_corpus.sh` runs plain `$RUBY "$f"`, so a literal is mutable there --
+the policy iteration 815 already landed for `String#clear`; the two programs
+this slice newly emits carry no pragma, and `test_frozen_string_literal_default`'s
+`.expected` pins the C backend's always-frozen answer, which the corpus ledger
+does not read.
+2 REFUSED -> PASS (`test/frozen_string_literal_default`,
+`test/frozen_string_literal_per_file`) with a manifest delta of exactly 3
+programs (those two plus `test_issue_3339_zero_arg_string_mutators`, re-emitted
+and still PASS): 2,273 emitted / 9,159, and a 3-program corpus run reports 3
+PASS. 0 PASS regressions, 0 new DIFF, 0 BUILDFAIL exposures. The rejection
+ledger's pin `'s = "a"; s << "b"'` was retired -- the behaviour it pinned is
+now supported -- and moved to the shape that still refuses
+(`'s = "a"; [s][0] << "b"'`, the container element), with a new `expect_agree
+string_literal_mutable_local` ledger row pinning the supported behaviour. Gate
+green: agree=127 refuse=16 diverge=0, inventory 32 rows clean. Counts at HEAD:
+PASS 2,135 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,885 expected
+(manifest 2,273 emitted / 9,159 -- two programs newly emitted). The bucket's
+remaining 72 sole-obstacle programs are NOT literal-bound locals: ivars
+(`@b << "!"`), container elements (`@values["name"] << "!"`, `a1[0] << "1"`),
+method parameters (`str << "line"`) and block parameters (`e << "."`) -- the
+parked mutable-String value model, mapped in
+`experiments/2026-11-19-string-literal-mutable-local.md`, which also records
+the pre-existing byref divergence that `def f(x); x << "b"; end; s = "a"; f(s)`
+reproduces.
