@@ -41599,6 +41599,13 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     buf_puts(b, ")}: #{");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".inspect}\")");
+    /* The group must CLOSE: an open paren swallows the rest of the enclosing
+       body, so in statement position Crystal absorbed the following `rescue`
+       clause (which is why the shape appeared to build) and in value position
+       it pulled the NEXT statement into the assignment -- `r = (...)` then
+       parsed `p(r)` inside it and reported "can't use variable name 'r' inside
+       assignment to variable 'r'". */
+    buf_puts(b, ")");
     g->recv_call_name = saved;
     return;
   }

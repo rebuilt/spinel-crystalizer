@@ -24741,3 +24741,34 @@ REFUSED 6,887 expected (manifest 2,271 emitted / 9,159).
 `experiments/2026-11-19-string-prepend-arity.md` records the CRuby probes, the
 non-building zero-argument calls, and the hand-patch that showed the ivar scan
 was the chain's only missing fact.
+
+The frozen-array mutator's raise closes its parenthesis (iteration 47). The
+container-freeze arm `cr_frz_static_array_mutator` spells a mutation of an Array
+the program has proven frozen as the raise itself -- `(arg0; arg1;
+SpFrz.raise_frz(recv, "…")` -- and never emitted the closing `)`. Crystal's
+parser tolerates an open group only because it keeps swallowing input: in
+STATEMENT position the following `rescue` clause is absorbed into it, which is
+why the shape appeared to build, and in VALUE position `r = a.concat(src, arg)`
+pulls the NEXT statement into the assignment's expression, so `p(r)` lands
+inside it and Crystal reports `can't use variable name 'r' inside assignment to
+variable 'r'`. The sibling frozen-raise arms (`slice!`, the String mutators)
+already spell `(begin; …; end)` and close correctly; the array arm was the only
+one that did not. With that one `)`
+`test/array_concat_frozen_misfit_fallback` builds and prints byte-identical to
+CRuby -- `FrozenError` in both the statement and the value form, with the
+argument effects (the `to_ary` conversion, then the side-effecting argument)
+running first, `[:conversion, :argument]` both times, and the array unchanged.
+The census says the fix is exactly as wide as it looks: of the 2,271 emitted
+programs, 14 emit an `SpFrz.raise_frz` site at all and exactly ONE reaches the
+array arm (two sites), and the manifest delta is that one program, so no other
+verdict can move. A 45-program subset of the family -- every program that emits
+the site, plus every emitted program mentioning `.freeze` -- reports 45 PASS,
+the target the only transition. 1 BUILDFAIL -> PASS, 0 PASS regressions, 0 new
+DIFF. Gate green: agree=126 refuse=16 diverge=0, inventory 32 rows clean,
+manifest ok. Counts at HEAD: PASS 2,133 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 104 /
+REFUSED 6,887 expected (manifest 2,271 emitted / 9,159 -- nothing is newly
+emitted or newly refused). Measured and left for its own rung: Ruby's frozen bit
+on a CONTAINER ELEMENT (`xs = [+"a"]; xs[0].freeze; xs[0] << "x"`), which needs
+the run-time `SpFrz` registry rather than the static `cr_recv_is_frozen_str*`
+proofs. `experiments/2026-11-19-frozen-array-raise-paren.md` records the build
+error, the hand-patch, the raise-site census and the subset run.
