@@ -4089,7 +4089,10 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 	Counts at HEAD: **PASS 2,138 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
-	REFUSED 6,881** expected. **Phase n5d landed** the `String | SpStr` receiver
+	REFUSED 6,881** expected -- **phase n5e** changed no count: its manifest delta
+	is ZERO programs (measured, see below), so the guard it lands is a ledger case,
+	`mutable_string_statement_index_write`, and the ledger reads agree=129
+	refuse=16 diverge=0. **Phase n5d landed** the `String | SpStr` receiver
 	on the index-write helpers: `sp_mut_aset`'s four shapes (integer index with
 	Ruby's bounds check naming the ORIGINAL index, the `(start, length)` pair,
 	the String key, the Range) each gained a `s : String | SpStr` arm that
@@ -4137,18 +4140,30 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	REFUSED, so an early row fails the gate as a stale row. That is why the last
 	run reads DIFF 33 (post-n5c) against 32 rows.
 
-	**Item (next in this family, measured at phase n5d) -- the String/Range-key
-	`[]=` in STATEMENT position on a union receiver.** The 2-argument `[]=` arm
-	sends a String or Range key through `sp_mut_aset` only in VALUE position
-	("the statement form keeps the native spelling"), so a statement
-	`c.name["z"] = "Q"` still emits `c.name()["z"] = "Q"` and dies with
-	`undefined method '[]=' for String (compile-time type is (SpStr | String))`.
-	The helper arms it needs are now in place (n5d), and in statement position
-	the answer is discarded, so `sp_mut_aset(recv, key, value)` is exactly right
-	there too; the gate is "the emitted receiver is not a definite SpStr"
-	(`cr_read_is_spstr`/`cr_value_is_spstr` both false) so a definite handle
-	keeps its native spelling. Size it from the manifest delta before landing --
-	this is the emitter-site half of a rung whose runtime half already exists.
+	**Phase n5e landed** that statement arm: the 2-argument `[]=` arm routes a
+	String or Range key through `sp_mut_aset` in STATEMENT position too when the
+	emitted receiver is not a definite `SpStr`, so `c.name["el"] = "IP"` emits
+	`sp_mut_aset(c.name(), "el", "IP")` and `f.n[(0..1)] = "XX"` emits
+	`sp_mut_aset(f.n(), (0_i64..1_i64), "XX")` (both probed byte-identical to
+	CRuby; a definite handle, `s = +"abc"; s["b"] = "X"`, keeps the native
+	spelling). **Sizing: the manifest delta is EMPTY -- 0 changed programs -- with
+	or without the definite-`SpStr` gate**, so the corpus emits this statement
+	shape nowhere and the fix is latent (before it, such a program did not
+	compile). Keep the gate; do not claim this arm buys PASSes.
+	`experiments/2026-11-19-statement-index-write-union-receiver.md`.
+
+	**Item -- the POLY / array-element receiver `[]=` and `<<` that is
+	`test/string_index_assign_through_reader.rb`'s last blocker.** Its line 36,
+	`[P.new, Q.new].each { |o| o.label[0] = "T" }`, refuses with "method '[]=' on
+	a String is not available (Crystal's String is immutable and has no [])" --
+	its every other line is now an n5d/n5e shape. Probes `uni3.rb`/`uni4.rb` (in
+	the n5e note) show the same refusal for a poly local and for a union
+	PARAMETER receiver, and for `<<` as well as `[]=`: the gap is a mutator call
+	whose receiver is a POLY/unknown read, i.e. the parked per-member runtime
+	`case` (BLOCKERS: the emitter does not know the emitted union's MEMBER LIST).
+	Cheapest discriminating step: find or carry the member list for a
+	`String | SpStr | user-object` receiver, and probe ONE `case` arm per member
+	on that single statement before touching the emitter's refusal.
 
 	**Item -- the rest of the immutable-String family** (74 sole-obstacle
 	programs left after phase n5b; the bucket map is in the n5b note). The ones

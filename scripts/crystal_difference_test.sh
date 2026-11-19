@@ -1595,6 +1595,27 @@ p x
 p(c.name["z"] = "Q")
 p x.equal?(c.name), x'
 
+# The same store in STATEMENT position, where the answer is discarded. The
+# String-key and Range forms on the union receiver have no Crystal []= at all
+# (the call resolves on the union and String has no such method), so they take
+# the helper there too; a DEFINITE handle -- a mutable local -- keeps its native
+# spelling, and both names still see one mutated object.
+expect_agree "mutable_string_statement_index_write" 'class C
+  attr_reader :name
+  def initialize
+    @name = +"hello"
+  end
+end
+c = C.new
+x = c.name
+c.name["el"] = "IP"
+p x, c.name
+c.name[0..1] = "HH"
+p x, x.equal?(c.name)
+s = +"ab"
+s["a"] = "Z"
+p s'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

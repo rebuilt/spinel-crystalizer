@@ -24946,3 +24946,34 @@ Range key in statement position** still emits the native `recv[key] = v`, which
 does not compile on the union — routing that statement arm through the (now
 union-capable) helper is its own rung. Probe, the class-gate measurement and the
 11-program run: `experiments/2026-11-19-mut-aset-union-receiver.md`.
+
+## Phase n5e: the statement-position String/Range `[]=` on the union receiver (0 PASS, 2026-11-19)
+
+n5d left its own next rung named: the 2-argument `[]=` arm sent a String or Range
+key through `sp_mut_aset` **only in value position**, on the reasoning that the
+helper answers `String | SpStr` where Ruby answers the assigned value — true in
+value position, irrelevant in a statement. So
+
+    c.name["el"] = "IP"
+
+still emitted `c.name()["el"] = "IP"` and died with `undefined method '[]=' for
+String (compile-time type is (SpStr | String))`: a union of two receivers whose
+`[]=` take different key types has no Crystal spelling at all. The arm now takes
+the helper whenever the emitted receiver is not a definite `SpStr`
+(`cr_read_is_spstr`/`cr_value_is_spstr` both false), so the union gets
+`sp_mut_aset(c.name(), "el", "IP")` — its `is_a?(SpStr)` dispatch, Ruby's bounds
+and `IndexError` semantics, and Ruby's `NoMethodError` for the immutable arm —
+while a definite handle keeps its native `s["b"] = "X"`.
+
+Sizing said the corpus never emits this statement shape: re-emitting all 9,159
+programs with the new binary gives an **empty manifest diff**, with or without the
+definite-`SpStr` gate (kept, since it costs nothing). The change is therefore
+latent — it stops the emitter writing Crystal that cannot compile — and its
+regression guard is a new ledger case, `mutable_string_statement_index_write`,
+which compiles the String-key and Range-key statements on a reader-backed union
+receiver beside a definite-handle write. **0 PASS gained, 0 PASS lost, 0 new
+DIFF**; ledger agree=129 refuse=16 diverge=0, reject gate PASS, inventory clean at
+32 rows. `test/string_index_assign_through_reader.rb`, the corpus program that
+does contain the statement, stays REFUSED at its own earlier seam — line 36's
+`o.label[0] = "T"` over an array-element/POLY receiver, the parked per-member
+dispatch (`experiments/2026-11-19-statement-index-write-union-receiver.md`).

@@ -25503,10 +25503,18 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
          (`p(w["bc"] = "XY")` prints "XY"), while Crystal's SpStr#[]= answers
          the underlying buffer. In VALUE position the store goes through the
          helper, which evaluates receiver, key and value once in Ruby's order
-         (receiver, key, value) and answers the value; the statement form keeps
-         the native spelling. */
+         (receiver, key, value) and answers the value; a DEFINITE handle in
+         statement position keeps the native spelling. A receiver the emitter
+         spells `String | SpStr` (the ivar or parameter slot that also holds an
+         immutable String) has no Crystal `[]=` at all -- the call resolves on
+         the union and the String arm has no such method -- so the statement
+         form takes the helper there as well: its answer is discarded, the
+         helper dispatches the handle at run time, and Ruby's answer for the
+         immutable arm is the raise the helper carries. */
       TyKind kt = comp_ntype(g->c, argv[0]);
-      if (g->cur_ctx.value && (kt == TY_STRING || kt == TY_RANGE)) {
+      if ((kt == TY_STRING || kt == TY_RANGE) &&
+          (g->cur_ctx.value ||
+           !(cr_read_is_spstr(g, recv) || cr_value_is_spstr(g, recv)))) {
         g->uses_mut_aset = 1;
         buf_puts(b, "sp_mut_aset(");
         cr_emit_recv(g, recv, b);
