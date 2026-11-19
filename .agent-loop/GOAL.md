@@ -3204,6 +3204,22 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       0 PASS lost, 0 new DIFF, 0 BUILDFAIL exposures, so HEAD reads
       **PASS 2,128 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,891
       expected** (manifest 2,267 emitted / 9,159; gate green, agree=124).
+      Iteration 44 lands the IO handle: `respond_to?` on a receiver
+      `cr_recv_is_plain_io` PROVES is a Ruby IO (the three stdio streams with no
+      write to them, `IO.new`/`open`/`for_fd`/`popen`/`sysopen`, an `IO.pipe` end
+      including the `r, w = IO.pipe` multi-assign target, a single-write local
+      bound to one) answers the MEASURED surface — `cr_io_own_method_names`(77)
+      ∪ `cr_enum_method_names`(61) ∪ Object's public surface, every name checked
+      against the corpus's CRuby 4.0.9 — statically for a literal name and
+      through the gated `sp_io_respond_to` table for a computed one, while
+      File/StringIO/ARGF/sockets, which share the analyzer's one `TY_IO` kind,
+      keep their refusal; the io/console stand-down reads the loader's registry
+      (`sp_feature_required`), because a require leaves no node in the table —
+      **1 REFUSED→PASS** (`io_respond_to_winsize_no_console`) over a one-program
+      manifest delta, 0 PASS lost, 0 new DIFF, 0 exposures, so HEAD reads **PASS
+      2,129 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,890 expected**
+      (manifest 2,268 emitted; gate green, agree=125 with the new
+      `respond_to_io_surface` ledger row).
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

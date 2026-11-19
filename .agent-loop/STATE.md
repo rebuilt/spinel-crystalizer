@@ -1,5 +1,32 @@
 # Loop state
 
+Last updated: 2026-11-18 (driver iteration 44 of this loop run -- **respond_to?
+on a plain IO handle**): 1 REFUSED -> **PASS**
+(`test/io_respond_to_winsize_no_console`, byte-identical to CRuby, manifest
+delta exactly that program), 0 PASS lost, 0 new DIFF, 0 BUILDFAIL exposures.
+No census carries Ruby's IO instance surface -- `builtin_arity.inc`'s 14 "IO"
+rows are class methods and the instance rows are keyed "File" (missing 18 of
+IO's own methods, adding File's) -- so `cr_respond_io_static` answers a literal
+name from the MEASURED lists `cr_io_own_method_names`(77) +
+`cr_enum_method_names`(61) + Object's public surface (each name checked against
+the corpus's CRuby 4.0.9 on a pipe end), a computed name goes through the gated
+`sp_io_respond_to`/`SpRespondIO` runtime table, and `cr_recv_is_plain_io`
+claims only handles the emitter PROVES are Ruby IO -- stdio with no write to
+them, `IO.new`/`open`/`for_fd`/`popen`/`sysopen`, an `IO.pipe` end (the masgn
+target through the new `cr_local_masgn_write_value`), or a single-write local
+bound to one -- because File/StringIO/ARGF/sockets share the analyzer's one
+`TY_IO` kind. A program that requires "io/console" keeps the refusal, and the
+stand-down had to move to the loader's registry (`sp_feature_required`): the
+require leaves NO node in the table, so the node walk could never fire and the
+probe shipped `false` where CRuby answers `true`. Gate green (agree=125
+refuse=16 diverge=0, new `respond_to_io_surface` expect_agree row); the
+17-program IO/`respond_to?` subset shows exactly the one move. Counts at HEAD:
+**PASS 2,129 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,890** expected,
+manifest **2,268 emitted / 9,159**. The union-member shapes, the
+program-override value model, the per-class exception dispatch (the next item)
+and the class-value model stay refused on their named seams -- see
+`experiments/2026-11-18-respond-to-io-surface.md`.
+
 Last updated: 2026-11-18 (driver iteration 42 of this loop run -- **respond_to?
 on a builtin receiver, from CRuby's own census**): 9 REFUSED -> **PASS** over
 the 237-program respond_to? family subset (`test_respond_to_primitive`,
@@ -3984,89 +4011,67 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,128 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
-REFUSED 6,891** expected (the 41-program class-object respond_to? bucket
-subset measured **6 REFUSED -> PASS, 0 PASS lost, 0 new DIFF, 0 BUILDFAIL
-exposures** against the committed baseline; the driver's full run must
-confirm). Inventory still at **32 rows as committed (26 structural, 6
-environmental, 0 fixable)**; `test_gc_root_fixed_param_arg`'s row is still
-OWED (the iteration-30 REFUSED->DIFF exposure) and is ADDED at the next
-adoption -- which is why the last run reads DIFF 33 against 32 rows. Manifest
-**2,267 emitted / 9,159** after this rung.
+Counts at HEAD: **PASS 2,129 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
+REFUSED 6,890** expected (the 17-program IO-and-`respond_to?` subset measured
+**1 REFUSED -> PASS, 0 PASS lost, 0 new DIFF, 0 BUILDFAIL exposures** against
+the committed baseline; the driver's full run must confirm). Inventory still at
+**32 rows as committed (26 structural, 6 environmental, 0 fixable)**;
+`test_gc_root_fixed_param_arg`'s row is still OWED (the iteration-30
+REFUSED->DIFF exposure) and is ADDED at the next adoption -- which is why the
+last run reads DIFF 33 against 32 rows. Manifest **2,268 emitted / 9,159** after
+this rung (its delta is exactly the target program).
 
-**Iteration 43 landed** `respond_to?(:literal)` on a CLASS-VALUE receiver (see
-`experiments/2026-11-18-respond-to-class-object.md`, every answer measured
-against the corpus's CRuby first): `cr_respond_class_static` answers a peeled
-ConstantReadNode/ConstantPathNode receiver -- a class VALUE in a local or a
-container stays the parked class-value model -- from the three facts
-(Struct.new true / Struct.members FALSE / Data.define / Symbol.all_symbols),
-the program's own cmethod chain through `comp_cmethod_in_chain` with
-`comp_cmethod_vis_declared` visibility (module_function rows, `def Klass.m`,
-`class << self` attr reader/writer via the exported `comp_is_sg_reader`/
-`comp_is_sg_writer`) plus a program Struct/Data class object's `members`,
-the builtin cmethod census INCLUDED AS DATA from `builtin_arity.inc`'s BAC
-rows (keyed by name, so a program reopen answers the builtin's own),
-`class_only_method` as `!is_module`, the universal Class/Module surface,
-Object's public surface and a program method on Object, and to include_all
-the RECEIVER-kind's private list (the OTHER kind's is CRuby's exact false),
-Object's private surface and every top-level def. A miss is exact false for a
-PROGRAM class; for a CORE receiver it is false only where CRuby's own
-`singleton_methods(false)` is covered -- MEASURED, the whitelist is
-String/Integer/Float/Array/Range/Symbol/Mutex/Comparable/Enumerable/
-Struct/Data/Time/NilClass/TrueClass/FalseClass/MatchData/Rational/Queue/
-Proc/Object (`cr_respond_class_complete`) -- and every other core receiver
-(Hash, Fiber, Thread, Kernel, Math, IO, Process, GC, Regexp, Random, Dir,
-File, Exception, Enumerator, Complex, Warning-no-row) keeps the named refusal,
-because the BAC rows are NOT a complete cmethod census (Hash's
-`ruby2_keywords_hash`, Fiber's `blocking?`, Math's `expm1` are real but
-absent). The three Class-surface helpers are EXPORTED from codegen_call.c
-(`class_object_universal_method`, `class_only_method`,
-`class_object_private_method`) rather than duplicated. `GC.count` /
-`GC.total_time` are NAMED refusals now (Crystal's `GC.stats` has heap sizes
-only, no collections counter, no GC time -- measured), so gc_count /
-gc_total_time stay REFUSED instead of building into
-`undefined method 'count' for GC:Module`. The 6 gains are
-`test_core_class_respond_to_private`, `test_respond_to_struct_data` (the two
-sole-obstacle targets) plus `test_respond_to_class_builtins`,
-`test_respond_to_core_class_and_module`,
-`test_respond_to_core_class_surface`, `test_respond_to_def_self_method`;
-`class_named_like_monitor` (a stdlib Monitor VALUE) and
-`object_new_singleton_reopened_object` (both halves non-constant receivers)
-keep their refusals. `make test` after the codegen_call.c export shows ONLY
-rbs-seed-test's `untyped_recv_string_surface` failing, reproduced IDENTICALLY
-at HEAD with the change stashed (pre-existing; recorded in the commit).
-Gate green (agree=124 refuse=16 diverge=0, with the new
-`respond_to_literal_class_object` expect_agree ledger row).
+**Iteration 44 landed** `respond_to?` on a plain IO handle:
+`test/io_respond_to_winsize_no_console` REFUSED -> PASS, byte-identical. No
+census carries Ruby's IO instance surface (the 14 `"IO"` rows in
+`builtin_arity.inc` are all CLASS methods and the instance rows live under
+`"File"`, which lacks 18 of IO's own methods and adds File's), so
+`cr_respond_io_static` answers a LITERAL name from the measured
+`cr_io_own_method_names` (77) + `cr_enum_method_names` (61) + Object's public
+surface -- every name checked individually against the corpus's CRuby 4.0.9 on
+a pipe end, 0 mismatches over the whole candidate universe; the include_all
+answer is completed by Object's private surface (IO's own two privates are
+Object's). A COMPUTED name goes through the gated `sp_io_respond_to(io : IO,
+name : String)` over the emitted `SpRespondIO` table (the same lists, appended
+only when used), claimed only for a one-argument call whose name is provably a
+Symbol or String (`cr_respond_name_is_symbolish` -- Ruby converts with
+`to_str`), and stood down by `cr_io_respond_runtime_ok` for a program that
+reopens IO or defines a method on Object, because a name table cannot carry
+what the program adds. `cr_recv_is_plain_io` is the honesty gate -- `TY_IO` is
+ONE analyzer kind for File, StringIO, ARGF and sockets too -- claiming only the
+three stdio streams (constant or global, with no write to them anywhere),
+`IO.new`/`open`/`for_fd`/`popen`/`sysopen`, an `IO.pipe` end (the `pair[1]`
+form, `IO.pipe[i]`/`.first`, and the `r, w = IO.pipe` multi-assign target
+through the new `cr_local_masgn_write_value`, since a MultiWriteNode records no
+LocalVariableWriteNode), and a single-write local bound to one of those, to
+depth 3. Two programs really change the answer and keep the call's named
+refusal: one defining its own `respond_to?`, and one requiring `"io/console"`,
+whose hooks (`winsize`, `winsize=`, `raw`, `cooked`, `getch`, `noecho`, ...)
+are false until it loads and true after (measured) -- and that require leaves
+NO node in the table (the parse stage resolves it into the load graph), so the
+stand-down is the loader's registry: `sp_feature_required("io/console")`, the
+same fact the analyzer reads for `winsize`. Gate green: build, refusal gate,
+manifest, inventory, difference ledger agree=125 refuse=16 diverge=0 with the
+new `respond_to_io_surface` expect_agree row. Probes, the surface measurement
+and the io/console node-table finding:
+`experiments/2026-11-18-respond-to-io-surface.md`. Iterations 42-43's
+respond_to? rungs keep their invariants below and their detail in the phase
+entry and `experiments/2026-11-18-respond-to-class-object.md`.
 
-**Item (iteration 44) -- the IO respond_to? surface
-(`test/io_respond_to_winsize_no_console`, the last measured respond_to?
-family singleton).** The oracle is `[false, false]` twice: `winsize` and
-`winsize=` answer false on a pipe and on `$stdout` (the corpus's CRuby has
-no io/console required). The refusal today: the census arm maps no IO kind
-(`cr_respond_kind_cls` returns NULL for TY_IO; the facts rows are keyed
-"File" without IO's own ~77 methods). TWO pieces, sharing one hand-verified
-IO instance-surface list in the style of `cr_dir_known_method` (verify each
-name against the corpus's CRuby; deny the io/console hooks `winsize`/
-`winsize=`/`raw`/`cooked`/...): (1) the static census -- extend
-`cr_respond_kind_cls`/the census arm to a hand-verified IO list for the
-LITERAL-name lines (`r.respond_to?(:winsize)`); (2) the RUNTIME-name line
-`%i[winsize winsize=].map { |m| $stdout.respond_to?(m) }` -- `$stdout` is
-not boxed, so it needs a gated `sp_respond_io(recv, name)` dispatch (or an
-IO arm of the existing `sp_respond_any` keyed by the same list), and a
-`Symbol.all_symbols`-style `%i[]` iteration that stays in the subset. PROBE
-FIRST: check what the emitter currently emits for `$stdout` (iteration 214
-maps it to Crystal's STDOUT) and whether `%i[...].map` is already claimed;
-also confirm the pipe tuple (`IO.pipe` is iteration 536's) still builds
-with the two new arms. If the runtime-name piece is not reachable, land the
-static piece alone and record the rest as the measured remainder. The
-ALTERNATIVE item (sized, one program) is `respond_to_exception_own_class`:
-the per-class runtime exception dispatch in the iteration-793 style --
-`e.respond_to?` on a rescued exception answered by a per-program-exception
-`case` (its own methods, `comp_cmethod_vis_declared`-style private rules,
-message always true), with the builtin exception classes answering the
-builtin arms; `test/respond_to_exception_own_class` is the oracle.
+**Item (iteration 45) -- `respond_to?` on a rescued exception
+(`test/respond_to_exception_own_class`, the last sized respond_to?
+singleton).** `e.respond_to?(:name)` on a `rescue => e` binding is answered by
+the PROGRAM's exception classes: reuse the iteration-793 per-class `case`
+machinery (it already dispatches a zero-argument user method over a rescued
+exception) with `cr_class_answers_method` for each class's own methods plus its
+readers, the builtin exception classes answering the builtin arms and `message`
+always true, and the private names only for the literal-true second argument.
+The census arm already stands down a TY_EXCEPTION miss when a program exception
+class defines the name, so PROBE FIRST what it answers when none does, and keep
+the `cr_program_respond_override` stand-down; a rescued variable that escapes
+into a container keeps the refusal.
 
-**Residuals measured before iteration 43 (do not re-measure; still parked):**
+**Residuals measured before iteration 44 (do not re-measure; still parked):**
 - The union-member respond_to? shapes are the PARKED union-member model:
   `respond_to_poly` (an unannotated parameter whose call sites disagree --
   the emitted Crystal parameter IS the call-site union, `def coerce(value)`
@@ -4088,11 +4093,10 @@ builtin arms; `test/respond_to_exception_own_class` is the oracle.
 - `respond_to_exception_own_class` needs the per-class runtime exception
   dispatch (the emitter's iteration-793 machinery answers zero-argument
   user methods on a rescued exception; respond_to? is the same shape).
-- `io_respond_to_winsize_no_console` needs an IO surface the facts rows do
-  not carry (they are keyed "File" without IO's own 77 methods); a
-  hand-verified IO list in the style of `cr_dir_known_method` is the
-  unblock, and the oracle there is `[false, false]` for
-  `winsize`/`winsize=` on a pipe and on `$stdout`.
+- `io_respond_to_winsize_no_console` is CLOSED (iteration 44). The shape its
+  rung left refused on purpose: a COMPUTED name held in a String LOCAL
+  (`s = "sync"; r.respond_to?(s)`) -- the analyzer types the read `TY_STRBUF`,
+  which `cr_respond_name_is_symbolish` does not claim.
 
 **Other items measured (do not re-measure):**
 - `test/hash_chunk_pair_params`: `kv[1_i64]` on a Crystal Tuple returns the
@@ -4170,9 +4174,20 @@ respond_to? widened a call's type) and the
 `cr_program_respond_override` stand-down on BOTH arms (a Bool-tailed
 override still answers false for its own LISTED names); TY_BOOL answers only
 from the TrueClass/FalseClass intersection, a rescued TY_EXCEPTION stands
-down when a program exception class defines the name, and TY_IO/TY_CLASS/
-TY_ENUMERATOR/TY_RANDOM keep their refusals (no complete rows -- the IO rows
-live under "File" without IO's own surface).
+down when a program exception class defines the name, and TY_CLASS/
+TY_ENUMERATOR/TY_RANDOM keep their refusals (no complete rows).
+
+**IO respond_to? invariants to keep (iteration 44):** the IO surface is
+HAND-VERIFIED DATA (`cr_io_own_method_names` + `cr_enum_method_names` +
+`object_public_method_name`), NOT the census -- the "IO" facts rows are class
+methods and the instance rows are keyed "File"; keep the `cr_recv_is_plain_io`
+gate (never answer from `comp_ntype(recv) == TY_IO` alone: File/StringIO/ARGF/
+sockets share that kind) and its `$stdout`/`$stderr`/`$stdin` WRITE scan; keep
+the `SpRespondIO` table behind `uses_respond_io` (appended only when used) and
+`cr_io_respond_runtime_ok`'s stand-down for a program IO reopen or a method on
+Object, since a name table cannot carry what the program adds; and keep the
+`cr_program_requires_io_console` = `sp_feature_required("io/console")`
+stand-down, because a require leaves NO node in the table.
 
 **Also measured (do not re-measure):** the POLY safe-nav `step` residual
 (`sp_step0`/`sp_step1_i`/`sp_step2_i` on a nil receiver) moves no corpus

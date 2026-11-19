@@ -726,6 +726,8 @@ typedef struct {
                            object (SpMain/SP_MAIN) is emitted for it. */
   int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
                            the emitted per-class name table. */
+  int uses_respond_io;  /* `respond_to?(name)` on a provably plain IO handle
+                           went through the emitted IO name table. */
   int uses_const_get;   /* a dynamic `const_get(sym)` was emitted as the
                            program-constant dispatch helper. */
   NameSet struct_defs;  /* "c<ci>:<name>" methods synthesized from a Struct
@@ -26932,6 +26934,213 @@ static int cr_respond_class_complete(const char *cn) {
   return 0;
 }
 
+/* Ruby's IO instance surface. The generated census carries none of it: the 14
+   "IO" rows are all class methods, and the instance rows live under "File",
+   which lacks 18 of IO's own methods (gets, print, puts, readpartial, sysread,
+   wait, write, ...) and adds File's. The two lists below are therefore the
+   measured answer, generated from the corpus's CRuby 4.0.9: for a pipe end,
+   `io.respond_to?(name)` is true for exactly IO.instance_methods(false) plus
+   the Enumerable mixin IO includes, union Object's public surface (every name
+   checked individually). IO's own two private methods (initialize,
+   initialize_copy) are in Object's private list, which completes the
+   include_all answer. The io/console hooks (winsize, winsize=, raw, cooked,
+   getch, noecho, ...) are NOT part of it until that library is required, which
+   is CRuby's answer for a program that does not require it -- and requiring it
+   really does flip the answer (measured), hence the stand-down below. */
+static const char *const cr_io_own_method_names[] = {
+    "<<", "advise", "autoclose=", "autoclose?", "binmode", "binmode?",
+    "close", "close_on_exec=", "close_on_exec?", "close_read", "close_write",
+    "closed?", "each", "each_byte", "each_char", "each_codepoint", "each_line",
+    "eof", "eof?", "external_encoding", "fcntl", "fdatasync", "fileno", "flush",
+    "fsync", "getbyte", "getc", "gets", "inspect", "internal_encoding", "ioctl",
+    "isatty", "lineno", "lineno=", "path", "pid", "pos", "pos=", "pread",
+    "print", "printf", "putc", "puts", "pwrite", "read", "read_nonblock",
+    "readbyte", "readchar", "readline", "readlines", "readpartial", "reopen",
+    "rewind", "seek", "set_encoding", "set_encoding_by_bom", "stat", "sync",
+    "sync=", "sysread", "sysseek", "syswrite", "tell", "timeout", "timeout=",
+    "to_i", "to_io", "to_path", "tty?", "ungetbyte", "ungetc", "wait",
+    "wait_priority", "wait_readable", "wait_writable", "write",
+    "write_nonblock", NULL
+};
+static const char *const cr_enum_method_names[] = {
+    "all?", "any?", "chain", "chunk", "chunk_while", "collect",
+    "collect_concat", "compact", "count", "cycle", "detect", "drop",
+    "drop_while", "each_cons", "each_entry", "each_slice", "each_with_index",
+    "each_with_object", "entries", "filter", "filter_map", "find", "find_all",
+    "find_index", "first", "flat_map", "grep", "grep_v", "group_by", "include?",
+    "inject", "lazy", "map", "max", "max_by", "member?", "min", "min_by",
+    "minmax", "minmax_by", "none?", "one?", "partition", "reduce", "reject",
+    "reverse_each", "select", "slice_after", "slice_before", "slice_when",
+    "sort", "sort_by", "sum", "take", "take_while", "tally", "to_a", "to_h",
+    "to_set", "uniq", "zip", NULL
+};
+
+static int cr_io_surface_method(const char *m) {
+  if (!m) return 0;
+  for (int i = 0; cr_io_own_method_names[i]; i++)
+    if (sp_streq(cr_io_own_method_names[i], m)) return 1;
+  for (int i = 0; cr_enum_method_names[i]; i++)
+    if (sp_streq(cr_enum_method_names[i], m)) return 1;
+  return 0;
+}
+
+/* `require "io/console"` gives every IO the winsize/raw/cooked surface; the
+   fold above measures the surface WITHOUT it and the emitter drops a require,
+   so such a program keeps the call's named refusal instead of CRuby's
+   opposite answer. */
+static int cr_program_requires_io_console(CrGen *g) {
+  (void)g;
+  /* The parse stage records every require it resolves -- transitively, by
+     feature name -- in the loader's registry, and drops no node for it, so
+     this is the only place the fact is visible. */
+  return sp_feature_required("io/console");
+}
+
+/* The value a MultiWriteNode target local is bound from (`r, w = IO.pipe`). A
+   multi-assign target records no LocalVariableWriteNode, so cr_local_write_call
+   cannot see this write; -1 unless exactly one multi-write in the read's scope
+   names this local among its simple targets. */
+static int cr_local_masgn_write_value(CrGen *g, int read) {
+  if (read < 0 || nt_kind(g->nt, read) != NK_LocalVariableReadNode) return -1;
+  const char *rn = nt_str(g->nt, read, "name");
+  Scope *sc = comp_scope_of(g->c, read);
+  if (!rn || !sc) return -1;
+  int val = -1, hits = 0;
+  for (int x = 0; x < g->nt->count && hits <= 1; x++) {
+    if (nt_kind(g->nt, x) != NK_MultiWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    int tn = 0;
+    const int *ts = nt_arr(g->nt, x, "lefts", &tn);
+    for (int i = 0; i < tn; i++) {
+      if (ts[i] < 0) continue;
+      const char *nm = nt_str(g->nt, ts[i], "name");
+      if (!nm || !sp_streq(nm, rn)) continue;
+      val = nt_ref(g->nt, x, "value");
+      hits++;
+    }
+  }
+  return hits == 1 ? val : -1;
+}
+
+/* `IO.pipe` itself (the call, not one of its ends). */
+static int cr_call_is_io_pipe(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n || !sp_streq(n, "pipe")) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  return r >= 0 && nt_kind(g->nt, r) == NK_ConstantReadNode &&
+         sp_streq(nt_str(g->nt, r, "name") ? nt_str(g->nt, r, "name") : "", "IO");
+}
+
+/* True when `recv` names an object of Ruby's IO class EXACTLY. File, StringIO,
+   ARGF and every socket share the analyzer's one TY_IO kind ("a File/IO
+   handle", src/types.h) while answering more methods, so the fold claims only
+   a shape it can name: one of the three stdio streams, an `IO.pipe` end in
+   either spelling, an `IO.new`/`IO.open`/`IO.for_fd`/`IO.popen`/`IO.sysopen`
+   handle, or a local whose single write is one of those. */
+static int cr_recv_is_plain_io(CrGen *g, int recv, int depth) {
+  if (recv < 0 || depth > 3) return 0;
+  int id = recv;
+  for (int d = 0; d < 4 && id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode;
+       d++)
+    id = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+  if (id < 0) return 0;
+  if (cr_recv_is_io_const(g, id)) {
+    /* `$stdout = StringIO.new` would put another surface there and the emitter
+       has no flow analysis for a global, so such a program keeps the refusal. */
+    for (int x = 0; x < g->nt->count; x++) {
+      if (nt_kind(g->nt, x) != NK_GlobalVariableWriteNode) continue;
+      const char *wn = nt_str(g->nt, x, "name");
+      if (wn && (sp_streq(wn, "$stdout") || sp_streq(wn, "$stderr") ||
+                 sp_streq(wn, "$stdin")))
+        return 0;
+    }
+    return 1;
+  }
+  if (cr_recv_is_io_pipe_element(g, id)) return 1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_LocalVariableReadNode) {
+    int wv = cr_local_write_call(g, id);
+    if (wv < 0) wv = cr_local_masgn_write_value(g, id);
+    if (wv < 0) return 0;
+    /* a multi-assign target over IO.pipe IS one end of the pair */
+    if (cr_call_is_io_pipe(g, wv)) return 1;
+    return cr_recv_is_plain_io(g, wv, depth + 1);
+  }
+  if (k != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  /* `IO.pipe[0]` / `IO.pipe.first` is one end; the tuple itself is an Array. */
+  if ((sp_streq(n, "[]") || sp_streq(n, "at") || sp_streq(n, "first")) &&
+      r >= 0 && cr_call_is_io_pipe(g, r))
+    return 1;
+  if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) return 0;
+  if (!sp_streq(nt_str(g->nt, r, "name") ? nt_str(g->nt, r, "name") : "", "IO"))
+    return 0;
+  return sp_streq(n, "new") || sp_streq(n, "open") || sp_streq(n, "for_fd") ||
+         sp_streq(n, "popen") || sp_streq(n, "sysopen");
+}
+
+/* `io.respond_to?(:name[, include_all])` for a provably plain IO: the measured
+   surface above, Object's public surface, a program's reopening of IO and a
+   program method on Object; to include_all, Object's private surface (which
+   carries IO's own two privates) and every top-level def. The list is IO's
+   whole surface, so a miss is CRuby's exact false. */
+static int cr_respond_io_static(CrGen *g, const char *qm, int include_all) {
+  if (!qm || !*qm) return -1;
+  if (cr_io_surface_method(qm) || object_public_method_name(qm) ||
+      cr_respond_builtin_reopen_defines(g, "IO", qm) ||
+      cr_program_object_method(g, qm))
+    return 1;
+  if (include_all && (object_instance_method_name(qm) ||
+                      cr_toplevel_defines_method(g, qm)))
+    return 1;
+  return 0;
+}
+
+/* The name a COMPUTED `respond_to?` asks about is provably a Symbol or a
+   String: Ruby converts the name with to_str, so those two kinds are the whole
+   domain and an Integer (which would raise) must not reach the name table.
+   Answers through the value's own kind, or through the container a block
+   parameter is yielded from when that container is a literal whose every
+   element is a Symbol or String (`%i[sync winsize].map { |m| ... }`, where the
+   analyzer leaves the parameter poly). */
+static int cr_respond_name_is_symbolish(CrGen *g, int node) {
+  if (node < 0) return 0;
+  TyKind kt = comp_ntype(g->c, node);
+  if (kt == TY_SYMBOL || kt == TY_STRING) return 1;
+  int c = cr_elem_container_step(g, node);
+  if (c < 0 || nt_kind(g->nt, c) != NK_ArrayNode) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, c, "elements", &n);
+  if (!els || n <= 0) return 0;
+  for (int i = 0; i < n; i++) {
+    if (els[i] < 0) return 0;
+    NodeKind k = nt_kind(g->nt, els[i]);
+    if (k != NK_SymbolNode && k != NK_StringNode) return 0;
+  }
+  return 1;
+}
+
+/* The runtime table for a COMPUTED respond_to? name is a list of names: it
+   cannot carry what the program ADDS to Object or reopens on IO, so a computed
+   name on an IO is folded only for a program that adds neither. */
+static int cr_io_respond_runtime_ok(CrGen *g) {
+  int oci = comp_core_class(g->c, CORE_OBJECT);
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (!sc->name || sc->is_cmethod || sc->def_node < 0) continue;
+    if (oci >= 0 && sc->class_id == oci) return 0;
+    if (sc->class_id < 0 || sc->class_id >= g->c->nclasses) continue;
+    const char *cn = g->c->classes[sc->class_id].name;
+    if (cn && sp_streq(cn, "IO") && is_builtin_reopen(cn)) return 0;
+  }
+  return 1;
+}
+
 /* `Const.respond_to?(:name[, include_all])` where the constant names a class
    or a module: the class-object twin of the builtin-receiver census
    (cr_respond_to_static), answering the object's own surface statically.
@@ -28814,6 +29023,53 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
           buf_puts(b, ans ? "true" : "false");
           return 1;
         }
+      }
+    }
+  }
+  /* `io.respond_to?(:name)` or `io.respond_to?(name)` on a handle the emitter
+     can PROVE is a Ruby IO (not a File, StringIO, ARGF or a socket, which all
+     share the analyzer's one TY_IO kind and answer more): IO's measured
+     surface answers -- statically for a literal name, through the emitted name
+     table for a computed one (cr_respond_io_static). Two programs really do
+     change the answer, so both keep the call's named refusal: one that
+     requires "io/console" (that library adds winsize/raw/cooked, measured),
+     and one that defines its own respond_to?. */
+  if (recv >= 0 && block < 0 && name && sp_streq(name, "respond_to?") &&
+      argc >= 1 && argc <= 2 && comp_ntype(g->c, id) == TY_BOOL &&
+      !cr_program_respond_override(g) && !cr_program_requires_io_console(g) &&
+      comp_ntype(g->c, recv) == TY_IO &&
+      !cr_user_method_ok(g, name, TY_IO, 0) && cr_recv_is_plain_io(g, recv, 0)) {
+    int inc = 0, unfold2 = 0;
+    if (argc == 2) {
+      NodeKind k1 = nt_kind(g->nt, argv[1]);
+      if (k1 == NK_TrueNode) inc = 1;
+      else if (k1 != NK_FalseNode) unfold2 = 1;
+    }
+    if (!unfold2) {
+      const char *qm = NULL;
+      if (nt_kind(g->nt, argv[0]) == NK_SymbolNode) {
+        qm = nt_str(g->nt, argv[0], "value");
+      } else if (nt_kind(g->nt, argv[0]) == NK_StringNode) {
+        qm = nt_str(g->nt, argv[0], "content");
+        if (!qm) qm = nt_str(g->nt, argv[0], "unescaped");
+      }
+      if (qm) {
+        int ans = cr_respond_io_static(g, qm, inc);
+        if (ans >= 0) {
+          buf_puts(b, ans ? "true" : "false");
+          return 1;
+        }
+      } else if (argc == 1 && cr_io_respond_runtime_ok(g) &&
+                 cr_respond_name_is_symbolish(g, argv[0])) {
+        /* A computed name: Ruby asks for its to_str, so a Symbol or String
+           value is the whole domain -- anything else keeps the refusal. */
+        g->uses_respond_io = 1;
+        buf_puts(b, "sp_io_respond_to(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", (");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ").to_s)");
+        return 1;
       }
     }
   }
@@ -49943,6 +50199,31 @@ char *codegen_program_crystal(const NodeTable *nt) {
     buf_puts(&b, "  when \"TrueClass\" then SpRespondBool.includes?(name) || SpRespondObj.includes?(name)\n"
                  "  when \"FalseClass\" then SpRespondBool.includes?(name) || SpRespondObj.includes?(name)\n"
                  "  else false\n  end\nend\n\n");
+  }
+
+  /* `respond_to?(name)` with a COMPUTED name on a provably plain IO handle:
+     the measured IO surface as one runtime table (the same lists the static
+     fold reads, plus Object's public surface, which it reads through
+     object_public_method_name). The receiver argument is what keeps the helper
+     honest: only an IO can reach it. Appended only when used. */
+  if (g.uses_respond_io) {
+    buf_puts(&b, "SpRespondIO = [");
+    int rio_first = 1;
+    for (int i = 0; cr_io_own_method_names[i]; i++)
+      buf_printf(&b, "%s\"%s\"", rio_first ? "" : ", ", cr_io_own_method_names[i]),
+          rio_first = 0;
+    for (int i = 0; cr_enum_method_names[i]; i++)
+      buf_printf(&b, "%s\"%s\"", rio_first ? "" : ", ", cr_enum_method_names[i]),
+          rio_first = 0;
+    for (int i = 0; cr_objpub_rows[i]; i++) {
+      if (cr_io_surface_method(cr_objpub_rows[i])) continue;
+      buf_printf(&b, "%s\"%s\"", rio_first ? "" : ", ", cr_objpub_rows[i]);
+      rio_first = 0;
+    }
+    buf_puts(&b, "] of String\n"
+                 "def sp_io_respond_to(io : IO, name : String) : Bool\n"
+                 "  SpRespondIO.includes?(name)\n"
+                 "end\n\n");
   }
 
   /* A computed `const_defined?(sym)`: a runtime flag per top-level literal

@@ -24615,3 +24615,47 @@ status). `experiments/2026-11-18-respond-to-class-object.md` records the
 probes: the completeness whitelist measurement, the private-surface split
 that makes `String.respond_to?(:module_function, true)` answer false, and
 why `Warning`/`Process`/`GC` receivers are not claimed.
+
+Phase: `respond_to?` on a plain IO HANDLE (iteration 44). Ruby's IO instance
+surface is in no census: `builtin_arity.inc`'s 14 `"IO"` rows are all class
+methods and the instance rows live under `"File"`, which lacks 18 of IO's own
+methods (`gets`, `print`, `puts`, `readpartial`, `sysread`, `wait`, `write`, ...)
+and adds File's. So the call now answers, for a receiver the emitter can PROVE is
+a Ruby IO, from a MEASURED list in the style of `cr_dir_known_method`:
+`cr_io_own_method_names` (77 names) plus `cr_enum_method_names` (the 61
+Enumerable methods IO includes) plus Object's public surface -- every name
+checked individually against the corpus's CRuby 4.0.9 on a pipe end, so
+`io.respond_to?(name)` is true for exactly that union, and the include_all
+answer is completed by Object's private surface (IO's own two privates,
+`initialize` and `initialize_copy`, are Object's). A literal name folds through
+`cr_respond_io_static`; a COMPUTED name goes through the gated
+`sp_io_respond_to(io : IO, name : String)` over the emitted `SpRespondIO` table,
+claimed only for a one-argument call whose name is provably a Symbol or String
+(Ruby converts with `to_str`) and stood down for a program that reopens IO or
+adds a method to Object, because a name table cannot carry what the program
+adds. `cr_recv_is_plain_io` is the honesty gate: `TY_IO` is ONE analyzer kind
+for File, StringIO, ARGF and sockets as well, so only `$stdout`/`$stderr`/
+`$stdin` (and none of them written anywhere), `IO.new`/`open`/`for_fd`/`popen`/
+`sysopen`, an `IO.pipe` end -- including the `r, w = IO.pipe` multi-assign
+target, through the new `cr_local_masgn_write_value`, since a MultiWriteNode
+records no LocalVariableWriteNode -- and a single-write local bound to one of
+those are claimed; every other handle keeps its named refusal. Two programs
+genuinely change the answer and so keep the call's refusal: one that defines its
+own `respond_to?`, and one that requires `"io/console"`, whose hooks (`winsize`,
+`winsize=`, `raw`, `cooked`, `getch`, `noecho`, ...) are false until it loads and
+true after (both measured). That require leaves NO node in the table -- the parse
+stage resolves it into the load graph and marks the feature -- so the stand-down
+reads the loader's registry through `sp_feature_required("io/console")`, the
+same fact the analyzer uses for `winsize` (`analyze_infer.c`).
+
+1 REFUSED -> PASS (`test/io_respond_to_winsize_no_console`, byte-identical) over
+a manifest delta of exactly that program (2,268 emitted / 9,159), 0 PASS lost, 0
+new DIFF, 0 BUILDFAIL exposures; the 17-program `respond_to?`-and-IO/File/STD
+subset shows exactly that one status move against the committed baseline, and
+`test/io_console_respond_to` -- which does require the library and so asks for
+`true` -- keeps its refusal. Gate green: difference ledger agree=125 refuse=16
+diverge=0, with a new `respond_to_io_surface` `expect_agree` row; inventory 32
+rows clean. Counts at HEAD: PASS 2,129 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
+REFUSED 6,890 expected. `experiments/2026-11-18-respond-to-io-surface.md`
+records the surface measurement, the node-table finding behind the io/console
+stand-down, and the String-in-a-local computed name left refused.

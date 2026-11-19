@@ -782,6 +782,19 @@ expect_agree "respond_to_literal_builtin" 'p "a".respond_to?(:upcase)'
 # to the literal-true second argument. A core miss the tables cannot decide
 # keeps its named refusal.
 expect_agree "respond_to_literal_class_object" 'p String.respond_to?(:new), String.respond_to?(:private), String.respond_to?(:private, true), Comparable.respond_to?(:new), Integer.respond_to?(:sqrt)'
+# `respond_to?` on a handle the emitter can PROVE is a plain Ruby IO (a pipe
+# end, IO.new/open/popen/for_fd/sysopen, $stdout/$stderr/$stdin, or a local
+# written from one) answers IO's measured instance surface -- IO's own methods
+# plus the Enumerable mixin it includes plus Object's public surface, measured
+# name by name on CRuby 4.0.9. io/console is not loaded, so winsize and the
+# other console hooks are false as in CRuby; a program that requires the
+# library, a program that defines its own respond_to?, and the File/StringIO/
+# ARGF receivers that share the analyzer's one TY_IO kind keep their refusal.
+expect_agree "respond_to_io_surface" 'r, w = IO.pipe
+p r.respond_to?(:gets), r.respond_to?(:winsize), r.respond_to?(:sync)
+p r.respond_to?(:to_a), r.respond_to?(:nope), $stdout.respond_to?(:fileno)
+r.close
+w.close'
 # The regexp backreference globals $&, $1.., $` and $' are read from the same
 # per-program backref slot as Regexp.last_match (a program with a gsub/sub/scan
 # producer, or a case/when on a Regexp, keeps its refusal), so they agree now.
