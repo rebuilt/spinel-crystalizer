@@ -1,5 +1,30 @@
 # Loop state
 
+Last updated: 2026-11-19 (driver iteration 6 of this loop run -- **BASELINE
+RESTORE: `Math.lgamma`'s sign at a negative integer pole**): the run
+`20261119-094104` failed the corpus gate with two regressions,
+`test_issue_3016` and `test_issue_3116` PASS -> DIFF, and both are restored --
+**2 DIFF -> PASS**, 0 other status moves across the 5 corpus programs that
+mention `lgamma` (2 PASS + 1 PASS held + 1 PASS held + 1 REFUSED held, exactly
+the baseline), 0 new DIFF. The cause is iteration 886's premise being measured
+wrong: `sp_lgamma_sign` answered **-1 at every negative integer pole**, but the
+oracle (`ruby 4.0.9`) answers **+1 at every one of them** (`-1e17`, `-1e300`
+included) and `-1` at `-0.0` only -- which is what the two committed
+`.expected` files already recorded and what the run's own `ref.out` said. The
+pole arm is now `return 1 if f == x` and stays ahead of the interval arm's
+`f.to_i`, which would overflow at `-1e300`. A 23-value probe program is
+byte-identical to CRuby. `sp_lgamma_sign` is in the **unconditional prelude**,
+so the manifest re-hashes all **2,278 emitted** programs (no hash/`-` flips;
+emitted/refused still 2,278 / 6,881) and the driver's next delta run can reuse
+no verdict. Gate green: agree=127 refuse=16 diverge=0, inventory 32 rows clean,
+the run's unclassified DIFFs drop from three to the one owed row. Counts at
+HEAD: **PASS 2,137 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,881**
+expected. Also flagged in `## NEXT`: the committed baseline records only 1,991
+PASS while the last two runs report 2,112 and 2,135 -- each adoption rewrites
+only the rows its run changed, so the next adoption should rewrite all 9,159
+rows from a 0-regression run. `experiments/2026-11-19-lgamma-pole-sign.md`
+carries the sign table and the commands.
+
 Last updated: 2026-11-19 (driver iteration 46 of this loop run -- **`String#prepend`'s
 arity, and a mutator chain through an ivar**): 2 REFUSED -> **PASS**
 (`test/issue_3339_zero_arg_string_mutators`,
@@ -4037,20 +4062,49 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Counts at HEAD: **PASS 2,138 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 106 /
-	REFUSED 6,880** expected (manifest **2,278 emitted / 9,159** -- phase n5b's
-	two arms lift five programs out of REFUSED, so five are newly emitted and
-	none is newly refused). The driver's last full run (`20261119-041012`) was
-	taken BEFORE iterations 45, 46, 47, 48 and phase n5b landed, so it must be
-	re-run to confirm. Inventory still at **32 rows as committed (26 structural,
-	6 environmental, 0 fixable)**; `test_gc_root_fixed_param_arg`'s row is still
-	OWED (iteration 30's REFUSED->DIFF exposure; measured cause: `Add`'s POLY
-	ivars emit `@l : SpValue`, so its reader hands the BOX to `node.is_a?(Num)`
-	and `visit` answers 0 -- the parked boxed-slot / class-value model) and is
-	ADDED at the next adoption, NOT now: `crystal_diff_inventory.sh` with no args
-	validates the rows against the committed baseline, which still calls that
-	program REFUSED, so an early row fails the gate as a stale row. That is why
-	the last run reads DIFF 33 against 32 rows.
+	Counts at HEAD: **PASS 2,137 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 106 /
+	REFUSED 6,881** expected. The driver's run `20261119-094104` read **PASS
+	2,135 / DIFF 35 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,881** with TWO
+	regressions (`test_issue_3016`, `test_issue_3116`: PASS -> DIFF) -- **phase
+	n5c restored both**, so the next run gains exactly those two DIFF->PASS.
+	**The next run must re-verify every emitted program**: `sp_lgamma_sign`
+	sits in the unconditional prelude, so phase n5c re-hashes all **2,278
+	emitted** programs (the manifest is regenerated; 2,278 rows changed, none
+	flipping between a hash and `-`, the emitted/refused split still 2,278 /
+	6,881). A delta run therefore cannot reuse any verdict -- budget it like a
+	full run.
+	**Baseline staleness to settle at the next adoption:** the committed
+	`test/crystal_corpus_baseline.txt` holds **PASS 1,991 / DIFF 32 / EXITDIFF
+	2 / BUILDFAIL 110 / REFUSED 7,024** over its 9,159 rows, while the two most
+	recent runs report 2,112 and 2,135 PASS -- i.e. ~140 programs that now PASS
+	are still recorded REFUSED/BUILDFAIL, because each adoption has rewritten
+	only the rows its run changed. That is not a bar-lowering direction (the
+	gate only ever checks baseline-PASS rows), but it does mean a PASS that was
+	never recorded can regress silently. The next ADOPTION should rewrite the
+	baseline from its results.txt **in full (all 9,159 rows)**, not just the
+	changed rows, and only from a run with 0 regressions.
+	Inventory still at **32 rows as committed (26 structural, 6 environmental,
+	0 fixable)**; `test_gc_root_fixed_param_arg`'s row is still OWED (iteration
+	30's REFUSED->DIFF exposure; measured cause: `Add`'s POLY ivars emit `@l :
+	SpValue`, so its reader hands the BOX to `node.is_a?(Num)` and `visit`
+	answers 0 -- the parked boxed-slot / class-value model) and is ADDED at the
+	next adoption, NOT now: `crystal_diff_inventory.sh` with no args validates
+	the rows against the committed baseline, which still calls that program
+	REFUSED, so an early row fails the gate as a stale row. That is why the last
+	run reads DIFF 33 (post-n5c) against 32 rows.
+
+	**Phase n5c is the baseline restore the driver asked for, and it is NOT
+	iteration 886's story.** 886 had set the exact-pole arm of
+	`sp_lgamma_sign` to -1 believing CRuby answers -1 at every negative integer
+	pole. Probing the oracle over 23 values (`.expected` untouched -- CRuby's
+	answer already said `1`, and the run's own `ref.out` said `1`): the sign is
+	-1 at `-0.0` ONLY, +1 for every `x >= 0`, **+1 at EVERY negative integer
+	pole** (an integer-valued `-1e300` included), and for a non-integral `x < 0`
+	it flips once per unit interval (-1 where `floor(x)` is odd). The arm is
+	`return 1 if f == x`, and it must stay AHEAD of the interval arm's
+	`f.to_i` -- `(-1e300).floor.to_i` overflows Int64. Do not "restore" 886's
+	-1: it is measured wrong against this oracle. Table + commands:
+	`experiments/2026-11-19-lgamma-pole-sign.md`.
 
 	**Phase n5b landed** the two immutable-String receiver shapes that were the
 	emitter's gate and not its value model. (i) The ALIAS taken from a reader:

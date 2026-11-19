@@ -24863,3 +24863,41 @@ inventory 32 rows clean. Counts at HEAD: PASS 2,138 / DIFF 33 / EXITDIFF 2 /
 BUILDFAIL 106 / REFUSED 6,880 expected (manifest 2,278 emitted / 9,159 — five
 programs newly emitted). Probes, the bucket map and both exposures:
 `experiments/2026-11-19-mutator-alias-and-constant-receivers.md`.
+
+## Phase n5c: Math.lgamma's sign at a negative integer pole (2 PASS restored, 2026-11-19)
+
+The driver's run `20261119-094104` failed the corpus gate with exactly two
+regressions, `test_issue_3016` and `test_issue_3116`, both PASS → DIFF, and its
+`inventory-check.txt` named them among the unclassified DIFFs. The whole
+difference sat in the sign slot of Ruby's `[log|Gamma(x)|, sign]` pair: CRuby
+answers `[Infinity, 1]` where the emitted program answered `[Infinity, -1]`.
+
+Iteration 886 had rewritten `sp_lgamma_sign`'s exact-pole arm to `-1` on the
+belief that "CRuby answers -1 at EVERY negative integer pole". Probing the
+corpus oracle (`ruby 4.0.9`, 23 values: every negative
+integer pole up to `-1e300`, negative zero, and both sides of each unit
+interval) shows the opposite, and shows it agrees with both committed
+`.expected` files, which are CRuby's answer and were never touched: the sign is
+`-1` at `-0.0` only, `+1` for every `x >= 0`, `+1` at EVERY negative integer
+pole (an integer-valued `-1e300` included), and for a non-integral `x < 0` it
+flips once per unit interval — `-1` where `floor(x)` is odd. So the pole arm is
+`return 1 if f == x`; it has to stay ahead of the interval arm's `f.to_i`, which
+would overflow `Int64` at `-1e300`.
+
+The helper sits in the unconditional prelude (a program that never calls
+`Math.lgamma` still carries it), so the manifest re-hashes every emitted
+program — 2,278 rows changed, none of them flipping between a hash and `-`, the
+emitted/refused split still 2,278 / 6,881. Gating it would move the same 2,278
+rows, so no gate is added; the emitted change is one character, and only
+`Math.lgamma(x)`'s sign slot reads the helper. All five corpus programs that
+mention `lgamma` re-ran and match the baseline exactly (`test_issue_3016`,
+`test_issue_3116` PASS again; `test_math_poly_arg_unbox`,
+`test_numeric_tower_remainder` hold PASS; `test_builtin_arity_class_methods`
+holds REFUSED), and a 23-value probe program is byte-identical to CRuby. **0
+PASS regressions, 0 new DIFF**; the run's unclassified DIFFs drop from three to
+the one owed row (`test_gc_root_fixed_param_arg`). Gate green: agree=127
+refuse=16 diverge=0, inventory 32 rows clean. Counts at HEAD: PASS 2,137 / DIFF
+33 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,881 expected, to be confirmed by the
+driver's next run — which must re-verify every emitted program, because the
+prelude changed. Probe and the sign table:
+`experiments/2026-11-19-lgamma-pole-sign.md`.
