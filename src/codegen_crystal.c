@@ -5435,13 +5435,39 @@ static int cr_local_binds_bang_answer(CrGen *g, int recv) {
   return w >= 0 && cr_spstr_bang_answer(g, w);
 }
 
+/* A bare constant read whose program declaration is a value the emitter spells
+   as the shared mutable buffer (`S = +"ab"` emits `S = SpStr.wrap("ab")`). The
+   Crystal constant already holds that SpStr object, so an in-place mutator on
+   the read changes it for every name that reads the constant -- Ruby's
+   aliasing, with no copy. The leaf must be written exactly once, and the write
+   must sit in the reading node's own class scope, so a `Q::SEPARATOR` beside
+   the builtin `File::SEPARATOR` is never claimed from a same-leaf name. */
+static int cr_const_read_is_spstr(CrGen *g, int node) {
+  if (node < 0 || nt_kind(g->nt, node) != NK_ConstantReadNode) return 0;
+  const char *n = nt_str(g->nt, node, "name");
+  Scope *rsc = comp_scope_of(g->c, node);
+  if (!n || !rsc) return 0;
+  int seen = 0, ok = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_ConstantWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    Scope *wsc = comp_scope_of(g->c, w);
+    if (!wsc || wsc->class_id != rsc->class_id) return 0;
+    if (++seen > 1) return 0;
+    int v = nt_ref(g->nt, w, "value");
+    ok = v >= 0 && cr_value_is_spstr(g, v);
+  }
+  return seen == 1 && ok;
+}
+
 /* The receiver a Ruby in-place String mutator runs on directly: the shared
    handle itself, or an earlier mutator's ANSWER -- Ruby's mutator hands out its
    receiver, or nil when it changed nothing, and cr_emit_recv narrows that read
    with Ruby's NoMethodError for the call that follows. */
 static int cr_spstr_mutator_recv(CrGen *g, int recv) {
   if (cr_read_is_spstr(g, recv) || cr_value_is_spstr(g, recv) ||
-      cr_spstr_bang_answer(g, recv))
+      cr_spstr_bang_answer(g, recv) || cr_const_read_is_spstr(g, recv))
     return 1;
   /* The element parameter of a block over Array(SpStr) -- a `split`/`lines`
      answer the emitter wrapped (cr_str_elems_value) or a literal of mutable
@@ -33623,7 +33649,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      these mutators; a plain array/poly receiver must not take this path. */
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
       (cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv) ||
-       cr_call_returns_spstr_ivar(g, recv))) {
+       cr_call_returns_spstr_ivar(g, recv) ||
+       cr_local_write_is_spstr_reader(g, recv))) {
     if (sp_streq(name, "<<") && argc == 1 && block < 0) {
       buf_puts(b, "sp_mut_shovel(");
       cr_emit_recv(g, recv, b);

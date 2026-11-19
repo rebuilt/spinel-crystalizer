@@ -4037,81 +4037,79 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Counts at HEAD: **PASS 2,135 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 104 /
-	REFUSED 6,885** expected (manifest **2,273 emitted / 9,159** -- iteration 48's
-	rung moves two programs from REFUSED to PASS, so two are newly emitted and
-	nothing is newly refused). The driver's last full run (`20261119-041012`) was
-	taken BEFORE iterations 45, 46, 47 and 48 landed, so it must be re-run to
-	confirm. Inventory
-	still at **32 rows as committed (26 structural, 6 environmental, 0 fixable)**;
-	`test_gc_root_fixed_param_arg`'s row is still OWED (iteration 30's
-	REFUSED->DIFF exposure; measured cause: `Add`'s POLY ivars emit `@l : SpValue`,
-	so its reader hands the BOX to `node.is_a?(Num)` and `visit` answers 0 -- the
-	parked boxed-slot / class-value model) and is ADDED at the next adoption, NOT
-	now: `crystal_diff_inventory.sh` with no args validates the rows against the
-	committed baseline, which still calls that program REFUSED, so an early row
-	fails the gate as a stale row. That is why the last run reads DIFF 33 against
-	32 rows.
-	
-	**Iteration 47 landed** the missing closing parenthesis of the frozen-array
-	mutator arm. `cr_frz_static_array_mutator` (src/codegen_crystal.c ~41584) emits
-	`(<args>; SpFrz.raise_frz(recv, "…")` and never closed the group, so Crystal's
-	parser swallowed the rest of the body: in STATEMENT position the following
-	`rescue` clause -- which is why the shape appeared to build -- and in VALUE
-	position the NEXT statement, so `r = a.concat(src, arg)` parsed `p(r)` inside
-	the assignment and reported `can't use variable name 'r' inside assignment to
-	variable 'r'`. One `buf_puts(b, ")")` and
-	`test/array_concat_frozen_misfit_fallback` goes BUILDFAIL->PASS, byte-identical
-	to CRuby (`FrozenError` in both forms; the `to_ary` conversion and the
-	side-effecting argument run first, `[:conversion, :argument]` both times, the
-	array unchanged). The sibling frozen-raise arms (`slice!` ~30125, the String
-	mutator ~33063) already spell `(begin; …; end)` and close, so they were never
-	affected. Census BEFORE the change, over all 2,271 emitted programs: 14 emit any
-	`SpFrz.raise_frz` site and exactly ONE reaches the array arm (two sites), and
-	the manifest delta after the change is exactly that program -- so no other
-	verdict can move. Validation ran the whole family (those 14 plus every emitted
-	program mentioning `.freeze`, 45 programs): 45 PASS, the target the only
-	transition, 0 PASS regressions. Gate green: agree=126 refuse=16 diverge=0,
-	inventory 32 rows clean, manifest ok. Probes, the census and the subset run:
-	`experiments/2026-11-19-frozen-array-raise-paren.md`. Iterations 42-46's
-	respond_to? and mutator rungs keep their invariants below and their detail in
-	the phase entry and `experiments/2026-11-18-respond-to-class-object.md`,
-	`-io-surface.md`, `2026-11-19-respond-to-rescued-exception.md`,
-	`2026-11-19-string-prepend-arity.md`.
-	
-	**Item (the big one) -- the immutable-String mutation family** (~73 sole-obstacle
-	programs: the largest coherent bucket at this HEAD, and the reason
-	`frozen?`/`freeze` on String/Range/Regexp stay refused). A receiver the emitter
-	spells as a plain `String` but Ruby treats as mutable (`x = "a"; x << "b"`) is
-	refused by name today. The named first slice, measured at iteration 45: let the
-	`cr_scan_spstr_params`-style marking claim a DEFINITE `TY_STRING` local that a
-	mutator call mutates, so the local is emitted as the shared `SpStr` buffer and
-	the mutation is in place -- Ruby's aliasing (`y = x; x << "b"; p y`) then comes
-	out right, which is also what the `Hash#[]=` mutable-value cluster (7 programs)
-	waits on. Every earlier attempt there died on the identity of the stored VALUE,
-	so start from a local with NO container store.
-	
-	**Item (smaller, measured at iteration 47) -- Ruby's frozen bit on a CONTAINER
-	ELEMENT.** Probed: `xs = [+"a"]; xs[0].freeze; xs[0] << "x"` refuses at the
-	`freeze` SITE (`spinel: <file>:2: method 'freeze' is not available on this
-	receiver (Crystal's Object has no such method)`), i.e. the gap is a `freeze`
-	call on an `Array(SpStr)` ELEMENT READ, before any question about the `<<` (the
-	registry consult already exists in `sp_str_shovel_frz`, and the `SpFrz` registry
-	keys a Reference by `object_id`). Size it before implementing: of the 10 emitted
-	programs with `]`/`)` before `.freeze`, most already PASS, so the first step is
-	the sole-obstacle census from the driver's next run log, not a code change.
-	
-**Item (the big one) -- the immutable-String mutation family** (~73 sole-obstacle
-programs: the largest coherent bucket at this HEAD, and the reason
-`frozen?`/`freeze` on String/Range/Regexp stay refused). A receiver the emitter
-spells as a plain `String` but Ruby treats as mutable (`x = "a"; x << "b"`) is
-refused by name today. The named first slice, measured at iteration 45: let the
-`cr_scan_spstr_params`-style marking claim a DEFINITE `TY_STRING` local that a
-mutator call mutates, so the local is emitted as the shared `SpStr` buffer and
-the mutation is in place -- Ruby's aliasing (`y = x; x << "b"; p y`) then comes
-out right, which is also what the `Hash#[]=` mutable-value cluster (7 programs)
-waits on. Every earlier attempt there died on the identity of the stored VALUE,
-so start from a local with NO container store.
+	Counts at HEAD: **PASS 2,138 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 106 /
+	REFUSED 6,880** expected (manifest **2,278 emitted / 9,159** -- phase n5b's
+	two arms lift five programs out of REFUSED, so five are newly emitted and
+	none is newly refused). The driver's last full run (`20261119-041012`) was
+	taken BEFORE iterations 45, 46, 47, 48 and phase n5b landed, so it must be
+	re-run to confirm. Inventory still at **32 rows as committed (26 structural,
+	6 environmental, 0 fixable)**; `test_gc_root_fixed_param_arg`'s row is still
+	OWED (iteration 30's REFUSED->DIFF exposure; measured cause: `Add`'s POLY
+	ivars emit `@l : SpValue`, so its reader hands the BOX to `node.is_a?(Num)`
+	and `visit` answers 0 -- the parked boxed-slot / class-value model) and is
+	ADDED at the next adoption, NOT now: `crystal_diff_inventory.sh` with no args
+	validates the rows against the committed baseline, which still calls that
+	program REFUSED, so an early row fails the gate as a stale row. That is why
+	the last run reads DIFF 33 against 32 rows.
+
+	**Phase n5b landed** the two immutable-String receiver shapes that were the
+	emitter's gate and not its value model. (i) The ALIAS taken from a reader:
+	the ivar slot for a mutable String emits `String | SpStr` and the reader
+	returns it, so `t = c.name` already holds Ruby's same `SpStr` object --
+	`cr_local_write_is_spstr_reader` (a local whose single write answers a
+	mutable-string ivar, or a value the emitter spells `SpStr`) joins the
+	may-SpStr mutator arm, which emits `sp_mut_shovel(t, x)` and dispatches on
+	`is_a?(SpStr)` at run time. (ii) The bare CONSTANT: `S = +"ab"` emits
+	`S = SpStr.wrap("ab")`, so the Crystal constant holds the buffer;
+	`cr_const_read_is_spstr` claims a `ConstantReadNode` whose leaf is written
+	exactly once, in the reading node's own class scope, by a value
+	`cr_value_is_spstr` recognises, and joins `cr_spstr_mutator_recv`, so
+	`<<`/`concat`/`[]=`/`insert` all see it (the class-scope test is what keeps
+	`Q::SEPARATOR` -- a `ConstantPathReadNode` -- and the builtin
+	`File::SEPARATOR` out of a same-leaf capture). The manifest delta is exactly
+	FIVE programs, ALL newly emitted -- no already-emitted program's Crystal
+	changed, so no baselined verdict moves through the text -- and all five
+	re-ran: 3 REFUSED->PASS (`boxed_reader_alias_after_dup`,
+	`string_alias_from_reader_mutated`, `scan_constant_subject_mutated_in_block`)
+	and 2 REFUSED->BUILDFAIL at their named next seams, 0 PASS regressions, 0 new
+	DIFF. Gate green: agree=127 refuse=16 diverge=0, inventory 32 rows clean.
+	Probes, the 79-program bucket map and both exposures:
+	`experiments/2026-11-19-mutator-alias-and-constant-receivers.md`.
+
+	**Item (next in this family, measured at phase n5b) -- the `String | SpStr`
+	arm on the index-write helpers.** `test/string_ivar_reader_alias` now emits
+	`sp_mut_aset(c.name(), 0_i64, "X")` and stops at `expected argument #1 to
+	'sp_mut_aset' to be SpStr, not (SpStr | String)`: the helper has only `SpStr`
+	overloads. Iteration 893 added exactly this arm to `sp_mut_prepend`/
+	`sp_mut_insert` (`s : String | SpStr`, the `is_a?(SpStr)` dispatch, nil for
+	the immutable arm) and `sp_mut_upcase`'s generic arm already covers
+	`upcase!`, so the shape is known; what makes it a measurement of its own is
+	that `sp_mut_aset` is emitted for EVERY program that writes a String index,
+	so the targeted run must cover that whole family before landing.
+	`sp_mut_insert` needs the same arm for that program's `f.name.insert(1, "-")`
+	line. The other exposure, `test/array_const_aset_reaches_no_user_aset`
+	(`LAST[0_i64] = s` storing an `SpStr` into `Array(String)`), is the parked
+	mutable-String VALUE model for a container store -- a different rung.
+
+	**Item -- the rest of the immutable-String family** (74 sole-obstacle
+	programs left after phase n5b; the bucket map is in the n5b note). The ones
+	that are NOT the gate: a local bound from a call that is not a reader over a
+	mutable ivar (`buf = st.buffer` beside a program `def`, `result =
+	ENV.store(...)`, `s = o.to_s`) answers a plain String or a boxed SpValue, so
+	its gap is the value model; and the parameter bucket still carries the
+	pre-existing byref divergence (`def f(x); x << "b"; end; s = "a"; f(s)`)
+	recorded in `experiments/2026-11-19-string-literal-mutable-local.md`.
+
+	**Item (smaller, measured at iteration 47) -- Ruby's frozen bit on a
+	CONTAINER ELEMENT.** Probed: `xs = [+"a"]; xs[0].freeze; xs[0] << "x"`
+	refuses at the `freeze` SITE (`spinel: <file>:2: method 'freeze' is not
+	available on this receiver (Crystal's Object has no such method)`), i.e. the
+	gap is a `freeze` call on an `Array(SpStr)` ELEMENT READ, before any question
+	about the `<<` (the registry consult already exists in `sp_str_shovel_frz`,
+	and the `SpFrz` registry keys a Reference by `object_id`). Size it before
+	implementing: of the 10 emitted programs with `]`/`)` before `.freeze`, most
+	already PASS, so the first step is the sole-obstacle census, not a code
+	change.
 
 **Residuals measured before iteration 44 (do not re-measure; still parked):**
 - The union-member respond_to? shapes are the PARKED union-member model:

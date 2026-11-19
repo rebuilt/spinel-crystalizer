@@ -24820,3 +24820,46 @@ parked mutable-String value model, mapped in
 `experiments/2026-11-19-string-literal-mutable-local.md`, which also records
 the pre-existing byref divergence that `def f(x); x << "b"; end; s = "a"; f(s)`
 reproduces.
+
+## Phase n5b: the mutator runs on a reader's alias and on a constant (3 REFUSED→PASS, 2026-11-19)
+
+The immutable-String family's census (all 9,159 programs re-emitted with
+`SPINEL_CRYSTAL_WHYS=1`) leaves 79 programs whose ONLY first obstacle is that
+refusal; the largest buckets are a local bound from a call (33), a block
+parameter (12) and a container element (7), with a bare constant (2) and a
+constant path (1). Two of those shapes turned out to be the emitter's gate, not
+its value model.
+
+*The alias.* `class C; attr_reader :name; def initialize; @name = +"ab"; end;
+end; c = C.new; t = c.name; t << "!"` already emits `@name : String | SpStr`, so
+`t` holds the same `SpStr` object Ruby's alias holds; only the mutator's receiver
+predicate did not know it. `cr_local_write_is_spstr_reader` — a local whose
+single write is a call that answers a mutable-string ivar, or a value the emitter
+spells `SpStr` — existed but was consulted by the `setbyte` arm alone. It joins
+the may-`SpStr` mutator arm, which emits the runtime dispatch
+(`sp_mut_shovel(t, "!")`, whose generic overload asks `is_a?(SpStr)`).
+
+*The constant.* `S = +"ab"` emits `S = SpStr.wrap("ab")`, so the Crystal constant
+holds the buffer and every reader sees the change. `cr_const_read_is_spstr`
+claims a `ConstantReadNode` whose leaf is written exactly once, in the reading
+node's own class scope, by a value `cr_value_is_spstr` recognises, and joins
+`cr_spstr_mutator_recv`, the central definite-mutable-receiver predicate, so
+`<<`, `concat`, `[]=`, `insert` and the rest all see it. The scope test is what
+keeps `Q::SEPARATOR` (a `ConstantPathReadNode`, never claimed) and the builtin
+`File::SEPARATOR` out of a same-leaf capture.
+
+Manifest delta is exactly five programs, ALL newly emitted — no already-emitted
+program's Crystal changed, so no baselined verdict moves through the text. All
+five re-ran: **3 REFUSED → PASS** (`test_boxed_reader_alias_after_dup`,
+`test_string_alias_from_reader_mutated`, `test_scan_constant_subject_mutated_in_block`)
+and **2 REFUSED → BUILDFAIL** at their named next seams —
+`sp_mut_aset(c.name(), 0, "X")` with `(SpStr | String)` (the helper has only
+`SpStr` overloads; iteration 893's `String | SpStr` arm for
+`sp_mut_prepend`/`sp_mut_insert` is the shape, and it is a whole-family manifest
+change because every String index write emits that helper), and `LAST[0] = s`
+storing an `SpStr` into `Array(String)` (the parked mutable-String value model).
+0 PASS regressions, 0 new DIFF. Gate green: agree=127 refuse=16 diverge=0,
+inventory 32 rows clean. Counts at HEAD: PASS 2,138 / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 106 / REFUSED 6,880 expected (manifest 2,278 emitted / 9,159 — five
+programs newly emitted). Probes, the bucket map and both exposures:
+`experiments/2026-11-19-mutator-alias-and-constant-receivers.md`.
