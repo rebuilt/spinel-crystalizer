@@ -4088,102 +4088,72 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Counts at HEAD: **PASS 2,138 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
-	REFUSED 6,881** expected -- **phase n5e** changed no count: its manifest delta
-	is ZERO programs (measured, see below), so the guard it lands is a ledger case,
-	`mutable_string_statement_index_write`, and the ledger reads agree=129
-	refuse=16 diverge=0. **Phase n5d landed** the `String | SpStr` receiver
-	on the index-write helpers: `sp_mut_aset`'s four shapes (integer index with
-	Ruby's bounds check naming the ORIGINAL index, the `(start, length)` pair,
-	the String key, the Range) each gained a `s : String | SpStr` arm that
-	dispatches `is_a?(SpStr)` and raises Ruby's `NoMethodError` for the immutable
-	arm -- the reader over a mutable-String ivar hands out the object the
-	`String | SpStr` slot stores, so only the overload set was too narrow
-	(iteration 893's shape on `sp_mut_insert`). Building the patch named a second,
-	LATENT bug: `class NoMethodError < NameError` is emitted by a gate over a
-	hand-written flag list that never included `uses_mut_aset`, `uses_mut_insert`,
-	`uses_mut_prepend` or `uses_mut_prepend_n`, so 893's and 792's raising union
-	arms reference a constant many programs never declare -- the gate takes those
-	four flags now (a duplicate declaration where the other site also fires is a
-	legal Crystal reopen, probed). `test_string_ivar_reader_alias` BUILDFAIL ->
-	**PASS**, byte-identical, over an exactly **11-program** manifest delta: the
-	seven baselined PASSes in it all held, three BUILDFAILs held at their own
-	next seam (`undefined method '[]' for Int64`; an `(Int64 | SpStr)` ARGUMENT to
-	`sp_mut_insert`; `Array(String)#[]=` refusing an SpStr, the parked
-	mutable-String container-store VALUE model), 0 new DIFF. **A delta run
-	re-verifies only those 11 programs** -- no other emitted text moved since
-	`2282a5327`; it is n5c (`sp_lgamma_sign` in the unconditional prelude) that
-	had to re-verify all 2,278. Do NOT restore iteration 886's `-1` pole arm:
-	`sp_lgamma_sign` answers `+1` at every negative integer pole on this oracle
-	(`experiments/2026-11-19-lgamma-pole-sign.md`). Gate green: agree=128
-	refuse=16 diverge=0 (new ledger case `mutable_string_reader_index_write`),
-	inventory 32 rows clean. `experiments/2026-11-19-mut-aset-union-receiver.md`.
-
-	**Baseline staleness to settle at the next adoption:** the committed
+	Counts at HEAD: **PASS 2,139 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
+	REFUSED 6,880** expected, manifest 2,279 emitted / 9,159. **Phase n5f landed**
+	the POLY/unknown receiver's String mutators: the new predicate
+	`cr_poly_recv_call_is_spstr` proves that a zero-argument call on a POLY/UNKNOWN
+	receiver emits `String | SpStr` (every class in the receiver's candidate chain
+	resolves the name to a reader whose whole body is mutable-string ivar reads),
+	and it guards the `[]=` arms and the `<<`/`concat`/`prepend`/`insert`/`upcase!`
+	dispatch -- the union overloads landed with n5d. The handoff framing "carry the
+	emitted union's MEMBER LIST and emit a per-member `case`" is DISPROVED: the
+	emitter already spells that receiver as Crystal's own union through
+	`comp_poly_candidates`, and `sp_mut_aset` already has the `String | SpStr`
+	arms; only the emitter's knowledge of the type was missing. Use the UNFILTERED
+	candidate list (`comp_poly_candidates`, not `comp_poly_candidates_at`): the
+	`cls_fact` class mask can drop a class the emitted union still holds. The same
+	phase fixed a latent over-refusal -- a same-named `@ivar` written in an
+	unrelated SIBLING class is a different slot (Ruby ivars are per-object), while
+	a write by a MODULE (transplanted by `include`), by a DESCENDANT of the chain,
+	or with no scope still refuses; both guards probed. 1 REFUSED -> PASS
+	(`test_string_index_assign_through_reader`, byte-identical) over an exactly
+	1-program manifest delta, 10/10 on the mutable-string subset, gate green
+	agree=129 refuse=16 diverge=0, inventory 32 rows clean. No new ledger case: the
+	corpus program is this rung's guard.
+	`experiments/2026-11-19-poly-receiver-mutator-union.md`; phases n5d/n5e/n5f in
+	the log. Do NOT restore iteration 886's `-1` pole arm: `sp_lgamma_sign` answers
+	`+1` at every negative integer pole on this oracle. A delta run now re-verifies
+	only the one program n5f changed, beside n5d's eleven.
+	
+	**Baseline rules for the next adoption:** the committed
 	`test/crystal_corpus_baseline.txt` holds **PASS 1,991 / DIFF 32 / EXITDIFF 2
-	/ BUILDFAIL 110 / REFUSED 7,024** over its 9,159 rows, while the recent runs
-	report 2,112 and 2,135 PASS -- i.e. ~140 programs that now PASS are still
-	recorded REFUSED/BUILDFAIL, because each adoption has rewritten only the rows
-	its run changed. That is not a bar-lowering direction (the gate only ever
-	checks baseline-PASS rows), but it does mean a PASS that was never recorded
-	can regress silently. The next ADOPTION should rewrite the baseline from its
-	results.txt **in full (all 9,159 rows)**, not just the changed rows, and only
-	from a run with 0 regressions.
-
-	Inventory still at **32 rows as committed (26 structural, 6 environmental,
-	0 fixable)**; `test_gc_root_fixed_param_arg`'s row is still OWED (iteration
-	30's REFUSED->DIFF exposure; measured cause: `Add`'s POLY ivars emit `@l :
-	SpValue`, so its reader hands the BOX to `node.is_a?(Num)` and `visit`
-	answers 0 -- the parked boxed-slot / class-value model) and is ADDED at the
-	next adoption, NOT now: `crystal_diff_inventory.sh` with no args validates
-	the rows against the committed baseline, which still calls that program
-	REFUSED, so an early row fails the gate as a stale row. That is why the last
-	run reads DIFF 33 (post-n5c) against 32 rows.
-
-	**Phase n5e landed** that statement arm: the 2-argument `[]=` arm routes a
-	String or Range key through `sp_mut_aset` in STATEMENT position too when the
-	emitted receiver is not a definite `SpStr`, so `c.name["el"] = "IP"` emits
-	`sp_mut_aset(c.name(), "el", "IP")` and `f.n[(0..1)] = "XX"` emits
-	`sp_mut_aset(f.n(), (0_i64..1_i64), "XX")` (both probed byte-identical to
-	CRuby; a definite handle, `s = +"abc"; s["b"] = "X"`, keeps the native
-	spelling). **Sizing: the manifest delta is EMPTY -- 0 changed programs -- with
-	or without the definite-`SpStr` gate**, so the corpus emits this statement
-	shape nowhere and the fix is latent (before it, such a program did not
-	compile). Keep the gate; do not claim this arm buys PASSes.
-	`experiments/2026-11-19-statement-index-write-union-receiver.md`.
-
-	**Item -- the POLY / array-element receiver `[]=` and `<<` that is
-	`test/string_index_assign_through_reader.rb`'s last blocker.** Its line 36,
-	`[P.new, Q.new].each { |o| o.label[0] = "T" }`, refuses with "method '[]=' on
-	a String is not available (Crystal's String is immutable and has no [])" --
-	its every other line is now an n5d/n5e shape. Probes `uni3.rb`/`uni4.rb` (in
-	the n5e note) show the same refusal for a poly local and for a union
-	PARAMETER receiver, and for `<<` as well as `[]=`: the gap is a mutator call
-	whose receiver is a POLY/unknown read, i.e. the parked per-member runtime
-	`case` (BLOCKERS: the emitter does not know the emitted union's MEMBER LIST).
-	Cheapest discriminating step: find or carry the member list for a
-	`String | SpStr | user-object` receiver, and probe ONE `case` arm per member
-	on that single statement before touching the emitter's refusal.
-
-	**Item -- the rest of the immutable-String family** (74 sole-obstacle
-	programs left after phase n5b; the bucket map is in the n5b note). The ones
-	that are NOT the gate: a local bound from a call that is not a reader over a
-	mutable ivar (`buf = st.buffer` beside a program `def`, `result =
-	ENV.store(...)`, `s = o.to_s`) answers a plain String or a boxed SpValue, so
-	its gap is the value model; and the parameter bucket still carries the
-	pre-existing byref divergence (`def f(x); x << "b"; end; s = "a"; f(s)`)
-	recorded in `experiments/2026-11-19-string-literal-mutable-local.md`.
-
-	**Item (smaller, measured at iteration 47) -- Ruby's frozen bit on a
-	CONTAINER ELEMENT.** Probed: `xs = [+"a"]; xs[0].freeze; xs[0] << "x"`
-	refuses at the `freeze` SITE (`spinel: <file>:2: method 'freeze' is not
-	available on this receiver (Crystal's Object has no such method)`), i.e. the
-	gap is a `freeze` call on an `Array(SpStr)` ELEMENT READ, before any question
-	about the `<<` (the registry consult already exists in `sp_str_shovel_frz`,
-	and the `SpFrz` registry keys a Reference by `object_id`). Size it before
-	implementing: of the 10 emitted programs with `]`/`)` before `.freeze`, most
-	already PASS, so the first step is the sole-obstacle census, not a code
-	change.
+	/ BUILDFAIL 110 / REFUSED 7,024** over its 9,159 rows, while recent runs report
+	2,135 PASS -- ~140 programs that now PASS are still recorded REFUSED/BUILDFAIL,
+	because each adoption rewrote only the rows its run changed. The next ADOPTION
+	must rewrite the baseline from its results.txt **in full (all 9,159 rows)**, and
+	only from a run with 0 regressions; the gate only checks baseline-PASS rows, so
+	an unrecorded PASS can otherwise regress silently.
+	
+	Inventory still at **32 rows as committed (26 structural, 6 environmental, 0
+	fixable)**; `test_gc_root_fixed_param_arg`'s row is still OWED (iteration 30's
+	REFUSED->DIFF exposure; measured cause: `Add`'s POLY ivars emit `@l : SpValue`,
+	so its reader hands the BOX to `node.is_a?(Num)` and `visit` answers 0 -- the
+	parked boxed-slot / class-value model) and is ADDED at the next adoption, NOT
+	now: `crystal_diff_inventory.sh` with no args validates the rows against the
+	committed baseline, which still calls that program REFUSED, so an early row
+	fails the gate as a stale row. That is why the last run reads DIFF 33+ against
+	32 rows.
+	
+	**Item (take this one) -- Ruby's frozen bit on a CONTAINER ELEMENT.** Probed:
+	`xs = [+"a"]; xs[0].freeze; xs[0] << "x"` refuses at the `freeze` SITE
+	(`spinel: method 'freeze' is not available on this receiver`), i.e. the gap is
+	a `freeze` call on an `Array(SpStr)` ELEMENT READ, before any question about
+	the `<<` (the registry consult already exists in `sp_str_shovel_frz`, and
+	`SpFrz` keys a Reference by `object_id`). Size it before implementing: of the
+	10 emitted programs with `]`/`)` before `.freeze`, most already PASS, so the
+	first step is the sole-obstacle census, not a code change. n5f's reader rule
+	(a chain whose every ivar write is a mutable-String value) is the machinery to
+	reuse for "is this element a mutable String".
+	
+	**Item -- the rest of the immutable-String family.** n5f measured the split of
+	the 45 sole-obstacle mutator programs in run `20261119-094104`: the block
+	parameter over an array of Strings (`$strings[0] << "!"`,
+	`names.each { |s| s << "?" }`) is the parked element-handle model; a
+	plain-String local bound from a call (`result = ENV.store(...)`, `s = o.to_s`)
+	is the value model; a parameter (`byref_string_param_instance_method`) is the
+	parked byref divergence recorded in
+	`experiments/2026-11-19-string-literal-mutable-local.md`. None of the three is
+	a dispatch gap, so do not re-probe them as one.
 
 **Residuals measured before iteration 44 (do not re-measure; still parked):**
 - The union-member respond_to? shapes are the PARKED union-member model:

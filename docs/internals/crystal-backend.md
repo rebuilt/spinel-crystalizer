@@ -24977,3 +24977,51 @@ DIFF**; ledger agree=129 refuse=16 diverge=0, reject gate PASS, inventory clean 
 does contain the statement, stays REFUSED at its own earlier seam — line 36's
 `o.label[0] = "T"` over an array-element/POLY receiver, the parked per-member
 dispatch (`experiments/2026-11-19-statement-index-write-union-receiver.md`).
+
+## Phase n5f: the POLY receiver's String mutators answer the union (1 PASS, 2026-11-19)
+
+n5e left one corpus program behind, and its own handoff named the unblock as the
+parked per-member runtime `case` — "the emitter does not know the emitted union's
+MEMBER LIST". That framing is wrong, and the first probe disproved it: for
+
+    [P.new, Q.new].each { |o| o.label[0] = "T" }
+
+the analyzer's polymorphism set already answers every class that can reach the
+site (`comp_poly_candidates`), `cr_emit_recv` already spells the receiver through
+that set, and the emitted Crystal type is literally `SpStr | String` — the
+receiver's own static type, not an opaque box. `sp_mut_aset` already carries the
+`String | SpStr` arms n5d added. Nothing was missing but the emitter's knowledge
+that the read *is* that type, so the statement fell to the honest `[]=` refusal
+("method '[]=' on a String is not available") and `<<`/`concat`/`prepend`/
+`insert`/`upcase!` fell to their own fallbacks.
+
+The new predicate `cr_poly_recv_call_is_spstr` answers exactly that for a
+zero-argument call whose receiver is POLY/UNKNOWN: every candidate class in the
+chain (the unfiltered candidate list, not the `cls_fact_class_mask`-filtered one —
+a class the analyzer excluded can still sit in the emitted union) must resolve the
+name to a reader whose only body statement is `@ivar` reads, and every ivar that
+reaches those reads must be a mutable-string slot, proven by `cr_ivar_is_spstr`
+(n5d's write walk) plus `cr_class_ivar_only_spstr` (every write in the chain is a
+literal String, a mutable-String reader call, a `String#dup`, or the empty
+literal). Writing the check exposed a second, latent over-refusal: the chain walk
+also descends into `include`d modules **and superclasses**, and its "no
+out-of-chain write" rule read any same-named `@ivar` anywhere in the program as a
+disqualifier — but Ruby ivars are per-object, so a write inside an unrelated
+sibling class is a different slot. That rule now compares scopes: a write by a
+MODULE (it is transplanted into the chain by `include`), by a DESCENDANT of the
+chain (a subclass that re-initialises the slot), or with no scope at all still
+refuses; a write in a class that is neither does not. Both guards are probed and
+stay refused (`P` beside `class S; def reset = @label = "plain"`, and
+`class R < P; def initialize = @label = "plain"`).
+
+With the predicate, the `[]=` arms route the integer, `(start, length)`, String
+and Range shapes through `sp_mut_aset` (the 3-argument arm, the refusal, and the
+route), and the same predicate joins the mutator dispatch for `<<`, `concat`,
+`prepend`, `insert` and the in-place case maps — the helpers already had the
+union overloads. **1 REFUSED -> PASS**
+(`test_string_index_assign_through_reader`, byte-identical to CRuby) over an
+exactly **1-program manifest delta**: re-emitting all 9,159 programs moves that
+one row and nothing else, including the definite-ivar path the relaxed scope rule
+also governs. A 10-program mutable-string subset (the n5d/n5b canaries) is 10/10
+PASS. Gate green: agree=129 refuse=16 diverge=0, inventory clean at 32 rows.
+`experiments/2026-11-19-poly-receiver-mutator-union.md`.

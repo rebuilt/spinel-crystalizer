@@ -1502,6 +1502,9 @@ static int cr_program_defines_method(CrGen *g, const char *name);
 static int cr_any_method_named(CrGen *g, const char *name);
 static TyKind cr_ivar_type(CrGen *g, const char *name);
 static int cr_ivar_is_spstr(CrGen *g, ClassInfo *ci, const char *name);
+/* Whether every write of `@name` in `cid`'s chain hands it the mutable handle
+   (see cr_class_ivar_only_spstr). */
+static int cr_class_ivar_only_spstr(CrGen *g, int cid, const char *name);
 static int cr_ivar_spstr_array(CrGen *g, ClassInfo *ci, const char *name);
 /* Whether class `ci`'s declared ivar `i` carries the nil arm in its slot
    declaration (see the definition). */
@@ -3220,6 +3223,51 @@ static int cr_call_returns_spstr_ivar(CrGen *g, int recv) {
   return 0;
 }
 
+/* True when `id` is a zero-argument, blockless call on a receiver the analyzer
+   left TY_POLY — an iterator over a mixed array literal (`[P.new, Q.new].each
+   { |o| o.label }`) — and EVERY class that may answer the name reads back a
+   mutable-String ivar that can only ever hold the SpStr handle. The emitter
+   spells such a receiver as Crystal's own union, so the call resolves on each
+   member and its emitted type is `String | SpStr`: a mutator on it is the same
+   runtime dispatch cr_call_returns_spstr_ivar selects, one member up. A native
+   arm (a builtin the receiver may also hold), a method that computes its answer
+   or an ivar that may hold a plain String all keep the named refusal, because
+   the helper's raise arm would then fire where Ruby mutates. */
+static int cr_poly_recv_call_is_spstr(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0 || comp_ntype(g->c, recv) != TY_POLY) return 0;
+  if (cr_node_is_spvalue(g, recv) || cr_node_is_spvalue(g, id)) return 0;
+  int argc = 0; call_args(g->nt, id, &argc);
+  if (argc != 0 || nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  /* The UNFILTERED list: Crystal resolves the call on every member of the
+     emitted union, and the emitter does not know which of them the analyzer's
+     class fact followed (comp_poly_candidates_at drops the ones it says the
+     receiver never holds). Asking every class that answers the name is the
+     stronger question, and the one the answer needs. */
+  int np = 0;
+  const PolyCand *pc = comp_poly_candidates(g->c, nm, &np);
+  if (!pc || np <= 0) return 0;
+  for (int i = 0; i < np; i++) {
+    if (pc[i].native) return 0;
+    const char *iv = NULL;
+    char attr[136];
+    if (pc[i].mi >= 0) {
+      if (pc[i].mi >= g->c->nscopes) return 0;
+      Scope *ms = &g->c->scopes[pc[i].mi];
+      if (ms->is_cmethod) return 0;
+      iv = cr_single_ivar_body(g, ms);
+    } else if (pc[i].rdcls >= 0) {
+      snprintf(attr, sizeof attr, "@%s", nm);
+      iv = attr;
+    }
+    if (!iv || !cr_class_ivar_only_spstr(g, pc[i].cls, iv)) return 0;
+  }
+  return 1;
+}
+
 /* A local whose single write in its scope is a call that may answer the mutable
    SpStr (`b = h.buf` over a reader of a mutable-string ivar): its emitted Crystal
    type is `String | SpStr`, so a mutator on it needs the runtime dispatch. */
@@ -4094,26 +4142,28 @@ static int cr_ivar_set_writes_spstr(CrGen *g, int cid, const char *iv) {
   return 0;
 }
 
-/* An ivar read whose `String | SpStr` slot can only ever hold the MUTABLE
-   handle: every `@x = …` in the class's own chain hands it an SpStr, and the
-   program has no `instance_variable_set` (the reflection arm stores a plain
-   String through `to_s`) or `remove_instance_variable`. The slot's declared
-   type is the union — that is how a mutable-String ivar is declared — but the
-   String arm is unreachable, which is what lets a read of the slot take an
-   in-place mutator instead of the named refusal. A Struct or Data is left out:
-   its synthesized constructor takes whatever EVERY `new`/`with` site passes,
-   and one of them may hand a plain String. */
-static int cr_ivar_slot_is_spstr_only(CrGen *g, int recv) {
-  if (recv < 0 || nt_kind(g->nt, recv) != NK_InstanceVariableReadNode) return 0;
-  const char *n = nt_str(g->nt, recv, "name");
-  Scope *sc = comp_scope_of(g->c, recv);
-  if (!n || !sc || sc->class_id < 0 || sc->class_id >= g->c->nclasses) return 0;
-  ClassInfo *ci = &g->c->classes[sc->class_id];
-  if (ci->is_struct || !cr_ivar_is_spstr(g, ci, n)) return 0;
+/* Whether `@name` can ONLY ever hold the MUTABLE handle in `cid`'s chain: every
+   `@x = …` in the chain hands it an SpStr, and the program has no
+   `instance_variable_set` (the reflection arm stores a plain String through
+   `to_s`) or `remove_instance_variable`. The slot's declared type is the union
+   — that is how a mutable-String ivar is declared — but the String arm is
+   unreachable, which is what lets a read of the slot take an in-place mutator
+   instead of the named refusal. A Struct or Data is left out: its synthesized
+   constructor takes whatever EVERY `new`/`with` site passes, and one of them
+   may hand a plain String. */
+static int cr_class_ivar_only_spstr(CrGen *g, int cid, const char *n) {
+  if (!n || cid < 0 || cid >= g->c->nclasses) return 0;
+  if (g->c->classes[cid].is_struct) return 0;
   int chain[24], nc = 0;
-  for (int k = sc->class_id; k >= 0 && k < g->c->nclasses && nc < 24;
+  for (int k = cid; k >= 0 && k < g->c->nclasses && nc < 24;
        k = cr_emitted_parent(g, &g->c->classes[k]))
     chain[nc++] = k;
+  /* The slot is a mutable String wherever the chain declares it: a reader may
+     live in an ancestor while the write is the subclass's own. */
+  int spstr = 0;
+  for (int c = 0; c < nc; c++)
+    if (cr_ivar_is_spstr(g, &g->c->classes[chain[c]], n)) spstr = 1;
+  if (!spstr) return 0;
   int any = 0;
   for (int id = 0; id < g->nt->count; id++) {
     NodeKind k = nt_kind(g->nt, id);
@@ -4131,11 +4181,38 @@ static int cr_ivar_slot_is_spstr_only(CrGen *g, int recv) {
     if (ws)
       for (int c = 0; c < nc; c++)
         if (ws->class_id == chain[c]) { in_chain = 1; break; }
-    if (!in_chain) return 0;
+    if (!in_chain) {
+      /* A write in an UNRELATED class is a different slot: a Ruby ivar belongs
+         to the object and the emitted class declares its own. What still
+         matters is a write that runs on THIS chain's instances — a subclass's
+         own `initialize` (`class R < P; def initialize = @label = "plain"`) or
+         a MODULE's method, which the include copies into its includers — so
+         both keep the refusal, as does a write with no scope to name. */
+      if (!ws || ws->class_id < 0 || ws->class_id >= g->c->nclasses) return 0;
+      int wk = ws->class_id;
+      int dn = g->c->classes[wk].def_node;
+      if (dn >= 0 && nt_kind(g->nt, dn) == NK_ModuleNode) return 0;
+      for (int k = wk; k >= 0 && k < g->c->nclasses;
+           k = cr_emitted_parent(g, &g->c->classes[k]))
+        for (int c = 0; c < nc; c++)
+          if (chain[c] == k) return 0;   /* a descendant of the chain */
+      continue;                          /* an unrelated class's own slot */
+    }
     any = 1;
     if (!cr_value_is_spstr_unordered(g, nt_ref(g->nt, id, "value"), 0)) return 0;
   }
   return any;
+}
+
+/* An ivar read whose `String | SpStr` slot can only ever hold the MUTABLE
+   handle (see cr_class_ivar_only_spstr for the condition and why the String
+   arm being unreachable is what makes an in-place mutator honest). */
+static int cr_ivar_slot_is_spstr_only(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_InstanceVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!n || !sc || sc->class_id < 0 || sc->class_id >= g->c->nclasses) return 0;
+  return cr_class_ivar_only_spstr(g, sc->class_id, n);
 }
 
 /* A zero-argument reader of a mutable-string ivar (`h.buf`), scanned from the
@@ -25263,7 +25340,8 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        underlying buffer. Bind receiver, start, length and value once in Ruby's
        order (Crystal evaluates call arguments left to right) through the
        helper, which performs the store and answers the value. */
-    if ((rt == TY_STRBUF || cr_value_is_spstr(g, recv)) &&
+    if ((rt == TY_STRBUF || cr_value_is_spstr(g, recv) ||
+         cr_poly_recv_call_is_spstr(g, recv)) &&
         comp_ntype(g->c, argv[0]) == TY_INT &&
         comp_ntype(g->c, argv[1]) == TY_INT) {
       g->uses_mut_aset = 1;
@@ -25475,7 +25553,8 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     }
     /* Crystal's String is immutable; Ruby's String#[]= mutates in place. (`[]=`
        is special-cased before the missing-method table, so guard it here.) */
-    if (comp_ntype(g->c, recv) == TY_STRING && !cr_value_is_spstr(g, recv)) {
+    if (comp_ntype(g->c, recv) == TY_STRING && !cr_value_is_spstr(g, recv) &&
+        !cr_poly_recv_call_is_spstr(g, recv)) {
       cr_mark_unsupported(g, id, "Crystal's String is immutable and has no []=; a Ruby index-assign needs a mutable buffer");
       buf_puts(b, "nil");
       return 1;
@@ -25487,7 +25566,8 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        []= for the in-range and append cases; a single-INTEGER index goes through
        the checked helper, which answers the assigned VALUE like Ruby. A Range /
        String / Regexp index keeps its own overload. */
-    if ((comp_ntype(g->c, recv) == TY_STRBUF || cr_value_is_spstr(g, recv))) {
+    if ((comp_ntype(g->c, recv) == TY_STRBUF || cr_value_is_spstr(g, recv) ||
+         cr_poly_recv_call_is_spstr(g, recv))) {
       if (comp_ntype(g->c, argv[0]) == TY_INT) {
         g->uses_mut_aset = 1;
         buf_puts(b, "sp_mut_aset(");
@@ -33658,6 +33738,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
       (cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv) ||
        cr_call_returns_spstr_ivar(g, recv) ||
+       cr_poly_recv_call_is_spstr(g, recv) ||
        cr_local_write_is_spstr_reader(g, recv))) {
     if (sp_streq(name, "<<") && argc == 1 && block < 0) {
       buf_puts(b, "sp_mut_shovel(");
