@@ -1460,6 +1460,10 @@ static void cr_pop_scope(CrGen *g, ScopeMark m) {
    name one type at the declaration and another at its use sites. 1,024 bytes is
    ~14x the longest name in the corpus (a 700-byte one). */
 #define CR_CLASSNAME_CAP 1024
+/* How many program exception classes one per-class `respond_to?` dispatch may
+   name (cr_respond_exc_class); past it the call keeps its named refusal. The
+   corpus's largest set is three. */
+#define CR_RESPOND_ARM_MAX 32
 /* Set by the class-name formatters when a buffer was too small to hold the
    whole name. cr_emit_class clears it and refuses the class when it survives. */
 static int cr_cn_overflow;
@@ -26915,6 +26919,92 @@ static int cr_respond_to_static(CrGen *g, TyKind rt, const char *qm,
   return 0;
 }
 
+/* Does a program MODULE define `qm` while some exception class includes or
+   prepends a module? The per-class answer below walks the superclass chain
+   only (as cr_class_answers_method does), and the emitted `include M` really
+   does give the class M's methods, so such a name would answer false where
+   Ruby answers true; the call keeps its named refusal instead. */
+static int cr_respond_exc_mod_risk(CrGen *g, const char *qm) {
+  int mod_defines = 0, exc_includes = 0;
+  for (int k = 0; k < g->c->nclasses && !(mod_defines && exc_includes); k++) {
+    ClassInfo *cl = &g->c->classes[k];
+    if (comp_class_is_module(g->c, cl)) {
+      for (int s = 1; s < g->c->nscopes && !mod_defines; s++) {
+        Scope *sc = &g->c->scopes[s];
+        if (sc->class_id == k && !sc->is_cmethod && sc->def_node >= 0 &&
+            sc->name && sp_streq(sc->name, qm))
+          mod_defines = 1;
+      }
+    } else if (class_is_exc_subclass(g->c, k) &&
+               (cl->nincluded_mods > 0 || cl->nprepended_mods > 0))
+      exc_includes = 1;
+  }
+  return mod_defines && exc_includes;
+}
+
+/* `respond_to?(:name)` on an exception receiver when a program exception class
+   answers the name. The analyzer types a `rescue` variable TY_EXCEPTION and
+   Crystal types the binding its catch-all Exception, so neither side's surface
+   answers for every runtime class: the class's own method (WidgetError#label)
+   is invisible to Exception's census, and Exception's own (#message) is
+   invisible to a census of the class the literal names. Answer per runtime
+   class through the same per-class test the zero-argument user method uses,
+   with Exception's own census answer as the base; Exception's surface is
+   inherited by every exception class, so when the base answers true every class
+   does. Returns 0 -- keeping the call's named refusal -- when the answer is not
+   decidable this way: the program owns respond_to?, the receiver may be nil or
+   boxed, the name is unreachable through a program module, a class removes the
+   name, or an answering class has no name to test. */
+static int cr_respond_exc_class(CrGen *g, int recv, const char *qm, int inc,
+                                Buf *b) {
+  int list[CR_RESPOND_ARM_MAX];
+  int n = 0, base, t;
+
+  if (!qm || cr_program_respond_override(g) || cr_value_maybe_nil(g, recv) ||
+      cr_node_is_spvalue(g, recv) || cr_recv_boxed(g, recv) ||
+      cr_respond_exc_mod_risk(g, qm))
+    return 0;
+  base = cr_respond_to_static(g, TY_EXCEPTION, qm, inc);
+  if (base < 0) return 0;
+  for (int ci = 0; ci < g->c->nclasses; ci++) {
+    ClassInfo *cl = &g->c->classes[ci];
+    if (cl->def_node < 0 || cl->is_native_class || cl->is_struct ||
+        cl->is_data || comp_class_is_module(g->c, cl) ||
+        !cr_exception_superclass(g, cl))
+      continue;
+    for (int u = 0; u < cl->nundefs; u++)
+      if (cl->undefs[u] && sp_streq(cl->undefs[u], qm)) return 0;
+    if (!cr_class_answers_method(g, ci, qm)) continue;
+    if (!inc && comp_method_vis_in_chain(g->c, ci, qm) != SP_VIS_PUBLIC)
+      continue;
+    char cb[CR_CLASSNAME_CAP];
+    cr_emitted_class_name(g->c, ci, cb, sizeof cb);
+    if (!cb[0]) return 0; /* answering but unnameable: the else arm would lie */
+    if (n >= CR_RESPOND_ARM_MAX) return 0;
+    list[n++] = ci;
+  }
+  if (!n) {
+    /* Every program class that has the name holds it privately (or protects
+       it), which include_all=false does not answer true for, so the answer is
+       Exception's own surface for every runtime class. */
+    buf_puts(b, base ? "true" : "false");
+    return 1;
+  }
+  if (base == 1) { buf_puts(b, "true"); return 1; }
+  t = g->tmp_seq++;
+  buf_printf(b, "(__spex%d = (", t);
+  cr_emit_recv(g, recv, b);
+  buf_puts(b, "); (");
+  for (int k = 0; k < n; k++) {
+    char cb[CR_CLASSNAME_CAP];
+    if (k) buf_puts(b, " || ");
+    cr_emitted_class_name(g->c, list[k], cb, sizeof cb);
+    buf_printf(b, "__spex%d.is_a?(%s)", t, cb);
+  }
+  buf_puts(b, "))");
+  return 1;
+}
+
 /* A core class or module object whose OWN class-method surface the fold's
    tables cover completely: measured against the corpus's CRuby
    (singleton_methods(false) for each name), so a miss on one of these
@@ -29017,6 +29107,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
           if (cr_class_answers_method(g, k, qm)) claim = 0;
         }
       }
+      if (!claim && rt == TY_EXCEPTION &&
+          cr_respond_exc_class(g, recv, qm, inc, b))
+        return 1;
       if (claim && qm) {
         int ans = cr_respond_to_static(g, rt, qm, inc);
         if (ans >= 0) {

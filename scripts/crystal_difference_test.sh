@@ -795,6 +795,27 @@ p r.respond_to?(:gets), r.respond_to?(:winsize), r.respond_to?(:sync)
 p r.respond_to?(:to_a), r.respond_to?(:nope), $stdout.respond_to?(:fileno)
 r.close
 w.close'
+# `respond_to?(:literal)` on a rescued exception answers per runtime class: the
+# binding is Crystal's catch-all Exception, so a name only some program class
+# defines is tested by class, a private name answers only to include_all, and
+# Exception's own surface (message) is true for every one of them -- including
+# the builtin class a literal raise builds.
+expect_agree "respond_to_exception_class" 'class WidgetError < StandardError
+  def label; "w"; end
+end
+class GadgetError < StandardError
+  private
+
+  def hidden; "h"; end
+end
+[GadgetError, WidgetError, RuntimeError].each do |k|
+  begin
+    raise k, "x"
+  rescue StandardError => e
+    p [e.respond_to?(:label), e.respond_to?(:hidden),
+       e.respond_to?(:hidden, true), e.respond_to?(:message)]
+  end
+end'
 # The regexp backreference globals $&, $1.., $` and $' are read from the same
 # per-program backref slot as Regexp.last_match (a program with a gsub/sub/scan
 # producer, or a case/when on a Regexp, keeps its refusal), so they agree now.

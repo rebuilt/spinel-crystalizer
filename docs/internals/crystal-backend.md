@@ -24659,3 +24659,47 @@ rows clean. Counts at HEAD: PASS 2,129 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
 REFUSED 6,890 expected. `experiments/2026-11-18-respond-to-io-surface.md`
 records the surface measurement, the node-table finding behind the io/console
 stand-down, and the String-in-a-local computed name left refused.
+
+`respond_to?` on a rescued exception answers per runtime class (iteration 45).
+The analyzer types a `rescue` variable -- and a parameter called with one --
+`TY_EXCEPTION`; Crystal types the clause's binding its catch-all `Exception`.
+Neither side's surface is the answer for every class the binding can hold: the
+program class's own method (`WidgetError#label`) is invisible to Exception's
+census, and Exception's own (`#message`) is invisible to a census of the class
+the literal names, since a `raise Cls, msg` over a class value builds a
+`SpClassName` shim whose runtime class is Crystal's `Exception`. The census arm
+already stood down (a named refusal) as soon as any program exception class
+answered the name; `cr_respond_exc_class` now answers that stand-down. It takes
+`cr_respond_to_static(TY_EXCEPTION, …)` -- Exception's own census -- as the base,
+collects the emitted program exception classes that answer the name (the same
+class filter the iteration-793 zero-argument user-method dispatch uses) and
+emits the runtime class test that dispatch uses, `(<tmp> = (recv);
+(<tmp>.is_a?(WidgetError) || …))`. `is_a?` is the test a `when` arm performs, so
+one class covers its subclasses, and answering-ness is monotone up the superclass
+chain. Because every exception class inherits Exception's surface, a base answer
+of true needs no test at all, and when every class that has the name holds it
+privately the answer is the base for every runtime class too -- which is what
+`e.respond_to?(:hidden)` needs (CRuby: false without include_all, true with the
+literal `true`, and the per-class test decides that case). Five gates keep the
+answer honest, and all of them sit on the new path only, so no baselined PASS can
+newly refuse: the program owns `respond_to?`/`respond_to_missing?` (the existing
+stand-down); the receiver may be nil (`nil.respond_to?` raises) or emits an
+`SpValue`; a PROGRAM MODULE defines the name while some exception class includes
+or prepends a module, which `cr_class_answers_method`'s superclass walk cannot
+see (`cr_respond_exc_mod_risk`); a class `undef`s the name; or an answering class
+has no emitted name to test. Visibility decides with `comp_method_vis_in_chain`
+so a private or protected name answers only to include_all -- without it the
+private `hidden` would answer true, where CRuby answers false.
+
+1 REFUSED -> PASS (`test/respond_to_exception_own_class`, byte-identical) over a
+manifest delta of exactly that program (2,269 emitted / 9,159), 0 PASS lost, 0
+new DIFF, 0 BUILDFAIL exposures; the 67-program `*respond_to*` subset reports the
+target PASS with every other program at its committed verdict (that subset's
+other REFUSED -> PASS rows are iterations 41-44, still awaiting adoption). Gate
+green: difference ledger agree=126 refuse=16 diverge=0, with a new
+`respond_to_exception_class` `expect_agree` row; inventory 32 rows clean.
+Counts at HEAD: PASS 2,130 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,889
+expected. `experiments/2026-11-19-respond-to-rescued-exception.md` records the
+probes, the five gates and the measured cause of the owed
+`test_gc_root_fixed_param_arg` row (a poly ivar emitted as `SpValue` whose reader
+hands the box to `node.is_a?(Num)`).

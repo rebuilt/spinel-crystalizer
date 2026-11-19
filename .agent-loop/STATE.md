@@ -4011,65 +4011,82 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-Counts at HEAD: **PASS 2,129 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
-REFUSED 6,890** expected (the 17-program IO-and-`respond_to?` subset measured
+Counts at HEAD: **PASS 2,130 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
+REFUSED 6,889** expected (the 67-program `*respond_to*` subset measured
 **1 REFUSED -> PASS, 0 PASS lost, 0 new DIFF, 0 BUILDFAIL exposures** against
 the committed baseline; the driver's full run must confirm). Inventory still at
 **32 rows as committed (26 structural, 6 environmental, 0 fixable)**;
-`test_gc_root_fixed_param_arg`'s row is still OWED (the iteration-30
-REFUSED->DIFF exposure) and is ADDED at the next adoption -- which is why the
-last run reads DIFF 33 against 32 rows. Manifest **2,268 emitted / 9,159** after
-this rung (its delta is exactly the target program).
+`test_gc_root_fixed_param_arg`'s row is still OWED (iteration 30's
+REFUSED->DIFF exposure; measured cause: `Add`'s POLY ivars emit `@l : SpValue`,
+so its reader hands the BOX to `node.is_a?(Num)` and `visit` answers 0 -- the
+parked boxed-slot / class-value model) and is ADDED at the next adoption, NOT
+now: `crystal_diff_inventory.sh` with no args validates the rows against the
+committed baseline, which still calls that program REFUSED, so an early row
+fails the gate as a stale row. That is why the last run reads DIFF 33 against
+32 rows. Manifest **2,269 emitted / 9,159** after this rung (its delta is
+exactly the target program).
 
-**Iteration 44 landed** `respond_to?` on a plain IO handle:
-`test/io_respond_to_winsize_no_console` REFUSED -> PASS, byte-identical. No
-census carries Ruby's IO instance surface (the 14 `"IO"` rows in
-`builtin_arity.inc` are all CLASS methods and the instance rows live under
-`"File"`, which lacks 18 of IO's own methods and adds File's), so
-`cr_respond_io_static` answers a LITERAL name from the measured
-`cr_io_own_method_names` (77) + `cr_enum_method_names` (61) + Object's public
-surface -- every name checked individually against the corpus's CRuby 4.0.9 on
-a pipe end, 0 mismatches over the whole candidate universe; the include_all
-answer is completed by Object's private surface (IO's own two privates are
-Object's). A COMPUTED name goes through the gated `sp_io_respond_to(io : IO,
-name : String)` over the emitted `SpRespondIO` table (the same lists, appended
-only when used), claimed only for a one-argument call whose name is provably a
-Symbol or String (`cr_respond_name_is_symbolish` -- Ruby converts with
-`to_str`), and stood down by `cr_io_respond_runtime_ok` for a program that
-reopens IO or defines a method on Object, because a name table cannot carry
-what the program adds. `cr_recv_is_plain_io` is the honesty gate -- `TY_IO` is
-ONE analyzer kind for File, StringIO, ARGF and sockets too -- claiming only the
-three stdio streams (constant or global, with no write to them anywhere),
-`IO.new`/`open`/`for_fd`/`popen`/`sysopen`, an `IO.pipe` end (the `pair[1]`
-form, `IO.pipe[i]`/`.first`, and the `r, w = IO.pipe` multi-assign target
-through the new `cr_local_masgn_write_value`, since a MultiWriteNode records no
-LocalVariableWriteNode), and a single-write local bound to one of those, to
-depth 3. Two programs really change the answer and keep the call's named
-refusal: one defining its own `respond_to?`, and one requiring `"io/console"`,
-whose hooks (`winsize`, `winsize=`, `raw`, `cooked`, `getch`, `noecho`, ...)
-are false until it loads and true after (measured) -- and that require leaves
-NO node in the table (the parse stage resolves it into the load graph), so the
-stand-down is the loader's registry: `sp_feature_required("io/console")`, the
-same fact the analyzer reads for `winsize`. Gate green: build, refusal gate,
-manifest, inventory, difference ledger agree=125 refuse=16 diverge=0 with the
-new `respond_to_io_surface` expect_agree row. Probes, the surface measurement
-and the io/console node-table finding:
-`experiments/2026-11-18-respond-to-io-surface.md`. Iterations 42-43's
-respond_to? rungs keep their invariants below and their detail in the phase
-entry and `experiments/2026-11-18-respond-to-class-object.md`.
+**Iteration 45 landed** `respond_to?` on a rescued exception:
+`test/respond_to_exception_own_class` REFUSED -> PASS, byte-identical. The
+analyzer types a `rescue => e` binding -- and a parameter called with one --
+`TY_EXCEPTION`, and the census arm stood down (a named refusal) as soon as any
+program exception class answered the name, because neither Exception's own
+surface nor the class a literal names is the answer for every runtime class the
+binding can hold. `cr_respond_exc_class` now answers that stand-down: it takes
+`cr_respond_to_static(TY_EXCEPTION, ...)` as the base (every exception class
+inherits Exception's surface, so a base answer of true needs no test at all),
+collects the emitted program exception classes that answer the name -- the same
+class filter iteration 793's zero-argument dispatch uses -- and emits that
+dispatch's runtime class test `(<tmp> = (recv); (<tmp>.is_a?(WidgetError) ||
+...))`; `is_a?` is the test a `when` arm performs, so one class covers its
+subclasses. When every class that holds the name holds it PRIVATELY the answer
+is the base for every runtime class too, which is what `e.respond_to?(:hidden)`
+needs (CRuby: false, and true only for the literal-`true` include_all form) --
+visibility comes from `comp_method_vis_in_chain`. Five gates, all on the new
+path only so no baselined PASS can newly refuse: the program owns
+`respond_to?`/`respond_to_missing?`; the receiver may be nil or emits an
+`SpValue`; a program MODULE defines the name while some exception class includes
+or prepends a module (`cr_respond_exc_mod_risk`, since
+`cr_class_answers_method`'s walk sees only the superclass chain); a class
+`undef`s the name; an answering class has no emitted name to test. Gate green:
+build, refusal gate, manifest, inventory, difference ledger agree=126 refuse=16
+diverge=0 with the new `respond_to_exception_class` expect_agree row. Probes
+and the five gates: `experiments/2026-11-19-respond-to-rescued-exception.md`.
+Iterations 42-44's respond_to? rungs keep their invariants below and their
+detail in the phase entry and `experiments/2026-11-18-respond-to-class-object.md`
+and `-io-surface.md`.
 
-**Item (iteration 45) -- `respond_to?` on a rescued exception
-(`test/respond_to_exception_own_class`, the last sized respond_to?
-singleton).** `e.respond_to?(:name)` on a `rescue => e` binding is answered by
-the PROGRAM's exception classes: reuse the iteration-793 per-class `case`
-machinery (it already dispatches a zero-argument user method over a rescued
-exception) with `cr_class_answers_method` for each class's own methods plus its
-readers, the builtin exception classes answering the builtin arms and `message`
-always true, and the private names only for the literal-true second argument.
-The census arm already stands down a TY_EXCEPTION miss when a program exception
-class defines the name, so PROBE FIRST what it answers when none does, and keep
-the `cr_program_respond_override` stand-down; a rescued variable that escapes
-into a container keeps the refusal.
+**Item (iteration 46) -- Ruby's `String#prepend` arity and receiver surface**
+(two programs, each refused on EXACTLY ONE node, both REFUSED in the committed
+baseline). Measured at iteration 45's frontier survey
+(`/tmp/exp/obst` holds the per-program WHYS logs at this HEAD):
+- `test/issue_3339_zero_arg_string_mutators.rb` -- a zero-argument `prepend` on
+  a DEFINITE String (`f2 = "hello"; f2.prepend`). CRuby 4.0.9 PROBED: Ruby 4.0
+  takes ZERO arguments and answers self with NO mutation, so `"abc".prepend`
+  and `+"abc".prepend` both answer the receiver and raise nothing (the program
+  prints `"hello"` three times). The emitter already routes the zero-argument
+  form on a POLY/UNKNOWN receiver through `sp_prepend_none` (~33427) and the
+  `+"literal"` site reaches it; the DEFINITE String/SpStr receiver is the gap.
+  A no-op that answers its receiver once is EXACTLY Ruby for every String-ish
+  receiver -- the frozen bit and mutability do not matter when nothing is
+  written -- so emit the receiver expression alone (no helper). Keep the
+  `cr_user_method_ok` guard.
+- `test/string_append_chain_prepend.rb` -- a MULTI-argument `prepend` whose
+  receiver is a mutator call over an IVAR mutable String
+  (`@s = +"a"; (@s << "x").prepend("p", "q")`, and `r.equal?(@s)` must answer
+  true). `sp_mut_prepend_n` and its backwards-chain/snapshot semantics EXIST
+  (~33610, iteration 792) and the LOCAL form (`s = +"a"; (s << "x").prepend(...)`)
+  already reaches the arm, so the only gap is the maybe-SpStr predicate: it must
+  see a `<<`/`concat`/`prepend` CALL whose own receiver is a mutable-string IVAR
+  (`cr_scan_is_spstr` on `@s`), not just a local or a getter call.
+  Ruby prepends the arguments IN the order given (`s.prepend("p","q")` is
+  "pq"+s), which the existing backwards chain already spells.
+Gates to keep: a DEFINITE immutable String with a NON-zero argument count stays
+refused (that is the parked immutable-String mutation family, 73 sole-obstacle
+programs); a program that defines `prepend` keeps its own method
+(`cr_any_method_named`); an Array receiver keeps the `unshift` arm (~22861).
+Both shapes are refused TODAY, so no baselined PASS can newly refuse; validate
+with a `*prepend*`/`*shovel*`/`*append*` subset.
 
 **Residuals measured before iteration 44 (do not re-measure; still parked):**
 - The union-member respond_to? shapes are the PARKED union-member model:
@@ -4090,9 +4107,11 @@ into a container keeps the refusal.
   `boxed_respond_to_with_override` and `object_reopen_predicate_any_value`
   (it also needs the bare-call fold inside a reopened Object method) wait
   on. `string_handle_assign_raise_gate` is the same bare-call shape.
-- `respond_to_exception_own_class` needs the per-class runtime exception
-  dispatch (the emitter's iteration-793 machinery answers zero-argument
-  user methods on a rescued exception; respond_to? is the same shape).
+- `respond_to_exception_own_class` is CLOSED (iteration 45). The shapes its
+  rung left refused on purpose: a receiver that MAY be nil, or that emits a
+  boxed `SpValue` (a union binding, an array element), a program module that
+  defines the name while an exception class includes/prepends a module, a class
+  that `undef`s the name, and an answering class the emitter cannot name.
 - `io_respond_to_winsize_no_console` is CLOSED (iteration 44). The shape its
   rung left refused on purpose: a COMPUTED name held in a String LOCAL
   (`s = "sync"; r.respond_to?(s)`) -- the analyzer types the read `TY_STRBUF`,
