@@ -25447,3 +25447,48 @@ into a PASS and the other into a BUILDFAIL (r1's claim PASS 2,151 / BUILDFAIL
 DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,865** (sums to 9,159). Gate
 green: agree=129 refuse=16 diverge=0. No new ledger case: the corpus program is
 this rung's guard. `experiments/2026-11-20-boxed-io-value.md`.
+
+## Phase n10: an interpolated `.class` renders Ruby's name (1 PASS, 2026-11-20)
+
+The `method 'class' is not in the Crystal subset` bucket is 145 corpus programs,
+25 of which carry that reason as their ONLY deduped obstacle. Census by the
+offending line (not the template) splits them into four shapes: the string
+INTERPOLATION `"#{x.class}"` (4), a class-method chain `x.class.cmeth` (8), a
+constructor through the class value `self.class.new(...)` (2), and a class value
+in `==`/`case`/`p`/method-tail (11). The last three are the parked class-VALUE
+model — 743 measured a per-class metaclass if-chain and regressed 7 baselined
+PASSes. The interpolation is the gap: `cr_emit_interp_parts` already reads the
+interpolated expression as a render position for nil (`g->nil_ok = 1`), but never
+sets `ctx.class_render`, so the `.class` arm's `int render =
+g->cur_ctx.class_render` falls through to the allowlist refusal — while `p
+x.class`, `x.class.to_s` and `.name`/`.inspect` all answer through the
+`SpClassName` shim. Ruby interpolates with `to_s`, so the interpolated `.class`
+IS Ruby's class name: `"#{1.class}"` is `Integer`, and `"#{w.class}"` is the
+program class's Ruby name, never the emitted Crystal spelling.
+
+The change is that one flag, saved and restored around the single-expression
+interpolation exactly as `cr_emit_call_inner` does for a `p`/`puts`/`print`
+argument. Because `cr_emit_expr_raw` snapshots the ambient context and then
+clears it for children, the flag reaches ONLY the expression that IS the
+interpolated value — a nested `.class` (`"#{x.class.new}"`, `"#{a.class}"` inside
+a hash literal) keeps its class-value spelling, which is the same scoping the
+print arguments already have. The multi-statement path (`"#{a; b}"`) is left
+untouched on purpose: the rendered value is the LAST statement and a statement
+list cannot single it out, so marking the first would trade a correct value for a
+possible build error.
+
+Manifest delta is exactly 5 programs of 9,159 (2,294 -> 2,297 emitted), which IS
+the whole blast radius — the manifest hashes emitted text, so nothing else can
+move. One REFUSED -> **PASS** (`test_class_method_bare_new_builds_descendant`,
+`def to_s = "#{self.class}(#{@name})"`, byte-identical). Two baselined PASSes
+re-emit and HOLD (`test_object_reopen_implicit_self`,
+`test_super_to_object_method` — the interpolation `.class` canaries). Two
+REFUSED -> BUILDFAIL exposures, each at its own unrelated next seam:
+`test_unreferenced_class_beside_used_class` (`Array(Int64)#[]?` given a `Child`
+argument) and `test_user_eq_hash_operand` (`Expect.new` wants `SpValue`, not
+`Hash(String, String)`). 0 new DIFF; inventory clean at 34 rows.
+
+HEAD reads **PASS 2,153 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
+6,862** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0. No new
+ledger case: the interpolation canaries in the corpus are this rung's guard.
+`experiments/2026-11-20-class-interp-render.md`.

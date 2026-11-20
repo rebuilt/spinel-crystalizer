@@ -1,8 +1,31 @@
 # Loop state
 
-claim: pass=2152 diff=34 exitdiff=2 buildfail=106 refused=6865 measured=20261120-054418
+claim: pass=2153 diff=34 exitdiff=2 buildfail=108 refused=6862 measured=20261120-054418
 
-Last updated: 2026-11-20 (**phase n8 — the boxed IO value**, 1 PASS): a `File`
+Last updated: 2026-11-20 (**phase n10 — an interpolated `.class` renders Ruby's
+name**, 1 PASS): the `class` sole-obstacle bucket was censused BY OFFENDING LINE
+into four receiver shapes, and the one gap among the landed rungs (548 module,
+622 method-tail, 758 fresh-literal cast, 790 `<=>`) is the string INTERPOLATION:
+`cr_emit_interp_parts` already reads the interpolated expression as a render
+position for nil but never sets `ctx.class_render`, so `"#{x.class}"` fell through
+to the allowlist refusal while `p x.class` and `x.class.to_s` rendered through the
+`SpClassName` shim. One flag, saved/restored as the print arguments do, and
+because `cr_emit_expr_raw` clears the ambient context for children it reaches only
+the expression that IS the interpolated value. Manifest delta is exactly 5
+programs (2,294 -> 2,297 emitted) — which is the whole blast radius: 1 REFUSED ->
+PASS (`test_class_method_bare_new_builds_descendant`), the two interpolation
+canaries `test_object_reopen_implicit_self` and `test_super_to_object_method`
+re-emit and HOLD, and two REFUSED -> BUILDFAIL exposures each at its own unrelated
+seam (`test_unreferenced_class_beside_used_class`: `Array(Int64)#[]?` given a
+`Child`; `test_user_eq_hash_operand`: `Expect.new` wants `SpValue`). The other 21
+`class` programs are all the parked class-VALUE model. 0 PASS regressions, 0 new
+DIFF, inventory clean at 34 rows. HEAD reads **PASS 2,153 / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 108 / REFUSED 6,862** (2,150 measured at `20261120-054418`, +1 n7, +1
+n8, +1 n10). Gate green: agree=129 refuse=16 diverge=0. See
+`docs/internals/crystal-backend.md` phase n10 and
+`experiments/2026-11-20-class-interp-render.md` (the census table and commands).
+
+Previous (2026-11-20 -- **phase n8 — the boxed IO value**, 1 PASS): a `File`
 value stored in a boxed container now travels as a `SpBox`-wrapped value instead
 of dying at `sp_box` (`SpValue::Raw` is NOT widened — every exhaustive `case`
 over it would need an arm). The emitter asks the analyzer
@@ -4268,72 +4291,90 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Status: RUNNING. Iteration n9 was **measured and landed nothing** -- the item
-	was the boxed builtin VALUE family (the sibling of n8's boxed `IO`), and the
-	census the item demanded DISPROVED it: over the 232-program
-	`test/boxed_*` + `test/box_*` + `test/builtin_arity_*` bucket (34 emit, 198
-	refuse), NO `Dir`/`StringIO`/`Random`/`MatchData`/`Method` boxed-value refusal
-	is any program's first obstacle; the box refusal
-	(`src/codegen_crystal.c:2342`) appears anywhere in only 3 programs and is the
-	SOLE obstacle of exactly 2 (`boxed_cycle_count`,
-	`boxed_each_with_index_items`), which need a boxed `Range` element AND a boxed
-	`Enumerator` element AND a `sp_box_send` arm for `cycle(n)`/`each_with_index`
-	-- three rungs, not n8's one arm. The `frozen?` trio
-	(`boxed_encoding_symbol_name`, `boxed_matchdata_string`,
-	`boxed_symbol_name_beside_user_name`) stops at the catch-all `gone[]` table
-	(`src/codegen_crystal.c:14902-14909`) on the ANSWER of `Symbol#name` /
-	`Encoding#name` / `MatchData#string`, and a static `true` would be WRONG for
-	`MatchData#string` (the value is the SUBJECT, whose frozen bit is the
-	subject's -- `"xAB!".match(/a/)` is not frozen on this oracle). Full
-	measurement, commands and the dead-end statement:
-	`experiments/2026-11-20-boxed-builtin-value-census.md`. **Do not re-run that
-	census.** No source change, no manifest change, counts unchanged at HEAD
-	(**PASS 2,152 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,865**
-	expected, manifest 2,294 emitted / 9,159).
+	Status: RUNNING. Iteration n10 **landed the interpolated `.class`** -- the
+	bucket the previous turn named (`method 'class' is not in the Crystal subset`,
+	25 sole-obstacle programs) was censused BY OFFENDING LINE, not by template,
+	and splits into four receiver shapes: the string INTERPOLATION `"#{x.class}"`
+	(4), a class-method chain `x.class.<cmeth>` (8), a constructor through the
+	class value `self.class.new(...)` (2), and a class value in `==`/`case`/`p`/
+	method tail (11). The interpolation was the only shape no landed rung covered:
+	`cr_emit_interp_parts` (src/codegen_crystal.c:16636) sets `nil_ok` for the
+	interpolated expression but not `ctx.class_render`, so the `.class` arm's
+	`int render = g->cur_ctx.class_render` (src/codegen_crystal.c:38401) fell
+	through to the allowlist refusal while `p x.class` and `.to_s`/`.name`/
+	`.inspect` all rendered through `SpClassName`. Landed: that flag, saved and
+	restored as `cr_emit_call_inner` does for a print argument, on the
+	SINGLE-expression path only (`cr_emit_expr_raw` clears the ambient context
+	for children, so it reaches only the expression that IS the interpolated
+	value; the `"#{a; b}"` path keeps the bare spelling because the rendered value
+	is the LAST statement and a statement list cannot single it out). Manifest
+	delta is exactly 5 programs (2,294 -> 2,297 emitted) -- the whole blast
+	radius: `test_class_method_bare_new_builds_descendant` REFUSED->**PASS**, the
+	two baselined PASSes `test_object_reopen_implicit_self` and
+	`test_super_to_object_method` re-emit and HOLD, and two REFUSED->BUILDFAIL
+	exposures each at its OWN unrelated next seam (`test_unreferenced_class_beside_used_class`:
+	`Array(Int64)#[]?` given a `Child` argument; `test_user_eq_hash_operand`:
+	`Expect.new` wants `SpValue`, not `Hash(String, String)`). 0 PASS
+	regressions, 0 new DIFF, inventory clean at 34 rows. HEAD reads **PASS 2,153 /
+	DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,862** (manifest 2,297 emitted
+	/ 9,159). Gate green: agree=129 refuse=16 diverge=0. Experiment:
+	`experiments/2026-11-20-class-interp-render.md`.
 
-	The ADOPTION rules are unchanged and still owed: the first corpus leg from
-	here must be a FULL run; the adoption after it rewrites
-	`test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a 0-regression
-	run AND adds the two OWED inventory rows (`test_gc_root_fixed_param_arg`,
-	boxed-slot; `test_array_concat_typed_nil_operand`, nil-extension). Adding them
-	EARLY fails `crystal_diff_inventory.sh`, which checks rows against the stale
-	committed baseline (PASS 1,991 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
-	REFUSED 7,024) -- that is why a run reads DIFF 34 against 32 rows.
+	The `class` bucket is now CLOSED for this loop: the remaining 21 programs are
+	all the parked class-VALUE model -- a class-method chain, `self.class.new`,
+	and a class value in `==`/`case`/array-element position. 743 measured that
+	model (a per-class metaclass if-chain plus a rescue-variable `is_a?` dispatch:
+	23 programs moved, 7 baselined PASSes regressed, because the builtin exception
+	arms already answer `message`/`to_s`/`inspect`/`backtrace`); the unblock is ONE
+	class-VALUE rung covering `SpClassName#cmeth` dispatch, `.new` over a
+	class-value array, and a rescue-variable dispatch that defers to every
+	builtin-exception arm. **Do not re-run the `class` census** and do not attempt
+	a slice of the class-value model without all three pieces.
 
-	The instrument worth keeping (measured this turn): a WHOLE-CORPUS refusal-
-	reason sweep takes **62 s** at `-P 24` --
-	`bash scripts/crystal_corpus_list.sh > list.txt` then per program
-	`SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal <f> -S`, keeping only the
-	`spinel-crystal-why:` lines, `sort -u` per program. Sole obstacle == a file
-	with exactly one line. (NixOS trap: `#!/bin/bash` does not exist here, so run
-	workers as `bash worker.sh`, never `./worker.sh`.) At this HEAD the corpus
-	sweeps to 6,865 refused programs; the largest SOLE-obstacle buckets are 536
-	`method 'X' is not in the Crystal subset`, 186 exception catch mapping
-	(parked), 167 poly/unknown ivar (parked), 81 lambda/proc (parked), 79 pattern
-	matching, 67 the immutable-String mutator family, 63 class-body side effects,
-	60 64-bit overflow, 48 a positional keyword-argument hash, 39 the `gone[]`
-	Object names, 36 the poly-receiver yielding method (parked), 35 keyword/rest
-	parameters. Breaking the 536 down BY METHOD NAME (new this turn, sole
-	obstacle only): 39 `method`, 37 `proc`, 31 `Rational`, 25 `class`, 18
-	`Complex`, 15 `ffi_func`, 10 `define_method`, 8 `lambda`, 6 `lazy`, 5
-	`setbyte`, 4 each `to_h` / `include` / `encoding` / `clone` / `class_eval`.
+	The ADOPTION rules are unchanged: the first corpus leg from here must be a
+	FULL run; the adoption after it rewrites `test/crystal_corpus_baseline.txt` IN
+	FULL (9,159 rows) from a 0-regression run and should read **PASS 2,153 / DIFF
+	34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,862** (its forward rows are n7's
+	and n8's lifts plus n10's `test_class_method_bare_new_builds_descendant`
+	REFUSED->PASS and the two REFUSED->BUILDFAIL exposures). CORRECTION to the
+	previous HANDOFF: the two inventory rows it called OWED are ALREADY committed
+	(`test_gc_root_fixed_param_arg`, boxed-slot;
+	`test_array_concat_typed_nil_operand`, nil-extension) --
+	`crystal_diff_inventory.sh` passes at 34 rows, so add NOTHING.
 
-	NEXT ITEM -- the first four of those are parked, so the live candidates are
-	`class` (25), `lazy` (6), `setbyte` (5) and the four-singles. Take `class`
-	(25 sole-obstacle programs) ONLY with iteration 669's caveat in mind: the
-	non-render `.class` family (`p a.map { |x| x.class }`) was measured there --
-	a render-propagation candidate produced a 4-program manifest delta, ZERO gain
-	and one REFUSED->BUILDFAIL exposure, and 548 / 622 / 758 / 790 already landed
-	the render, method-tail, fresh-literal-cast and `<=>` arms. So the cheapest
-	discriminating census first is: sweep those 25 programs' refusal LINES (not
-	the template) and split them by RECEIVER SHAPE -- the arm to land is the
-	shape none of those four rungs covers, and if every shape is one of them, the
-	bucket is parked and the turn lands the `lazy`/`setbyte` single instead (6 + 5
-	programs, each a name the emitter's own subset table refuses: `lazy` on an
-	iterator -- Crystal's `Iterator` has no `lazy`, iteration 767 already treats
-	`.lazy` on `SpStep0` as identity, so the ranked question is which receiver
-	asks -- and `setbyte` beyond the `sp_str_setbyte` rung of iteration 539).
-	One item only; if it measures dead, record it and stop.
+	NEXT ITEM -- `lazy` (6 sole-obstacle programs, from the whole-corpus
+	refusal-reason histogram). Ranked question, as always, is WHICH receiver asks:
+	Crystal has `Enumerable#lazy` (answering `Lazy`) but no `Iterator#lazy`, and
+	767 already treats `.lazy` on the zero-argument `SpStep0` iterator as identity.
+	So sweep the six and read their `.lazy` LINES: an `Enumerable#lazy` whose chain
+	then needs the lazy-reduce model (map/select staying lazy, `first(n)`, `to_a`)
+	is a bigger rung -- measure it before landing anything -- while an iterator or
+	a value already emitted as an iterator extends 767's identity spelling. If the
+	bucket measures dead, take `setbyte` (5 sole-obstacle programs): 539 landed
+	`sp_str_setbyte` on the mutable-String model, so the census is what the other
+	five receivers are (an immutable String literal is the parked mutability model;
+	a boxed/poly receiver wants a dispatch arm). One item only; if it measures
+	dead, record it and stop.
+
+	The instrument (measured, keep using it): a whole-corpus refusal-reason sweep
+	is 62 s at `-P 24`; FILTER BY SOURCE TEXT FIRST --
+	`grep -l '\.class' $(bash scripts/crystal_corpus_list.sh)` was 1,851 programs
+	and took 13 s. Per program run
+	`SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal <f> -S` and keep the
+	`spinel-crystal-why:` lines, `sort -u`. Two traps: `-S` writes the `.cr` to
+	STDOUT (redirect it or the file you expect never appears), and `sort -u`
+	collapses REPEATED reasons, so a "sole obstacle" program can still print
+	"(5 total outside the subset)" -- that is the right set for a
+	one-construct rung. NixOS: run workers as `bash worker.sh`, never `./worker.sh`.
+	At this HEAD the corpus sweeps to 6,862 refused; largest SOLE-obstacle buckets
+	are 536 `method 'X' is not in the Crystal subset` (by name: 39 `method`, 37
+	`proc`, 31 `Rational`, 25 `class` [now closed], 18 `Complex`, 15 `ffi_func`,
+	10 `define_method`, 8 `lambda`, 6 `lazy`, 5 `setbyte`, 4 each `to_h`/`include`/
+	`encoding`/`clone`/`class_eval`), 186 exception catch mapping (parked), 167
+	poly/unknown ivar (parked), 81 lambda/proc (parked), 79 pattern matching, 67
+	the immutable-String mutator family, 63 class-body side effects, 60 64-bit
+	overflow, 48 a positional keyword-argument hash, 39 the `gone[]` Object names,
+	36 the poly-receiver yielding method (parked), 35 keyword/rest parameters.
 
 	Rules carried forward from n8 (unchanged): do NOT widen `SpValue::Raw`
 	(`src/crystal_runtime.h:692`) -- travel through `SpBox(T)`; type a
@@ -4348,8 +4389,10 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	`test_ruby_version_value` stays excluded (oracle drift). Do NOT re-measure as
 	sole-obstacle buckets: boxed `Hash#key?`, the `Hash is not frozen at runtime`
 	programs, the exception-catch mapping, `retry`, a class-body `include
-	Comparable`, `Queue`, the `method(:x)` value, n5j's argument temps.
+	Comparable`, `Queue`, the `method(:x)` value, n5j's argument temps, the
+	boxed builtin VALUE family (n9), the `class` bucket (n10).
 	House rules that bit this loop twice: verify you are the only writer
-	(`pgrep -u $USER -f agent_loop.sh` -- the other loop runs in `../vss3d`), and
-	use a UNIQUE `/tmp/opencode/<iteration>` dir: never write a corpus run into a
-	directory the driver named. Commit explicit paths, never `git add -A`.
+	(`pgrep -u $USER -f agent_loop.sh` -- the other loop runs in `../vss3d`, check
+	`/proc/<pid>/cwd`), and use a UNIQUE `/tmp/opencode/<iteration>` dir: never
+	write a corpus run into a directory the driver named. Commit explicit paths,
+	never `git add -A`.

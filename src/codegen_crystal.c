@@ -16653,15 +16653,23 @@ static void cr_emit_interp_parts(CrGen *g, int id, Buf *b) {
            rendered Float only has to ASK for it. */
         if (comp_ntype(g->c, e) == TY_FLOAT) g->uses_flt_pad = 1;
         /* An interpolated expression is a RENDER position: Ruby writes nil as
-           the empty string, so a nilable read there must not assert. */
+           the empty string, so a nilable read there must not assert. It is also
+           a `to_s` of the value, so a `.class` there names Ruby's class exactly
+           as it does in a `p`/`puts` argument (`"#{self.class}"` is Foo, not
+           the emitted Crystal type name). */
         int savn = g->nil_ok;
+        int savcr = g->ctx.class_render;
         g->nil_ok = 1;
+        g->ctx.class_render = 1;
         cr_emit_expr(g, e, b);
         g->nil_ok = savn;
+        g->ctx.class_render = savcr;
       } else {
         /* Several statements (run for side effects; the value is the last).
            Crystal's interpolation holds one expression, so `begin ... end`
-           wraps the sequence (`"#{a; b}"` is not valid Crystal). */
+           wraps the sequence (`"#{a; b}"` is not valid Crystal). The rendered
+           value is the LAST statement, which this path cannot single out, so it
+           keeps the bare spelling: a `.class` there stays a class value. */
         buf_puts(b, "begin\n");
         cr_emit_stmts(g, stmts, b, 0);
         buf_puts(b, "end");
