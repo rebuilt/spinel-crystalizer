@@ -1,5 +1,43 @@
 # Loop state
 
+Last updated: 2026-11-19 (driver iteration 12 of this loop run -- **the RUNTIME
+frozen check on a container mutator, phase n5i**): n5h's census said the
+container-freeze bucket is not a proof problem but a WHOLE-PROGRAM veto --
+`cr_scan_container_freeze` turns the model off for any mutator whose receiver
+nothing can prove frozen, and over the 6,878 refused programs **158** mention
+`freeze` and 103 of them are vetoed by such a mutator (`<<` 72x, `shift` 52x,
+`concat` 20x, `delete` 16x, `push` 12x, `merge!` 8x, `sort!`, `pop`, `replace`,
+a block-form `delete_if`/`select!`/`map!`). The third way is to ask at run time:
+`cr_frz_checked_mutator` claims the call and the emitter spells the receiver
+`SpFrz.check(<recv>)`, where `check(o : T) : T` consults the identity registry,
+raises Ruby's `can't modify frozen Array: [1, 2]` and answers its argument. The
+measurement that sets the gate: CRuby evaluates receiver, THEN arguments, then
+runs `rb_ary_modify_check` inside the body (`[1,2].freeze.concat(side)` prints
+`side ran` first; the check does precede the block, and fires on an empty
+receiver), so the emitted check lands one step early and is invisible only for an
+effect-free argument -- hence `cr_frz_operand_pure` on every argument and the
+refusal of a splat/keyword/block-pass one. The handoff's narrower framing (claim
+the ZERO-ARGUMENT names only) was measured and discarded: that build emits 2,281
+programs, byte-identical to HEAD's manifest, i.e. it buys NOTHING. The check
+wraps the receiver's EMISSION (node-id-keyed `g->frz_check_recv` around
+`cr_emit_call_inner`, applied in `cr_emit_expr`), because `a.slice!(0, 1)` emits
+`sp_slice_bang2(a, 0_i64, 1_i64)` -- the receiver sits inside the helper's
+argument list. `test/array_frozen_slice_bang` REFUSED -> PASS, byte-identical,
+over a manifest delta of exactly three programs, all previously refused (2,284
+emitted / 9,159): the other two are exposures at unrelated seams
+(`map_bang_fresh_receiver` BUILDFAIL on `sp_match_p`'s union argument;
+`array_concat_typed_nil_operand` DIFF on the out-of-range `rows[2]` read -- its
+inventory row is OWED at the next adoption). The 158-program bucket, all REFUSED
+in the baseline, re-ran: 1 PASS / 1 DIFF / 1 BUILDFAIL / 155 refused, 0 PASS
+regressions. Gate green: reject-test PASS, manifest PASS, inventory clean at 32
+rows, ledger agree=129 refuse=16 diverge=0. The two remaining generalizations
+were probed the same turn with env-gated builds: accepting a POLY receiver buys
+**0** programs (dead end); claiming IMPURE arguments buys 5 and measures 1 PASS
+(`poly_slice_bang_recv_root`) beside 4 BUILDFAILs -- and only if each argument is
+bound in a temp BEFORE the check, which is item n5j.
+`experiments/2026-11-19-frozen-runtime-receiver-check.md`. Counts at HEAD:
+**PASS 2,142 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,875**.
+
 Last updated: 2026-11-19 (driver iteration 10 of this loop run -- **the frozen
 Array index store, phase n5g**): the assignment named as this turn's item, Ruby's
 frozen bit on a container ELEMENT, was DISPROVED by a census before any code --
@@ -4118,8 +4156,8 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Counts at HEAD: **PASS 2,141 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
-	REFUSED 6,878** expected, manifest 2,281 emitted / 9,159. **Phase n5h landed** the frozen container's CALL receiver (`cr_expr_is_frozen_call`): a mutator whose receiver IS `[1].freeze` is now claimed and raises, with the receiver bound once — 1 REFUSED→PASS (`test_issue_3002`), 1-program manifest delta, no exposure; see experiments/2026-11-19-frozen-container-call-receiver.md. **Phase n5g landed** the frozen Array index store (`cr_frz_hash_store` -> `cr_frz_index_store`): the Array twin of the Hash store, gated to a non-negative literal index; see experiments/2026-11-19-container-element-freeze.md.
+	Counts at HEAD: **PASS 2,142 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 /
+	REFUSED 6,875** expected, manifest 2,284 emitted / 9,159. **Phase n5i landed** the RUNTIME frozen check (`cr_frz_checked_mutator` + the node-id-keyed `SpFrz.check(...)` wrap of the receiver's emission): a container mutator at any arity with effect-free arguments is now claimed, so `a.slice!(0, 1)`, `a << x`, `h.merge!(h2)`, `map! { }` no longer veto the whole program -- 1 REFUSED→PASS (`test_array_frozen_slice_bang`, byte-identical) over a 3-program manifest delta, all three previously refused; the other two are exposures at unrelated seams (`map_bang_fresh_receiver` BUILDFAIL on `sp_match_p`'s union argument, `array_concat_typed_nil_operand` DIFF on the out-of-range `rows[2]` typed read). The zero-argument-only framing was MEASURED to buy nothing (2,281 emitted, byte-identical to HEAD's manifest); see experiments/2026-11-19-frozen-runtime-receiver-check.md. **Phase n5h landed** the frozen container's CALL receiver (`cr_expr_is_frozen_call`): a mutator whose receiver IS `[1].freeze` is now claimed and raises, with the receiver bound once — 1 REFUSED→PASS (`test_issue_3002`), 1-program manifest delta, no exposure; see experiments/2026-11-19-frozen-container-call-receiver.md. **Phase n5g landed** the frozen Array index store (`cr_frz_hash_store` -> `cr_frz_index_store`): the Array twin of the Hash store, gated to a non-negative literal index; see experiments/2026-11-19-container-element-freeze.md.
 	**Phase n5f landed** the POLY/unknown receiver's String mutators: the new predicate
 	`cr_poly_recv_call_is_spstr` proves that a zero-argument call on a POLY/UNKNOWN
 	receiver emits `String | SpStr` (every class in the receiver's candidate chain
@@ -4155,47 +4193,46 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	an unrecorded PASS can otherwise regress silently.
 	
 	Inventory still at **32 rows as committed (26 structural, 6 environmental, 0
-	fixable)**; `test_gc_root_fixed_param_arg`'s row is still OWED (iteration 30's
-	REFUSED->DIFF exposure; measured cause: `Add`'s POLY ivars emit `@l : SpValue`,
-	so its reader hands the BOX to `node.is_a?(Num)` and `visit` answers 0 -- the
-	parked boxed-slot / class-value model) and is ADDED at the next adoption, NOT
-	now: `crystal_diff_inventory.sh` with no args validates the rows against the
-	committed baseline, which still calls that program REFUSED, so an early row
-	fails the gate as a stale row. That is why the last run reads DIFF 33+ against
-	32 rows.
+	fixable)**; TWO rows are OWED at the next adoption, NOT now: `crystal_diff_inventory.sh`
+	with no args validates the rows against the committed baseline, which still
+	calls both programs REFUSED, so an early row fails the gate as a stale row.
+	(1) `test_gc_root_fixed_param_arg` (iteration 30's REFUSED->DIFF exposure;
+	measured cause: `Add`'s POLY ivars emit `@l : SpValue`, so its reader hands the
+	BOX to `node.is_a?(Num)` and `visit` answers 0 -- the parked boxed-slot /
+	class-value model). (2) `test_array_concat_typed_nil_operand` (n5i's
+	REFUSED->DIFF exposure; measured cause: `x = rows[2]` on `rows = [[3]]` --
+	CRuby answers nil and `a.concat(nil)` raises TypeError, the typed
+	`Array(Array(Int64))` read raises `IndexError`; family `nil-extension`). That
+	is why the next run reads DIFF 34 against 32 rows.
 	
-	**Item (take this one) -- the RUNTIME frozen check on the rest of the container
-	mutators (n5i).** n5h's re-census
-	(experiments/2026-11-19-frozen-container-call-receiver.md): six programs are
-	single-veto on `method 'freeze' is not available on this receiver`, and in every
-	one the vetoing shape is a mutator on some OTHER, UNFROZEN container --
-	`e.shift` (`test/array_concat_shared_operands`), `map!` on fresh arrays
-	(`test/map_bang_fresh_receiver`), `slice!`/`shift`/`pop` on a POLY receiver
-	(`test/poly_slice_bang_recv_root`), a String `<<` beside a frozen String
-	(`test/begin_rescue_array_body`), and a Hash `}.freeze`
-	(`test/rbs_hash_return_box`; `test/struct_block_constant_init` freezes inside a
-	`Struct.new` block and stays refused on purpose, `cr_inside_struct_new_block`).
-	`cr_scan_container_freeze` vetoes the whole program (`unchecked`) for any
-	container mutator it cannot prove claimable, so the way in is the RUNTIME check
-	rather than more static proofs: `SpFrz.check(o) : T` answers its argument, so
-	for a ZERO-ARGUMENT mutator `SpFrz.check(<recv>).name` is exactly Ruby's order
-	(receiver, then the frozen check inside the body, then the work), needs no
-	statement sequence, renders Ruby's message through the same
-	`sp_ruby_class_name` + `inspect` pair the static raise uses, and is a no-op for
-	an unfrozen receiver. Claim the zero-argument names in ONE predicate read by
-	BOTH the scan and the emitter (the shape `cr_frz_static_array_mutator` already
-	is): `shift`, `pop`, `map!`, `collect!`, `select!`, `reject!`, `filter!`,
-	`sort!`, `reverse!`, `uniq!`, `compact!`, `flatten!`, `rotate!`, `shuffle!`,
-	plus the block-taking `keep_if`/`delete_if`/`sort_by!`/`min_by!`/`max_by!` and
-	`delete_if`-family -- gated like its neighbours (container analyzer type, no
-	user method of the name, no `attribute_write`), and refuse by name anything the
-	arm does not claim. The names WITH arguments (`slice!`, `insert`, `fill`,
-	`store`, `merge!`, `update`, `[]=`) must evaluate their arguments before the
-	check (Ruby's order, measured for `<<` in n5g): bind each argument in a temp
-	and check in front of the call, or leave them vetoed -- do not reorder.
-	`array_fresh_frozen_push` is NOT in this item: its remaining obstacle is a
-	block with numbered parameters (`_1`), outside the subset at large. The
-	program-wide `frozen?` veto stays (a cloned container's bit is untracked).
+	**Item (take this one) -- bind the frozen check's ARGUMENTS in temps, in Ruby's
+	order (n5j).** n5i landed the check for EFFECT-FREE arguments only; the measured
+	extension claims the effectful ones by evaluating them FIRST, which is what
+	CRuby does (`[1,2].freeze.concat(side)` prints `side ran` before its
+	FrozenError). The parenthesised sequence the frozen arms already use carries it:
+	`(t = <arg>; SpFrz.check(<recv>).name(t))` -- one temp per argument, in Ruby's
+	order, the call then reading the temps so each argument is evaluated ONCE.
+	Measured with an env-gated probe that merely DROPPED the purity gate (no temps,
+	so the wrong order): **5 programs newly emit**
+	(`array_concat_operand_order`, `array_concat_shared_operands`,
+	`each_with_index_map_interp_handle`, `merge_boxed_source_block_through_param`,
+	`poly_slice_bang_recv_root`), of which **1 PASSes**
+	(`poly_slice_bang_recv_root`) and 4 BUILDFAIL at their next seam -- so four
+	exposures are the budget, and the PASS must be re-measured once the temps are
+	landed, because the probe checked before the argument ran. Keep the
+	`cr_user_method_ok` gate, the blockless-Enumerator gate, and the refusal of a
+	splat / keyword-hash / block-pass argument (those need the call's own syntax).
+	The POLY/UNKNOWN-receiver relaxation is measured **DEAD** (0 programs emit): do
+	not re-open it. `array_fresh_frozen_push` is still out (a block with numbered
+	parameters, `_1`), and the program-wide `frozen?` veto stays (a cloned
+	container's bit is untracked). Sibling in the same bucket: four programs whose
+	SOLE obstacle is `Crystal has no freeze; a Hash is not frozen at runtime`
+	(`hash_dup_recursive_poly_param`, `merge_boxed_source_block_through_param`,
+	`rbs_hash_return_box`; `struct_block_constant_init` stays refused on purpose,
+	`cr_inside_struct_new_block`) -- that refusal is reached only while the model is
+	OFF, so the cheap first experiment is a temporary print of
+	`cr_scan_container_freeze`'s `has`/`unchecked` state (and the vetoing node's
+	name) for those three programs, which names the shape that still vetoes them.
 	
 	**Item -- the rest of the immutable-String family.** n5f measured the split of
 	the 45 sole-obstacle mutator programs in run `20261119-094104`: the block

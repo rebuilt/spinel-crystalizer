@@ -25108,3 +25108,58 @@ container — `shift` (`array_concat_shared_operands`), `map!` on fresh arrays
 (`poly_slice_bang_recv_root`), a String `<<` (`begin_rescue_array_body`), and
 two Hash `}.freeze` (`rbs_hash_return_box`; `struct_block_constant_init`, inside
 a `Struct.new` block, stays refused on purpose). `experiments/2026-11-19-frozen-container-call-receiver.md`.
+
+## Phase n5i: the RUNTIME frozen check on a container mutator (1 PASS, 2026-11-19)
+
+`cr_scan_container_freeze` turns the model on for a WHOLE program only when every
+container mutation in it is one the emitter checks, so the two PROOF-based models
+(the tracked local, n5h's `<container>.freeze` receiver) are a dead end for the
+bucket: 158 refused programs mention `freeze`, and 103 of them are vetoed by a
+mutator whose receiver nothing can prove frozen — `<<` 72 times, `shift` 52,
+`concat` 20, `delete` 16, `push` 12, `merge!` 8, `sort!`, `pop`, `replace`, a
+block-form `delete_if`/`select!`/`map!`. The third way is to ask at run time.
+
+`cr_frz_checked_mutator` claims the call and the emitter spells the receiver as
+`SpFrz.check(<recv>)`, where `SpFrz.check(o : T) : T` consults the identity
+registry, raises Ruby's `can't modify frozen Array: [1, 2]`, and answers its
+argument unchanged. One measurement sets the gate: CRuby evaluates the RECEIVER,
+then the ARGUMENTS, and only then runs `rb_ary_modify_check` inside the body —
+`[1, 2].freeze.concat(side)` prints `side ran` before its `FrozenError` (same for
+`<<`, `slice!`, `insert`, `Hash#merge!`), while the check does come before the
+BLOCK (`delete_if`/`map!` raise with the block never run) and fires on an empty
+receiver. `SpFrz.check(recv).name(args)` therefore moves the check one step
+EARLIER, in front of the argument evaluation, which is invisible exactly when
+each argument is effect-free — so every argument must pass `cr_frz_operand_pure`
+(literals, plain reads, container literals of those) and a splat, keyword-hash or
+block-pass argument keeps the refusal. The handoff's narrower framing — claim the
+ZERO-ARGUMENT names only — was measured and discarded: that build emits 2,281
+programs, byte-identical to HEAD's manifest, i.e. it buys NOTHING, because all
+three reachable programs are argument- or block-bearing. A block-taking name
+(`map!`, `select!`, `keep_if`, `delete_if`, `sort_by!`, `transform_values!`, ...)
+is claimed only WITH a block: blockless, those names answer an Enumerator in Ruby
+and the emitted call would have to answer it too.
+
+The check wraps the receiver's EMISSION, not the call site: `cr_emit_call` records
+the receiver node in `g->frz_check_recv` around `cr_emit_call_inner`, and
+`cr_emit_expr` (a thin wrapper over the old body, now `cr_emit_expr_raw`) puts
+`SpFrz.check(...)` around that one node id. `cr_emit_recv` would have been wrong:
+`a.slice!(0, 1)` emits `sp_slice_bang2(a, 0_i64, 1_i64)`, with the receiver inside
+the HELPER's argument list, so the check has to ride the receiver wherever the
+call's own arm puts it. The arm sits AFTER `cr_frz_hash_mutator`,
+`cr_frz_index_store` and `cr_frz_static_array_mutator` so every already-claimed
+program emits byte-identically — a statically frozen Array keeps the typed
+`SpFrz.raise_frz` spelling, which covers calls Crystal could not even compile.
+
+`test/array_frozen_slice_bang` goes REFUSED -> PASS, byte-identical (`int slice!`,
+`str slice!`). The manifest delta is exactly three programs, all previously
+refused: the other two are exposures at unrelated seams —
+`test/map_bang_fresh_receiver` REFUSED -> BUILDFAIL (`sp_match_p(/\A\d/, s)`:
+`expected argument #2 to be String, not (Array(String | Nil) | String)`, the same
+block-parameter union n5h named) and `test/array_concat_typed_nil_operand`
+REFUSED -> DIFF (`x = rows[2]` on `rows = [[3]]`: CRuby answers nil and
+`a.concat(nil)` raises TypeError, the typed read raises IndexError — the parked
+nil-extension read). 2,284 emitted / 9,159. Gate green: agree=129 refuse=16
+diverge=0, inventory clean at 32 rows; `test_array_concat_typed_nil_operand`'s row
+is OWED at the next adoption, since `crystal_diff_inventory.sh` with no args
+validates rows against the committed baseline, which still calls it REFUSED.
+`experiments/2026-11-19-frozen-runtime-receiver-check.md`.

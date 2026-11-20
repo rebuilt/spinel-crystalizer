@@ -405,6 +405,13 @@ typedef struct {
      only around such a block's emission and restored afterwards; NULL
      everywhere else, where `self` keeps its method/class meaning. */
   const char *self_subst;
+  /* The receiver node of a container mutation whose frozen check is claimed
+     (cr_frz_checked_mutator): EVERY emission of that node is wrapped in
+     `SpFrz.check(...)`, so whichever spelling the call's own arm chooses for the
+     receiver carries the check. -1 outside such a call. A node id is unique, so
+     no other emission is affected; the value is saved and restored around the
+     call, which may itself contain another checked mutation. */
+  int frz_check_recv;
   /* The receiver's class index for `self_subst` (or -1): a bare call inside
      such a block dispatches on the receiver in Ruby, so a method the class
      chain defines is spelled `<temp>.name` (Crystal would otherwise look the
@@ -7425,6 +7432,62 @@ static int cr_frz_static_array_mutator(CrGen *g, int id) {
   return 1;
 }
 
+/* The names whose in-place form does NOTHING but answer an Enumerator when no
+   block is given (`a.select!` is Ruby's Enumerator, not a filter). The frozen
+   check still comes first in Ruby, but the emitted call would have to answer
+   that Enumerator too, which the emitter does not do, so they are claimed only
+   with a block. Measured: every one of them raises FrozenError on a frozen
+   receiver before running the block at all. */
+static int cr_frz_block_mutator_name(const char *n) {
+  static const char *const m[] = {
+    "map!", "collect!", "select!", "filter!", "reject!", "keep_if",
+    "delete_if", "sort_by!", "transform_keys!", "transform_values!", NULL
+  };
+  for (int i = 0; m[i]; i++) if (sp_streq(n, m[i])) return 1;
+  return 0;
+}
+
+/* The third way to honour a container's frozen bit: RUNTIME CHECK THE RECEIVER.
+   The call is spelled `SpFrz.check(recv).name(args)`, where `SpFrz.check` asks
+   the identity registry and raises Ruby's FrozenError, answering its argument
+   unchanged (`def self.check(o : T) : T forall T`). This costs nothing in
+   ordering: Crystal evaluates the receiver, then the arguments, then calls --
+   Ruby's own order -- and the only step Ruby performs inside the method
+   (rb_ary_modify_check / rb_hash_modify_check, measured first in every
+   in-place Array and Hash method, at every arity and for an empty receiver)
+   now happens one argument-list earlier. That is invisible exactly when
+   evaluating each argument has no observable effect, which is why every
+   argument must pass cr_frz_operand_pure.
+   So this claims the mutator names the two PROOF-based models cannot reach --
+   `shift`/`pop`/`sort!`/`uniq!`/`reverse!`/`compact!`/`flatten!`/`rotate!`, a
+   `<<`/`push`/`concat` onto a TYPED carrier (the static proof needs a boxed
+   one), `delete`/`replace`/`merge!` across kinds, a block form -- and the
+   receiver may be any expression, since it is emitted once, in place.
+   What stays refused: a program method of the name (its own body carries
+   Ruby's check), a block-taking name with no block, and a splat/keyword/block
+   argument, whose spelling needs the call's own syntax. Read by BOTH the scan
+   and the emitter (cr_emit_call), so a claimed program can never mutate a
+   frozen container unchecked. */
+static int cr_frz_checked_mutator(CrGen *g, int id) {
+  const char *n = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (!n || recv < 0) return 0;
+  if (!cr_container_mutator_name(n)) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!cr_container_freeze_ty(rt) && !ty_is_obj_array(rt)) return 0;
+  if (cr_user_method_ok(g, n, rt, 0)) return 0;
+  if (cr_frz_block_mutator_name(n) && nt_ref(g->nt, id, "block") < 0) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  for (int i = 0; i < argc; i++) {
+    NodeKind k = nt_kind(g->nt, argv[i]);
+    if (k == NK_SplatNode || k == NK_KeywordHashNode || k == NK_BlockArgumentNode)
+      return 0;
+    if (!cr_frz_operand_pure(g, argv[i])) return 0;
+  }
+  return 1;
+}
+
 /* Is node `id` inside the block passed to `Struct.new`/`Data.define`? The
    analyzer consumes such a block for class/method registration, never as
    executable statements, so a constant (or a frozen container) declared there
@@ -7485,11 +7548,9 @@ static void cr_scan_container_freeze(CrGen *g) {
         has = 1;
     } else if (sp_streq(n, "[]=")) {
       if (!cr_frz_index_store(g, i)) unchecked = 1;
-    } else if (cr_container_mutator_name(n) &&
-               !cr_user_method_ok(g, n, rt, 0)) {
-      /* A mutator is checked only when the emitter wraps its call in a frozen
-         check; anything else would mutate a frozen container silently. */
-      if (!cr_frz_hash_mutator(g, i) && !cr_frz_static_array_mutator(g, i))
+    } else if (cr_container_mutator_name(n)) {
+      if (!cr_user_method_ok(g, n, rt, 0) && !cr_frz_hash_mutator(g, i) &&
+          !cr_frz_static_array_mutator(g, i) && !cr_frz_checked_mutator(g, i))
         unchecked = 1;
     }
   }
@@ -16722,7 +16783,21 @@ static int cr_wi_pair_shape(CrGen *g, int a, int b) {
   return ac == 1 && av && nt_kind(g->nt, av[0]) == NK_IntegerNode;
 }
 
+/* Every emission of the receiver node a frozen check was claimed for carries
+   `SpFrz.check(...)`: the call's own arm chooses the receiver's spelling, and
+   the check must be inside it wherever that spelling lands (a helper argument,
+   a bind temp, a plain `.name`). The node id is unique to one position in the
+   tree, so nothing else is affected. */
+static void cr_emit_expr_raw(CrGen *g, int id, Buf *b);
+
 static void cr_emit_expr(CrGen *g, int id, Buf *b) {
+  if (g->frz_check_recv != id) { cr_emit_expr_raw(g, id, b); return; }
+  buf_puts(b, "SpFrz.check(");
+  cr_emit_expr_raw(g, id, b);
+  buf_puts(b, ")");
+}
+
+static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
   if (id < 0) { buf_puts(b, "nil"); return; }
   /* Record whether THIS node's value is used (read by a call handler: a
      self-returning iterator, a setter), then reset the ambient flag so the
@@ -41880,6 +41955,24 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     g->recv_call_name = saved;
     return;
   }
+  /* A container mutation the RUNTIME check claims (cr_frz_checked_mutator): the
+     receiver's own emission carries `SpFrz.check(...)`, so whichever spelling the
+     call's arm picks -- a plain `.name`, a helper's argument, a bind temp, a
+     widening lift -- asks the frozen registry before the mutation. Nothing else
+     about the call changes, which is why this reaches the arities and receiver
+     shapes the two proof-based models above cannot (see the arm order: a
+     statically frozen Array keeps the raise spelling, which is typed NoReturn
+     and covers calls Crystal could not even compile). */
+  if (g->uses_container_freeze && cr_frz_checked_mutator(g, id)) {
+    int saved_frz = g->frz_check_recv;
+    g->uses_frozen_model = 1;
+    g->uses_frozen_error = 1;
+    g->frz_check_recv = nt_ref(g->nt, id, "receiver");
+    cr_emit_call_inner(g, id, b);
+    g->frz_check_recv = saved_frz;
+    g->recv_call_name = saved;
+    return;
+  }
   /* Ruby's String#split and String#lines answer FRESH String objects, and a
      program that mutates one of them in place (`a.each { |s| s.strip! }`; `p a`
      prints the change) reads it back through the Array. Crystal's Array(String)
@@ -47103,6 +47196,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   g.c = c; g.nt = nt;
   g.first_unsup = -1;
   g.self_ret_block = -1;
+  g.frz_check_recv = -1;
   g.ctx.value = 1;
   g.cur_class = -1;
   /* Pre-pass over the whole program for `$!`: its slot and the save/restore
