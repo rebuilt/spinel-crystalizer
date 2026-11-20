@@ -25025,3 +25025,41 @@ one row and nothing else, including the definite-ivar path the relaxed scope rul
 also governs. A 10-program mutable-string subset (the n5d/n5b canaries) is 10/10
 PASS. Gate green: agree=129 refuse=16 diverge=0, inventory clean at 32 rows.
 `experiments/2026-11-19-poly-receiver-mutator-union.md`.
+## Phase n5g: the frozen bit on an Array index store (1 PASS, 2026-11-19)
+
+The assignment was Ruby's frozen bit on a container ELEMENT (`xs[0].freeze`,
+then `xs[0] << "x"` -> FrozenError). A census disproved it before any code:
+over the 2,279 emitted programs ZERO refuse `freeze` -- both frozen arms answer
+(n5f's element path, and the container claim) -- and none of the 16 programs
+whose sole obstacle is the container-freeze refusal has the element shape. What
+the census did name is why 15 of those 16 are still refused:
+`cr_scan_container_freeze` releases a program only when every write to the
+frozen container is a site it can render, and that list had ONE member,
+`cr_frz_hash_store`, Hash-only. `[1,2,3].freeze[0] = 9` therefore failed as
+"unsupported assignment to a frozen container" and the whole program refused.
+
+The helper is now `cr_frz_index_store`: same Ruby message shape, and the Array
+twin spells the frozen array with `inspect` (a frozen `SpStr` element renders
+through Crystal's generic `Object#inspect`, which prints the bytes) and raises
+Ruby's `no implicit conversion of Symbol into Integer` for a non-Integer index.
+Its scan and emit sites accept an Array receiver (plus a user object whose own
+`[]=` the receiver owns, and the boxed `SpValue` store), but for an Array only
+at a NON-NEGATIVE INTEGER LITERAL index, because CRuby 4.0.9 checks the frozen
+bit BEFORE the index conversion (`a[1.7]=3`, `a[true]=3` and a `to_int` object
+all raise FrozenError and `to_int` never runs, while `a[-1] = 9` raises
+IndexError first -- that is the one shape that would print the wrong message)
+and past the end it GROWS the array, which belongs to the parked nil-extension
+rung. A program with such a store keeps the named refusal.
+
+`test/frozen_array_error_inspect` (the 2026-09-24 reproducer: four frozen
+arrays stored through a literal index, plus `<<` on a frozen `Array(String)`)
+goes REFUSED -> PASS, byte-identical to CRuby -- `can't modify frozen Array:
+[true, false, true]`, `[1, 2]`, `[1, "a"]`, `["x", "y"]` and `true` for
+`e.receiver.equal?(k)`. The store emits `(SpFrz.check(f); f[0] = false)`, and
+`SpFrz.check` renders the class name and `inspect` at run time, so the union
+element array prints Ruby's `[1, "a"]`. The manifest delta is that one row and
+nothing else (2,280 emitted / 9,159). Gate green: agree=129 refuse=16
+diverge=0, inventory clean at 32 rows (26 structural, 6 environmental). No
+difference-ledger case: the corpus program is this rung's guard, as for the
+previous slice.
+`experiments/2026-11-19-container-element-freeze.md`.

@@ -7285,19 +7285,28 @@ static int cr_frz_hash_mutator(CrGen *g, int id) {
   return comp_ntype(g->c, argv[0]) == rt;
 }
 
-/* A plain Hash index store (`h[k] = v`) in a program that can freeze a
-   container: the emitter wraps the store in SpFrz.check, which raises Ruby's
-   FrozenError before the mutation. Ruby runs its own check inside the method,
-   AFTER the receiver, key and value are evaluated, so only a receiver whose
-   re-read is free of effect and effect-free operands are claimed (the wrap
+/* A plain container index store (`h[k] = v`, `a[i] = v`) in a program that can
+   freeze a container: the emitter wraps the store in SpFrz.check, which raises
+   Ruby's FrozenError before the mutation. Ruby runs its own check inside the
+   method, AFTER the receiver, key and value are evaluated, so only a receiver
+   whose re-read is free of effect and effect-free operands are claimed (the wrap
    reads the receiver a second time). Read by BOTH the scan and the emitter, so a
-   claimed program can never mutate a frozen Hash silently. */
-static int cr_frz_hash_store(CrGen *g, int id) {
+   claimed program can never mutate a frozen Hash or Array silently.
+   The Array half is Ruby's `Array#[]=`. Measured on `[1,2].freeze`: the frozen
+   test beats the index CONVERSION (`a[1.7] = 3`, `a[true] = 3` and an object with
+   `to_int` all answer FrozenError, and `to_int` never runs) and the past-the-end
+   growth (`a[5] = 3`), so the check ahead of the store agrees with CRuby for
+   every non-negative index. It does NOT agree for one shape: a negative index
+   below `-size` is Ruby's IndexError (`index -5 too small for array`), which the
+   frozen test does not preempt -- so the Array store is claimed only for a
+   NON-NEGATIVE INTEGER LITERAL index, which cannot be that index. */
+static int cr_frz_index_store(CrGen *g, int id) {
   const char *n = nt_str(g->nt, id, "name");
   int recv = nt_ref(g->nt, id, "receiver");
   if (!n || !sp_streq(n, "[]=") || recv < 0) return 0;
   TyKind rt = comp_ntype(g->c, recv);
-  if (!ty_is_hash(rt)) return 0;
+  int is_arr = ty_is_array(rt) || ty_is_obj_array(rt);
+  if (!ty_is_hash(rt) && !is_arr) return 0;
   if (cr_user_method_ok(g, "[]=", rt, 0)) return 0;
   if (nt_kind(g->nt, recv) != NK_LocalVariableReadNode &&
       nt_kind(g->nt, recv) != NK_InstanceVariableReadNode &&
@@ -7306,6 +7315,9 @@ static int cr_frz_hash_store(CrGen *g, int id) {
   int argc = 0;
   const int *argv = call_args(g->nt, id, &argc);
   if (argc != 2 || !argv) return 0;
+  if (is_arr && (nt_kind(g->nt, argv[0]) != NK_IntegerNode ||
+                 nt_int(g->nt, argv[0], "value", -1) < 0))
+    return 0;
   return cr_frz_operand_pure(g, argv[0]) && cr_frz_operand_pure(g, argv[1]);
 }
 
@@ -7449,7 +7461,7 @@ static void cr_scan_container_freeze(CrGen *g) {
       if (nt_ref(nt, i, "block") < 0 && !cr_inside_struct_new_block(g, par, i))
         has = 1;
     } else if (sp_streq(n, "[]=")) {
-      if (!cr_frz_hash_store(g, i)) unchecked = 1;
+      if (!cr_frz_index_store(g, i)) unchecked = 1;
     } else if (cr_container_mutator_name(n) &&
                !cr_user_method_ok(g, n, rt, 0)) {
       /* A mutator is checked only when the emitter wraps its call in a frozen
@@ -41771,11 +41783,11 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     g->recv_call_name = saved;
     return;
   }
-  /* The same shape for a plain Hash index store (`h[k] = v`), which the scan
-     claims through cr_frz_hash_store: SpFrz.check runs before the store, and
-     only an effect-free key/value can be evaluated after it (Ruby checks the
-     frozen bit inside []= , after its arguments). */
-  if (g->uses_container_freeze && cr_frz_hash_store(g, id)) {
+  /* The same shape for a plain container index store (`h[k] = v`, `a[i] = v`),
+     which the scan claims through cr_frz_index_store: SpFrz.check runs before
+     the store, and only an effect-free key/value can be evaluated after it
+     (Ruby checks the frozen bit inside []= , after its arguments). */
+  if (g->uses_container_freeze && cr_frz_index_store(g, id)) {
     g->uses_frozen_model = 1;
     g->uses_frozen_error = 1;
     buf_puts(b, "(SpFrz.check(");

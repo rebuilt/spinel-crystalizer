@@ -1,5 +1,35 @@
 # Loop state
 
+Last updated: 2026-11-19 (driver iteration 10 of this loop run -- **the frozen
+Array index store, phase n5g**): the assignment named as this turn's item, Ruby's
+frozen bit on a container ELEMENT, was DISPROVED by a census before any code --
+over the 2,279 emitted programs ZERO refuse `freeze` (both frozen arms answer),
+and none of the 16 sole-obstacle container-freeze programs has the element
+shape. The census did name the real gap: `cr_frz_hash_store`, the one write site
+`cr_scan_container_freeze` lets a frozen container through for, claimed only a
+Hash, so `[1,2,3].freeze[0] = 9` was vetoed as "unsupported assignment to a
+frozen container" and the program refused. The helper is now
+`cr_frz_index_store` (Array/Hash receiver, the Array twin spelling Ruby's
+`no implicit conversion of Symbol into Integer` TypeError), and its scan and
+emit sites claim an Array store only for a NON-NEGATIVE INTEGER LITERAL index:
+CRuby 4.0.9 checks the frozen bit before the index conversion (so `a[1.7]=3`,
+`a[true]=3` and a `to_int` object all raise FrozenError and `to_int` never
+runs -- `a[-1]` is the one shape that would print the wrong message), and past
+the end it grows the array, which the parked nil-extension rung owns, so the
+literal gate answers `>= 0` and refuses the program otherwise.
+`test/frozen_array_error_inspect` (the 2026-09-24 four-store reproducer) goes
+REFUSED -> PASS, byte-identical to CRuby (`can't modify frozen Array:
+[true, false, true]`, `[1, 2]`, `[1, "a"]`, `["x", "y"]`, `true`); manifest
+delta exactly that one program (2,280 emitted / 9,159). Gate green: agree=129,
+refuse=16, diverge=0, inventory clean at 32 rows. WARNING for the next turn:
+untracked files vanish from this tree when another writer's commit lands -- the
+two untracked `test/frozen_*.rb` files this turn started with are gone, and
+this note's experiment file was truncated (re-verify a note after writing it;
+see the churn paragraph in the experiment). Counts at HEAD:
+**PASS 2,140 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,879**.
+No difference-ledger case: the corpus program is this rung's guard, as for the
+previous slice.
+
 Last updated: 2026-11-19 (driver iteration 7 of this loop run -- **the
 `String | SpStr` receiver on the index-write helpers**): the reader over a
 mutable-String ivar hands out the object the `String | SpStr` slot stores, so
@@ -4088,9 +4118,9 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Counts at HEAD: **PASS 2,139 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
-	REFUSED 6,880** expected, manifest 2,279 emitted / 9,159. **Phase n5f landed**
-	the POLY/unknown receiver's String mutators: the new predicate
+	Counts at HEAD: **PASS 2,140 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 /
+	REFUSED 6,879** expected, manifest 2,280 emitted / 9,159. **Phase n5g landed** the frozen Array index store (`cr_frz_hash_store` -> `cr_frz_index_store`): the Array twin of the Hash store, gated to a non-negative literal index; see experiments/2026-11-19-container-element-freeze.md.
+	**Phase n5f landed** the POLY/unknown receiver's String mutators: the new predicate
 	`cr_poly_recv_call_is_spstr` proves that a zero-argument call on a POLY/UNKNOWN
 	receiver emits `String | SpStr` (every class in the receiver's candidate chain
 	resolves the name to a reader whose whole body is mutable-string ivar reads),
@@ -4134,16 +4164,27 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	fails the gate as a stale row. That is why the last run reads DIFF 33+ against
 	32 rows.
 	
-	**Item (take this one) -- Ruby's frozen bit on a CONTAINER ELEMENT.** Probed:
-	`xs = [+"a"]; xs[0].freeze; xs[0] << "x"` refuses at the `freeze` SITE
-	(`spinel: method 'freeze' is not available on this receiver`), i.e. the gap is
-	a `freeze` call on an `Array(SpStr)` ELEMENT READ, before any question about
-	the `<<` (the registry consult already exists in `sp_str_shovel_frz`, and
-	`SpFrz` keys a Reference by `object_id`). Size it before implementing: of the
-	10 emitted programs with `]`/`)` before `.freeze`, most already PASS, so the
-	first step is the sole-obstacle census, not a code change. n5f's reader rule
-	(a chain whose every ivar write is a mutable-String value) is the machinery to
-	reuse for "is this element a mutable String".
+	**Item (take this one) -- the frozen container's own MUTATORS (n5h).**
+	Census (experiments/2026-11-19-container-element-freeze.md): no emitted
+	program refuses `freeze` at all, so the ELEMENT framing was wrong; the whole
+	container-freeze bucket is 16 programs, 15 of them vetoed by a frozen-check
+	method the program never calls. n5g landed the Array index store. The three
+	remaining single-veto programs need only a mutator on a statically frozen
+	container: `test/array_fresh_frozen_push` (`[1,2,3].freeze << 4`),
+	`test/map_bang_fresh_receiver` (`[1,2].map! { }.freeze`), `test/issue_3002`
+	(`{:a=>1}.freeze.merge!(:b=>2)`); all three BUILD once the container-freeze
+	claim is lifted, so the only work left is Ruby's
+	`FrozenError: can't modify frozen Array: <inspect>` / `... Hash: <inspect>`
+	for the frozen container's mutators (`<<`/`push`, `map!`, `merge!`, `delete`,
+	`clear`, `[]=`) -- and its `frozen?`/`hash`/`to_s`/`dup` lines must keep
+	answering the VALUE. `cr_recv_static_frozen_container` does not yet recognize
+	a receiver that IS a `<container literal>.freeze` call, so either teach it
+	(bind a temp: the receiver is evaluated once) or claim the program in
+	`cr_scan_container_freeze` when every remaining obstacle is one of those
+	names. The other 12 refusals are vetoed by `slice!` (5), `shift`, `pop`,
+	`map!` (3) and `merge!`, or by the program-wide `frozen?` read -- extending
+	the mutator table by name re-measures them. Keep the named refusal for a
+	container frozen through a variable the scan cannot prove.
 	
 	**Item -- the rest of the immutable-String family.** n5f measured the split of
 	the 45 sole-obstacle mutator programs in run `20261119-094104`: the block
