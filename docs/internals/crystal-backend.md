@@ -25400,3 +25400,50 @@ exercised against synthetic archive directories: a fresh run at HEAD is not due,
 the same run 14 commits behind is due, a 23h-old run is due, and a 239h-old
 `kind=full` run is found by the full-run age rule. `--dry-run` shows the new
 `bookkeeping:` HANDOFF line and the startup `bookkeeping check: PASS`.
+
+## Phase n8: the boxed IO value (1 PASS, 2026-11-20)
+
+`{"f" => file}` folds into the boxed Hash carrier and died at `sp_box` — no
+overload takes an `IO` — which is where phase n7 left
+`test_poly_io_value_names`. `SpValue::Raw` cannot grow: every exhaustive `case`
+over a raw value (the arithmetic and comparison folds, the print and `to_*`
+routes) would need a new arm, which is the parked boxed-container model. The IO
+therefore travels as a BOXED value, through the wrapper that model already
+establishes, and because Crystal instantiates the wrapper at the ARGUMENT's
+static type — `sp_box(f)` gives `SpBox(File)`, so a `SpBox(IO)` arm never
+matches — the dispatch arm is typed at the concrete class.
+
+The emitter does not guess. It asks the analyzer, `comp_ntype(...) == TY_IO`,
+before it spells a box, at every site that can carry one: the box call in
+`cr_emit_boxed`, the two `sp_hash_store_any` poly stores, the global
+typed-bracket store, and the boxed-array push loop. Nothing else re-emits (the
+gated tail is appended after the class definitions and the last emission sweep
+runs before the helpers are written), so the manifest delta is one row — the
+whole corpus's IO-boxing population.
+
+The arm answers what Crystal 1.19.1's `File` answers, measured at the emitted
+shape BEFORE it was written: `path`/`to_path`, `readlines` rebuilt as
+`each_line('\n', false, true).to_a` (the built-in form the corpus already uses
+compiles there; `out` is a Crystal keyword so the local is `lines`), `rewind`
+answering Ruby's 0, `read` answering nil at EOF and `sp_io_read` for a length,
+`close` answering Ruby's nil (Crystal's answers Nil), `tty?`, `pos`, `fileno`.
+`eof?`, `ended?` and `stat.size` do NOT compile at that shape on 1.19.1 and are
+not claimed; any other name raises the backend's own `NotImplementedError`
+naming it, never a silent wrong answer.
+
+One BUILDFAIL -> PASS (`test_poly_io_value_names`, byte-identical over its
+6-line oracle) — the manifest delta is the target's hash row changing, since it
+was already EMITTED and merely failed to build. 0 PASS regressions: every one of
+the 49 baselined-PASS programs among the 433 that mention `File.`/`IO.` re-ran
+PASS (49/49). The two programs this rung and n7 lifted out of `REFUSED`
+(`test_poly_io_value_names`, `test_file_open_poly_mode`) are still recorded
+REFUSED in the committed baseline, which predates both. No new DIFF; inventory
+clean at 34 rows (two still OWED at the next adoption).
+
+The ledger, one step at a time: run `20261120-054418` measured PASS 2,150 /
+BUILDFAIL 106 / REFUSED 6,867 with both of those programs REFUSED; n7 turned one
+into a PASS and the other into a BUILDFAIL (r1's claim PASS 2,151 / BUILDFAIL
+107); n8 turns that BUILDFAIL into a PASS. HEAD therefore reads **PASS 2,152 /
+DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,865** (sums to 9,159). Gate
+green: agree=129 refuse=16 diverge=0. No new ledger case: the corpus program is
+this rung's guard. `experiments/2026-11-20-boxed-io-value.md`.

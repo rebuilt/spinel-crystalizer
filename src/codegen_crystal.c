@@ -1244,6 +1244,9 @@ typedef struct {
                           that boxes only for Array(SpValue) is appended. */
   int uses_box_spstr;  /* an SpStr element was stored into a boxed carrier;
                           the SpStr sp_box overload is appended only then. */
+  int uses_box_io;     /* an IO handle (an open File) was stored into a boxed
+                          carrier; the IO sp_box overload and the SpBox(File)
+                          dispatch arm are appended only then. */
   int uses_arr_fill;    /* Array#fill with a non-Int start (or a boxed value)
                            was emitted; the helper is appended only then. */
   int uses_map_bang;    /* map!/collect! on a boxed array was emitted; the
@@ -5688,6 +5691,11 @@ static void cr_emit_boxed(CrGen *g, int id, Buf *b) {
       return;
     }
   }
+  /* A Ruby IO handle reaching a boxed slot: File is not an SpValue::Raw member,
+     so the wrapper carries it and the gated SpBox(File) arm answers its own
+     methods. Noting it here covers every value the emitter boxes (a poly local
+     or ivar write, a container element, a call argument). */
+  if (comp_ntype(g->c, id) == TY_IO) g->uses_box_io = 1;
   cr_emit_expr(g, id, b);
   buf_puts(b, ")");
 }
@@ -23283,6 +23291,8 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
       }
       buf_printf(b, ".tap { |%s| ", tz1);
       for (int i = 0; i < argc; i++) {
+        /* An IO handle pushed into the boxed carrier needs the wrapper. */
+        if (comp_ntype(g->c, argv[i]) == TY_IO) g->uses_box_io = 1;
         buf_printf(b, "sp_store_any(%s, ", tz1);
         cr_emit_expr(g, argv[i], b);
         buf_puts(b, "); ");
@@ -25398,6 +25408,8 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     hw = hw >= 0 && (nt_kind(g->nt, hw) == NK_IfNode ||
                      nt_kind(g->nt, hw) == NK_UnlessNode ||
                      nt_kind(g->nt, hw) == NK_CaseNode);
+    /* An IO handle stored as the value needs the wrapper. */
+    if (comp_ntype(g->c, argv[1]) == TY_IO) g->uses_box_io = 1;
     buf_puts(b, "sp_hash_store_any(");
     if (hw) buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
@@ -25490,6 +25502,8 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "[");
       if (pk == 2) { buf_puts(b, "sp_box("); cr_emit_expr(g, argv[0], b); buf_puts(b, ")"); }
       else cr_emit_expr(g, argv[0], b);
+      /* An IO handle stored as the value needs the wrapper. */
+      if (comp_ntype(g->c, argv[1]) == TY_IO) g->uses_box_io = 1;
       buf_puts(b, "] = sp_box(");
       cr_emit_expr(g, argv[1], b);
       buf_puts(b, ")");
@@ -25502,6 +25516,8 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     hw = hw >= 0 && (nt_kind(g->nt, hw) == NK_IfNode ||
                      nt_kind(g->nt, hw) == NK_UnlessNode ||
                      nt_kind(g->nt, hw) == NK_CaseNode);
+    /* An IO handle stored as the value needs the wrapper. */
+    if (comp_ntype(g->c, argv[1]) == TY_IO) g->uses_box_io = 1;
     buf_puts(b, "sp_hash_store_any(");
     if (hw) buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
@@ -55672,6 +55688,63 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_box_spstr) buf_puts(&b,
     "def sp_box(v : SpStr) : SpValue\n"
     "  SpValue.new(v)\n"
+    "end\n\n");
+
+  /* An open IO handle held in a poly container (a Hash of open files, an array
+     of pipe ends): `File` is not an SpValue::Raw member, so the wrapper carries
+     it and this arm answers the handle's own methods -- reached through
+     `SpBox#sp_send`, which hands the box to `sp_box_send` and lets overload
+     resolution pick the concrete class. Two spellings differ from Ruby: Crystal
+     has no `readlines`, and `IO#gets` chomps the terminator Ruby keeps, so the
+     line list is rebuilt from the bytes read; and `rewind` answers Nil where
+     Ruby answers 0. A name the arm does not carry raises the runtime's named
+     NoMethodError text, so an unhandled handle method says which handle and
+     which name instead of answering something else. Appended only when a TY_IO
+     value was boxed (see cr_emit_boxed), so no other program grows it. */
+  if (g.uses_box_io) buf_puts(&b,
+    "def sp_box(v : IO) : SpValue\n"
+    "  SpValue.new(SpBox.new(v))\n"
+    "end\n"
+    "def sp_io_readlines(io : IO) : Array(String)\n"
+    "  data = io.gets_to_end\n"
+    "  lines = [] of String\n"
+    "  return lines if data.empty?\n"
+    "  start = 0\n"
+    "  i = 0\n"
+    "  while i < data.size\n"
+    "    if data[i] == '\\n'\n"
+    "      lines << data[start..i]\n"
+    "      start = i + 1\n"
+    "    end\n"
+    "    i += 1\n"
+    "  end\n"
+    "  lines << data[start..] if start < data.size\n"
+    "  lines\n"
+    "end\n"
+    "def sp_box_send(v : SpBox(File), name : String, args : Array(SpValue)) : SpValue\n"
+    "  io = v.val.as(File)\n"
+    "  case name\n"
+    "  when \"path\" then sp_box(io.path)\n"
+    "  when \"to_path\" then sp_box(io.path)\n"
+    "  when \"readlines\" then sp_box(sp_io_readlines(io))\n"
+    "  when \"rewind\"\n"
+    "    io.rewind\n"
+    "    sp_box(0_i64)\n"
+    "  when \"read\"\n"
+    "    if args.empty?\n"
+    "      s = io.gets_to_end\n"
+    "      s.empty? ? sp_box(nil) : sp_box(s)\n"
+    "    else\n"
+    "      sp_box(sp_io_read(io, sp_unbox_i(args[0])))\n"
+    "    end\n"
+    "  when \"close\"\n"
+    "    io.close\n"
+    "    sp_box(nil)\n"
+    "  when \"tty?\" then sp_box(io.tty?)\n"
+    "  when \"pos\" then sp_box(io.pos.to_i64)\n"
+    "  when \"fileno\" then sp_box(io.fd.to_i64)\n"
+    "  else raise ArgumentError.new(sp_box_undefined(v, name))\n"
+    "  end\n"
     "end\n\n");
 
   /* No-argument dispatch on a boxed value (see cr_emit_call_special). */

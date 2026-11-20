@@ -1,9 +1,28 @@
 # Loop state
 
-claim: pass=2151 diff=34 exitdiff=2 buildfail=107 refused=6865 measured=20261120-054418
+claim: pass=2152 diff=34 exitdiff=2 buildfail=106 refused=6865 measured=20261120-054418
 
-Last updated: 2026-11-20 (**the bookkeeping ratchet, phase r1**; no emitter
-change, so every count below stands): the ledger had rotted for five days while
+Last updated: 2026-11-20 (**phase n8 — the boxed IO value**, 1 PASS): a `File`
+value stored in a boxed container now travels as a `SpBox`-wrapped value instead
+of dying at `sp_box` (`SpValue::Raw` is NOT widened — every exhaustive `case`
+over it would need an arm). The emitter asks the analyzer
+(`comp_ntype(...) == TY_IO`) at the five box/store sites, so the gated runtime
+tail lands in exactly the one corpus program that boxes an IO: the manifest delta
+is that one hash row. `test_poly_io_value_names` BUILDFAIL -> PASS,
+byte-identical, 0 PASS regressions — all 49 baselined-PASS programs among the
+433 that mention `File.`/`IO.` re-ran PASS (49/49), and the two programs this
+rung and n7 turned from REFUSED are still recorded REFUSED in the stale
+committed baseline. HEAD reads **PASS 2,152
+/ DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,865** (2,150 measured at
+`20261120-054418`, +1 n7, +1 n8). Gate green: agree=129 refuse=16 diverge=0.
+See `docs/internals/crystal-backend.md` phase n8 and
+`experiments/2026-11-20-boxed-io-value.md` — which also records the CONCURRENT
+WRITER hazard hit this turn (a second `agent_loop.sh` + `crystalizer` session
+working the same item in this checkout; verify from a rebuild, never a shared
+`/tmp` path, and commit explicit paths).
+
+Previous (2026-11-20 -- **the bookkeeping ratchet, phase r1**; no emitter
+change, so every count below stood): the ledger had rotted for five days while
 the gate stayed green, because every gate leg was a SHAPE check and a stale but
 self-consistent baseline passes all of them. Four holes closed, each measured:
 `crystal_corpus_delta.sh` now records `provenance.tsv` (`kind=`, `head=`,
@@ -18,9 +37,7 @@ triggers the corpus on the measurement's AGE or the emitter work since it
 `LOOP_CORPUS_FULL_MAX_AGE_H` 168) instead of `i % N`, which a relaunch reset.
 The claim is now a machine line under this header. Adoption policy settled: a
 COMPLETE delta run qualifies (its `env.txt` fingerprint is in the cache key) and
-a full run is the weekly backstop. Counts unchanged at **PASS 2,151 / DIFF 34 /
-EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,865** expected (2,150 measured at
-`20261120-054418`; n7's `test_file_open_poly_mode` is the +1). See
+a full run is the weekly backstop. See
 `docs/internals/crystal-backend.md`, phase r1.
 
 Previous (2026-11-20 -- **the loop is STOPPED**, `.agent-loop/STOP`):
@@ -4251,32 +4268,65 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	LOOP STOPPED (2026-11-20): `.agent-loop/STOP` is present, the driver was
-	terminated after iteration 17's reconciliation commit `b4c2f986b`, and the
-	stop commit adopted run `20261120-054418` (baseline 2,150 PASS, inventory
-	clean at 34 rows). Do not start work until the marker is removed and the
-	driver is relaunched; this is the item a resumed loop begins with.
-	Phase r1 (same day) made the driver itself carry the bookkeeping debt, so a
-	resumed loop sees `bookkeeping:` in every HANDOFF and an `ADOPTION TURN` note
-	whenever a green run is not yet baselined; `crystal_status.sh --check` is the
-	authority and exits 3 on a stale or unclassified ledger. The first corpus leg
-	after resuming will be a FULL run (no provenance-recorded full run exists).
+	Status: the loop is RUNNING again (`.agent-loop/STOP` was removed on
+	2026-11-20 and the driver relaunched); phase n8 is committed. **A CONCURRENT
+	WRITER was live during n8** -- a second `bash scripts/agent_loop.sh` plus a
+	second `opencode run --agent crystalizer` session, handed the SAME item, in
+	THIS checkout. It overwrote a `/tmp/opencode/n8/subset` corpus run mid-turn
+	(47 REFUSED over ITS list, which briefly read like a mass regression). Rule
+	for the next turn: verify from a rebuild of the tree you can see, use a
+	UNIQUE /tmp dir, and commit explicit paths (never `git add -A`).
+	`ps -eo pid,etime,cmd | grep -c '[a]gent_loop.sh'` before you start: more
+	than one means you are not the only writer.
+	The first corpus leg from here must be a FULL run (no provenance-recorded
+	full run exists), and the adoption after it must rewrite
+	`test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a 0-regression
+	run -- the committed file is ~140 PASSes stale -- and add the two OWED
+	inventory rows (`test_gc_root_fixed_param_arg`, boxed-slot;
+	`test_array_concat_typed_nil_operand`, nil-extension). Adding them EARLY
+	fails `crystal_diff_inventory.sh`, which checks rows against the stale
+	baseline.
 
-	NEXT ITEM (n8) -- the BOXED IO VALUE (one program in hand,
-	`test_poly_io_value_names`, beside the boxed-IO family it belongs to): n7 got
-	its `@fds[k] = File.open(hp, mode, 0o644)` to emit, and the program now dies
-	at `sp_box(File)` -- `SpValue::Raw` (src/crystal_runtime.h line 692) is
-	`Int64|Float64|String|Symbol|Bool|Nil|SpObject|SpValue|SpStr` and `sp_box`
-	has no overload for an IO value, so a File stored in the `Hash(SpValue,
-	SpValue)` carrier an empty `{}` takes cannot be boxed. Cheapest
-	discriminating program: ONE `def sp_box(v : File) : SpValue` returning
-	`SpValue.new(SpBox.new(v))`, then see whether the read-back `@fds[k].path`
-	reaches `SpBox(File)#val` -- the program's whole point is that the VALUE
-	crosses a method boundary. Do NOT widen `Raw` itself: every exhaustive
-	`case` over a raw value (`sp_scalar_*`, `sp_to_i`, `sp_to_f`,
-	`sp_scalar_send`) would need an arm, and that is the parked boxed-container
-	model, not this slice.
+	NEXT ITEM (n9) -- the BOXED BUILTIN VALUE family, the siblings of what n8
+	just landed. `test/poly_io_value_names` was one member of a `test_boxed_*`
+	bucket whose first obstacle is the same `sp_box` refusal for a builtin VALUE
+	kind: an `IO`/`Dir`/`StringIO`/`Random`/`MatchData`/`Method`-like object
+	stored in a boxed container (or read back out of one). n8 proved the route
+	for `TY_IO`; the question is which kind has the most programs behind it.
+	Cheapest discriminating census FIRST (do not implement before it):
+	`SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal test/<f> -S` over the
+	`test/boxed_*.rb` + `test/box_*.rb` + `test/builtin_arity_*.rb` programs,
+	tally the FIRST refusal reason per program, and take the kind with the
+	largest sole-obstacle count -- the same census shape that made n7's item
+	small enough to land in one turn. Keep n8's rules exactly:
+	(a) do NOT widen `SpValue::Raw` (src/crystal_runtime.h:692) -- that is the
+	parked boxed-container model; travel through `SpBox(T)` (line 36), whose
+	`sp_send` already routes to `sp_box_send`;
+	(b) Crystal instantiates the generic at the ARGUMENT's static type, so the
+	`sp_box_send` arm must be typed at the CONCRETE class (`SpBox(File)`, not
+	`SpBox(IO)`);
+	(c) gate the runtime text on the analyzer (`comp_ntype(...) == TY_<KIND>`)
+	at the five sites `uses_box_io` gates today -- the box in `cr_emit_boxed`,
+	the two `sp_hash_store_any` poly stores, the global typed-bracket store, the
+	boxed-array push loop -- so the manifest moves only for programs that box one;
+	(d) the helper goes in the GATED TAIL beside `uses_box_spstr` (~55672), NOT
+	in the prelude (the prelude runs before the statements are walked); a ctor
+	that calls `sp_box` again recurses -- emit `SpValue.new(SpBox.new(v))`;
+	(e) answer ONLY names probed to compile at that emitted shape on Crystal
+	1.19.1 (`eof?`, `ended?`, `stat.size` do NOT), and let every other name
+	raise `sp_box_undefined` -- an honest named raise, never a silent answer.
 
+	What n8 LANDED (phase n8): the boxed IO VALUE. `@fds[k] = File.open(hp,
+	mode, 0o644)` now reaches a boxed `Hash(SpValue, SpValue)` carrier as
+	`SpValue.new(SpBox.new(v))` -- a gated `def sp_box(v : IO) : SpValue` plus
+	an `sp_box_send(v : SpBox(File), ...)` arm (Crystal instantiates the generic
+	at the ARGUMENT's static type, so a `SpBox(IO)` arm would be dead code)
+	answering `path`/`to_path`/`readlines`/`rewind`/`read`/`close`/`tty?`/`pos`/
+	`fileno`, and `sp_box_undefined` naming anything else. Gated on
+	`comp_ntype(...) == TY_IO` at the five box/store sites, so exactly one
+	manifest row moves. `test_poly_io_value_names` BUILDFAIL->PASS. The ceiling
+	is stated, not hidden: `eof?`, `ended?` and `stat.size` do not compile at
+	that shape on Crystal 1.19.1 and are NOT claimed.
 	What n7 LANDED (phase n7): the `File::`/`IO::` flag fold in
 	`cr_const_remap`, the six-word mode map, the named refusal for a word
 	outside the six, `(<expr>).to_i32` for `perm`, and the gated `sp_open_mode`
@@ -4301,8 +4351,15 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	0-regression run. Do NOT rebuild n5j's argument-temps machinery without first
 	re-running its census -- experiments/2026-11-20-frozen-argument-temps.md.
 
-	Counts at HEAD: **PASS 2,151 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 107 /
-	REFUSED 6,865** expected, manifest 2,294 emitted / 9,159. **Phase n7 landed**
+	Counts at HEAD: **PASS 2,152 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 /
+	REFUSED 6,865** expected, manifest 2,294 emitted / 9,159 (the target already
+	had a hash row -- it emitted and failed to build -- so n8 changes one hash).
+	**Phase n8 landed** the boxed IO value: `sp_box(v : IO)` answers
+	`SpValue.new(SpBox.new(v))` and an `sp_box_send(v : SpBox(File), ...)` arm
+	answers path/to_path/readlines/rewind/read/close/tty?/pos/fileno, gated on
+	`comp_ntype(...) == TY_IO` at the five box/store sites -- 1 BUILDFAIL->PASS
+	over a manifest delta of exactly 1 program, no new DIFF, no PASS regression.
+	**Phase n7 landed**
 	Ruby's file-open flags: `File::`/`IO::` RDONLY..LAST fold to Ruby's Linux
 	integer (seven `File::` rows leave the refusal table), `cr_open_flags_fold`
 	maps a foldable mode argument onto the six words Crystal's open-mode grammar
