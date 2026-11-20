@@ -4052,10 +4052,17 @@ A green build is not a finished iteration. In the same commit:
    emission change, and review that its diff names only the programs meant to
    change;
 2. add/refresh the `test/crystal_diff_inventory.tsv` row for every new DIFF;
-3. re-baseline `test/crystal_corpus_baseline.txt` only after a full corpus run;
+3. re-baseline `test/crystal_corpus_baseline.txt` from a corpus run that is
+   COMPLETE and whose `env.txt` fingerprint matches the current toolchain — a
+   delta run qualifies, because the fingerprint is part of its cache key and
+   every program whose emitted `.cr` or test source changed was rebuilt. A
+   `kind=full` run is mandatory at least every 7 days as the cache backstop;
 4. append the phase entry to `docs/internals/crystal-backend.md`
    (phase, change, PASS count, regressions);
-5. update `.agent-loop/STATE.md` and tick the milestone here.
+5. update `.agent-loop/STATE.md`, tick the milestone here, and keep its
+   machine-readable `claim:` line current (`crystal_status.sh` reads it;
+   `--check` fails when it is missing, when the newest run is older than 24h,
+   or when more than 10 emitter commits have landed since it).
 
 ## Stopping
 

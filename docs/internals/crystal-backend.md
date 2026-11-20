@@ -25345,3 +25345,58 @@ as `b4c2f986b` after a green gate; the driver and the iteration-17 turn it had
 already spawned were then terminated, so no further iteration started. The tree
 is clean and everything is committed. `STATE.md`'s `## NEXT` still names n8 (the
 boxed IO value), which is where a resumed loop picks up.
+
+## Phase r1: the bookkeeping ratchet (0 PASS, 2026-11-20)
+
+No emitter change; the manifest is untouched and every verdict stands. This
+phase closes the four holes that let the ledger rot silently for five days while
+the gate reported green.
+
+**What went wrong, measured.** (1) Every gate leg was a SHAPE check.
+`crystal_agent_gate.sh` runs `crystal_diff_inventory.sh` with no argument, so it
+validated the inventory against the *committed baseline*; a stale baseline that
+agrees with its own stale DIFF set is self-consistent and passes. The same is
+true of `crystal_status.sh --check`, which returned PASS at every point in the
+window. (2) The corpus leg's `inventory rc` was written to `history.tsv` and
+printed into every turn's HANDOFF, but the driver escalated only the
+`corpus-gate rc`, so six consecutive runs with an unclassified DIFF produced no
+note, no reconcile turn and no adoption. (3) Both cadence counters restarted
+with the process: `i % LOOP_CORPUS_EVERY` resets at 1 on every relaunch, and a
+`kind=full` run needed 100 iterations inside one launch, so the "re-baseline only
+from a full run" contract had no legal input for five days. (4) The one tool
+built to compare the claim with the measurement parsed STATE.md prose with a
+regex that stopped matching at least 40 commits ago, so its "claim exceeds the
+measured run" warning never printed.
+
+**What changed.** `crystal_corpus_delta.sh` writes `provenance.tsv`
+(`kind=`, `head=`, `dirty=`, `finished=`) beside `COMPLETE`, deliberately OUTSIDE
+`env.txt` — that file is hashed into the delta cache key, so a provenance field
+there would invalidate every cached verdict. `crystal_status.sh --check` now
+asserts freshness as well as shape: newest run ≤ 24h old, ≤ 10 emitter commits
+behind HEAD (counted by ancestry from `head=`, not by wall-clock), the newest
+run's OWN DIFFs all classified, newest full run ≤ 7 days, and STATE.md's claim
+line parseable; each is a `FAIL` and exit 3. The claim moved to a machine line
+(`claim: pass=… diff=… exitdiff=… buildfail=… refused=… measured=<run>`), with
+the prose regex kept only as a fallback and its death now a `--check` failure.
+The driver triggers the corpus leg on the MEASUREMENT's age or the emitter work
+since it (`LOOP_CORPUS_MAX_AGE_H` 20, `LOOP_CORPUS_MAX_COMMITS` 10) and a full
+run on the newest full run's age (`LOOP_CORPUS_FULL_MAX_AGE_H` 168), all read
+from disk so a relaunch cannot reset them; it escalates an unclassified DIFF
+exactly like a regression; and it records adoption debt in
+`.agent-loop/ADOPT`, which the HANDOFF leads with until the baseline matches
+that run's `results.txt` row for row.
+
+**Verification.** `crystal_status.sh --check` passes at HEAD and exits 3 with a
+`FAIL` when driven over the bounds (`CRYSTAL_STATUS_MAX_AGE_H=1`,
+`CRYSTAL_STATUS_MAX_COMMITS=0`) and when a row is removed from the inventory it
+checks the newest RUN against. `crystal_status.sh` prints the claim again
+(`claimed: PASS 2,151 at HEAD`, +1 over the run with one emitter commit since —
+the warning the old parser could not produce). A three-program `--full` run and
+a `--prev` delta of the same list both record provenance and leave `env.txt`
+byte-identical, with the delta reusing all three. The adoption round trip was
+exercised against a synthetic `ADOPT` file: an adopted run removes the marker, an
+unadopted one prints the ADOPTION TURN note and keeps it. The cadence was
+exercised against synthetic archive directories: a fresh run at HEAD is not due,
+the same run 14 commits behind is due, a 23h-old run is due, and a 239h-old
+`kind=full` run is found by the full-run age rule. `--dry-run` shows the new
+`bookkeeping:` HANDOFF line and the startup `bookkeeping check: PASS`.

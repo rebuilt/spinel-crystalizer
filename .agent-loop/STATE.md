@@ -1,6 +1,29 @@
 # Loop state
 
-Last updated: 2026-11-20 (**the loop is STOPPED**, `.agent-loop/STOP`):
+claim: pass=2151 diff=34 exitdiff=2 buildfail=107 refused=6865 measured=20261120-054418
+
+Last updated: 2026-11-20 (**the bookkeeping ratchet, phase r1**; no emitter
+change, so every count below stands): the ledger had rotted for five days while
+the gate stayed green, because every gate leg was a SHAPE check and a stale but
+self-consistent baseline passes all of them. Four holes closed, each measured:
+`crystal_corpus_delta.sh` now records `provenance.tsv` (`kind=`, `head=`,
+`dirty=`, `finished=`) beside `COMPLETE`, outside `env.txt` so the delta cache key
+is untouched; `crystal_status.sh --check` adds FRESHNESS assertions (newest run
+<= 24h, <= 10 emitter commits ahead of it by ANCESTRY, the newest run's own DIFFs
+all classified, newest full run <= 7 days) and fails when STATE.md's claim line
+does not parse; the driver escalates an unclassified DIFF like a regression,
+records adoption debt in `.agent-loop/ADOPT` (the HANDOFF leads with it), and
+triggers the corpus on the measurement's AGE or the emitter work since it
+(`LOOP_CORPUS_MAX_AGE_H` 20, `LOOP_CORPUS_MAX_COMMITS` 10, full at
+`LOOP_CORPUS_FULL_MAX_AGE_H` 168) instead of `i % N`, which a relaunch reset.
+The claim is now a machine line under this header. Adoption policy settled: a
+COMPLETE delta run qualifies (its `env.txt` fingerprint is in the cache key) and
+a full run is the weekly backstop. Counts unchanged at **PASS 2,151 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,865** expected (2,150 measured at
+`20261120-054418`; n7's `test_file_open_poly_mode` is the +1). See
+`docs/internals/crystal-backend.md`, phase r1.
+
+Previous (2026-11-20 -- **the loop is STOPPED**, `.agent-loop/STOP`):
 iteration 17's reconciliation turn committed the phase-n7 work that was in
 flight as `b4c2f986b` after a green gate, and then the driver -- plus the
 iteration-17 turn it had already spawned -- was terminated so no further
@@ -4233,6 +4256,11 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	stop commit adopted run `20261120-054418` (baseline 2,150 PASS, inventory
 	clean at 34 rows). Do not start work until the marker is removed and the
 	driver is relaunched; this is the item a resumed loop begins with.
+	Phase r1 (same day) made the driver itself carry the bookkeeping debt, so a
+	resumed loop sees `bookkeeping:` in every HANDOFF and an `ADOPTION TURN` note
+	whenever a green run is not yet baselined; `crystal_status.sh --check` is the
+	authority and exits 3 on a stale or unclassified ledger. The first corpus leg
+	after resuming will be a FULL run (no provenance-recorded full run exists).
 
 	NEXT ITEM (n8) -- the BOXED IO VALUE (one program in hand,
 	`test_poly_io_value_names`, beside the boxed-IO family it belongs to): n7 got

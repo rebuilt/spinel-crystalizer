@@ -31,6 +31,7 @@ packages/*/build/
 /.agent-loop/logs/
 /.agent-loop/corpus/
 /.agent-loop/STOP
+/.agent-loop/ADOPT
 
 # Local config and machine-local Makefile overrides
 .claude/

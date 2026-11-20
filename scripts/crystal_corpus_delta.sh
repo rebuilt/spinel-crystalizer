@@ -185,7 +185,16 @@ while IFS= read -r f; do
   printf '%s\t%s\t%s\n' "$key" "$f" "${REF_HASH[$f]:-}" >> "$OUT/keys.tsv"
 done < "$OUT/list.txt"
 
-# --- 4. environment fingerprint ---------------------------------------------
+# --- 4. provenance -----------------------------------------------------------
+# A run's HEAD is what makes "emitter commits since this measurement" exact
+# instead of wall-clock guesswork. It is deliberately NOT a field of env.txt:
+# that file is hashed into the delta cache key, so adding one would invalidate
+# every previous run and force a full rebuild for a bookkeeping field.
+RUN_HEAD=$(git rev-parse HEAD 2>/dev/null || echo -)
+RUN_DIRTY=$(git status --porcelain --untracked-files=no 2>/dev/null | wc -l | tr -d ' ')
+[ -n "$RUN_DIRTY" ] || RUN_DIRTY=0
+
+# --- 4b. environment fingerprint ---------------------------------------------
 
 {
   echo "format=1"
@@ -435,5 +444,11 @@ if [ "$RAN" -gt 0 ]; then
 fi
 awk '{c[$1]++} END{for (k in c) printf "    %-12s %d\n", k, c[k]}' "$OUT/results.txt" | sort
 say "next: scripts/crystal_corpus_gate.sh $OUT/results.txt"
+{
+  printf 'kind=%s\n' "$EFFECTIVE_MODE"
+  printf 'head=%s\n' "$RUN_HEAD"
+  printf 'dirty=%s\n' "$RUN_DIRTY"
+  printf 'finished=%s\n' "$(date -Iseconds)"
+} > "$OUT/provenance.tsv"
 printf 'complete\n' > "$OUT/COMPLETE"
 exit 0

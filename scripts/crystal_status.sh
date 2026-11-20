@@ -24,7 +24,11 @@
 #
 #   --json            machine-readable ledger on stdout
 #   --check           validate the bookkeeping (baseline shape, corpus
-#                     membership, DIFF inventory) and exit 3 on any defect
+#                     membership, DIFF inventory) and exit 3 on any defect.
+#                     Since a stale baseline passes every shape check, --check
+#                     also asserts FRESHNESS: the newest run's age, the number
+#                     of emitter commits since it, the newest run's own DIFF
+#                     inventory, and that STATE.md's claim line parses.
 #   --baseline FILE   verdict ledger to report (default:
 #                     test/crystal_corpus_baseline.txt)
 #
@@ -32,6 +36,11 @@
 #   CRYSTAL_STATUS_TREND   how many corpus runs to show in the trend (default 6)
 #   CRYSTAL_STATUS_STATE   the handoff whose "at HEAD" claim is read (default
 #                          .agent-loop/STATE.md; set it to test other phrasings)
+#   CRYSTAL_STATUS_MAX_AGE_H       --check age limit, hours (default 24)
+#   CRYSTAL_STATUS_MAX_COMMITS     --check emitter-commit limit since the run
+#                                  (default 10)
+#   CRYSTAL_STATUS_FULL_MAX_AGE_H  --check age limit for the newest FULL run,
+#                                  hours (default 168, one week)
 #
 # Exit codes: 0 the ledger printed (whatever it says); 2 usage/harness error;
 #             3 --check found a defect. Verdict counts never determine the exit
@@ -98,8 +107,21 @@ newest_run() {
   return 1
 }
 
+newest_full_run() {  # newest completed run whose provenance says kind=full
+  local d
+  for d in $(ls -dt "$ARCHIVE"/*/ 2>/dev/null); do
+    d=${d%/}
+    [ -f "$d/provenance.tsv" ] && [ -f "$d/results.txt" ] && [ -f "$d/COMPLETE" ] || continue
+    [ "$(sed -n 's/^kind=//p' "$d/provenance.tsv" | head -1)" = full ] || continue
+    printf '%s\n' "$d"
+    return 0
+  done
+  return 1
+}
+
 RUN=""; RUN_TS=""; RUN_ISO=""; RUN_COMMITS=0; RUN_HASHES=""
 RUN_PASS=""; RUN_MOVED=0
+RUN_KIND=""; RUN_HEAD=""; RUN_DIRTY=""; RUN_AGE_H=""
 if RUN=$(newest_run); then
   RUN_TS=${RUN##*/}
   RUN_ISO=$(printf '%s' "$RUN_TS" | sed 's/^\(....\)\(..\)\(..\)-\(..\)\(..\)\(..\)$/\1-\2-\3 \4:\5:\6/')
@@ -108,11 +130,28 @@ if RUN=$(newest_run); then
   # re-baselines in place, so a non-zero count here is adoption, not drift.
   RUN_MOVED=$(awk 'NR==FNR{s[$2]=$1; next} NF && ($2 in s) && s[$2]!=$1 {n++} END{print n+0}' \
                  "$RUN/results.txt" "$BASE")
+  # provenance.tsv (written next to COMPLETE by crystal_corpus_delta.sh) names
+  # the HEAD the run measured, so "commits since" is an ancestry question rather
+  # than a wall-clock one. Runs from before that file exist fall back to --since.
+  prov="$RUN/provenance.tsv"
+  if [ -f "$prov" ]; then
+    RUN_KIND=$(sed -n 's/^kind=//p' "$prov" | head -1)
+    RUN_HEAD=$(sed -n 's/^head=//p' "$prov" | head -1)
+    RUN_DIRTY=$(sed -n 's/^dirty=//p' "$prov" | head -1)
+  fi
+  if [ -n "$RUN_ISO" ]; then
+    run_epoch=$(date -d "$RUN_ISO" +%s 2>/dev/null) && \
+      RUN_AGE_H=$(( ($(date +%s) - run_epoch) / 3600 ))
+  fi
   # Only src/ and lib/ can change what a program compiles to. Docs, the handoff
   # and the adoption commit itself cannot move a verdict, and counting them
   # would make a claim delta look explained when it is not.
-  if [ -n "$RUN_ISO" ]; then
-    RUN_COMMITS=$(git log --since="$RUN_ISO" --oneline -- src lib 2>/dev/null | awk 'END{print NR}')
+  if [ -n "$RUN_HEAD" ] && [ "$RUN_HEAD" != "-" ] && \
+     git rev-parse --verify --quiet "$RUN_HEAD^{commit}" >/dev/null 2>&1; then
+    RUN_COMMITS=$(git log --oneline "$RUN_HEAD..HEAD" -- src lib 2>/dev/null | awk 'END{print NR+0}')
+    RUN_HASHES=$(git log "$RUN_HEAD..HEAD" --format=%h -- src lib 2>/dev/null | head -4 | paste -sd' ')
+  elif [ -n "$RUN_ISO" ]; then
+    RUN_COMMITS=$(git log --since="$RUN_ISO" --oneline -- src lib 2>/dev/null | awk 'END{print NR+0}')
     RUN_HASHES=$(git log --since="$RUN_ISO" --format=%h -- src lib 2>/dev/null | head -4 | paste -sd' ')
   fi
 fi
@@ -120,7 +159,28 @@ fi
 # --- STATE.md's claim, read as a claim --------------------------------------
 # The header wraps mid-phrase, so normalise whitespace before matching.
 CLAIM_PASS=""; CLAIM_ADOPTED=""; CLAIM_BUILDFAIL=""; CLAIM_REFUSED=""; CLAIM_ITER=""
+CLAIM_PARSED=0; CLAIM_RUN=""; CLAIM_SRC=""
+claim_field() {  # $1 = key, $2 = claim line
+  printf '%s\n' "$2" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1
+}
 if [ -f "$STATE" ]; then
+  # Preferred: the machine-readable line the handoff contract asks for,
+  #   claim: pass=N diff=N exitdiff=N buildfail=N refused=N measured=RUN
+  # Prose is only a fallback. The regex over the header sentence needs a
+  # phrasing (`PASS **1,622** adopted ... **1,624 at HEAD**;`) that the header
+  # stopped using, and nothing noticed for weeks: a parser over prose must FAIL
+  # LOUDLY when it stops matching, which --check does when CLAIM_PARSED is 0.
+  claim_line=$(grep -m1 -E '^claim:' "$STATE" 2>/dev/null)
+  if [ -n "$claim_line" ]; then
+    CLAIM_PASS=$(claim_field pass "$claim_line")
+    CLAIM_BUILDFAIL=$(claim_field buildfail "$claim_line")
+    CLAIM_REFUSED=$(claim_field refused "$claim_line")
+    CLAIM_RUN=$(claim_field measured "$claim_line")
+    [ -n "$CLAIM_PASS" ] && CLAIM_PARSED=1
+    [ "$CLAIM_PARSED" = 1 ] && CLAIM_SRC=line
+  fi
+fi
+if [ "$CLAIM_PARSED" = 0 ] && [ -f "$STATE" ]; then
   blob=$(head -c 4000 "$STATE" | tr '\n' ' ' | tr -s ' ')
   # The PASS sentence carries both numbers:
   #   PASS **1,622** adopted from `run` (0 regressions), **1,624 at HEAD** (...);
@@ -134,6 +194,8 @@ if [ -f "$STATE" ]; then
   CLAIM_BUILDFAIL=$(printf '%s' "$blob" | grep -oE 'BUILDFAIL \*\*[0-9][0-9,]* (expected at HEAD|at HEAD)' | head -1 | tr -dc '0-9')
   CLAIM_REFUSED=$(printf '%s' "$blob" | grep -oE 'REFUSED \*\*[0-9][0-9,]* (expected at HEAD|at HEAD)' | head -1 | tr -dc '0-9')
   CLAIM_ITER=$(printf '%s' "$blob" | grep -oE 'iteration [0-9]+' | head -1 | awk '{print $2}')
+  [ -n "$CLAIM_PASS" ] && CLAIM_PARSED=1
+  [ "$CLAIM_PARSED" = 1 ] && CLAIM_SRC=prose
 fi
 CLAIM_SHOW=${CLAIM_PASS:-$CLAIM_ADOPTED}
 
@@ -191,6 +253,8 @@ else
 
   if [ -n "$RUN_TS" ]; then
     printf '  measured: %s, %s PASS at that HEAD' "$RUN_TS" "$RUN_PASS"
+    [ -z "$RUN_AGE_H" ] || printf ' (%sh old%s)' "$RUN_AGE_H" "${RUN_KIND:+, $RUN_KIND run}"
+    [ -z "$RUN_DIRTY" ] || [ "$RUN_DIRTY" = 0 ] || printf ' [measured on a DIRTY tree: %s path(s)]' "$RUN_DIRTY"
     [ "$RUN_MOVED" = 0 ] || printf ' (%s verdicts re-baselined in place since)' "$RUN_MOVED"
     printf '\n'
     if [ "$RUN_COMMITS" -gt 0 ]; then
@@ -205,7 +269,11 @@ else
     [ -z "$CLAIM_BUILDFAIL" ] || printf ' / BUILDFAIL %s' "$(thou "$CLAIM_BUILDFAIL")"
     [ -z "$CLAIM_REFUSED" ]  || printf ' / REFUSED %s' "$(thou "$CLAIM_REFUSED")"
     [ -z "$CLAIM_ITER" ] || printf '  (STATE.md iteration %s)' "$CLAIM_ITER"
-    printf ' -- UNVERIFIED prose, not a measurement\n'
+    if [ "$CLAIM_SRC" = line ]; then
+      printf ' -- from STATE.md'"'"'s claim line\n'
+    else
+      printf ' -- UNVERIFIED prose, not a measurement\n'
+    fi
     if [ -n "$RUN_PASS" ] && [ "$CLAIM_SHOW" != "$RUN_PASS" ]; then
       adelta=$(awk -v a="$CLAIM_SHOW" -v b="$RUN_PASS" 'BEGIN{print a-b}')
       if [ "$adelta" -gt 0 ]; then
@@ -257,10 +325,64 @@ if [ -f "$INVENTORY" ]; then
   [ "$diffn" = "$inv" ] && ok "DIFF inventory covers every DIFF ($inv rows)" \
                         || fail "inventory has $inv rows for $diffn DIFFs"
 fi
-if bash scripts/crystal_diff_inventory.sh >/dev/null 2>&1; then
+if bash scripts/crystal_diff_inventory.sh "$BASE" >/dev/null 2>&1; then
   ok "crystal_diff_inventory.sh accepts the ledger"
 else
   fail "crystal_diff_inventory.sh rejects the ledger (run it for detail)"
+fi
+
+# Freshness. Every check above is a SHAPE check, and a stale but self-consistent
+# baseline passes all of them: that is exactly how the ledger sat 159 PASSes
+# behind for five days while the gate stayed green. These are the assertions
+# that say "the ledger is old, measure again".
+MAX_AGE_H=${CRYSTAL_STATUS_MAX_AGE_H:-24}
+MAX_COMMITS=${CRYSTAL_STATUS_MAX_COMMITS:-10}
+FULL_MAX_AGE_H=${CRYSTAL_STATUS_FULL_MAX_AGE_H:-168}
+if [ -z "$RUN_TS" ]; then
+  fail "no completed corpus run on disk (.agent-loop/corpus/*/COMPLETE)"
+else
+  if [ -z "$RUN_AGE_H" ]; then
+    printf '  warn  cannot age %s from its directory name\n' "$RUN_TS"
+  elif [ "$RUN_AGE_H" -le "$MAX_AGE_H" ]; then
+    ok "newest run is ${RUN_AGE_H}h old (limit ${MAX_AGE_H}h)"
+  else
+    fail "newest run is ${RUN_AGE_H}h old (limit ${MAX_AGE_H}h): run the corpus"
+  fi
+  if [ "$RUN_COMMITS" -le "$MAX_COMMITS" ]; then
+    ok "$RUN_COMMITS emitter commit(s) since the measured run (limit $MAX_COMMITS)"
+  else
+    fail "$RUN_COMMITS emitter commit(s) since the measured run (limit $MAX_COMMITS): measure again"
+  fi
+  if bash scripts/crystal_diff_inventory.sh "$RUN/results.txt" >/dev/null 2>&1; then
+    ok "the newest run's DIFFs are all classified"
+  else
+    fail "the newest run has DIFF program(s) with no inventory row ($RUN/inventory-check.txt)"
+  fi
+  drift=$(awk 'NR==FNR{s[$2]=$1; next} NF && (!($2 in s) || s[$2]!=$1) {d++} END{print d+0}' \
+            "$RUN/results.txt" "$BASE")
+  if [ "$drift" = 0 ]; then
+    ok "the baseline carries the newest run's verdicts"
+  else
+    printf '  warn  %s key(s) in the newest run differ from the baseline -- adoption owed\n' "$drift"
+  fi
+  if FULL_RUN=$(newest_full_run); then
+    FULL_TS=${FULL_RUN##*/}
+    FULL_EPOCH=$(date -d "$(printf '%s' "$FULL_TS" | sed 's/^\(....\)\(..\)\(..\)-\(..\)\(..\)\(..\)$/\1-\2-\3 \4:\5:\6/')" +%s 2>/dev/null)
+    FULL_AGE_H=$(( ($(date +%s) - ${FULL_EPOCH:-$(date +%s)}) / 3600 ))
+    if [ "$FULL_AGE_H" -le "$FULL_MAX_AGE_H" ]; then
+      ok "newest full run is ${FULL_AGE_H}h old (limit ${FULL_MAX_AGE_H}h)"
+    else
+      fail "newest full run is ${FULL_AGE_H}h old (limit ${FULL_MAX_AGE_H}h): run one full"
+    fi
+  else
+    printf '  warn  no provenance-recorded full run yet (the next corpus leg makes one)\n'
+  fi
+  if [ -n "$CLAIM_RUN" ] && [ "$CLAIM_RUN" != "${RUN##*/}" ]; then
+    printf '  warn  claim names run %s, newest on disk is %s\n' "$CLAIM_RUN" "${RUN##*/}"
+  fi
+fi
+if [ -f "$STATE" ] && [ "$CLAIM_PARSED" = 0 ]; then
+  fail "STATE.md has no parseable claim line (expected 'claim: pass=N ... measured=RUN')"
 fi
 
 if [ -f "$ARCHIVE/history.tsv" ] && [ -n "$RUN_PASS" ]; then

@@ -106,13 +106,22 @@ Each turn, execute exactly one iteration of this protocol.
      programs you meant to affect);
    - every new or changed DIFF has a row in `test/crystal_diff_inventory.tsv`
      (and `bash scripts/crystal_diff_inventory.sh` passes);
-   - `test/crystal_corpus_baseline.txt` is re-baselined **only** after a full
-     loop-owned corpus run that gains PASSes — never from a subset;
+   - `test/crystal_corpus_baseline.txt` is re-baselined from a COMPLETE
+     loop-owned corpus run that gains PASSes — never from a subset. A delta run
+     qualifies: its cache key includes the toolchain fingerprint, so every
+     reused verdict was measured by the same compiler. A full run is the weekly
+     backstop and is never refused for being one;
    - a phase entry is appended to `docs/internals/crystal-backend.md` in the
      existing style (phase, change, PASS count, regressions);
    - `STATE.md` is updated: replace the `## NEXT` block with the next item (and
-     keep its status header current); tick milestone boxes in `GOAL.md` only
-     when a milestone actually closes.
+     keep its status header current), and keep the machine-readable claim line
+     current — `crystal_status.sh --check` reads it and fails without it:
+     `claim: pass=N diff=N exitdiff=N buildfail=N refused=N measured=<run>`;
+     tick milestone boxes in `GOAL.md` only when a milestone actually closes.
+
+   When the HANDOFF says `ADOPTION TURN` (`.agent-loop/ADOPT` names a run), that
+   is the turn's one item: re-baseline from that run's `results.txt`, commit,
+   and remove the marker. Do not start a feature item first.
 
 8. **Commit the green step together with the state update.** One commit per
    validated step, message style `crystal: <phase/item> -- <what changed>`, body

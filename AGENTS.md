@@ -17,6 +17,7 @@ Crystal backend, cheap to expensive:
 
 ```sh
 bash scripts/crystal_status.sh                     # verdict ledger: measured vs claimed, trend
+bash scripts/crystal_status.sh --check             # bookkeeping gate: shape + freshness, exit 3
 bash scripts/crystal_reject_test.sh                # honesty gate, no Crystal needed
 bash scripts/crystal_emission_manifest.sh check    # every emitted .cr hash
 bash scripts/crystal_diff_inventory.sh             # one disposition per DIFF
@@ -52,7 +53,11 @@ bash scripts/crystal_corpus_delta.sh --prev /tmp/corpus-a --rerun test_foo /tmp/
   may never stop a baselined PASS from passing.
 - After an intentional emission change, regenerate
   `test/crystal_emission_manifest.txt` and review the diff.
-- Re-baseline `test/crystal_corpus_baseline.txt` only from a full corpus run.
+- Re-baseline `test/crystal_corpus_baseline.txt` from a complete corpus run: a
+  delta run qualifies (its cache key includes the toolchain fingerprint), and a
+  full run is mandatory at least weekly. Keep `.agent-loop/STATE.md`'s
+  machine-readable `claim:` line in step — `scripts/crystal_status.sh --check`
+  fails on a stale ledger, an unclassified DIFF, or a missing claim line.
 - New DIFFs need a row in `test/crystal_diff_inventory.tsv`; fixable ones are
   work, structural/environmental ones need a written reason.
 - `test/*.expected` is CRuby's answer. Do not edit it to agree with the emitter.
@@ -61,7 +66,9 @@ bash scripts/crystal_corpus_delta.sh --prev /tmp/corpus-a --rerun test_foo /tmp/
 
 The `crystalizer` agent runs the loop described in `.agent-loop/GOAL.md`. Its
 handoff state is `.agent-loop/STATE.md`; blocked items live in
-`.agent-loop/BLOCKERS.md`; experiment notes in `.agent-loop/experiments/`.
+`.agent-loop/BLOCKERS.md`; experiment notes in `.agent-loop/experiments/`;
+adoption debt in `.agent-loop/ADOPT` (the driver writes it, the next turn
+re-baselines and removes it).
 The driver is `scripts/agent_loop.sh`. While it runs, it is the only writer:
 do not edit `src/codegen_crystal.c` or `src/crystal_runtime.h` from another
 session. Put `.agent-loop/STOP` in place for a graceful stop.

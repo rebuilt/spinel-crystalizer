@@ -53,7 +53,35 @@ Rules:
 - Exit 0 for any ledger; non-zero only for harness/usage error, the same rule
   `crystal_corpus_delta.sh` follows ("status counts never determine the exit
   code"). `--check` is the deliberate exception: it reports malformed or stale
-  bookkeeping.
+  bookkeeping, and it exits 3.
+
+`--check` is split into two kinds of assertion, because the first kind cannot
+catch the failure the project actually hit (a baseline 159 PASSes behind a
+self-consistent, five-day-old ledger that passed every shape check):
+
+- **shape** — the baseline has one row per corpus program, every adopted verdict
+  names a real program, the DIFF inventory has one row per DIFF, and
+  `crystal_diff_inventory.sh` accepts the ledger;
+- **freshness** — the newest `COMPLETE` run is no older than
+  `CRYSTAL_STATUS_MAX_AGE_H` (24) and no more than `CRYSTAL_STATUS_MAX_COMMITS`
+  (10) emitter commits behind HEAD (counted by ancestry from the run's
+  `provenance.tsv` `head=`, not by wall-clock); the newest run's OWN DIFFs are
+  all classified (checking the baseline instead is what let six runs record
+  `inventory rc 1` unnoticed); the newest `kind=full` run is no older than
+  `CRYSTAL_STATUS_FULL_MAX_AGE_H` (168); and STATE.md's `claim:` line parses.
+
+The claim line is the other half of the same fix. The tool used to read the
+"expected at HEAD" sentence with a regex, and that regex stopped matching when
+the header's prose style changed — so the "claim exceeds the measured run" warning
+silently stopped printing for weeks. The machine-readable line has no prose to
+drift:
+
+```
+claim: pass=2151 diff=34 exitdiff=2 buildfail=107 refused=6865 measured=20261120-054418
+```
+
+`--check` FAILS when that line is missing or unparseable, which is the property
+the prose parser lacked.
 
 ### Tier B — `--verify`, ~3-5 min (not built)
 
@@ -75,7 +103,12 @@ emission pass takes 71 s at `JOBS=8`; drift since the last measured run is
 
 - **Do not** stamp `commit=` into `env.txt`: it is part of the cache fingerprint
   and would invalidate every cached verdict (a ~1,350-program full rebuild).
-  Provenance is read from `git` at report time instead.
+  Provenance goes in `provenance.tsv` beside `COMPLETE` (`kind=`, `head=`,
+  `dirty=`, `finished=`) and never into the fingerprint; `--check` reads it, and
+  a run from before that file exists falls back to the directory timestamp.
+- A run whose `provenance.tsv` says `dirty=` non-zero was measured on an
+  uncommitted tree; the ledger prints that, because such a run cannot anchor a
+  "commits since" count exactly.
 - The newest run directory may be an in-flight driver run; require `COMPLETE`.
 - `results.txt` and the baseline are **space-padded**, not tab-separated;
   `history.tsv` is tab-separated. Two parsers, not one.
