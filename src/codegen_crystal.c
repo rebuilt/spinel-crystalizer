@@ -686,6 +686,8 @@ typedef struct {
                            through sp_nilint_op (Ruby's NoMethodError on nil). */
   int uses_sleep_ret;   /* sleep/Kernel.sleep went through sp_sleep (Ruby answers
                            the Integer seconds slept; Crystal's returns Nil). */
+  int uses_clock;      /* Process.clock_gettime/clock_getres went through
+                           sp_clock_ns: Crystal binds neither syscall. */
   int uses_spstr_store_or; /* an index store on a MAYBE-mutable-String receiver
                            went through sp_spstr_store_or (SpStr/immutable/String
                            plus the generic container fallback). */
@@ -13073,6 +13075,24 @@ static const char *cr_core_class_name(CrGen *g, const char *n) {
   return NULL;
 }
 
+/* Ruby's Process::CLOCK_* are the platform's own clock ids; these are the Linux
+   values this backend targets (measured against CRuby 4.0.9 on x86_64-linux).
+   An unknown name answers -1 so the caller can refuse or raise. */
+static int cr_clock_id_of(const char *leaf) {
+  static const struct { const char *name; int id; } ids[] = {
+    { "CLOCK_REALTIME", 0 }, { "CLOCK_MONOTONIC", 1 },
+    { "CLOCK_PROCESS_CPUTIME_ID", 2 }, { "CLOCK_THREAD_CPUTIME_ID", 3 },
+    { "CLOCK_MONOTONIC_RAW", 4 }, { "CLOCK_REALTIME_COARSE", 5 },
+    { "CLOCK_MONOTONIC_COARSE", 6 }, { "CLOCK_BOOTTIME", 7 },
+    { "CLOCK_REALTIME_ALARM", 8 }, { "CLOCK_BOOTTIME_ALARM", 9 },
+    { "CLOCK_TAI", 11 },
+  };
+  if (!leaf) return -1;
+  for (size_t i = 0; i < sizeof ids / sizeof ids[0]; i++)
+    if (sp_streq(leaf, ids[i].name)) return ids[i].id;
+  return -1;
+}
+
 /* A Ruby constant that has an exact Crystal spelling with the same value, so it
    is translated rather than refused. Returns 1 and writes the Crystal
    expression when `path::leaf` has one. Only exact-equivalent spellings belong
@@ -13095,6 +13115,15 @@ static int cr_const_remap(CrGen *g, const char *path, const char *leaf, Buf *b) 
     if (sp_streq(leaf, "LOCK_EX")) { buf_puts(b, "2"); return 1; }
     if (sp_streq(leaf, "LOCK_NB")) { buf_puts(b, "4"); return 1; }
     if (sp_streq(leaf, "LOCK_UN")) { buf_puts(b, "8"); return 1; }
+  }
+  /* Ruby's Process::CLOCK_* are Integer clock ids and usable as values (an
+     `is_a?(Integer)` test, a variable, a clock_gettime argument). Crystal has
+     no clock constant -- it exposes Time.monotonic instead -- so the Ruby
+     integer is what an expression must see, and sp_clock_ns turns it back into
+     a clock read. A program's own `Process` module keeps its constants. */
+  if (path && sp_streq(path, "Process") && comp_class_index(g->c, "Process") < 0) {
+    int cid = cr_clock_id_of(leaf);
+    if (cid >= 0) { buf_printf(b, "%d", cid); return 1; }
   }
   /* Ruby's Float::INFINITY is a constant VALUE, and a positive-zero divisor is
      the Crystal expression with exactly that value (verified: it compiles and
@@ -13222,8 +13251,6 @@ static const char *cr_missing_const(const char *path, const char *leaf) {
     { "Marshal", NULL, "Crystal has no Marshal; its serialization format differs" },
     { "MatchData", NULL, "Crystal spells the match type Regex::MatchData, not MatchData" },
     /* Class-level constants with no Crystal name. */
-    { "Process", "CLOCK_MONOTONIC", "Crystal's monotonic clock is Time.monotonic, not a Process constant" },
-    { "Process", "CLOCK_REALTIME", "Crystal's wall clock is Time.utc, not a Process constant" },
     { "File", "RDONLY", "Crystal opens with a String mode or File::Flags, which has no Ruby-spelled RDONLY" },
     { "File", "WRONLY", "Crystal opens with a String mode or File::Flags" },
     { "File", "RDWR", "Crystal opens with a String mode or File::Flags" },
@@ -31290,6 +31317,107 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       buf_puts(b, "sp_sleep(");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")");
+      return 1;
+    }
+  }
+  /* Ruby's Process.clock_gettime / clock_getres read a clock and scale the
+     timespec into one of Ruby's units. Crystal binds neither (probed on 1.19.1:
+     no Process.clock_gettime, no Time::Clock), so the read goes through
+     sp_clock_ns, which asks the kernel and raises Ruby's Errno::EINVAL naming
+     the call for an id the kernel rejects. Ruby's unit set is claimed with the
+     STATIC type it answers -- an Integer unit stays Int64, a float unit is
+     Float64 -- so a later `.class`, `> 0` or arithmetic use needs no union; a
+     unit outside the set is Ruby's ArgumentError, raised where the value would
+     be, and an unknown :CLOCK_* name is the EINVAL that names it (both measured
+     against CRuby 4.0.9). A program's own Process module or clock method owns
+     the call. */
+  if (block < 0 && (argc == 1 || argc == 2) &&
+      (sp_streq(name, "clock_gettime") || sp_streq(name, "clock_getres")) &&
+      !cr_program_defines_method(g, name)) {
+    int proc = recv < 0;
+    if (!proc && recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+        sp_streq(nt_str(g->nt, recv, "name"), "Process")) proc = 1;
+    if (!proc && recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantPathNode) {
+      const char *ln = nt_str(g->nt, recv, "name");
+      if (ln && sp_streq(ln, "Process") && nt_ref(g->nt, recv, "parent") < 0)
+        proc = 1;
+    }
+    if (proc && comp_class_index(g->c, "Process") < 0) {
+      /* Ruby converts the CLOCK first (NUM2INT): an Integer id, which is what
+         Process::CLOCK_* folds to, or the same value by :name. A name it does
+         not know reaches the kernel as itself, which is the EINVAL that names
+         it; a kind NUM2INT rejects is refused here rather than guessed. */
+      int cid = -1;
+      const char *cname = NULL;
+      if (nt_kind(g->nt, argv[0]) == NK_SymbolNode) {
+        const char *sn = nt_str(g->nt, argv[0], "value");
+        cid = cr_clock_id_of(sn);
+        if (cid < 0) cname = sn ? sn : "";
+      }
+      if (cname) {
+        g->uses_named_error = 1;
+        buf_printf(b, "raise(SpNamedError.new(\"Errno::EINVAL\", "
+                      "\"Invalid argument - %s(:%s)\"))", name, cname);
+        return 1;
+      }
+      if (cid < 0 && comp_ntype(g->c, argv[0]) != TY_INT) {
+        cr_mark_unsupportedf(g, id, "Process.%s with a %s clock argument "
+                             "(only an Integer id or a :CLOCK_* name is "
+                             "translated)", name,
+                             nt_kind(g->nt, argv[0]) == NK_StringNode ?
+                             "String" : "non-Integer");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      /* Then the UNIT: Ruby's set, with the type each one answers, and the
+         omitted unit's :float_second. A name outside the set is its
+         ArgumentError, which names the unit without a colon. */
+      static const struct { const char *u; int flt; long div; } units[] = {
+        { "nanosecond", 0, 1L }, { "microsecond", 0, 1000L },
+        { "millisecond", 0, 1000000L }, { "second", 0, 1000000000L },
+        { "float_second", 1, 1000000000L }, { "float_millisecond", 1, 1000000L },
+        { "float_microsecond", 1, 1000L },
+      };
+      const char *unit = "float_second";
+      int uflt = 1;
+      long udiv = 1000000000L;
+      if (argc == 2) {
+        if (nt_kind(g->nt, argv[1]) != NK_SymbolNode) {
+          cr_mark_unsupportedf(g, id, "Process.%s with a %s unit argument "
+                               "(Ruby's units are :second, :millisecond, "
+                               ":microsecond, :nanosecond and their float "
+                               "forms)", name,
+                               nt_kind(g->nt, argv[1]) == NK_StringNode ?
+                               "String" : "non-Symbol");
+          buf_puts(b, "nil");
+          return 1;
+        }
+        unit = nt_str(g->nt, argv[1], "value");
+        if (!unit) unit = "";
+        uflt = -1;
+        for (size_t ui = 0; ui < sizeof units / sizeof units[0]; ui++) {
+          if (sp_streq(unit, units[ui].u)) {
+            uflt = units[ui].flt;
+            udiv = units[ui].div;
+            break;
+          }
+        }
+        if (uflt < 0) {
+          buf_printf(b, "raise(ArgumentError.new(\"unexpected unit: %s\"))",
+                     unit);
+          return 1;
+        }
+      }
+      g->uses_clock = 1;
+      g->uses_named_error = 1;
+      buf_puts(b, "(sp_clock_ns(");
+      if (cid >= 0) buf_printf(b, "%d_i64", cid);
+      else cr_emit_expr(g, argv[0], b);
+      buf_printf(b, ", %d, \"%s\")", sp_streq(name, "clock_getres") ? 1 : 0,
+                 name);
+      if (uflt) buf_printf(b, ".to_f64 / %ld.0)", udiv);
+      else if (udiv > 1) buf_printf(b, " // %ld_i64)", udiv);
+      else buf_puts(b, ")");
       return 1;
     }
   }
@@ -54758,6 +54886,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  ready = reads.select { |io| sp_io_readable(io, 0.0) }\n"
     "  return nil if ready.empty?\n"
     "  [ready, [] of IO::FileDescriptor, [] of IO::FileDescriptor]\n"
+    "end\n\n");
+
+  /* Ruby's Process.clock_gettime/clock_getres: Crystal binds neither (probed on
+     1.19.1), so answer the raw timespec in nanoseconds and let the call site
+     scale it into Ruby's unit (which keeps the static type Ruby answers). An id
+     the kernel rejects is Ruby's Errno::EINVAL naming the call (measured). Only
+     clock_getres needs a binding: clock_gettime is already in LibC. Appended
+     only when used. */
+  if (g.uses_clock) buf_puts(&b,
+    "lib LibC\n"
+    "  fun clock_getres(clock_id : ClockidT, tp : Timespec*) : Int\n"
+    "end\n"
+    "def sp_clock_ns(id : Int64, res : Int32, name : String) : Int64\n"
+    "  ts = LibC::Timespec.new\n"
+    "  r = res == 0 ? LibC.clock_gettime(LibC::ClockidT.new(id.to_i32), pointerof(ts)) :\n"
+    "                 LibC.clock_getres(LibC::ClockidT.new(id.to_i32), pointerof(ts))\n"
+    "  if r != 0\n"
+    "    raise SpNamedError.new(\"Errno::EINVAL\", \"Invalid argument - #{name}(#{id})\")\n"
+    "  end\n"
+    /* Ruby scales the timespec into the unit at its own field and truncates; the
+       clocks read here are never negative, so the floor of the nanosecond total
+       is the same number. */
+    "  ts.tv_sec.to_i64 * 1_000_000_000_i64 + ts.tv_nsec.to_i64\n"
     "end\n\n");
 
   if (g.uses_concat_any) buf_puts(&b,

@@ -25231,3 +25231,42 @@ inventory clean at 32 rows (two still OWED at the next adoption:
 the committed baseline still calls REFUSED). HEAD reads **PASS 2,144 / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,873**. Gate green: agree=129 refuse=16
 diverge=0. `experiments/2026-11-20-ruby-class-constant-values.md`.
+
+## Phase n6b: the clock-id dispatch (6 PASS, 2026-11-20)
+
+Phase n6 folded `Process::CLOCK_*` to Ruby's number and left the call for a
+later rung, so the emitted program asked Crystal for a method it does not have.
+That framing was wrong: Crystal 1.19.1 has no `Process.clock_gettime` and no
+`Time::Clock` at all (`undefined method 'clock_gettime' for Process.class`, with
+or without `require "process"`), so the pass-through was a guaranteed build
+error rather than a type mismatch and the read needs its own helper. `LibC`
+already binds `clock_gettime(clock_id : ClockidT, tp : Timespec*)` — redeclaring
+it is a `fun redefinition` error — so the gated block adds only `clock_getres`,
+and `sp_clock_ns(id, res, name)` returns the timespec as nanoseconds, raising
+Ruby's `Errno::EINVAL: Invalid argument - clock_gettime(100)` for an id the
+kernel rejects.
+
+The call site does Ruby's work in Ruby's order: first the clock, which `NUM2INT`
+converts, so an Integer id (which is what `Process::CLOCK_*` now folds to,
+through `cr_clock_id_of`'s measured Linux table) or the same value by `:name` is
+claimed and a name Ruby does not know becomes the EINVAL that names it, while a
+String or other kind stays a named refusal; then the unit, whose seven-member set
+is emitted with the STATIC type Ruby answers for it — the omitted unit's
+`:float_second` and the three float forms as `Float64`, the four integer forms as
+`Int64` — so a later `.class`, `> 0` or arithmetic use sees a concrete number and
+needs no union, and a literal symbol outside the set is Ruby's
+`ArgumentError: unexpected unit: bogus`. Dividing the nanosecond total is
+bit-identical to Ruby's per-field scaling on the probed pairs, and floor is
+Ruby's truncation for a clock that is never negative. A program's own `Process`
+type or `clock_*` method owns the call.
+
+Six programs move REFUSED -> PASS, byte-identical (`test_clock_symbol_name`,
+`test_process_clock_constants`, `test_process_clock_gettime_unit`,
+`test_process_clock_unit_validation`, `test_process_cputime_clocks`,
+`test_issue_3045`), over a manifest delta of exactly those six: 2,292 emitted /
+9,159, no new DIFF, no other program re-emits, inventory clean at 32 rows (two
+still OWED at the next adoption: `test_gc_root_fixed_param_arg` and
+`test_array_concat_typed_nil_operand`). HEAD reads **PASS 2,150 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,867**. Gate green: agree=129 refuse=16
+diverge=0. No new ledger case: the corpus programs are this rung's guard.
+`experiments/2026-11-20-clock-id-dispatch.md`.
