@@ -25063,3 +25063,48 @@ diverge=0, inventory clean at 32 rows (26 structural, 6 environmental). No
 difference-ledger case: the corpus program is this rung's guard, as for the
 previous slice.
 `experiments/2026-11-19-container-element-freeze.md`.
+
+## Phase n5h: a mutator whose receiver IS `<container>.freeze` (1 PASS, 2026-11-19)
+
+The handoff named three single-veto programs for this rung and said all three
+BUILD once the container-freeze claim is lifted. Forcing the claim disproved
+that before any design: `test/map_bang_fresh_receiver` fails in `crystal build`
+at `sp_match_p(/\A\d/, s__bp46)` (a block-parameter union), and
+`test/array_fresh_frozen_push` refuses on a block with numbered parameters
+(`_1`). Only `test/issue_3002` is single-veto, and its one wrong line is
+`[1].freeze << 2`, which printed `[1]` — a frozen Array mutated unchecked.
+
+The reason is the proof, not the message. `cr_frz_static_array_mutator` proves
+the receiver frozen through `cr_recv_static_frozen_container`, which reads
+WRITES TO A LOCAL ("every write of the name is `<container>.freeze`"), so a
+receiver spelled as the `freeze` CALL is invisible: the `<<` is not claimed, it
+sets `unchecked`, the model stays off for the whole program, and the `freeze`
+call itself refuses with "Crystal's Object has no such method" (Crystal 1.21
+really has no `freeze` on these values — measured — which is why the emitter
+spells every `x.freeze` as `SpFrz.freeze(x)`).
+
+`cr_expr_is_frozen_call` is the second proof: a zero-argument, block-less
+`freeze` whose own receiver's analyzer type passes `cr_container_freeze_ty`.
+Ruby's `freeze` answers the same object, frozen, so the mutator on it raises
+exactly as the tracked-local form does; the proof reads the VALUE, not the
+registry, so it holds whatever the `freeze` call itself emits. Both the scan and
+the emitter read the one predicate, so a claimed program cannot let a mutation
+through unchecked. The raise's message reads its receiver three times, so the
+arm now binds a receiver that is not a plain local/ivar read into `__spfzN`
+first — `a.dup.freeze << 2` would otherwise run `a.dup` three times — inside the
+parenthesised sequence the arguments already use (`(a; b; c)` is valid Crystal;
+a local receiver keeps the old spelling unchanged).
+
+`test/issue_3002` goes REFUSED -> PASS, byte-identical to CRuby (`true`, `[1]`,
+`["x"]`, `FrozenError`), over an exactly one-program manifest delta (2,281
+emitted / 9,159) with no new program emitting, so no exposure and no new DIFF.
+Gate green: agree=129 refuse=16 diverge=0, inventory clean at 32 rows. No
+difference-ledger case: the corpus program is this rung's guard.
+
+The re-census is the next item's table: six programs remain single-veto on the
+`freeze` refusal, and each is now vetoed by a mutator on some OTHER, unfrozen
+container — `shift` (`array_concat_shared_operands`), `map!` on fresh arrays
+(`map_bang_fresh_receiver`), `slice!`/`shift`/`pop` over a POLY receiver
+(`poly_slice_bang_recv_root`), a String `<<` (`begin_rescue_array_body`), and
+two Hash `}.freeze` (`rbs_hash_return_box`; `struct_block_constant_init`, inside
+a `Struct.new` block, stays refused on purpose). `experiments/2026-11-19-frozen-container-call-receiver.md`.

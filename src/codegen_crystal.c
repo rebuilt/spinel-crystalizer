@@ -7369,6 +7369,25 @@ static int cr_recv_static_frozen_container(CrGen *g, int recv) {
   return writes > 0;
 }
 
+/* The second proof that an expression names a frozen container: it IS the
+   `freeze` call, as in `[1].freeze << 2`. The write-tracking proof above
+   cannot see it because no local is involved, yet Ruby answers the very same
+   frozen object, so a mutation of it raises just the same. The `freeze` must
+   stand alone: no block, no argument, and a receiver the model can freeze. */
+static int cr_expr_is_frozen_call(CrGen *g, int node) {
+  int recv, argc = 0;
+
+  if (node < 0 || node >= g->nt->count) return 0;
+  if (nt_kind(g->nt, node) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, node, "block") >= 0) return 0;
+  const char *n = nt_str(g->nt, node, "name");
+  if (!n || !sp_streq(n, "freeze")) return 0;
+  call_args(g->nt, node, &argc);
+  if (argc != 0) return 0;
+  recv = nt_ref(g->nt, node, "receiver");
+  return recv >= 0 && cr_container_freeze_ty(comp_ntype(g->c, recv));
+}
+
 /* A call that mutates a container the program has proven frozen: the arguments
    are still evaluated (Ruby evaluates them at the call site, in order, before
    the method body), then the FrozenError is raised. Only the Array append
@@ -7384,7 +7403,11 @@ static int cr_frz_static_array_mutator(CrGen *g, int id) {
   TyKind rt = comp_ntype(g->c, recv);
   if (!ty_is_array(rt) && !ty_is_obj_array(rt)) return 0;
   if (cr_user_method_ok(g, n, rt, 0)) return 0;
-  if (!cr_recv_static_frozen_container(g, recv)) return 0;
+  /* Either proof names a frozen container: a local every one of whose writes
+     is a `freeze`, or the `freeze` call itself. */
+  if (!cr_recv_static_frozen_container(g, recv) &&
+      !cr_expr_is_frozen_call(g, recv))
+    return 0;
   int argc = 0;
   const int *argv = call_args(g->nt, id, &argc);
   /* Each argument is emitted as a statement of its own, so a splat, a keyword
@@ -41734,6 +41757,14 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   }
 }
 
+/* The receiver's spelling inside the frozen raise: the temp the emitter bound
+   when the receiver is not a plain read, the receiver's own expression
+   otherwise. */
+static void cr_frz_raise_recv(CrGen *g, int recv, const char *bind, Buf *b) {
+  if (bind) buf_puts(b, bind);
+  else cr_emit_recv(g, recv, b);
+}
+
 static void cr_emit_call(CrGen *g, int id, Buf *b) {
   const char *nm = nt_str(g->nt, id, "name");
   const char *saved = g->recv_call_name;
@@ -41810,19 +41841,34 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     int recv = nt_ref(g->nt, id, "receiver");
     int argc = 0;
     const int *argv = call_args(g->nt, id, &argc);
+    char bind[32];
+    const char *spell = NULL;
     g->uses_frozen_model = 1;
     g->uses_frozen_error = 1;
     buf_puts(b, "(");
+    /* The message reads the receiver twice and raises with it once, so a
+       receiver that is not a plain read is bound first: `[1].freeze << 2` names
+       a CALL, and re-emitting it would run its own expression — and whatever
+       side effect sits in it, as in `a.dup.freeze << 2` — three times. A local
+       or ivar keeps the spelling the model was measured on. */
+    NodeKind rk = nt_kind(g->nt, recv);
+    if (rk != NK_LocalVariableReadNode && rk != NK_InstanceVariableReadNode) {
+      snprintf(bind, sizeof bind, "__spfz%d", g->tmp_seq++);
+      buf_printf(b, "%s = ", bind);
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "; ");
+      spell = bind;
+    }
     for (int i = 0; i < argc; i++) {
       cr_emit_arg1(g, argv[i], NULL, i, -1, b);
       buf_puts(b, "; ");
     }
     buf_puts(b, "SpFrz.raise_frz(");
-    cr_emit_recv(g, recv, b);
+    cr_frz_raise_recv(g, recv, spell, b);
     buf_puts(b, ", \"can't modify frozen #{sp_ruby_class_name(");
-    cr_emit_recv(g, recv, b);
+    cr_frz_raise_recv(g, recv, spell, b);
     buf_puts(b, ")}: #{");
-    cr_emit_recv(g, recv, b);
+    cr_frz_raise_recv(g, recv, spell, b);
     buf_puts(b, ".inspect}\")");
     /* The group must CLOSE: an open paren swallows the rest of the enclosing
        body, so in statement position Crystal absorbed the following `rescue`
