@@ -3220,6 +3220,18 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       2,129 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,890 expected**
       (manifest 2,268 emitted; gate green, agree=125 with the new
       `respond_to_io_surface` ledger row).
+      Iterations 45-... (2026-11-19/20) then worked the immutable-String mutation
+      family and the String/frozen rungs (phases n5d-n7), and the loop STOPPED on
+      2026-11-20 with `.agent-loop/STOP`: iteration 17's reconciliation turn
+      committed phase n7 (`b4c2f986b`) and the driver was terminated before
+      another iteration started. The stop turn fixed the overdue bookkeeping --
+      `test/crystal_corpus_baseline.txt` is re-baselined in place from run
+      `20261120-054418` (1,991 -> **2,150 PASS**, 170 status rows, 0 regressions)
+      and the two owed DIFF rows (`test_gc_root_fixed_param_arg`, boxed-slot,
+      structural; `test_array_concat_typed_nil_operand`, nil-extension,
+      structural) are added, leaving the inventory clean at 34 rows (0 fixable).
+      HEAD reads **PASS 2,151 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+      6,865**.
 
 - [x] **M2 — zero `fixable` rows in `test/crystal_diff_inventory.tsv`.**
       Completed 2026-10-26 (iteration 41). Every fixable row was either made

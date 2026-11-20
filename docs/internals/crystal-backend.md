@@ -25311,3 +25311,37 @@ error CRuby never prints. HEAD reads **PASS 2,151 / DIFF 34 / EXITDIFF 2 /
 BUILDFAIL 107 / REFUSED 6,865**. Gate green: agree=129 refuse=16 diverge=0. No
 new ledger case: the corpus program is this rung's guard.
 `experiments/2026-11-20-open-flags-mode.md`.
+
+## Adoption and stop: corpus run 20261120-054418 (2,150 PASS, 2026-11-20)
+
+The baseline had not been re-baselined since run `20261115-042058` (1,991 PASS),
+so `test/crystal_corpus_baseline.txt` is re-baselined in place from corpus run
+`20261120-054418` -- the first run after phases n5d-n7: **PASS 2,150 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,867** over 9,159 programs. 170 status rows
+change (1,991 -> 2,150 PASS); `crystal_corpus_gate.sh` reports 0 regressions
+against the old baseline, and the inventory validates against the new one.
+
+The two DIFF rows owed at the next adoption are added, so
+`crystal_diff_inventory.sh` is clean at **34 rows (28 structural, 6
+environmental, 0 fixable)**:
+
+- `test_gc_root_fixed_param_arg` -- `boxed-slot`, structural. `Add`'s POLY ivars
+  emit `@l : SpValue`, so its reader hands the box to `node.is_a?(Num)` and
+  `visit` answers 0 (`35`/`8` become `0`/`0`). Closing it needs the parked
+  boxed-slot / class-value model.
+- `test_array_concat_typed_nil_operand` -- `nil-extension`, structural. The n5/n6
+  rungs emitted a program that was REFUSED before; its `rows[2]` past-the-end
+  read now raises Crystal's `IndexError` at startup where Ruby answers nil, so
+  the `concat` arm never reaches Ruby's `TypeError: no implicit conversion of
+  nil into Array`. Closing it needs the parked nil-extension element model.
+
+HEAD is one PASS ahead of the measured run (phase n7's
+`test_file_open_poly_mode`), so its counts are **PASS 2,151 / DIFF 34 / EXITDIFF
+2 / BUILDFAIL 107 / REFUSED 6,865**; manifest 2,294 emitted / 9,159.
+
+The loop stopped here: `.agent-loop/STOP` was placed while iteration 17's
+reconciliation turn was in flight. That turn committed the dirty phase-n7 work
+as `b4c2f986b` after a green gate; the driver and the iteration-17 turn it had
+already spawned were then terminated, so no further iteration started. The tree
+is clean and everything is committed. `STATE.md`'s `## NEXT` still names n8 (the
+boxed IO value), which is where a resumed loop picks up.

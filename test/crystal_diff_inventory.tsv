@@ -1,10 +1,12 @@
 # Crystal backend DIFF inventory.
 # Columns: key<TAB>family<TAB>disposition
 # disposition: fixable | structural | environmental
+test_array_concat_typed_nil_operand	nil-extension	structural
 test_array_eql_to_ary_operand	coercion	structural
 test_array_nil_bit_after_shift_and_backtrack	nil-extension	structural
 test_call_plan_target_view	method-version	structural
 test_float_pow_negative_fractional	float-math	environmental
+test_gc_root_fixed_param_arg	boxed-slot	structural
 test_gc_roots_beyond_array	oracle-drift	environmental
 test_hoisted_arg_keeps_nil	analysis-hoisting	structural
 test_hoisted_store_clears_nil_bit	analysis-hoisting	structural

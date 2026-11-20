@@ -1,6 +1,28 @@
 # Loop state
 
-Last updated: 2026-11-20 (driver iteration 14 of this loop run -- **Ruby's Float
+Last updated: 2026-11-20 (**the loop is STOPPED**, `.agent-loop/STOP`):
+iteration 17's reconciliation turn committed the phase-n7 work that was in
+flight as `b4c2f986b` after a green gate, and then the driver -- plus the
+iteration-17 turn it had already spawned -- was terminated so no further
+iteration started. The tree is clean and everything below is committed. The
+bookkeeping the stop found overdue is fixed in this same stop commit:
+`test/crystal_corpus_baseline.txt` is re-baselined in place from corpus run
+`20261120-054418` (the first run after n5d-n7 -- 1,991 -> **2,150 PASS**, 170
+status rows changed, 0 regressions), and the two DIFF rows owed at the next
+adoption are added: `test_gc_root_fixed_param_arg` (`boxed-slot`, structural --
+`Add`'s POLY ivars emit `@l : SpValue`, so its reader hands the box to
+`node.is_a?(Num)` and `visit` answers 0) and
+`test_array_concat_typed_nil_operand` (`nil-extension`, structural -- newly
+emitted by the n5/n6 rungs, its `rows[2]` past-the-end read now raises Crystal's
+`IndexError` at startup where Ruby answers nil, so the `concat` arm never reaches
+Ruby's `TypeError: no implicit conversion of nil into Array`). The inventory is
+clean at **34 rows (28 structural, 6 environmental, 0 fixable)**. Counts at HEAD:
+**PASS 2,151 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,865** expected
+(n7's one gain is newer than the measured run), manifest 2,294 emitted / 9,159,
+gate green. To resume: remove `.agent-loop/STOP` and relaunch
+`bash scripts/agent_loop.sh`; `## NEXT` still names n8, the boxed IO value.
+
+Previous (driver iteration 14 of this loop run -- **Ruby's Float
 constants, and Integer has none, phase n6**): `cr_const_remap` answers a Ruby
 class constant with an exact Crystal spelling, so Ruby's remaining numeric
 constants join the `File::LOCK_*` / `Float::INFINITY` precedent:
@@ -4206,6 +4228,12 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
+	LOOP STOPPED (2026-11-20): `.agent-loop/STOP` is present, the driver was
+	terminated after iteration 17's reconciliation commit `b4c2f986b`, and the
+	stop commit adopted run `20261120-054418` (baseline 2,150 PASS, inventory
+	clean at 34 rows). Do not start work until the marker is removed and the
+	driver is relaunched; this is the item a resumed loop begins with.
+
 	NEXT ITEM (n8) -- the BOXED IO VALUE (one program in hand,
 	`test_poly_io_value_names`, beside the boxed-IO family it belongs to): n7 got
 	its `@fds[k] = File.open(hp, mode, 0o644)` to emit, and the program now dies
