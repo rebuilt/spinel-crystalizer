@@ -4268,383 +4268,88 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Status: the loop is RUNNING again (`.agent-loop/STOP` was removed on
-	2026-11-20 and the driver relaunched); phase n8 is committed. **A CONCURRENT
-	WRITER was live during n8** -- a second `bash scripts/agent_loop.sh` plus a
-	second `opencode run --agent crystalizer` session, handed the SAME item, in
-	THIS checkout. It overwrote a `/tmp/opencode/n8/subset` corpus run mid-turn
-	(47 REFUSED over ITS list, which briefly read like a mass regression). Rule
-	for the next turn: verify from a rebuild of the tree you can see, use a
-	UNIQUE /tmp dir, and commit explicit paths (never `git add -A`).
-	`ps -eo pid,etime,cmd | grep -c '[a]gent_loop.sh'` before you start: more
-	than one means you are not the only writer.
-	The first corpus leg from here must be a FULL run (no provenance-recorded
-	full run exists), and the adoption after it must rewrite
+	Status: RUNNING. Iteration n9 was **measured and landed nothing** -- the item
+	was the boxed builtin VALUE family (the sibling of n8's boxed `IO`), and the
+	census the item demanded DISPROVED it: over the 232-program
+	`test/boxed_*` + `test/box_*` + `test/builtin_arity_*` bucket (34 emit, 198
+	refuse), NO `Dir`/`StringIO`/`Random`/`MatchData`/`Method` boxed-value refusal
+	is any program's first obstacle; the box refusal
+	(`src/codegen_crystal.c:2342`) appears anywhere in only 3 programs and is the
+	SOLE obstacle of exactly 2 (`boxed_cycle_count`,
+	`boxed_each_with_index_items`), which need a boxed `Range` element AND a boxed
+	`Enumerator` element AND a `sp_box_send` arm for `cycle(n)`/`each_with_index`
+	-- three rungs, not n8's one arm. The `frozen?` trio
+	(`boxed_encoding_symbol_name`, `boxed_matchdata_string`,
+	`boxed_symbol_name_beside_user_name`) stops at the catch-all `gone[]` table
+	(`src/codegen_crystal.c:14902-14909`) on the ANSWER of `Symbol#name` /
+	`Encoding#name` / `MatchData#string`, and a static `true` would be WRONG for
+	`MatchData#string` (the value is the SUBJECT, whose frozen bit is the
+	subject's -- `"xAB!".match(/a/)` is not frozen on this oracle). Full
+	measurement, commands and the dead-end statement:
+	`experiments/2026-11-20-boxed-builtin-value-census.md`. **Do not re-run that
+	census.** No source change, no manifest change, counts unchanged at HEAD
+	(**PASS 2,152 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,865**
+	expected, manifest 2,294 emitted / 9,159).
+
+	The ADOPTION rules are unchanged and still owed: the first corpus leg from
+	here must be a FULL run; the adoption after it rewrites
 	`test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a 0-regression
-	run -- the committed file is ~140 PASSes stale -- and add the two OWED
-	inventory rows (`test_gc_root_fixed_param_arg`, boxed-slot;
-	`test_array_concat_typed_nil_operand`, nil-extension). Adding them EARLY
-	fails `crystal_diff_inventory.sh`, which checks rows against the stale
-	baseline.
+	run AND adds the two OWED inventory rows (`test_gc_root_fixed_param_arg`,
+	boxed-slot; `test_array_concat_typed_nil_operand`, nil-extension). Adding them
+	EARLY fails `crystal_diff_inventory.sh`, which checks rows against the stale
+	committed baseline (PASS 1,991 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 110 /
+	REFUSED 7,024) -- that is why a run reads DIFF 34 against 32 rows.
 
-	NEXT ITEM (n9) -- the BOXED BUILTIN VALUE family, the siblings of what n8
-	just landed. `test/poly_io_value_names` was one member of a `test_boxed_*`
-	bucket whose first obstacle is the same `sp_box` refusal for a builtin VALUE
-	kind: an `IO`/`Dir`/`StringIO`/`Random`/`MatchData`/`Method`-like object
-	stored in a boxed container (or read back out of one). n8 proved the route
-	for `TY_IO`; the question is which kind has the most programs behind it.
-	Cheapest discriminating census FIRST (do not implement before it):
-	`SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal test/<f> -S` over the
-	`test/boxed_*.rb` + `test/box_*.rb` + `test/builtin_arity_*.rb` programs,
-	tally the FIRST refusal reason per program, and take the kind with the
-	largest sole-obstacle count -- the same census shape that made n7's item
-	small enough to land in one turn. Keep n8's rules exactly:
-	(a) do NOT widen `SpValue::Raw` (src/crystal_runtime.h:692) -- that is the
-	parked boxed-container model; travel through `SpBox(T)` (line 36), whose
-	`sp_send` already routes to `sp_box_send`;
-	(b) Crystal instantiates the generic at the ARGUMENT's static type, so the
-	`sp_box_send` arm must be typed at the CONCRETE class (`SpBox(File)`, not
-	`SpBox(IO)`);
-	(c) gate the runtime text on the analyzer (`comp_ntype(...) == TY_<KIND>`)
-	at the five sites `uses_box_io` gates today -- the box in `cr_emit_boxed`,
-	the two `sp_hash_store_any` poly stores, the global typed-bracket store, the
-	boxed-array push loop -- so the manifest moves only for programs that box one;
-	(d) the helper goes in the GATED TAIL beside `uses_box_spstr` (~55672), NOT
-	in the prelude (the prelude runs before the statements are walked); a ctor
-	that calls `sp_box` again recurses -- emit `SpValue.new(SpBox.new(v))`;
-	(e) answer ONLY names probed to compile at that emitted shape on Crystal
-	1.19.1 (`eof?`, `ended?`, `stat.size` do NOT), and let every other name
-	raise `sp_box_undefined` -- an honest named raise, never a silent answer.
+	The instrument worth keeping (measured this turn): a WHOLE-CORPUS refusal-
+	reason sweep takes **62 s** at `-P 24` --
+	`bash scripts/crystal_corpus_list.sh > list.txt` then per program
+	`SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal <f> -S`, keeping only the
+	`spinel-crystal-why:` lines, `sort -u` per program. Sole obstacle == a file
+	with exactly one line. (NixOS trap: `#!/bin/bash` does not exist here, so run
+	workers as `bash worker.sh`, never `./worker.sh`.) At this HEAD the corpus
+	sweeps to 6,865 refused programs; the largest SOLE-obstacle buckets are 536
+	`method 'X' is not in the Crystal subset`, 186 exception catch mapping
+	(parked), 167 poly/unknown ivar (parked), 81 lambda/proc (parked), 79 pattern
+	matching, 67 the immutable-String mutator family, 63 class-body side effects,
+	60 64-bit overflow, 48 a positional keyword-argument hash, 39 the `gone[]`
+	Object names, 36 the poly-receiver yielding method (parked), 35 keyword/rest
+	parameters. Breaking the 536 down BY METHOD NAME (new this turn, sole
+	obstacle only): 39 `method`, 37 `proc`, 31 `Rational`, 25 `class`, 18
+	`Complex`, 15 `ffi_func`, 10 `define_method`, 8 `lambda`, 6 `lazy`, 5
+	`setbyte`, 4 each `to_h` / `include` / `encoding` / `clone` / `class_eval`.
 
-	What n8 LANDED (phase n8): the boxed IO VALUE. `@fds[k] = File.open(hp,
-	mode, 0o644)` now reaches a boxed `Hash(SpValue, SpValue)` carrier as
-	`SpValue.new(SpBox.new(v))` -- a gated `def sp_box(v : IO) : SpValue` plus
-	an `sp_box_send(v : SpBox(File), ...)` arm (Crystal instantiates the generic
-	at the ARGUMENT's static type, so a `SpBox(IO)` arm would be dead code)
-	answering `path`/`to_path`/`readlines`/`rewind`/`read`/`close`/`tty?`/`pos`/
-	`fileno`, and `sp_box_undefined` naming anything else. Gated on
-	`comp_ntype(...) == TY_IO` at the five box/store sites, so exactly one
-	manifest row moves. `test_poly_io_value_names` BUILDFAIL->PASS. The ceiling
-	is stated, not hidden: `eof?`, `ended?` and `stat.size` do not compile at
-	that shape on Crystal 1.19.1 and are NOT claimed.
-	What n7 LANDED (phase n7): the `File::`/`IO::` flag fold in
-	`cr_const_remap`, the six-word mode map, the named refusal for a word
-	outside the six, `(<expr>).to_i32` for `perm`, and the gated `sp_open_mode`
-	-- 1 REFUSED->PASS (`test_file_open_poly_mode`) and 1 REFUSED->BUILDFAIL
-	(`test_poly_io_value_names`) over a manifest delta of exactly those two.
-	Left refused on purpose: a statically-unspellable flags word (`File::CREAT`
-	alone, `O_WRONLY|O_TRUNC`), and at run time a word outside the six raises
-	the backend's own NotImplementedError, because CRuby opens those files and
-	no Crystal mode spells them. Do NOT "widen" the helper by mapping an
-	unspellable word to a near mode: flags 1 opens WITHOUT truncating where `w`
-	truncates. Crystal 1.19.1 has no usable `File::Flags`, `LibC::open` or
-	`FileDescriptor` route -- all three probed, with the errors, in
-	experiments/2026-11-20-open-flags-mode.md.
-	DO NOT RE-MEASURE as sole-obstacle buckets (all measured this turn, see
-	experiments/2026-11-20-ruby-class-constant-values.md): boxed `Hash#key?`
-	(1 PASS / 2 BUILDFAIL / 8 DIFF), the three `Hash is not frozen at runtime`
-	programs, the exception-catch mapping (naive: 17 PASS / 42 DIFF), `retry`, a
-	class-body `include Comparable` that does not already work, `Queue`, and the
-	`method(:x)` value. At the NEXT ADOPTION, add the two OWED inventory rows
-	(`test_gc_root_fixed_param_arg`, `test_array_concat_typed_nil_operand`) and
-	rewrite `test/crystal_corpus_baseline.txt` in full (9,159 rows) from a
-	0-regression run. Do NOT rebuild n5j's argument-temps machinery without first
-	re-running its census -- experiments/2026-11-20-frozen-argument-temps.md.
+	NEXT ITEM -- the first four of those are parked, so the live candidates are
+	`class` (25), `lazy` (6), `setbyte` (5) and the four-singles. Take `class`
+	(25 sole-obstacle programs) ONLY with iteration 669's caveat in mind: the
+	non-render `.class` family (`p a.map { |x| x.class }`) was measured there --
+	a render-propagation candidate produced a 4-program manifest delta, ZERO gain
+	and one REFUSED->BUILDFAIL exposure, and 548 / 622 / 758 / 790 already landed
+	the render, method-tail, fresh-literal-cast and `<=>` arms. So the cheapest
+	discriminating census first is: sweep those 25 programs' refusal LINES (not
+	the template) and split them by RECEIVER SHAPE -- the arm to land is the
+	shape none of those four rungs covers, and if every shape is one of them, the
+	bucket is parked and the turn lands the `lazy`/`setbyte` single instead (6 + 5
+	programs, each a name the emitter's own subset table refuses: `lazy` on an
+	iterator -- Crystal's `Iterator` has no `lazy`, iteration 767 already treats
+	`.lazy` on `SpStep0` as identity, so the ranked question is which receiver
+	asks -- and `setbyte` beyond the `sp_str_setbyte` rung of iteration 539).
+	One item only; if it measures dead, record it and stop.
 
-	Counts at HEAD: **PASS 2,152 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 /
-	REFUSED 6,865** expected, manifest 2,294 emitted / 9,159 (the target already
-	had a hash row -- it emitted and failed to build -- so n8 changes one hash).
-	**Phase n8 landed** the boxed IO value: `sp_box(v : IO)` answers
-	`SpValue.new(SpBox.new(v))` and an `sp_box_send(v : SpBox(File), ...)` arm
-	answers path/to_path/readlines/rewind/read/close/tty?/pos/fileno, gated on
-	`comp_ntype(...) == TY_IO` at the five box/store sites -- 1 BUILDFAIL->PASS
-	over a manifest delta of exactly 1 program, no new DIFF, no PASS regression.
-	**Phase n7 landed**
-	Ruby's file-open flags: `File::`/`IO::` RDONLY..LAST fold to Ruby's Linux
-	integer (seven `File::` rows leave the refusal table), `cr_open_flags_fold`
-	maps a foldable mode argument onto the six words Crystal's open-mode grammar
-	spells and refuses the rest by name, `perm` narrows with `.to_i32`, and a
-	computed mode goes through the gated `sp_open_mode` -- 1 REFUSED->PASS over a
-	manifest delta of exactly 2 programs, no new DIFF, 20/20 baselined PASSes held
-	on the 216-program `File`/`IO` subset.
-	**Phase n6b landed**
-	the clock-id dispatch: `Process::CLOCK_*` now folds to Linux's clock id and
-	`clock_gettime`/`clock_getres` go through a gated `sp_clock_ns` (Crystal 1.19.1
-	has neither method nor `Time::Clock`, so a helper is the only route), with
-	Ruby's unit set emitted at the static type each answers and Ruby's
-	ArgumentError/EINVAL texts -- 6 REFUSED->PASS over a manifest delta of exactly
-	those six programs, no exposure, no new DIFF. **Phase n6 landed**
-	Ruby's Float constants plus Ruby's NameError for `Integer::MAX`/`MIN` (see the
-	header): 1 REFUSED->PASS over a 1-program manifest delta, no exposure; NAN and
-	the `File` open flags measured out and left refused (the clock ids landed in
-	n6b). **Phase n5j landed**
-	the pure Range argument (see the header): 1 REFUSED→PASS
-	(`test_poly_slice_bang_recv_root`, byte-identical) over a 1-program manifest
-	delta, no exposure; the temps rung measured dead. **Phase n5i landed** the RUNTIME frozen check (`cr_frz_checked_mutator` + the node-id-keyed `SpFrz.check(...)` wrap of the receiver's emission): a container mutator at any arity with effect-free arguments is now claimed, so `a.slice!(0, 1)`, `a << x`, `h.merge!(h2)`, `map! { }` no longer veto the whole program -- 1 REFUSED→PASS (`test_array_frozen_slice_bang`, byte-identical) over a 3-program manifest delta, all three previously refused; the other two are exposures at unrelated seams (`map_bang_fresh_receiver` BUILDFAIL on `sp_match_p`'s union argument, `array_concat_typed_nil_operand` DIFF on the out-of-range `rows[2]` typed read). The zero-argument-only framing was MEASURED to buy nothing (2,281 emitted, byte-identical to HEAD's manifest); see experiments/2026-11-19-frozen-runtime-receiver-check.md. **Phase n5h landed** the frozen container's CALL receiver (`cr_expr_is_frozen_call`): a mutator whose receiver IS `[1].freeze` is now claimed and raises, with the receiver bound once — 1 REFUSED→PASS (`test_issue_3002`), 1-program manifest delta, no exposure; see experiments/2026-11-19-frozen-container-call-receiver.md. **Phase n5g landed** the frozen Array index store (`cr_frz_hash_store` -> `cr_frz_index_store`): the Array twin of the Hash store, gated to a non-negative literal index; see experiments/2026-11-19-container-element-freeze.md.
-	**Phase n5f landed** the POLY/unknown receiver's String mutators: the new predicate
-	`cr_poly_recv_call_is_spstr` proves that a zero-argument call on a POLY/UNKNOWN
-	receiver emits `String | SpStr` (every class in the receiver's candidate chain
-	resolves the name to a reader whose whole body is mutable-string ivar reads),
-	and it guards the `[]=` arms and the `<<`/`concat`/`prepend`/`insert`/`upcase!`
-	dispatch -- the union overloads landed with n5d. The handoff framing "carry the
-	emitted union's MEMBER LIST and emit a per-member `case`" is DISPROVED: the
-	emitter already spells that receiver as Crystal's own union through
-	`comp_poly_candidates`, and `sp_mut_aset` already has the `String | SpStr`
-	arms; only the emitter's knowledge of the type was missing. Use the UNFILTERED
-	candidate list (`comp_poly_candidates`, not `comp_poly_candidates_at`): the
-	`cls_fact` class mask can drop a class the emitted union still holds. The same
-	phase fixed a latent over-refusal -- a same-named `@ivar` written in an
-	unrelated SIBLING class is a different slot (Ruby ivars are per-object), while
-	a write by a MODULE (transplanted by `include`), by a DESCENDANT of the chain,
-	or with no scope still refuses; both guards probed. 1 REFUSED -> PASS
-	(`test_string_index_assign_through_reader`, byte-identical) over an exactly
-	1-program manifest delta, 10/10 on the mutable-string subset, gate green
-	agree=129 refuse=16 diverge=0, inventory 32 rows clean. No new ledger case: the
-	corpus program is this rung's guard.
-	`experiments/2026-11-19-poly-receiver-mutator-union.md`; phases n5d/n5e/n5f in
-	the log. Do NOT restore iteration 886's `-1` pole arm: `sp_lgamma_sign` answers
-	`+1` at every negative integer pole on this oracle. A delta run now re-verifies
-	only the one program n5f changed, beside n5d's eleven.
-	
-	**Baseline rules for the next adoption:** the committed
-	`test/crystal_corpus_baseline.txt` holds **PASS 1,991 / DIFF 32 / EXITDIFF 2
-	/ BUILDFAIL 110 / REFUSED 7,024** over its 9,159 rows, while recent runs report
-	2,135 PASS -- ~140 programs that now PASS are still recorded REFUSED/BUILDFAIL,
-	because each adoption rewrote only the rows its run changed. The next ADOPTION
-	must rewrite the baseline from its results.txt **in full (all 9,159 rows)**, and
-	only from a run with 0 regressions; the gate only checks baseline-PASS rows, so
-	an unrecorded PASS can otherwise regress silently.
-	
-	Inventory still at **32 rows as committed (26 structural, 6 environmental, 0
-	fixable)**; TWO rows are OWED at the next adoption, NOT now: `crystal_diff_inventory.sh`
-	with no args validates the rows against the committed baseline, which still
-	calls both programs REFUSED, so an early row fails the gate as a stale row.
-	(1) `test_gc_root_fixed_param_arg` (iteration 30's REFUSED->DIFF exposure;
-	measured cause: `Add`'s POLY ivars emit `@l : SpValue`, so its reader hands the
-	BOX to `node.is_a?(Num)` and `visit` answers 0 -- the parked boxed-slot /
-	class-value model). (2) `test_array_concat_typed_nil_operand` (n5i's
-	REFUSED->DIFF exposure; measured cause: `x = rows[2]` on `rows = [[3]]` --
-	CRuby answers nil and `a.concat(nil)` raises TypeError, the typed
-	`Array(Array(Int64))` read raises `IndexError`; family `nil-extension`). That
-	is why the next run reads DIFF 34 against 32 rows.
-	
-	**Item (take this one) -- bind the frozen check's ARGUMENTS in temps, in Ruby's
-	order (n5j).** n5i landed the check for EFFECT-FREE arguments only; the measured
-	extension claims the effectful ones by evaluating them FIRST, which is what
-	CRuby does (`[1,2].freeze.concat(side)` prints `side ran` before its
-	FrozenError). The parenthesised sequence the frozen arms already use carries it:
-	`(t = <arg>; SpFrz.check(<recv>).name(t))` -- one temp per argument, in Ruby's
-	order, the call then reading the temps so each argument is evaluated ONCE.
-	Measured with an env-gated probe that merely DROPPED the purity gate (no temps,
-	so the wrong order): **5 programs newly emit**
-	(`array_concat_operand_order`, `array_concat_shared_operands`,
-	`each_with_index_map_interp_handle`, `merge_boxed_source_block_through_param`,
-	`poly_slice_bang_recv_root`), of which **1 PASSes**
-	(`poly_slice_bang_recv_root`) and 4 BUILDFAIL at their next seam -- so four
-	exposures are the budget, and the PASS must be re-measured once the temps are
-	landed, because the probe checked before the argument ran. Keep the
-	`cr_user_method_ok` gate, the blockless-Enumerator gate, and the refusal of a
-	splat / keyword-hash / block-pass argument (those need the call's own syntax).
-	The POLY/UNKNOWN-receiver relaxation is measured **DEAD** (0 programs emit): do
-	not re-open it. `array_fresh_frozen_push` is still out (a block with numbered
-	parameters, `_1`), and the program-wide `frozen?` veto stays (a cloned
-	container's bit is untracked). Sibling in the same bucket: four programs whose
-	SOLE obstacle is `Crystal has no freeze; a Hash is not frozen at runtime`
-	(`hash_dup_recursive_poly_param`, `merge_boxed_source_block_through_param`,
-	`rbs_hash_return_box`; `struct_block_constant_init` stays refused on purpose,
-	`cr_inside_struct_new_block`) -- that refusal is reached only while the model is
-	OFF, so the cheap first experiment is a temporary print of
-	`cr_scan_container_freeze`'s `has`/`unchecked` state (and the vetoing node's
-	name) for those three programs, which names the shape that still vetoes them.
-	
-	**Item -- the rest of the immutable-String family.** n5f measured the split of
-	the 45 sole-obstacle mutator programs in run `20261119-094104`: the block
-	parameter over an array of Strings (`$strings[0] << "!"`,
-	`names.each { |s| s << "?" }`) is the parked element-handle model; a
-	plain-String local bound from a call (`result = ENV.store(...)`, `s = o.to_s`)
-	is the value model; a parameter (`byref_string_param_instance_method`) is the
-	parked byref divergence recorded in
-	`experiments/2026-11-19-string-literal-mutable-local.md`. None of the three is
-	a dispatch gap, so do not re-probe them as one.
-
-**Residuals measured before iteration 44 (do not re-measure; still parked):**
-- The union-member respond_to? shapes are the PARKED union-member model:
-  `respond_to_poly` (an unannotated parameter whose call sites disagree --
-  the emitted Crystal parameter IS the call-site union, `def coerce(value)`
-  with no annotation), `respond_to_boxed_regexp` (a `Regexp | String`
-  ternary phi, plus `md = ... : nil` a MatchData phi),
-  `range_respond_to_empty` (a block parameter over a mixed literal whose
-  members ARE enumerable -- the narrowest of the four),
-  `respond_to_generated_tables` (a method-returned element read). The
-  emitter-side member enumeration plus a per-member `case` is the unblock;
-  a same-answer fold (every member answers the same constant) is the
-  cheapest first slice.
-- `respond_to_user_definition` needs the BOXED arm to CALL a program's own
-  `respond_to?` (Bool-tailed or not, the table answers the class's METHOD
-  LIST, not the override's answer) -- the value-typed override model, which
-  is also what `boxed_respond_to_override_answers`,
-  `boxed_respond_to_with_override` and `object_reopen_predicate_any_value`
-  (it also needs the bare-call fold inside a reopened Object method) wait
-  on. `string_handle_assign_raise_gate` is the same bare-call shape.
-- `respond_to_exception_own_class` is CLOSED (iteration 45). The shapes its
-  rung left refused on purpose: a receiver that MAY be nil, or that emits a
-  boxed `SpValue` (a union binding, an array element), a program module that
-  defines the name while an exception class includes/prepends a module, a class
-  that `undef`s the name, and an answering class the emitter cannot name.
-- `io_respond_to_winsize_no_console` is CLOSED (iteration 44). The shape its
-  rung left refused on purpose: a COMPUTED name held in a String LOCAL
-  (`s = "sync"; r.respond_to?(s)`) -- the analyzer types the read `TY_STRBUF`,
-  which `cr_respond_name_is_symbolish` does not claim.
-
-**Other items measured (do not re-measure):**
-- `test/hash_chunk_pair_params`: `kv[1_i64]` on a Crystal Tuple returns the
-  element UNION; only an Int32-literal index (`kv[1]`) is exact. The fix needs
-  a pair-tuple local set plus a literal-index emission change -- PARKED.
-- Dropping the SpStr `dup` rewrite for an unconstrained poly parameter turns
-  `test/dup_untyped_index_write_shape` BUILDFAIL -> REFUSED (the copied local's
-  index store is a call on a polymorphic parameter) -- no gain, reverted.
-- `test/poly_string_method_vs_class_method` needs the class-value union
-  dispatch (`Foo.class | String` calling String methods, NoMethodError on the
-  class arm) -- the parked class-value model.
-- `test_ruby_version_value` stays excluded (oracle drift 4.0.7 vs 4.0.9).
-
-**OpenStruct invariants to keep:** claim only when `uses_openstruct` (a
-construction site exists and the program declares no `OpenStruct` class); the
-scan closes over CALLS by method NAME (`ostruct_mnames`), so it is coarse by
-design -- keep the member arms restricted to a receiver whose value the scan
-marked, and keep the surface-name refusal so no other name is silently
-different; the table key is a String (never a run-time Symbol) and a member key
-must be an identifier literal (`cr_ostruct_key_name`); the helpers use
-`SpNamedError` (set `uses_named_error`), never a Crystal exception class, so
-Ruby's class name is what `sp_exc_name` renders. Iteration 36 added: the member
-setter, `inspect`/`to_s`, `freeze`/`frozen?` and `to_h` arms all sit behind
-`cr_recv_is_openstruct`; `to_h` is claimed ONLY when `ostruct_keys_ok` (every key
-site literal -- see `cr_scan_ostruct_keys`), and `sp_ostruct_sym` is the
-program's own key `case`; `sp_ostruct_put` calls `SpFrz.check` (so every
-OpenStruct program sets `uses_frozen_model`/`uses_frozen_error` in
-`cr_scan_openstruct` and emits the frozen model); and an OpenStruct value inside
-an ARRAY literal is a NAMED refusal, because the generic render of a container
-element prints the backing `Hash` (measured: `test_boxed_openstruct_to_s`).
-`sp_ostruct_inspect` renders `#<OpenStruct k=v, ...>` (insertion order, `nil` for
-an unset value) from the boxed values' own `inspect`.
-
-**Item I (measured and parked -- do not re-measure).**
-The union is the two branches' Array types and Crystal cannot call a
-block-carrying method on a union of two different Array types; the two seams
-behind it (a two-value `&:m` through a user method's return, an eager `map`
-over a blockless Enumerator) are unrelated rungs.
-
-**Measured and PARKED (do not re-measure):**
-- the union anchor `test_proc_unknown_tail_raise` now emits its
-  `NoMethodError` and stops on `NoSuchConst`; a NameError emission for
-  `comp_const_undefined` reads was measured and REVERTED (8 baselined PASSes
-  to DIFF: `ARGF`, `OpenStruct` and a class-level `include Math`'s `PI` all
-  resolve in Crystal). The safe form needs a builtin/stdlib constant whitelist
-  the Crystal emitter does not have -- see
-  `experiments/2026-11-18-union-nomethod.md`. CORRECTION (iteration 35): the
-  bare `OpenStruct.new` constant does NOT resolve in Crystal (5 programs' first
-  build error was `undefined constant OpenStruct`), but resolving the constant
-  is not the same as modelling the VALUE: iteration 35 models it as a
-  String-keyed Hash and those five now PASS. A NameError emission for an
-  undefined constant is still unsafe for the other names.
-- `test_range_poly_elem_ends` is still BUILDFAIL; the count unbox moved its
-  error to `expected argument #1 to 'String#<' to be String, not (String |
-  Symbol)` (a poly Range endpoint), which is its own item.
-
-**Union-arm invariants to keep:** use `builtin_instance_name_known`, never
-`builtin_method_known_any` (that one reads only BAI/BAM and misses every BAS
-row such as `nil?`); keep `cr_union_of_builtin_kinds` to the CORE scalar
-whitelist (a stdlib kind the shared table does not cover, `Process::Tms`, is a
-real member and must not be claimed); `sp_nomethod_union` renders nil as
-`for nil` and every other kind as `for an instance of <Ruby class>`; the arm
-claims zero-argument, blockless calls only (arguments would need their own
-evaluation order before the raise).
-
-**Respond_to? invariants to keep (iteration 42):** the census rows are
-INCLUDED AS DATA from `builtin_arity.inc` (local BAI/BAM/BAS macros, BAK/BAC
-contribute nothing) -- never re-implement a name list by hand; deny the
-stdlib hooks per class (`cr_respond_stdlib_hook`: to_json/parse_csv/to_csv,
-Time's require-"time" readers) and patch in 4.0's Enumerable
-`to_set`/`chain`/`zip` plus `MatchData#values_at`
-(`cr_respond_census_patch`, each measured true against the corpus oracle);
-keep the census-arm gate `comp_ntype(call) == TY_BOOL` (a program's
-respond_to? widened a call's type) and the
-`cr_program_respond_override` stand-down on BOTH arms (a Bool-tailed
-override still answers false for its own LISTED names); TY_BOOL answers only
-from the TrueClass/FalseClass intersection, a rescued TY_EXCEPTION stands
-down when a program exception class defines the name, and TY_CLASS/
-TY_ENUMERATOR/TY_RANDOM keep their refusals (no complete rows).
-
-**IO respond_to? invariants to keep (iteration 44):** the IO surface is
-HAND-VERIFIED DATA (`cr_io_own_method_names` + `cr_enum_method_names` +
-`object_public_method_name`), NOT the census -- the "IO" facts rows are class
-methods and the instance rows are keyed "File"; keep the `cr_recv_is_plain_io`
-gate (never answer from `comp_ntype(recv) == TY_IO` alone: File/StringIO/ARGF/
-sockets share that kind) and its `$stdout`/`$stderr`/`$stdin` WRITE scan; keep
-the `SpRespondIO` table behind `uses_respond_io` (appended only when used) and
-`cr_io_respond_runtime_ok`'s stand-down for a program IO reopen or a method on
-Object, since a name table cannot carry what the program adds; and keep the
-`cr_program_requires_io_console` = `sp_feature_required("io/console")`
-stand-down, because a require leaves NO node in the table.
-
-**Also measured (do not re-measure):** the POLY safe-nav `step` residual
-(`sp_step0`/`sp_step1_i`/`sp_step2_i` on a nil receiver) moves no corpus
-program -- all six other `&.step` programs refuse earlier -- so it stays parked
-with the note in `experiments/2026-11-18-safe-nav-step.md`.
-
-**Iteration 30's lambda rules to keep:** a lambda's `.call` count must equal the
-literal's arity exactly (Ruby strictness; no nil-filling), a numbered-parameter
-lambda (`-> { _1 }`) stays refused, a bare `lambda { }` is claimed only when the
-program defines no `lambda` method, and `cr_emit_proc_literal` MUST set
-`g->tail_value` to the body's tail (without it a self-returning iterator tail
-answers nil). Do not claim a lambda whose body uses an outer local with a
-poly/union type, whose String block parameter is mutated, or whose program has a
-boxed constructor argument.
-
-**Item D residual (unchanged, PARKED):**
-`test/share_box_attr_reader_beside_def_reader` still refuses at
-`names.each { |s| s << "?" }` (an element-parameter handle over an array a
-reader built), and `test/string_container_store_unaffected` needs the global
-poly-value-hash literal (`$g15 = {a: +"y"}`) plus the boxed-element operator
-dispatch -- both PARKED shapes of the boxed-container model.
-
-Do NOT re-attempt the literal-receiver / literal-argument String mutator arm
-(measured corpus-dead at iteration 17) or the keyword-splat work of iteration 26
-(landed).
-
-Iteration 27 added two emitter rules to keep: `cr_recv_ty` (a SelfNode receiver
-inside a rebinding block reports `self_subst_ty`) and
-`cr_any_instance_method_named` (a top-level `def` is Object's PRIVATE method and
-cannot shadow a receiver's own method). Do not widen `self_subst_ty` beyond a
-SelfNode receiver. Keep the `<temp>.name` prefix and the `cr_ie_bare_calls_ok`
-refusals (they keep `instance_exec_break`, `instance_exec_next` and
-`method_version_instance_eval` honest), `cr_ie_ivar_writes_ok`'s declared-slot
-and kind-agreement gates, the `ie_kwhash_value` binding (a parameter's `name` is
-the analyzer's `k__bpNN`), and `cr_ie_default_static`.
-
-Iteration 29's proc arm: keep `cr_proc_body_mutates_outer`'s SCOPE test on the
-hand-off scan (`run`'s `emit(io)` is a different `io` than `other`'s captured
-cell) -- without it `gc_minor_byref_param_same_name_cell` is refused. The
-`.str`-side `.dup`-handed-to-a-mutating-parameter gap
-(`string_param_mutate_byref`) is a real, unrunged emitter hole: a local bound to
-`"...".dup` and passed to a `String | SpStr` parameter is still emitted as an
-immutable String, so any rung that turns a program containing that shape from
-REFUSED to emitted must fix it first.
-
-Iteration 31 added two emitter rules to keep: `g->fold_tail` (a folded `if`'s
-taken-branch tail answers the value, but is not the body tail, so an index read
-keeps `[]?`) and the `each_pair` tap wrapper (skipped only when the block
-cannot `break`).
-
-Iteration 32 added: `g->begin_value` + `cr_emit_begin_value_stmts` (a begin
-used as a value names its body/rescue/else tail as `fold_tail`, NOT
-`tail_value`; the expression path is the value signal, the statement path asks
-`id == tail_value || id == fold_tail`), and `cr_call_returns_begin_union` (keep
-it NARROW -- the broad `TY_POLY && !cr_node_is_spvalue` union-size arm measured
-6 PASS->DIFF and was reverted).
-
-Iteration 33 added: `cr_emit_numeric_step` owns every numeric `step` spelling
-and takes an optional already-bound receiver spelling; a safe-navigated
-Int/Float `step` MUST be wrapped as `(<recv>).try { |t| ... }` (nil answers nil,
-no argument or block evaluated). Keep the value-position `tap` wrap and its
-`__spstnN_b` block parameter name.
+	Rules carried forward from n8 (unchanged): do NOT widen `SpValue::Raw`
+	(`src/crystal_runtime.h:692`) -- travel through `SpBox(T)`; type a
+	`sp_box_send` arm at the CONCRETE class (Crystal instantiates the generic at
+	the ARGUMENT's static type); gate runtime text on the analyzer at the box /
+	store sites so exactly the boxing programs' manifest rows move; put such a
+	helper in the GATED TAIL (beside `uses_box_spstr` / `uses_box_io`), not the
+	prelude, and emit `SpValue.new(SpBox.new(v))` so a ctor cannot recurse; answer
+	only names PROBED to compile on this Crystal, and let every other name raise
+	`sp_box_undefined`. `sp_lgamma_sign` answers `+1` at every negative integer
+	pole on this oracle -- do not restore iteration 886's `-1`.
+	`test_ruby_version_value` stays excluded (oracle drift). Do NOT re-measure as
+	sole-obstacle buckets: boxed `Hash#key?`, the `Hash is not frozen at runtime`
+	programs, the exception-catch mapping, `retry`, a class-body `include
+	Comparable`, `Queue`, the `method(:x)` value, n5j's argument temps.
+	House rules that bit this loop twice: verify you are the only writer
+	(`pgrep -u $USER -f agent_loop.sh` -- the other loop runs in `../vss3d`), and
+	use a UNIQUE `/tmp/opencode/<iteration>` dir: never write a corpus run into a
+	directory the driver named. Commit explicit paths, never `git add -A`.
