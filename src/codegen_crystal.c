@@ -7192,11 +7192,17 @@ static int cr_local_container_mutated(CrGen *g, const char *name) {
 
 /* True when evaluating the node has no observable effect, so the frozen check
    (Ruby runs it inside the method, after the arguments) may be spelled before
-   it. Literals, plain reads and container literals of those qualify. */
+   it. Literals, plain reads and container literals of those qualify. A Range
+   literal is in the same class: building it stores its two endpoints and calls
+   nothing (an absent endpoint is pure with nothing to evaluate), so a
+   `slice!(2..4)` still has arguments the check may precede. */
 static int cr_frz_operand_pure(CrGen *g, int id) {
   if (id < 0) return 1;
   if (cr_node_is_pure_read(g, id)) return 1;
   NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_RangeNode)
+    return cr_frz_operand_pure(g, nt_ref(g->nt, id, "left")) &&
+           cr_frz_operand_pure(g, nt_ref(g->nt, id, "right"));
   if (k != NK_HashNode && k != NK_KeywordHashNode && k != NK_ArrayNode)
     return 0;
   int n = 0;

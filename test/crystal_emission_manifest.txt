@@ -6198,7 +6198,7 @@ e8d1e9f4f9595a0941b18ddc2e0130bd72a5fc3101791ae5efea37e7de038092	test_poly_retur
 -	test_poly_sign_predicate_user_zero
 -	test_poly_size_user_return
 -	test_poly_slice_assign
--	test_poly_slice_bang_recv_root
+b887899ec76013c967dd8171bf67801d252ccd98641d29fa137f83ecc1a6056e	test_poly_slice_bang_recv_root
 -	test_poly_slice_non_object_receiver
 -	test_poly_slice_three_keys_compare
 -	test_poly_slot_op_assign

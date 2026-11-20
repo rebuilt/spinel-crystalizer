@@ -25163,3 +25163,33 @@ diverge=0, inventory clean at 32 rows; `test_array_concat_typed_nil_operand`'s r
 is OWED at the next adoption, since `crystal_diff_inventory.sh` with no args
 validates rows against the committed baseline, which still calls it REFUSED.
 `experiments/2026-11-19-frozen-runtime-receiver-check.md`.
+
+## Phase n5j: a Range argument is effect-free (1 PASS, 2026-11-20)
+
+`cr_frz_operand_pure` classifies the arguments a runtime frozen check may
+precede, and it stopped at literals, plain reads and container literals of those:
+a `RangeNode` fell through to "impure", so `polys.slice!(2..4)` looked like an
+argument with an effect and the whole program kept the refusal. Building a Range
+stores its two endpoints and calls nothing — the same class of expression the
+function already accepts — so a Range is pure exactly when both endpoints are,
+and an absent endpoint (`(1..)`, `(..5)`) is the `id < 0` case, already pure.
+
+`test/poly_slice_bang_recv_root` goes REFUSED -> PASS, byte-identical, over a
+manifest delta of exactly ONE program: 2,285 emitted / 6,874 refused, no new
+DIFF, inventory still 32 rows. Gate green: agree=129 refuse=16 diverge=0. It is
+the first frozen-model step of this run with no exposure.
+
+The rest of the handoff's rung — bind every effectful argument in a temp before
+the check, so `SpFrz.check` cannot jump it — was implemented in full and
+MEASURED DEAD, so only the Range arm lands. Two builds one line apart show the
+target PASS rides on the Range arm alone (both emit it, byte-identical), while
+the allowance's single extra program (`test/each_with_index_map_interp_handle`,
+REFUSED -> BUILDFAIL on `sp_nil_recv(r, "[]")[0].<<("!")`: `undefined method
+'<<' for String`, the immutable-String mutator family) binds **no** temp: across
+all 9,159 programs the binding arm fires for zero of them. The full rung also
+needed two guards the census named — no block when an argument binds (Ruby runs
+the block after the check, the temps before the receiver: `o.merge!(evaluated(s))
+{ ... }`, the parked `sp_hash_merge_any` model) and no argument holding another
+mutation that wants a binding (`x << s.slice!(0)`, `cr_frz_temps_nested`). Both
+are recorded with the temp spelling in the note rather than shipped as
+unexercised emitter surface. `experiments/2026-11-20-frozen-argument-temps.md`.

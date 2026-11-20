@@ -1,6 +1,27 @@
 # Loop state
 
-Last updated: 2026-11-19 (driver iteration 12 of this loop run -- **the RUNTIME
+Last updated: 2026-11-20 (driver iteration 13 of this loop run -- **a Range
+argument is effect-free, phase n5j**): `cr_frz_operand_pure` stopped at literals,
+plain reads and container literals of those, so a `RangeNode` counted as an
+argument with an effect and `polys.slice!(2..4)` vetoed the whole frozen program.
+Building a Range stores its endpoints and calls nothing, so a Range is pure
+exactly when both endpoints are (an absent endpoint is the `id < 0` case, already
+pure): `test/poly_slice_bang_recv_root` REFUSED -> PASS, byte-identical, over a
+manifest delta of exactly ONE program -- 2,285 emitted / 6,874 refused, no new
+DIFF, no exposure, the first frozen-model step of this run with none. The rest of
+n5i's rung (bind every effectful argument in a temp before the check) was
+implemented in full and MEASURED DEAD: two builds one line apart show the target
+PASS rides on the Range arm alone, and the allowance's one extra program
+(`test/each_with_index_map_interp_handle`, REFUSED -> BUILDFAIL on
+`sp_nil_recv(r, "[]")[0].<<("!")`: `undefined method '<<' for String`) binds no
+temp -- across all 9,159 programs the binding arm fires for zero, so ~90 lines of
+emitter surface plus one exposure buy no PASS. Its two guards (no block when an
+argument binds; no argument holding another mutation wanting a binding) and the
+temp spelling are recorded in the note instead. Counts at HEAD: **PASS 2,143 /
+DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,874** expected, manifest 2,285
+emitted / 9,159. `experiments/2026-11-20-frozen-argument-temps.md`.
+
+Previous (iteration 12 of this loop run -- **the RUNTIME
 frozen check on a container mutator, phase n5i**): n5h's census said the
 container-freeze bucket is not a proof problem but a WHOLE-PROGRAM veto --
 `cr_scan_container_freeze` turns the model off for any mutator whose receiver
@@ -4156,8 +4177,28 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Counts at HEAD: **PASS 2,142 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 /
-	REFUSED 6,875** expected, manifest 2,284 emitted / 9,159. **Phase n5i landed** the RUNTIME frozen check (`cr_frz_checked_mutator` + the node-id-keyed `SpFrz.check(...)` wrap of the receiver's emission): a container mutator at any arity with effect-free arguments is now claimed, so `a.slice!(0, 1)`, `a << x`, `h.merge!(h2)`, `map! { }` no longer veto the whole program -- 1 REFUSED→PASS (`test_array_frozen_slice_bang`, byte-identical) over a 3-program manifest delta, all three previously refused; the other two are exposures at unrelated seams (`map_bang_fresh_receiver` BUILDFAIL on `sp_match_p`'s union argument, `array_concat_typed_nil_operand` DIFF on the out-of-range `rows[2]` typed read). The zero-argument-only framing was MEASURED to buy nothing (2,281 emitted, byte-identical to HEAD's manifest); see experiments/2026-11-19-frozen-runtime-receiver-check.md. **Phase n5h landed** the frozen container's CALL receiver (`cr_expr_is_frozen_call`): a mutator whose receiver IS `[1].freeze` is now claimed and raises, with the receiver bound once — 1 REFUSED→PASS (`test_issue_3002`), 1-program manifest delta, no exposure; see experiments/2026-11-19-frozen-container-call-receiver.md. **Phase n5g landed** the frozen Array index store (`cr_frz_hash_store` -> `cr_frz_index_store`): the Array twin of the Hash store, gated to a non-negative literal index; see experiments/2026-11-19-container-element-freeze.md.
+	NEXT ITEM (n5k) -- re-survey the frontier and take the largest sole-obstacle
+	bucket: `bash scripts/crystal_obstacle_survey.sh` (the newest corpus run also
+	feeds `scripts/crystal_buildfail_survey.sh <run-dir>`). Two candidates are
+	already measured and cheaper to enter than a fresh survey: (a) the
+	IMMUTABLE-String mutator family -- `sp_nil_recv(r, "[]")[0].<<("!")`: `undefined
+	method '<<' for String` is now the last blocker of
+	`test/each_with_index_map_interp_handle` (exposed by n5i's and n5j's ring) and
+	iteration 484 measured three dead-end forms of the same bucket, so start from
+	those; (b) the three `Hash is not frozen at runtime` programs
+	(`hash_dup_recursive_poly_param`, `merge_boxed_source_block_through_param`,
+	`rbs_hash_return_box`) -- the middle one is blocked on the parked boxed
+	merge-with-block model. At the NEXT ADOPTION, add the two OWED inventory rows
+	(`test_gc_root_fixed_param_arg`, `test_array_concat_typed_nil_operand`) and
+	rewrite `test/crystal_corpus_baseline.txt` in full (9,159 rows) from a
+	0-regression run. Do NOT rebuild n5j's argument-temps machinery without first
+	re-running its census -- experiments/2026-11-20-frozen-argument-temps.md.
+
+	Counts at HEAD: **PASS 2,143 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 /
+	REFUSED 6,874** expected, manifest 2,285 emitted / 9,159. **Phase n5j landed**
+	the pure Range argument (see the header): 1 REFUSED→PASS
+	(`test_poly_slice_bang_recv_root`, byte-identical) over a 1-program manifest
+	delta, no exposure; the temps rung measured dead. **Phase n5i landed** the RUNTIME frozen check (`cr_frz_checked_mutator` + the node-id-keyed `SpFrz.check(...)` wrap of the receiver's emission): a container mutator at any arity with effect-free arguments is now claimed, so `a.slice!(0, 1)`, `a << x`, `h.merge!(h2)`, `map! { }` no longer veto the whole program -- 1 REFUSED→PASS (`test_array_frozen_slice_bang`, byte-identical) over a 3-program manifest delta, all three previously refused; the other two are exposures at unrelated seams (`map_bang_fresh_receiver` BUILDFAIL on `sp_match_p`'s union argument, `array_concat_typed_nil_operand` DIFF on the out-of-range `rows[2]` typed read). The zero-argument-only framing was MEASURED to buy nothing (2,281 emitted, byte-identical to HEAD's manifest); see experiments/2026-11-19-frozen-runtime-receiver-check.md. **Phase n5h landed** the frozen container's CALL receiver (`cr_expr_is_frozen_call`): a mutator whose receiver IS `[1].freeze` is now claimed and raises, with the receiver bound once — 1 REFUSED→PASS (`test_issue_3002`), 1-program manifest delta, no exposure; see experiments/2026-11-19-frozen-container-call-receiver.md. **Phase n5g landed** the frozen Array index store (`cr_frz_hash_store` -> `cr_frz_index_store`): the Array twin of the Hash store, gated to a non-negative literal index; see experiments/2026-11-19-container-element-freeze.md.
 	**Phase n5f landed** the POLY/unknown receiver's String mutators: the new predicate
 	`cr_poly_recv_call_is_spstr` proves that a zero-argument call on a POLY/UNKNOWN
 	receiver emits `String | SpStr` (every class in the receiver's candidate chain
