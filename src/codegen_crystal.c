@@ -686,6 +686,9 @@ typedef struct {
                            through sp_nilint_op (Ruby's NoMethodError on nil). */
   int uses_sleep_ret;   /* sleep/Kernel.sleep went through sp_sleep (Ruby answers
                            the Integer seconds slept; Crystal's returns Nil). */
+  int uses_open_mode;  /* a File.open/File.new mode the program does not write as
+                          a String went through sp_open_mode (Ruby's integer
+                          flags word has no Crystal spelling but six values) */
   int uses_clock;      /* Process.clock_gettime/clock_getres went through
                            sp_clock_ns: Crystal binds neither syscall. */
   int uses_spstr_store_or; /* an index store on a MAYBE-mutable-String receiver
@@ -13093,6 +13096,26 @@ static int cr_clock_id_of(const char *leaf) {
   return -1;
 }
 
+/* Ruby's File::/IO:: open flags are the platform's own O_* bits; these are the
+   Linux values, measured against CRuby 4.0.9 on x86_64-linux. Crystal spells an
+   open mode as a String, so the integer is what an expression must see (a
+   comparison, an `is_a?(Integer)` test, a stored value) and sp_open_mode turns
+   a spellable combination back into the mode string File.open takes. An unknown
+   name answers -1 so the caller keeps the refusal. */
+static long cr_open_flag_of(const char *leaf) {
+  static const struct { const char *name; long v; } fl[] = {
+    { "RDONLY", 0 }, { "BINARY", 0 }, { "WRONLY", 1 }, { "RDWR", 2 },
+    { "CREAT", 64 }, { "EXCL", 128 }, { "NOCTTY", 256 }, { "TRUNC", 512 },
+    { "APPEND", 1024 }, { "NONBLOCK", 2048 }, { "DSYNC", 4096 },
+    { "DIRECT", 16384 }, { "NOFOLLOW", 131072 }, { "NOATIME", 262144 },
+    { "SYNC", 1052672 }, { "RSYNC", 1052672 },
+  };
+  if (!leaf) return -1;
+  for (size_t i = 0; i < sizeof fl / sizeof fl[0]; i++)
+    if (sp_streq(leaf, fl[i].name)) return fl[i].v;
+  return -1;
+}
+
 /* A Ruby constant that has an exact Crystal spelling with the same value, so it
    is translated rather than refused. Returns 1 and writes the Crystal
    expression when `path::leaf` has one. Only exact-equivalent spellings belong
@@ -13124,6 +13147,15 @@ static int cr_const_remap(CrGen *g, const char *path, const char *leaf, Buf *b) 
   if (path && sp_streq(path, "Process") && comp_class_index(g->c, "Process") < 0) {
     int cid = cr_clock_id_of(leaf);
     if (cid >= 0) { buf_printf(b, "%d", cid); return 1; }
+  }
+  /* Ruby's File::/IO:: open flags are Integer bit flags usable as values. They
+     are NOT Crystal constants -- Crystal spells an open mode as a String -- so
+     the Ruby integer is what an expression must see, and the File.open arm
+     asks sp_open_mode for the mode string when the value reaches an open. */
+  if (path && (sp_streq(path, "File") || sp_streq(path, "IO")) &&
+      comp_class_index(g->c, "File") < 0 && comp_class_index(g->c, "IO") < 0) {
+    long fv = cr_open_flag_of(leaf);
+    if (fv >= 0) { buf_printf(b, "%ld_i64", fv); return 1; }
   }
   /* Ruby's Float::INFINITY is a constant VALUE, and a positive-zero divisor is
      the Crystal expression with exactly that value (verified: it compiles and
@@ -13250,14 +13282,9 @@ static const char *cr_missing_const(const char *path, const char *leaf) {
     /* No Crystal counterpart at all. */
     { "Marshal", NULL, "Crystal has no Marshal; its serialization format differs" },
     { "MatchData", NULL, "Crystal spells the match type Regex::MatchData, not MatchData" },
-    /* Class-level constants with no Crystal name. */
-    { "File", "RDONLY", "Crystal opens with a String mode or File::Flags, which has no Ruby-spelled RDONLY" },
-    { "File", "WRONLY", "Crystal opens with a String mode or File::Flags" },
-    { "File", "RDWR", "Crystal opens with a String mode or File::Flags" },
-    { "File", "CREAT", "Crystal opens with a String mode or File::Flags" },
-    { "File", "APPEND", "Crystal opens with a String mode or File::Flags" },
-    { "File", "EXCL", "Crystal opens with a String mode or File::Flags" },
-    { "File", "TRUNC", "Crystal opens with a String mode or File::Flags" },
+    /* `File::RDONLY` &c. are NOT here: they are the platform's O_* bits and
+       fold to Ruby's integers (cr_open_flag_of); the open call that receives
+       one decides the mode string or refuses it by name. */
   };
   for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) {
     if (m[i].leaf) {
@@ -29099,6 +29126,67 @@ static int cr_arg_to_ary_mi(CrGen *g, int arg) {
   return mi;
 }
 
+/* The mode string Crystal's System::File.open_flag spells for exactly one
+   Ruby flags word, or NULL.  The grammar is an `r`/`w`/`a` first character with
+   an optional `+` and `b` (read from Crystal 1.19.1's own source), so the flags
+   word it produces is one of these six; `b` and `t` add no bit, which is why
+   `rb` and `r` share 0.  Ruby hands its integer straight to open(2), so a word
+   outside this list has NO Crystal spelling: opening it with the nearest mode
+   would apply different bits (mode `w` truncates, flags 1 does not), which is a
+   silent wrong answer rather than a refusal. */
+static const char *cr_open_mode_of(long long f) {
+  switch (f) {
+    case 0: return "r";                      /* O_RDONLY */
+    case 2: return "r+";                     /* O_RDWR */
+    case 577: return "w";                    /* O_WRONLY|O_CREAT|O_TRUNC */
+    case 578: return "w+";                   /* O_RDWR|O_CREAT|O_TRUNC */
+    case 1089: return "a";                   /* O_WRONLY|O_CREAT|O_APPEND */
+    case 1090: return "a+";                  /* O_RDWR|O_CREAT|O_APPEND */
+    default: return NULL;
+  }
+}
+
+/* The flags word a File.open/File.new mode argument writes statically: an
+   Integer literal, a Ruby File::/IO:: flag constant (folded to its integer
+   above), or those joined by `|` or `+`.  Answers 0 for anything else, which is
+   the dynamic case the run-time helper decides. */
+static int cr_open_flags_fold(CrGen *g, int node, long long *out, int depth) {
+  if (node <= 0 || depth > 8) return 0;
+  if (nt_kind(g->nt, node) == NK_IntegerNode) {
+    long long v = nt_int(g->nt, node, "value", 0);
+    if (v < 0 || v > 0xfffffffLL) return 0;
+    *out = v;
+    return 1;
+  }
+  if (nt_kind(g->nt, node) == NK_ConstantPathNode) {
+    int parent = nt_ref(g->nt, node, "parent");
+    if (parent < 0 || nt_kind(g->nt, parent) != NK_ConstantReadNode) return 0;
+    const char *owner = nt_str(g->nt, parent, "name");
+    const char *leaf = nt_str(g->nt, node, "name");
+    if (!owner || !leaf) return 0;
+    if (!sp_streq(owner, "File") && !sp_streq(owner, "IO")) return 0;
+    for (int i = 0; i < g->c->nclasses; i++)
+      if (sp_streq(g->c->classes[i].name, owner)) return 0; /* a user class wins */
+    long fv = cr_open_flag_of(leaf);
+    if (fv < 0) return 0;
+    *out = fv;
+    return 1;
+  }
+  if (nt_kind(g->nt, node) == NK_CallNode) {
+    const char *nm = nt_str(g->nt, node, "name");
+    if (!nm || (!sp_streq(nm, "|") && !sp_streq(nm, "+"))) return 0;
+    int argc = 0; const int *av = call_args(g->nt, node, &argc);
+    if (argc != 1) return 0;
+    long long a = 0, b = 0;
+    if (!cr_open_flags_fold(g, nt_ref(g->nt, node, "receiver"), &a, depth + 1))
+      return 0;
+    if (!cr_open_flags_fold(g, av[0], &b, depth + 1)) return 0;
+    *out = sp_streq(nm, "|") ? (a | b) : (a + b);
+    return 1;
+  }
+  return 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
@@ -32730,6 +32818,66 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     }
     buf_puts(b, ")");
     return 1;
+  }
+
+  /* Ruby opens a file with an INTEGER flags word (`File::RDONLY | File::TRUNC`,
+     or 0 for the default); Crystal's File.open/File.new take the mode STRING
+     Crystal::System::File.open_flag parses, and a File::Flags reaches neither
+     (probed on 1.19.1: File.open rejects the Flags value outright and File.new's
+     fd constructor is private). So the mode argument is translated here:
+       - a flags word the program writes statically takes the mode string when
+         the grammar spells exactly those bits, and is REFUSED by name when it
+         does not (opening it with the nearest mode would apply different bits);
+       - a mode the program computes -- a boxed slot, a container element, nil
+         for the default -- is decided at run time by sp_open_mode, which answers
+         Ruby's ArgumentError or TypeError where no mode exists;
+       - a mode the emitter already spells a String keeps its spelling: Crystal
+         reads the same r/w/a grammar Ruby's parse_mode uses.
+     Ruby's permission argument is an Integer where Crystal wants an Int32 or
+     File::Permissions, so it is narrowed beside the mode. */
+  if (rconst && sp_streq(rconst, "File") &&
+      (sp_streq(name, "open") || sp_streq(name, "new")) &&
+      argc >= 2 && argc <= 3 && comp_class_index(g->c, "File") < 0) {
+    long long flags = 0;
+    int fold = nt_kind(g->nt, argv[1]) != NK_StringNode &&
+               cr_open_flags_fold(g, argv[1], &flags, 0);
+    const char *lit = fold ? cr_open_mode_of(flags) : NULL;
+    if (fold && !lit) {
+      cr_mark_unsupportedf(g, id,
+        "File.open with the flags word %lld (Crystal's open mode spells only "
+        "r, r+, w, w+, a and a+)", flags);
+      buf_puts(b, "nil");
+      return 1;
+    }
+    int mode_lit = lit != NULL;
+    int mode_helper = !mode_lit && nt_kind(g->nt, argv[1]) != NK_StringNode &&
+                      comp_ntype(g->c, argv[1]) != TY_STRING;
+    int perm_narrow = argc == 3 && (comp_ntype(g->c, argv[2]) == TY_INT ||
+                                    nt_kind(g->nt, argv[2]) == NK_IntegerNode);
+    if (mode_lit || mode_helper || perm_narrow) {
+      /* the helper's arms raise the emitter's named-error value, so the
+         prelude block that declares it must be appended. */
+      if (mode_helper) { g->uses_open_mode = 1; g->uses_named_error = 1; }
+      buf_printf(b, "File.%s(", name);
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", ");
+      if (mode_lit) {
+        buf_printf(b, "\"%s\"", lit);
+      } else {
+        if (mode_helper) buf_puts(b, "sp_open_mode(");
+        cr_emit_expr(g, argv[1], b);
+        if (mode_helper) buf_puts(b, ")");
+      }
+      if (argc == 3) {
+        buf_puts(b, ", ");
+        if (perm_narrow) buf_puts(b, "(");
+        cr_emit_expr(g, argv[2], b);
+        if (perm_narrow) buf_puts(b, ").to_i32");
+      }
+      buf_puts(b, ")");
+      if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
   }
 
   /* `a.concat(x)` where x is a local bound to a user method whose tail may
@@ -54888,6 +55036,61 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  [ready, [] of IO::FileDescriptor, [] of IO::FileDescriptor]\n"
     "end\n\n");
 
+  /* Ruby's File.open/File.new mode is an integer flags word handed to open(2);
+     Crystal's takes the mode String its System::File.open_flag parses. A mode
+     the program computes (a boxed slot, a container element, nil) is decided
+     here: the six flags words that grammar spells answer their mode, nil is
+     Ruby's default, a String is already one (Crystal's grammar is Ruby's
+     parse_mode), a non-String raises Ruby's own TypeError text (measured on
+     CRuby 4.0.9), and a flags word outside the six raises the backend's own
+     NotImplementedError -- CRuby would open the file and no Crystal mode
+     applies the same bits, so imitating a Ruby error there would hide it.
+     Appended only when used. */
+  if (g.uses_open_mode) buf_puts(&b,
+    "def sp_open_mode(m)\n"
+    "  if m.is_a?(String)\n"
+    "    m\n"
+    "  elsif m.is_a?(SpStr)\n"
+    "    m.to_s\n"
+    "  elsif m.responds_to?(:to_str)\n"
+    "    m.to_str\n"
+    "  elsif m.is_a?(Int32)\n"
+    "    sp_open_mode(m.to_i64)\n"
+    "  elsif m.is_a?(Int64)\n"
+    "    f = m & ~0o10000000_i64\n" /* Ruby hides O_LARGEFILE from the mode */
+    "    if f == 0_i64\n"
+    "      \"r\"\n"
+    "    elsif f == 2_i64\n"
+    "      \"r+\"\n"
+    "    elsif f == 577_i64\n"
+    "      \"w\"\n"
+    "    elsif f == 578_i64\n"
+    "      \"w+\"\n"
+    "    elsif f == 1089_i64\n"
+    "      \"a\"\n"
+    "    elsif f == 1090_i64\n"
+    "      \"a+\"\n"
+    "    else\n"
+    /* Not Ruby's ArgumentError: CRuby opens the file with this word, and the
+       backend cannot, so the failure names the backend's own limit rather than
+       imitating a message Ruby would never print. */
+    "      raise NotImplementedError.new(\n"
+    "        \"crystal backend: open flags \" + m.to_s + \" has no Crystal mode \" +\n"
+    "        \"spelling (Crystal spells only r, r+, w, w+, a and a+)\")\n"
+    "    end\n"
+    "  elsif m.is_a?(Float64)\n"
+    "    sp_open_mode(m.to_i64)\n"
+    "  elsif m.is_a?(Nil)\n"
+    "    \"r\"\n"
+    "  else\n"
+    /* Ruby's TypeError has no Crystal class: raise the emitter's named-error
+       value, whose prelude the flag appends (the same idiom sp_first_count
+       uses for its TypeError texts). */
+    "    raise SpNamedError.new(\"TypeError\",\n"
+    "      \"no implicit conversion of \" +\n"
+    "      (m.is_a?(Bool) ? m.to_s : sp_ruby_class_name(m)) + \" into String\")\n"
+    "  end\n"
+    "end\n\n");
   /* Ruby's Process.clock_gettime/clock_getres: Crystal binds neither (probed on
      1.19.1), so answer the raw timespec in nanoseconds and let the call site
      scale it into Ruby's unit (which keeps the static type Ruby answers). An id

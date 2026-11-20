@@ -4206,23 +4206,34 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	NEXT ITEM (n7) -- the sibling open-flags rung (2 programs,
-	`test_file_open_poly_mode`, `test_poly_io_value_names`): Ruby's open-mode
-	integer reaches `File.open(path, flags)` and fails `expected argument #2 to
-	'Crystal::System::File.open' to be String`, and not every Ruby combination is
-	spellable as a Crystal mode string (`RDONLY|CREAT` has none), so land
-	`sp_open_mode(flags : Int64) : String` for the combinations Crystal CAN
-	express and keep a NAMED refusal -- never a guessed mode -- for the rest.
-	`File::RDONLY`/`Process::RDONLY` &c. fold to Ruby's integers the way
-	`File::LOCK_*` and (now) `Process::CLOCK_*` do; the refusal is about the mode
-	STRING. Measure the receiver shapes first: both programs name the mode
-	poly/unknown, so a run-time dispatch may be needed beside the helper.
-	Measured for the clock rung just landed, so do not re-probe it: Crystal
-	1.19.1 has neither `Process.clock_gettime` nor `Time::Clock`, `LibC` binds
-	`clock_gettime` but not `clock_getres`, and Linux's clock ids and Ruby's unit
-	set and error texts are in experiments/2026-11-20-clock-id-dispatch.md. What
-	n6b left refused on purpose: a String/Float/nil clock argument, a non-Symbol
-	unit argument, and a program that declares its own `Process` type.
+	NEXT ITEM (n8) -- the BOXED IO VALUE (one program in hand,
+	`test_poly_io_value_names`, beside the boxed-IO family it belongs to): n7 got
+	its `@fds[k] = File.open(hp, mode, 0o644)` to emit, and the program now dies
+	at `sp_box(File)` -- `SpValue::Raw` (src/crystal_runtime.h line 692) is
+	`Int64|Float64|String|Symbol|Bool|Nil|SpObject|SpValue|SpStr` and `sp_box`
+	has no overload for an IO value, so a File stored in the `Hash(SpValue,
+	SpValue)` carrier an empty `{}` takes cannot be boxed. Cheapest
+	discriminating program: ONE `def sp_box(v : File) : SpValue` returning
+	`SpValue.new(SpBox.new(v))`, then see whether the read-back `@fds[k].path`
+	reaches `SpBox(File)#val` -- the program's whole point is that the VALUE
+	crosses a method boundary. Do NOT widen `Raw` itself: every exhaustive
+	`case` over a raw value (`sp_scalar_*`, `sp_to_i`, `sp_to_f`,
+	`sp_scalar_send`) would need an arm, and that is the parked boxed-container
+	model, not this slice.
+
+	What n7 LANDED (phase n7): the `File::`/`IO::` flag fold in
+	`cr_const_remap`, the six-word mode map, the named refusal for a word
+	outside the six, `(<expr>).to_i32` for `perm`, and the gated `sp_open_mode`
+	-- 1 REFUSED->PASS (`test_file_open_poly_mode`) and 1 REFUSED->BUILDFAIL
+	(`test_poly_io_value_names`) over a manifest delta of exactly those two.
+	Left refused on purpose: a statically-unspellable flags word (`File::CREAT`
+	alone, `O_WRONLY|O_TRUNC`), and at run time a word outside the six raises
+	the backend's own NotImplementedError, because CRuby opens those files and
+	no Crystal mode spells them. Do NOT "widen" the helper by mapping an
+	unspellable word to a near mode: flags 1 opens WITHOUT truncating where `w`
+	truncates. Crystal 1.19.1 has no usable `File::Flags`, `LibC::open` or
+	`FileDescriptor` route -- all three probed, with the errors, in
+	experiments/2026-11-20-open-flags-mode.md.
 	DO NOT RE-MEASURE as sole-obstacle buckets (all measured this turn, see
 	experiments/2026-11-20-ruby-class-constant-values.md): boxed `Hash#key?`
 	(1 PASS / 2 BUILDFAIL / 8 DIFF), the three `Hash is not frozen at runtime`
@@ -4234,8 +4245,16 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	0-regression run. Do NOT rebuild n5j's argument-temps machinery without first
 	re-running its census -- experiments/2026-11-20-frozen-argument-temps.md.
 
-	Counts at HEAD: **PASS 2,150 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 /
-	REFUSED 6,867** expected, manifest 2,292 emitted / 9,159. **Phase n6b landed**
+	Counts at HEAD: **PASS 2,151 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 107 /
+	REFUSED 6,865** expected, manifest 2,294 emitted / 9,159. **Phase n7 landed**
+	Ruby's file-open flags: `File::`/`IO::` RDONLY..LAST fold to Ruby's Linux
+	integer (seven `File::` rows leave the refusal table), `cr_open_flags_fold`
+	maps a foldable mode argument onto the six words Crystal's open-mode grammar
+	spells and refuses the rest by name, `perm` narrows with `.to_i32`, and a
+	computed mode goes through the gated `sp_open_mode` -- 1 REFUSED->PASS over a
+	manifest delta of exactly 2 programs, no new DIFF, 20/20 baselined PASSes held
+	on the 216-program `File`/`IO` subset.
+	**Phase n6b landed**
 	the clock-id dispatch: `Process::CLOCK_*` now folds to Linux's clock id and
 	`clock_gettime`/`clock_getres` go through a gated `sp_clock_ns` (Crystal 1.19.1
 	has neither method nor `Time::Clock`, so a helper is the only route), with

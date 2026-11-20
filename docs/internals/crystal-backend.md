@@ -25270,3 +25270,44 @@ still OWED at the next adoption: `test_gc_root_fixed_param_arg` and
 EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,867**. Gate green: agree=129 refuse=16
 diverge=0. No new ledger case: the corpus programs are this rung's guard.
 `experiments/2026-11-20-clock-id-dispatch.md`.
+
+## Phase n7: Ruby's file-open flags become Crystal's open mode (1 PASS, 2026-11-20)
+
+`File.open(path, File::RDONLY)` folded its constant and then died at the call,
+because the two languages hand `open(2)` arguments of different shapes: Ruby
+passes the flags INTEGER the program wrote, while Crystal's
+`File.open(path, mode, perm)` takes the mode STRING its `System::File.open_flag`
+parses, and that grammar is an `r`/`w`/`a` first character with an optional `+`
+and `b` — read from Crystal 1.19.1's own source, so exactly SIX flag words have a
+spelling: 0 `r`, 2 `r+`, 577 `w`, 578 `w+`, 1089 `a`, 1090 `a+`. `File::Flags` is
+a private enum on 1.19.1 and no fd/`LibC` route reaches the emitter's grammar, so
+the integer cannot be carried across: the word has to become the string.
+
+The constants go first — `cr_open_flag_of` plus a `cr_const_remap` arm fold
+`File::`/`IO::` RDONLY..LAST to Ruby's Linux integer and the seven `File::` rows
+leave the refusal table, so any *use* of a flag as a value (printed, compared,
+stored) now sees Ruby's number. At the call, `cr_open_flags_fold` reads an
+integer literal, a flag constant, or those joined by `|`/`+`: one of the six
+becomes the mode literal, any other word is the named refusal that names the
+word, and a mode the program computes — a boxed slot, a container element, nil —
+goes through the gated `sp_open_mode`, which also takes Ruby's default `"r"` for
+nil and `(<expr>).to_i32` for `perm` (Crystal's overloads want `Int32` or
+`File::Permissions`, Ruby any Integer). Deriving a mode from `O_ACCMODE` plus the
+CREAT/TRUNC bits was rejected before it was written: flags 1 opens WITHOUT
+truncating where `w` truncates, so a nearest-match spelling is silent data loss.
+
+One REFUSED -> PASS (`test_file_open_poly_mode`, byte-identical over its 8-line
+oracle) and one REFUSED -> BUILDFAIL (`test_poly_io_value_names`, next seam
+`sp_box` of a File value in a boxed Hash carrier — the parked boxed-value model),
+over a manifest delta of exactly those two: 2,294 emitted / 9,159, no new DIFF,
+no other program re-emits, inventory clean at 32 rows (two still OWED at the next
+adoption). The 216 programs that mention `File::` flags or `File.open`/`File.new`
+/`IO.open`/`IO.new` read 21 PASS / 1 BUILDFAIL / 194 REFUSED against 20 / 0 /
+196, so every baselined PASS holds. The run-time arm's ceiling is stated, not
+hidden: CRuby opens with a word outside the six (`64` reads the file, `1.5`
+truncates to `O_WRONLY`) and no Crystal mode spells those, so `sp_open_mode`
+raises the backend's own `NotImplementedError` there rather than imitating a Ruby
+error CRuby never prints. HEAD reads **PASS 2,151 / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 107 / REFUSED 6,865**. Gate green: agree=129 refuse=16 diverge=0. No
+new ledger case: the corpus program is this rung's guard.
+`experiments/2026-11-20-open-flags-mode.md`.
