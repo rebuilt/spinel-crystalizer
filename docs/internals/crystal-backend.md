@@ -25193,3 +25193,41 @@ the block after the check, the temps before the receiver: `o.merge!(evaluated(s)
 mutation that wants a binding (`x << s.slice!(0)`, `cr_frz_temps_nested`). Both
 are recorded with the temp spelling in the note rather than shipped as
 unexercised emitter surface. `experiments/2026-11-20-frozen-argument-temps.md`.
+
+## Phase n6: Ruby's Float constants, and Integer has none (1 PASS, 2026-11-20)
+
+`cr_const_remap` translates a Ruby constant that has an exact Crystal spelling
+with the same value — `File::LOCK_*`, `Float::INFINITY` — instead of refusing it.
+Ruby's remaining numeric constants now join it: `Float::MAX`, `Float::MIN` and
+`Float::EPSILON` emit their literal values (Crystal's own `Float::MIN` is the
+MINIMUM, so Ruby's least-positive-normal needs the literal; all three match
+CRuby 4.0.9's printed digits), and `Integer::MAX`/`Integer::MIN` raise Ruby's
+`NameError: uninitialized constant Integer::MAX` — Ruby's Integer is arbitrary
+precision and has no constants, while Crystal's `Int::MAX` answers a number,
+which is silently the wrong answer. The raise registers the gated `SpNamedError`
+prelude, so the arm takes a `CrGen *`, and a program that declares its own
+`class Integer` keeps its constants.
+
+The other three families were landed and MEASURED OUT, so they stay named
+refusals. Mapping them all moves 14 programs from refused to emitted and returns
+1 PASS, 4 DIFF and 9 BUILDFAIL: `Float::NAN` accounts for the DIFFs — Crystal's
+spelling is `Float::nan`, but the four programs ask what NaN *does* (clamp, `%f`,
+sort, Range), which is semantics the backend has not modelled; the four
+`Process::CLOCK_*` id maps to Ruby's number, but Crystal's `clock_gettime` takes a
+`Time::Clock`, so `Process.clock_gettime(1_i64)` does not build — the rung needs
+a clock-id dispatch (Integer/Symbol/String → member, the unit set, and
+`clock_getres`'s return type). `Process::CLOCK_MONOTONIC` and `CLOCK_REALTIME`
+are refused by name for that reason; the two `*_CPUTIME_ID` ids keep their
+behaviour from before this change (the Ruby name is emitted and the build
+fails), which is unchanged work for that rung. Ruby's `File::RDONLY` &c.
+fail `expected argument #2 to 'Crystal::System::File.open' to be String`, where
+not every Ruby combination is spellable as a Crystal mode string (`RDONLY|CREAT`),
+so that half wants a flags→mode helper plus a refusal for what it cannot express.
+
+`test/float_limit_constants` goes REFUSED -> PASS, byte-identical, over a
+manifest delta of exactly ONE program: 2,286 emitted / 9,159, no new DIFF,
+inventory clean at 32 rows (two still OWED at the next adoption:
+`test_gc_root_fixed_param_arg` and `test_array_concat_typed_nil_operand`, which
+the committed baseline still calls REFUSED). HEAD reads **PASS 2,144 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,873**. Gate green: agree=129 refuse=16
+diverge=0. `experiments/2026-11-20-ruby-class-constant-values.md`.

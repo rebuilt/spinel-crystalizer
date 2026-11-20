@@ -13077,7 +13077,7 @@ static const char *cr_core_class_name(CrGen *g, const char *n) {
    is translated rather than refused. Returns 1 and writes the Crystal
    expression when `path::leaf` has one. Only exact-equivalent spellings belong
    here; a value that merely resembles the Ruby one is a refusal, not a guess. */
-static int cr_const_remap(const char *path, const char *leaf, Buf *b) {
+static int cr_const_remap(CrGen *g, const char *path, const char *leaf, Buf *b) {
   if (!leaf) return 0;
   /* Ruby's IO::SEEK_SET/CUR/END are Crystal's IO::Seek::Set/Current/End; the
      File spellings are aliases in Ruby and take the same enum in Crystal. */
@@ -13103,6 +13103,30 @@ static int cr_const_remap(const char *path, const char *leaf, Buf *b) {
   if (path && sp_streq(path, "Float") && sp_streq(leaf, "INFINITY")) {
     buf_puts(b, "(1.0 / 0.0)");
     return 1;
+  }
+  /* The rest of Ruby's Float constants, same rule: the Crystal expression with
+     exactly Ruby's value. Crystal's own Float::MIN is its MINIMUM, so Ruby's
+     least-positive-normal needs the literal; the three values match CRuby 4.0's
+     printed digits. Float::NAN is NOT here: `Float::nan` is Crystal's spelling,
+     and a program that asks what NaN clamps/sorts/prints as reaches semantics the
+     backend has not modelled, so it stays refused by name. */
+  if (path && sp_streq(path, "Float")) {
+    if (sp_streq(leaf, "MAX")) { buf_puts(b, "1.7976931348623157e+308"); return 1; }
+    if (sp_streq(leaf, "MIN")) { buf_puts(b, "2.2250738585072014e-308"); return 1; }
+    if (sp_streq(leaf, "EPSILON")) { buf_puts(b, "2.220446049250313e-16"); return 1; }
+  }
+  /* Ruby's Integer has NO constants -- it is arbitrary precision -- so the bound
+     a fixed-width language needs is a NameError there, not a number. Crystal's
+     `Int::MAX` answers one, which is silently the wrong answer, so the read
+     raises Ruby's NameError with Ruby's text. A program's own `class Integer`
+     keeps its constants (the class-index check). */
+  if (path && sp_streq(path, "Integer") && comp_class_index(g->c, "Integer") < 0) {
+    if (sp_streq(leaf, "MAX") || sp_streq(leaf, "MIN")) {
+      g->uses_named_error = 1;
+      buf_printf(b, "raise(SpNamedError.new(\"NameError\", "
+                 "\"uninitialized constant Integer::%s\"))", leaf);
+      return 1;
+    }
   }
   /* Ruby's Regexp option bits: Crystal spells the class Regex and its own
      Options enum values differ (IGNORE_CASE 1, EXTENDED 8, MULTILINE 6), so
@@ -13194,9 +13218,6 @@ static const char *cr_missing_const(const char *path, const char *leaf) {
     /* The class exists; the member does not. */
     { "Float", "INFINITY", "Crystal has no Float::INFINITY" },
     { "Float", "NAN", "Crystal has no Float::NAN" },
-    { "Float", "MAX", "Crystal spells it Float64::MAX; Ruby's Float::MAX is the same value but the constant has no Ruby-spelled Crystal form here" },
-    { "Float", "MIN", "Crystal has no Float::MIN" },
-    { "Float", "EPSILON", "Crystal spells it Float64::EPSILON" },
     /* No Crystal counterpart at all. */
     { "Marshal", NULL, "Crystal has no Marshal; its serialization format differs" },
     { "MatchData", NULL, "Crystal spells the match type Regex::MatchData, not MatchData" },
@@ -16067,7 +16088,7 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
         buf_printf(b, "SpEncoding.new(\"%s\")", cr_encoding_name_of(leaf));
         return;
       }
-      if (cr_const_remap(owner, leaf, b)) return;
+      if (cr_const_remap(g, owner, leaf, b)) return;
       const char *why = user_class ? NULL : cr_missing_const(owner, leaf);
       if (why) {
         cr_mark_unsupportedf(g, id, "the constant '%s::%s' (%s)", owner, leaf, why);
@@ -17204,7 +17225,7 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         /* A name Crystal has with the same value, under a different spelling:
            translate it rather than refuse it. Checked first, because a remap is
            the better answer when one exists. */
-        if (cr_const_remap(NULL, n, b)) return;
+        if (cr_const_remap(g, NULL, n, b)) return;
         /* A Ruby stdlib name with no Crystal counterpart. Refusing it here names
            the gap at the Ruby line, instead of shipping `Data` or `RUBY_ENGINE`
            into the output where it becomes an "undefined constant" build error

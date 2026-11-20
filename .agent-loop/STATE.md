@@ -1,6 +1,35 @@
 # Loop state
 
-Last updated: 2026-11-20 (driver iteration 13 of this loop run -- **a Range
+Last updated: 2026-11-20 (driver iteration 14 of this loop run -- **Ruby's Float
+constants, and Integer has none, phase n6**): `cr_const_remap` answers a Ruby
+class constant with an exact Crystal spelling, so Ruby's remaining numeric
+constants join the `File::LOCK_*` / `Float::INFINITY` precedent:
+`Float::MAX`/`MIN`/`EPSILON` emit their literal values (Crystal's own
+`Float::MIN` is the MINIMUM, so Ruby's least-positive-normal needs the literal),
+and `Integer::MAX`/`MIN` raise Ruby's `NameError: uninitialized constant
+Integer::MAX` through the gated `SpNamedError`, because Ruby's Integer is
+arbitrary precision and has no constants while Crystal's `Int::MAX` answers a
+number -- silently the wrong answer. The raise registers the prelude, so the
+remap takes a `CrGen *`, and a program that declares its own `class Integer`
+keeps its constants: `test/float_limit_constants` REFUSED -> PASS,
+byte-identical, over a manifest delta of exactly ONE program -- 2,286 emitted /
+6,873 refused, no new DIFF, no exposure. The three sibling mappings were landed
+in full and MEASURED OUT: mapping all of them moves 14 programs and returns
+**1 PASS / 4 DIFF / 9 BUILDFAIL**. `Float::NAN` is the whole DIFF set (the four
+programs ask what NaN *does*: clamp, `%f`, sort, Range); the `Process::CLOCK_*`
+ids carry Ruby's number but `Process.clock_gettime(1_i64)` does not build (Crystal
+takes a `Time::Clock`); and `File::RDONLY` fails `expected argument #2 to
+'Crystal::System::File.open' to be String`. Those two rungs are the next items.
+The frontier was rebuilt correctly this turn (an obstacle is one
+`spinel-crystal-why:` line, and a program's count is its DISTINCT reasons):
+**1,035 sole-obstacle programs**, 24 of them with an unknown-constant obstacle
+that is not Float/Integer -- 5 `Process::CLOCK_*`, 5 `Signal`/`Signame`, 4
+`IO::WaitReadable`/`EAGAIN`, 2 `IO::SEEZEND`, plus a long tail of program-declared
+constants that are refused by the missing-constant catch-all. Counts at HEAD:
+**PASS 2,144 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,873** expected,
+manifest 2,286 emitted / 9,159. `experiments/2026-11-20-ruby-class-constant-values.md`.
+
+Previous (iteration 13 of this loop run -- **a Range
 argument is effect-free, phase n5j**): `cr_frz_operand_pure` stopped at literals,
 plain reads and container literals of those, so a `RangeNode` counted as an
 argument with an effect and `polys.slice!(2..4)` vetoed the whole frozen program.
@@ -4177,25 +4206,36 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	NEXT ITEM (n5k) -- re-survey the frontier and take the largest sole-obstacle
-	bucket: `bash scripts/crystal_obstacle_survey.sh` (the newest corpus run also
-	feeds `scripts/crystal_buildfail_survey.sh <run-dir>`). Two candidates are
-	already measured and cheaper to enter than a fresh survey: (a) the
-	IMMUTABLE-String mutator family -- `sp_nil_recv(r, "[]")[0].<<("!")`: `undefined
-	method '<<' for String` is now the last blocker of
-	`test/each_with_index_map_interp_handle` (exposed by n5i's and n5j's ring) and
-	iteration 484 measured three dead-end forms of the same bucket, so start from
-	those; (b) the three `Hash is not frozen at runtime` programs
-	(`hash_dup_recursive_poly_param`, `merge_boxed_source_block_through_param`,
-	`rbs_hash_return_box`) -- the middle one is blocked on the parked boxed
-	merge-with-block model. At the NEXT ADOPTION, add the two OWED inventory rows
+	NEXT ITEM (n6b) -- the clock-id dispatch, the rung n6 measured and pruned.
+	`Process.clock_gettime`/`clock_getres` take Crystal's `Time::Clock` and Crystal's
+	unit, so map a clock argument (Integer / Symbol / String, and
+	`Process::CLOCK_*` which n6 keeps refused until this lands) to the member, claim
+	Ruby's unit set (`:nanosecond` default, `:microsecond`, `:second`) and answer
+	`clock_getres` as Ruby's Float. Sole programs, all refused today for
+	`Process::CLOCK_MONOTONIC`/`CLOCK_REALTIME`: `test_clock_symbol_name`,
+	`test_process_clock_constants`, `test_process_clock_gettime_unit`,
+	`test_process_clock_unit_validation`, `test_process_cputime_clocks` (the last
+	two also need the `*_CPUTIME_ID` ids, so keep measuring those separately).
+	Then the sibling flags rung (2 programs, `test_file_open_poly_mode`,
+	`test_poly_io_value_names`): `sp_open_mode(flags : Int64) : String` plus a named
+	refusal for a combination that is not a Crystal mode string (`RDONLY|CREAT`).
+	DO NOT RE-MEASURE as sole-obstacle buckets (all measured this turn, see
+	experiments/2026-11-20-ruby-class-constant-values.md): boxed `Hash#key?`
+	(1 PASS / 2 BUILDFAIL / 8 DIFF), the three `Hash is not frozen at runtime`
+	programs, the exception-catch mapping (naive: 17 PASS / 42 DIFF), `retry`, a
+	class-body `include Comparable` that does not already work, `Queue`, and the
+	`method(:x)` value. At the NEXT ADOPTION, add the two OWED inventory rows
 	(`test_gc_root_fixed_param_arg`, `test_array_concat_typed_nil_operand`) and
 	rewrite `test/crystal_corpus_baseline.txt` in full (9,159 rows) from a
 	0-regression run. Do NOT rebuild n5j's argument-temps machinery without first
 	re-running its census -- experiments/2026-11-20-frozen-argument-temps.md.
 
-	Counts at HEAD: **PASS 2,143 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 /
-	REFUSED 6,874** expected, manifest 2,285 emitted / 9,159. **Phase n5j landed**
+	Counts at HEAD: **PASS 2,144 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 /
+	REFUSED 6,873** expected, manifest 2,286 emitted / 9,159. **Phase n6 landed**
+	Ruby's Float constants plus Ruby's NameError for `Integer::MAX`/`MIN` (see the
+	header): 1 REFUSED->PASS over a 1-program manifest delta, no exposure; NAN, the
+	clock ids and the `File` open flags measured out and left refused. **Phase n5j
+	landed**
 	the pure Range argument (see the header): 1 REFUSED→PASS
 	(`test_poly_slice_bang_recv_root`, byte-identical) over a 1-program manifest
 	delta, no exposure; the temps rung measured dead. **Phase n5i landed** the RUNTIME frozen check (`cr_frz_checked_mutator` + the node-id-keyed `SpFrz.check(...)` wrap of the receiver's emission): a container mutator at any arity with effect-free arguments is now claimed, so `a.slice!(0, 1)`, `a << x`, `h.merge!(h2)`, `map! { }` no longer veto the whole program -- 1 REFUSED→PASS (`test_array_frozen_slice_bang`, byte-identical) over a 3-program manifest delta, all three previously refused; the other two are exposures at unrelated seams (`map_bang_fresh_receiver` BUILDFAIL on `sp_match_p`'s union argument, `array_concat_typed_nil_operand` DIFF on the out-of-range `rows[2]` typed read). The zero-argument-only framing was MEASURED to buy nothing (2,281 emitted, byte-identical to HEAD's manifest); see experiments/2026-11-19-frozen-runtime-receiver-check.md. **Phase n5h landed** the frozen container's CALL receiver (`cr_expr_is_frozen_call`): a mutator whose receiver IS `[1].freeze` is now claimed and raises, with the receiver bound once — 1 REFUSED→PASS (`test_issue_3002`), 1-program manifest delta, no exposure; see experiments/2026-11-19-frozen-container-call-receiver.md. **Phase n5g landed** the frozen Array index store (`cr_frz_hash_store` -> `cr_frz_index_store`): the Array twin of the Hash store, gated to a non-negative literal index; see experiments/2026-11-19-container-element-freeze.md.
