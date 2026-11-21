@@ -4321,65 +4321,73 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Status: RUNNING. Iteration n11 **landed the `lazy` chain that materializes**
-	-- the bucket the previous turn queued (`method 'lazy' is not in the Crystal
-	subset`, 6 sole-obstacle programs) was censused first and the handoff's
-	premise was DISPROVED: this toolchain's Crystal (1.19.1, what the corpus
-	oracle builds with) has NO lazy enumerable at all -- `require
-	"enumerable/lazy"` fails, `Enumerable#lazy` and `Enumerator::Lazy` are
-	undefined -- so a runtime `Lazy` could not have been bound (that probe is in
-	`experiments/2026-11-20-lazy-eager-chain.md`, alongside the 1.19.1-vs-1.21
-	reminder the n10 turn's `.exists?` finding hinted at). Ruby's observable
-	answers for a chain that ENDS by materializing (`to_a`/`first(n)`/`to_h`) are
-	what the EAGER chain already gives, so `lazy` is now emitted as identity on
-	exactly that shape: `cr_lazy_chain_materializes` walks the consumer chain the
-	parser left as nested calls -- `lazy` -> stage -> … -> materializer -- and
-	`cr_lazy_stage_needs_block` admits `select`/`filter`/`find_all`, `map`/
-	`collect`, `reject`, `grep`, `compact`, `zip`, `first`, `take`, `take_while`,
-	`to_a`/`entries` and the terminal `to_h`, requiring a block where Ruby
-	requires one. Anything else is a NAMED REFUSAL, worded exactly like the
-	allowlist line it replaces (`method 'lazy' is not in the Crystal subset`) so
-	no ledger text moves: terminals no landed rung answers (`min_by`, `find`,
-	`any?`, `partition`, `group_by`, `flat_map`, `filter_map`, …), `size`/
-	`length`, `force`, a stage that answers the receiver (`each`, `with_index`,
-	`each_slice`), an interprocedural chain, and an un-modelled stage. The
-	refusal sits AFTER `cr_missing_method` so a Range keeps its own clearer
-	message, and BEFORE the union/dynamic-dispatch allowance because the analyzer
-	rewrites a Hash pair `map` INTO `to_a().lazy().map { }` -- without it that
-	shape emitted `.lazy()` and BUILDFAILed. Manifest delta is EXACTLY the blast
-	radius: 2,297 -> 2,300 emitted, `test_issue_2996` (Hash `to_h`),
-	`test_issue_3127` (a staged `map`/`select`/`first`) and `test_issue_3128`
-	(`to_a` beside `first`/`last`/`take`) REFUSED->**PASS** byte-identical to
-	live CRuby; the other three `lazy`-sole programs keep the refusal, so there
-	is no REFUSED->BUILDFAIL exposure and no new DIFF. 0 PASS regressions over
-	the whole 80-program `lazy` census re-run through the corpus harness (4 PASS /
-	76 REFUSED at baseline -> 7 PASS / 73 REFUSED: exactly 3 transitions of 80), inventory
-	clean at 34 rows. HEAD reads **PASS 2,156 / DIFF 34 / EXITDIFF 2 / BUILDFAIL
-	108 / REFUSED 6,859** (manifest 2,300 emitted / 9,159). Gate green:
-	agree=129 refuse=16 diverge=0. Experiment:
-	`experiments/2026-11-20-lazy-eager-chain.md`.
+	Status: RUNNING. Iteration n12 **landed the String the builtin just built as
+	the mutable buffer** -- the `setbyte` cluster the previous handoff queued was
+	censused first (38 programs mention `setbyte`; five were refused for nothing
+	else) and none of them has a receiver problem. Each binds a LOCAL to a String
+	the BUILTIN built -- `+"\0" * 4`, `"abcd" + "efgh"`, `Array.new(5, 0).pack("C*")`
+	-- and all three of `String#+`, `String#*`, `Array#pack` are typed `TY_STRING`
+	and emit as an immutable Crystal String, so every in-place mutator on the local
+	was refused. Ruby's answer in all three is a FRESH HEAP STRING the program may
+	mutate; the `setbyte` arm's own comment had conflated that with the LITERAL
+	case that really is frozen. `cr_call_is_fresh_str_build` claims such a call
+	(typed `TY_STRING`, no block, one argument, the three names with their operand
+	kinds, no already-SpStr operand, no program reopen of the name),
+	`cr_local_write_is_fresh_str_build` adds "the name is a mutated String AND
+	every write to it in its scope is such a build" (a rebind would assign a
+	Crystal String into the `SpStr` slot), the local-write arm emits
+	`name = SpStr.wrap(<expr>)` and registers `spstr_locals`, and
+	`cr_scan_spstr_params` admits the same shape so a callee's parameter widens to
+	`String | SpStr`. Copying at the point of use (iteration 880's fresh-array
+	value model) was REJECTED: a `SpStr.wrap` at each use mutates a COPY, so
+	`s.setbyte(0, 67); p s` would print the unmutated string -- a silent
+	divergence; binding the local once is sound only because the value is fresh.
+	Manifest delta is EXACTLY the blast radius, 2,300 -> 2,305 emitted, and all
+	five rows were previously refused, so no baselined PASS lost its emission:
+	`test_setbyte_nul_bytes` and `test_bundle_string_c` REFUSED->**PASS**
+	byte-identical to live CRuby; three REFUSED->BUILDFAIL exposures at their own
+	next seam (`expected argument #1 to 'Array(String)#push' to be String, not
+	SpStr` for `test_issue_3325_poly_str_shl_store` and
+	`test_issue_3327_strbuf_push_typed_array`; `undefined method 'byte_slice?' for
+	SpStr` for `test_string_splice_repeated_gc`). `reader_alias_takes_handle`,
+	`shared_handle_arg_keeps_object` and `bundle_classd_43` keep their refusals
+	(deferred rungs below). 0 PASS regressions, no new DIFF, inventory clean at 34
+	rows. HEAD reads **PASS 2,158 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 111 / REFUSED
+	6,854** (manifest 2,305 emitted / 9,159). Gate green: agree=129 refuse=16
+	diverge=0. Experiment:
+	`experiments/2026-11-20-fresh-builtin-string-is-mutable.md`.
 
-	The `lazy` bucket's three remaining programs are each ONE more rung, all
-	measured and recorded: `test_lazy_method_block_local` needs the nil-extension
-	GAP MODEL on an array bound by a local `lazy` method (`test_ensure_runs_on_return`
-	ICEs inside it once `p r` is added -- start there), `test_lazy_to_a_beside_user_to_a`
-	needs the `end[...]` trap plus Ruby's `Enumerator::Lazy#force`, and
-	`test_array_lazy_each_block` wants a faithful Lazy VALUE (`each` answers the
-	Lazy, not the array). Do not attempt any of them without its piece.
+	The four rungs that rung exposed or left, cheapest first, each measured:
+	(1) `SpStr`'s byte surface -- `byte_slice?`/`byteslice` on the mutable String
+	(the one-program exposure `test_string_splice_repeated_gc`, a runtime
+	`SpStr` arm, the cheapest item on the frontier); (2) a container that must
+	WIDEN for a pushed `SpStr` (`Array(String)#push` handed the handle -- the
+	twin of iteration 429's String-into-`Array(SpStr)` wrap, 2 programs, and note
+	the container-widening family measured 1 PASS for 10 exposures at 707, so
+	gate it on the literal's own element tokens); (3) the fresh String travelling
+	through a CONSTRUCTOR ARGUMENT into an ivar slot (`Owner.new("\0" * 4)` ->
+	`@buf`: `reader_alias_takes_handle`, `shared_handle_arg_keeps_object` -- make
+	`cr_scan_is_spstr_d` answer `cr_call_is_fresh_str_build` for the call-site
+	walk's argument source); (4) Ruby's `FrozenError` for `setbyte` on a FROZEN
+	literal (`bundle_classd_43` carries `# frozen_string_literal: true`; the
+	916/918 registry exists, the `setbyte` arm needs the `SpFrz` check and
+	CRuby's `can't modify frozen String: ...` text).
 
-	The next frontier item is the **`setbyte` cluster (5 sole-obstacle programs)**;
-	the other named buckets are keyword/rest parameters (32 sole), lambda/proc
-	(77, the literal landed at iteration 30), pattern matching (70) and class-body
-	statements (155, the two-phase rung landed at 525). Before that, the
-	ADOPTION rules are unchanged: `crystal_status.sh --check` wants a
-	provenance-recorded FULL run, so the first corpus leg from here must be
-	FULL; the adoption after it rewrites `test/crystal_corpus_baseline.txt` IN
-	FULL (9,159 rows) from a 0-regression run and should read **PASS 2,156 /
-	DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,859** -- its forward rows
-	are n7's two flag-word programs (`file_open_flags_word`,
-	`file_open_write_trunc_create_append`) + n8's 4 (`process_clock_gettime_res`,
-	`process_times_returns_tms_struct`, `process_times_tms_inspect`,
-	`process_times_tms_to_s`) + n9's `dir_glob_flags_no_filesystem` + n10's
-	`class_method_bare_new_builds_descendant` + n11's three `lazy` programs, and
-	its inventory rows are `test_comparator_block_arity` (sort order, owed since
-	921) and `test_array_concat_typed_nil_operand` (nil-extension, already a row).
+	The next frontier bucket after those is keyword/rest parameters (32
+	sole-obstacle), then lambda/proc (77, the literal landed at iteration 30) and
+	pattern matching (70). Before any of them, the ADOPTION rules are unchanged:
+	`crystal_status.sh --check` wants a provenance-recorded FULL run, so the first
+	corpus leg from here must be FULL; the adoption after it rewrites
+	`test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a 0-regression run
+	and should read **PASS 2,158 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 111 / REFUSED
+	6,854** -- its forward rows are n7's two flag-word programs
+	(`file_open_flags_word`, `file_open_write_trunc_create_append`) + n8's 4
+	(`process_clock_gettime_res`, `process_times_returns_tms_struct`,
+	`process_times_tms_inspect`, `process_times_tms_to_s`) + n9's
+	`dir_glob_flags_no_filesystem` + n10's `class_method_bare_new_builds_descendant`
+	+ n11's three `lazy` programs (`issue_2996`, `issue_3127`, `issue_3128`) +
+	n12's two `setbyte` programs (`setbyte_nul_bytes`, `bundle_string_c`), with
+	eleven REFUSED->BUILDFAIL exposures (n12's three are `issue_3325_poly_str_shl_store`,
+	`issue_3327_strbuf_push_typed_array`, `string_splice_repeated_gc`), and its
+	inventory rows are `test_comparator_block_arity` (sort order, owed since 921)
+	and `test_array_concat_typed_nil_operand` (nil-extension, already a row).

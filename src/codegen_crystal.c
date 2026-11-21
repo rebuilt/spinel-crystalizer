@@ -1495,6 +1495,8 @@ static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
 static TyKind cr_arg_param_type(CrGen *g, int id);
 static void cr_scan_spstr_params(CrGen *g);
 static int cr_local_write_is_mut_str(CrGen *g, int id, int val);
+static int cr_call_is_fresh_str_build(CrGen *g, int id);
+static int cr_local_write_is_fresh_str_build(CrGen *g, int id, int val);
 static int cr_iter_returns_self(const char *n);
 static int cr_call_may_nil(CrGen *g, int call);
 static int cr_recv_is_spstr_slice(CrGen *g, int recv);
@@ -4757,7 +4759,8 @@ static void cr_scan_spstr_params(CrGen *g) {
          analyzer promoted into that slot (`acc = ""; acc << line`), hands the
          handle to a callee's `String | SpStr` parameter. */
       if (!n || (!cr_scan_is_spstr(g, val, &locals) &&
-                 !cr_local_write_is_mut_str(g, id, val)))
+                 !cr_local_write_is_mut_str(g, id, val) &&
+                 !cr_local_write_is_fresh_str_build(g, id, val)))
         continue;
       char key[192];
       cr_pin_scope_key(key, sizeof key, comp_scope_of(g->c, id), n);
@@ -40199,6 +40202,62 @@ static int cr_local_write_is_mut_str(CrGen *g, int id, int val) {
   return 1;
 }
 
+/* Does this call BUILD a fresh Ruby String -- an object the builtin just made,
+   which in Ruby is MUTABLE? `"x" + "y"`, `"a" * 3` and `[0, 0].pack("C*")` all
+   answer a new String, and the emitter spells all three as one Crystal String
+   (TY_STRING), which cannot carry a later in-place change. A `+`/`*`/`pack` the
+   program defines on the receiver's own class, a call with a block, an operand
+   that is the mutable handle (its emitted spelling is then the union, which
+   `SpStr.wrap` has no overload for) and any other kind are not claimed. */
+static int cr_call_is_fresh_str_build(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (comp_ntype(g->c, id) != TY_STRING) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  if (argc != 1 || !argv) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  TyKind at = comp_ntype(g->c, argv[0]);
+  if (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv) ||
+      cr_value_is_spstr(g, argv[0]) || cr_read_is_spstr(g, argv[0])) return 0;
+  if (sp_streq(nm, "+"))
+    return (rt == TY_STRING || rt == TY_STRBUF) &&
+           (at == TY_STRING || at == TY_STRBUF) &&
+           !cr_class_reopened_method(g, "String", "+");
+  if (sp_streq(nm, "*"))
+    return (rt == TY_STRING || rt == TY_STRBUF) &&
+           (at == TY_INT || at == TY_BIGINT) &&
+           !cr_class_reopened_method(g, "String", "*");
+  if (sp_streq(nm, "pack"))
+    return at == TY_STRING && (ty_is_array(rt) || ty_is_obj_array(rt)) &&
+           !cr_class_reopened_method(g, "Array", "pack");
+  return 0;
+}
+
+/* Does this local write bind a fresh builtin String that the program then
+   mutates in place (`s = "x" + "y"; s.setbyte(0, 67)`)? Ruby's answer is ONE
+   mutable object, so the local has to hold the shared buffer: the value is
+   fresh, so the copy `SpStr.wrap` makes is the same object as far as any other
+   name is concerned. Every write to the name must be such a build, or a rebind
+   would assign a Crystal String into the SpStr slot. */
+static int cr_local_write_is_fresh_str_build(CrGen *g, int id, int val) {
+  if (val < 0 || !cr_call_is_fresh_str_build(g, val)) return 0;
+  const char *name = nt_str(g->nt, id, "name");
+  Scope *sc = name ? comp_scope_of(g->c, id) : NULL;
+  if (!sc || !cr_local_mutated_string(g, sc, name)) return 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, name) || comp_scope_of(g->c, w) != sc) continue;
+    if (!cr_call_is_fresh_str_build(g, nt_ref(g->nt, w, "value"))) return 0;
+  }
+  return 1;
+}
+
 static int cr_str_frozen_static(CrGen *g, int id, int depth) {
   if (id < 0 || depth > 6) return -1;
   NodeKind k = nt_kind(g->nt, id);
@@ -43433,6 +43492,20 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           nameset_add(&g->spstr_locals, name);
           return;
         }
+      }
+      /* A String the builtin just built (`"x" + "y"`, `"a" * 3`, `[0].pack`) is
+         a fresh MUTABLE object in Ruby; the immutable Crystal String this call
+         otherwise spells cannot carry the change the program makes through it.
+         Bind the shared buffer instead -- the value is fresh, so nothing else
+         can see the copy `SpStr.wrap` makes. */
+      if (name && cr_local_write_is_fresh_str_build(g, id, val)) {
+        cr_indent(b, indent);
+        buf_printf(b, "%s = SpStr.wrap(", cr_local(name));
+        cr_emit_expr(g, val, b);
+        buf_puts(b, ")\n");
+        nameset_add(&g->locals, name);
+        nameset_add(&g->spstr_locals, name);
+        return;
       }
       /* A String literal (or interpolation) bound to a local the analyzer
          promotes to its mutable-string slot: Ruby mutates that object in place,

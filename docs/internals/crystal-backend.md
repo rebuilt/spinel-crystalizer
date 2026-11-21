@@ -25549,3 +25549,71 @@ HEAD reads **PASS 2,156 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
 ledger case: the three gains are corpus programs, and the two lowered-shape
 canaries the ordering protects are covered by `test_issue_3128`.
 `experiments/2026-11-20-lazy-eager-chain.md`.
+
+## Phase n12: the String a builtin just built is the mutable buffer (2 PASS, 2026-11-20)
+
+`String#setbyte` was the largest named obstacle left in the corpus that was not
+already parked: 38 programs mention it and five were refused for nothing else.
+None of them has a receiver problem. Each one writes
+
+```ruby
+s = +"\0" * 4                  #  or  "abcd" + "efgh"   or  [1,2].pack("C*")
+s.setbyte(0, 67)
+```
+
+so the local is bound to a String the BUILTIN built. All three of `String#+`,
+`String#*` and `Array#pack` are typed `TY_STRING` and emit as a Crystal `String`
+— immutable — and every in-place mutator on the local is then refused with the
+generic allowlist line. Ruby's answer in all three cases is a FRESH HEAP STRING
+the program may mutate. The `setbyte` arm's own comment carried the reason this
+shape was refused: "a definite immutable String (a literal, a `+` result) keeps
+the refusal, because Ruby raises FrozenError for a literal". That conflated two
+cases. A LITERAL is frozen (and with `# frozen_string_literal: true` so is a `+`
+result — `test_bundle_classd_43` stays refused for exactly that reason); the
+object `+`, `*` and `pack` ANSWER is not.
+
+The rung binds the LOCAL as the shared mutable buffer: `cr_call_is_fresh_str_build`
+claims the call when it is typed `TY_STRING`, carries no block, takes exactly one
+argument, and is `+` (String/Strbuf × String/Strbuf), `*` (String/Strbuf × Int)
+or `pack` (array of known kind × String) — excluding an operand that is already
+the mutable handle, whose emitted spelling is the `String | SpStr` union that
+`SpStr.wrap` has no overload for, and excluding any of the three the program
+reopens (`cr_class_reopened_method`). `cr_local_write_is_fresh_str_build` then
+requires that the name is a mutated String (`cr_local_mutated_string`) and that
+EVERY write to it in its scope is such a build, so a rebind can never assign a
+Crystal String into the `SpStr` slot. The local-write arm emits
+`name = SpStr.wrap(<expr>)` and registers the name in `spstr_locals`, which is
+what every mutator and dispatch arm consults, and `cr_scan_spstr_params` admits
+the same shape so such a local handed to a callee widens that parameter to
+`String | SpStr`.
+
+The alternative — copying at the point of use, the way iteration 880's fresh
+ARRAY value model works — was rejected: `SpStr.wrap` at each use mutates a COPY,
+so `s.setbyte(0, 67); p s` would print the unmutated string, a silent divergence.
+Binding the local once is sound precisely because the value is fresh: nothing
+else can observe the copy `SpStr.wrap` makes. On the pre-change tree every
+in-place mutator on such a local (`strip!`, `<<`, `upcase!`, `slice!`) was
+refused, so the change can only turn refusals into emission — and it is not
+`setbyte`-specific: `s = "ab" + "cd"; s.strip!; s << "x"; s.upcase!; s.slice!(0)`
+now prints `BCDX` byte-identical to CRuby.
+
+Manifest delta is exactly 5 programs of 9,159 (2,300 → 2,305 emitted), all five
+previously refused, so no baselined PASS lost its emission. Two go REFUSED →
+**PASS**, byte-identical to live CRuby: `test_setbyte_nul_bytes` (`setbyte` over
+`Array.new(5, 0).pack("C*")` and a NUL-bearing pack result) and
+`test_bundle_string_c` (the packed/bundled String mutations). Three are
+REFUSED → BUILDFAIL exposures at their own next seam, recorded as debt:
+`expected argument #1 to 'Array(String)#push' to be String, not SpStr` for
+`test_issue_3325_poly_str_shl_store` and
+`test_issue_3327_strbuf_push_typed_array` (iteration 429 covers the opposite
+direction), and `undefined method 'byte_slice?' for SpStr` for
+`test_string_splice_repeated_gc`. The three remaining `setbyte`-sole programs
+keep their refusals: `reader_alias_takes_handle` and
+`shared_handle_arg_keeps_object` need the fresh String to travel through a
+constructor ARGUMENT into an ivar slot, and `bundle_classd_43` needs the
+FrozenError arm for a frozen-literal `setbyte`. 0 PASS regressions; inventory
+clean at 34 rows.
+
+HEAD reads **PASS 2,158 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 111 / REFUSED
+6,854** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
+`experiments/2026-11-20-fresh-builtin-string-is-mutable.md`.
