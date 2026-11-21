@@ -1,6 +1,6 @@
 # Loop state
 
-claim: pass=2162 diff=34 exitdiff=2 buildfail=109 refused=6852 measured=20261120-054418
+claim: pass=2163 diff=34 exitdiff=2 buildfail=109 refused=6851 measured=20261120-054418
 
 Last updated: 2026-11-20 (**phase n15 — the fresh String crosses a constructor
 argument**, 1 PASS): rung (1) of n12's list. `Binned.new("\0" * 4)` and
@@ -4376,51 +4376,59 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Status: RUNNING. Iteration n15 **landed the fresh builtin String through a
-	CONSTRUCTOR ARGUMENT into an ivar slot** -- rung (1) of n12's list. The
-	admission is `cr_call_is_fresh_str_build` at a call whose callee is the class's
-	own `initialize`, GATED on the initializer storing that parameter into an ivar
-	the program mutates -- directly (`@buf.setbyte(i, v)`) or through a local bound
-	from that read or a zero-argument reader of the same name
-	(`w = binned.bytes; w.setbyte(1, 7)`): `cr_ctor_param_ivar_is_mutated` +
-	`cr_ivar_mutated_observed`, with `cr_emit_arg1`/`cr_arg_site_is_spstr` wrapping
-	the argument in `SpStr.wrap` at exactly the sites the scan marked. Both gates
-	are measured, not guessed: propagating the mark wherever a forwarding parameter
-	moves moved 58 programs and regressed NINE baselined PASSes, and constructor
-	sites alone regressed `test_poly_recv_default_value_type`, whose `@b` is only
-	read and concatenated (`String + (SpStr | String)`). Manifest delta EXACTLY 2
-	rows -- 2,305 -> 2,307 emitted, both previously refused:
-	`test_reader_alias_takes_handle` REFUSED->**PASS** byte-identical to live CRuby,
-	`test_shared_handle_arg_keeps_object` REFUSED->BUILDFAIL at its own pre-existing
-	seam. 0 PASS regressions, no new DIFF, inventory clean at 34 rows. HEAD reads
-	**PASS 2,162 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,852** (manifest
-	2,307 emitted / 9,159). Gate green: agree=129 refuse=16 diverge=0. Experiment:
-	`experiments/2026-11-20-fresh-string-ctor-arg.md`.
+	Status: RUNNING. Iteration n16 **landed Ruby's FrozenError for `setbyte` on
+	a frozen literal** -- frontier item (1) of n15. `cr_str_mut_frozen_raise`
+	(the n916/917 gate answering `concat`/`<<`/`slice!` through
+	`SpFrz.raise_frz`) gained `setbyte` (argc 2, no block), gated by a new
+	`cr_frozen_str_len`: the raise is claimed exactly when the receiver's byte
+	length is STATIC (file-frozen StringNode, a parenthesised one, or a local
+	whose only write is one) and the literal index sits in `[-len, len-1]`.
+	The gate order is CRuby's measured one (probe in the experiment note):
+	index conversion and bounds raise BEFORE the frozen bit, the value
+	argument converts AFTER it -- so no gate on the value, and an
+	out-of-range/non-integer index keeps the existing subset refusal. The
+	function's signature grew to `(g, name, recv, argc, argv, block)` so the
+	gate can see the index; the single call site follows. The program then
+	diverged on a second, unclaimed seam: `@s = "abc".dup` into a
+	`String | SpStr` ivar slot emitted the plain Crystal copy and
+	`sp_str_setbyte`'s generic arm made the mutation a silent no-op -- so
+	`cr_str_transform_value` gained Ruby's fresh copies (zero-argument `dup`,
+	and `clone` except of a statically frozen String, which keeps Ruby's
+	frozen bit): stored into the mutated slot it takes the same
+	`SpStr.wrap(...)` the transforms already take. Manifest delta EXACTLY 1
+	row -- 2,307 -> 2,308 emitted: `test_bundle_classd_43`
+	REFUSED->**PASS** byte-identical to live CRuby; a 61-program
+	`setbyte`/`freeze` subset shows no other transition. 0 PASS regressions,
+	no new DIFF, inventory clean at 34 rows. HEAD reads
+	**PASS 2,163 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,851**
+	(manifest 2,308 emitted / 9,159). Gate green: agree=129 refuse=16
+	diverge=0. Experiment: `experiments/2026-11-20-setbyte-frozen-literal.md`.
 
 	The rest of the frontier, cheapest first, each measured:
-	(1) Ruby's `FrozenError` for `setbyte` on a FROZEN literal
-	(`bundle_classd_43` carries `# frozen_string_literal: true`; the 916/918
-	`SpFrz` registry exists, the `setbyte` arm needs its check and CRuby's
-	`can't modify frozen String: ...` text);
-	(2) `test_shared_handle_arg_keeps_object`'s part (d) -- `Helper.open_into(io)`
+	(1) `test_shared_handle_arg_keeps_object`'s part (d) -- `Helper.open_into(io)`
 	where `io` is an `Array(SpValue)` element gives `expected argument #1 to
 	'Array(SpValue)#<<' to be SpValue, not String`; that is the PARKED
-	boxed-container `<<` model (the handle must be stored as the boxed value and
-	unboxed at the read), and the program's other three parts already carry the
-	handle.
+	boxed-container `<<` model (the handle must be stored as the boxed value
+	and unboxed at the read), and the program's other three parts already
+	carry the handle. The n16 `dup`-wrap is a first slice of the mutable-String
+	VALUE model: a `SpStr` stored INTO a boxed carrier is still not tracked
+	(`sp_box(v : SpStr)` exists since 740, but reads answer the handle, not a
+	boxed value that unboxes back to it), and that is the shape part (d) needs.
 
-	After those: keyword/rest parameters (32 sole-obstacle), lambda/proc (77, the
-	literal landed at iteration 30) and pattern matching (70). Before any of them,
-	the ADOPTION rules are unchanged: `crystal_status.sh --check` still warns that
-	no provenance-recorded FULL run exists, so the first corpus leg from here must
-	be FULL; the adoption after it rewrites `test/crystal_corpus_baseline.txt` IN
-	FULL (9,159 rows) from a 0-regression run and should read **PASS 2,162 / DIFF
-	34 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,852** -- its forward rows against
-	the adopted 2,150 baseline are the twelve PASS gains of n7-n15 (n7 +1, n8 +1,
-	n10 +1, n11 +3: `issue_2996`, `issue_3127`, `issue_3128`; n12 +2:
+	After that: keyword/rest parameters (32 sole-obstacle), lambda/proc (77,
+	the literal landed at iteration 30) and pattern matching (70). Before any
+	of them, the ADOPTION rules are unchanged: `crystal_status.sh --check`
+	still warns that no provenance-recorded FULL run exists, so the first
+	corpus leg from here must be FULL; the adoption after it rewrites
+	`test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a
+	0-regression run and should read **PASS 2,163 / DIFF 34 / EXITDIFF 2 /
+	BUILDFAIL 109 / REFUSED 6,851** -- its forward rows against the adopted
+	2,150 baseline are the thirteen PASS gains of n7-n16 (n7 +1, n8 +1, n10
+	+1, n11 +3: `issue_2996`, `issue_3127`, `issue_3128`; n12 +2:
 	`setbyte_nul_bytes`, `bundle_string_c`; n13 +1: `string_splice_repeated_gc`;
 	n14 +2: `issue_3325_poly_str_shl_store`, `issue_3327_strbuf_push_typed_array`;
-	n15 +1: `reader_alias_takes_handle`), the nine REFUSED->BUILDFAIL exposures
-	still open (n14's eight plus `shared_handle_arg_keeps_object`), and its
-	inventory rows are `test_comparator_block_arity` (sort order, owed since 921)
+	n15 +1: `reader_alias_takes_handle`; n16 +1: `bundle_classd_43`), the nine
+	REFUSED->BUILDFAIL exposures still open (n14's eight plus
+	`shared_handle_arg_keeps_object`), and its inventory rows are
+	`test_comparator_block_arity` (sort order, owed since 921)
 	and `test_array_concat_typed_nil_operand` (nil-extension, already a row).

@@ -25780,3 +25780,40 @@ byref-slot argument (part (d) of that program), which is that parked model.
 HEAD reads **PASS 2,162 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
 6,852** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
 `experiments/2026-11-20-fresh-string-ctor-arg.md`.
+
+## Phase n16 (2026-11-20): `setbyte` on a frozen literal answers Ruby's FrozenError
+
+Frontier item (1) of n15. `test/bundle_classd_43.rb` carries
+`# frozen_string_literal: true` and asks `"abc".setbyte(0, 67)` on a literal
+and on a local bound to one; both were refused with `method 'setbyte' is not
+in the Crystal subset`. CRuby's measured order (probe, the experiment note) is
+index conversion, bounds, FROZEN, value conversion — so the frozen raise is
+claimable exactly when the index is a literal Integer statically inside
+`[-len, len-1]`; the VALUE argument needs no gate (300, `:sym` and `nil` all
+answer FrozenError), and an out-of-range or non-integer index keeps the
+existing refusal because Ruby raises IndexError/RangeError BEFORE the frozen
+bit. `cr_str_mut_frozen_raise` — the n916/917 gate that already answers
+`concat`/`<<`/`slice!` with `SpFrz.raise_frz` — gained `setbyte` (argc 2, no
+block) behind a new `cr_frozen_str_len`, which answers the receiver's static
+byte length for a file-frozen StringNode, a parenthesised one, or a local whose
+only write is one (mirroring `cr_str_frozen_static`'s route, no further). The
+signature grew `(g, name, recv, argc, argv, block)` so the gate can see the
+index arguments; the one call site follows.
+
+The program then still diverged on a second, unclaimed seam: `@s = "abc".dup`
+into a `String | SpStr` ivar slot emitted the plain Crystal copy, and
+`sp_str_setbyte`'s generic arm answered the argument without touching it — a
+silent no-op where Ruby mutates. `cr_str_transform_value` gained Ruby's fresh
+copies: a zero-argument `dup` (and `clone`, except of a statically frozen
+String, which keeps Ruby's frozen bit) on a String receiver stored into the
+mutated slot takes the same `SpStr.wrap(...)` the transforms already take.
+
+Manifest delta is exactly ONE program of 9,159 (2,307 → 2,308 emitted):
+`test_bundle_classd_43` REFUSED → **PASS**, byte-identical to live CRuby and
+exit 0. A 61-program subset of `setbyte`/`freeze` programs shows no other
+transition (5 PASS and 56 REFUSED held). 0 PASS regressions, no new DIFF,
+inventory clean at 34 rows.
+
+HEAD reads **PASS 2,163 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+6,851** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
+`experiments/2026-11-20-setbyte-frozen-literal.md`.

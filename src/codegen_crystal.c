@@ -1502,8 +1502,8 @@ static int cr_call_may_nil(CrGen *g, int call);
 static int cr_recv_is_spstr_slice(CrGen *g, int recv);
 static int cr_str_value_is_fresh(CrGen *g, int id, int depth);
 static int cr_recv_is_frozen_str_value(CrGen *g, int id, int depth);
-static int cr_str_mut_frozen_raise(CrGen *g, const char *name, int argc,
-                                   const int *argv, int block);
+static int cr_str_mut_frozen_raise(CrGen *g, const char *name, int recv,
+                                   int argc, const int *argv, int block);
 static int cr_recv_is_fresh_str_slice(CrGen *g, int recv);
 static int cr_str_slice_bang_nil(CrGen *g, int id);
 static int cr_slice_nil_arg(CrGen *g, int id);
@@ -33906,7 +33906,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      order, before it -- a side-effecting argument runs. A program that reopens a
      builtin with the name keeps its own method. */
   if (recv >= 0 && (srt == TY_STRING || srt == TY_STRBUF) &&
-      cr_str_mut_frozen_raise(g, name, argc, argv, block) &&
+      cr_str_mut_frozen_raise(g, name, recv, argc, argv, block) &&
       cr_recv_is_frozen_str_value(g, recv, 0) &&
       !cr_user_method_ok(g, name, srt, 0) &&
       !cr_reopened_builtin_method(g, name)) {
@@ -40598,6 +40598,28 @@ static int cr_frozen_mut_index_zero(CrGen *g, int id) {
          (long)nt_int(g->nt, id, "value", 0) == 0;
 }
 
+/* The receiver's STATIC byte length when the emitter can read it off the node:
+   a String literal the file's pragma froze (the decoded `content` bytes the
+   emitter escapes), a parenthesised one, or a local whose only write is one --
+   the same shape walk `cr_str_frozen_static` follows, and no further: a value
+   frozen by a `freeze` call carries no static length here. -1 when unknown. */
+static int cr_frozen_str_len(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 6) return -1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_frozen_str_len(
+        g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")), depth + 1);
+  if (k == NK_StringNode)
+    return cr_node_file_freezes_lits(g, id)
+               ? nt_str_len(g->nt, id, "content")
+               : -1;
+  if (k == NK_LocalVariableReadNode) {
+    int wv = cr_local_single_write_value(g, id);
+    return wv >= 0 ? cr_frozen_str_len(g, wv, depth + 1) : -1;
+  }
+  return -1;
+}
+
 /* Does this String mutator answer Ruby's FrozenError on a frozen receiver
    BEFORE anything else could raise for THIS argument list? Measured on CRuby
    4.0.9 (.agent-loop/experiments/2026-11-15-frozen-string-mutator-raises.md).
@@ -40609,10 +40631,12 @@ static int cr_frozen_mut_index_zero(CrGen *g, int id) {
    `tr! :a, :b`, `sub!(/l/, nil)`), an index range (`insert(99, …)`), an unknown
    `upcase!` option, or an arity error -- hence the per-name arity and argument
    gates. `scrub!` is NOT here: it scans first and answers a clean frozen String
-   untouched, which the shipped `scrub!` arm carries. `[]=` and `setbyte` are
-   not: their index is validated before the frozen bit. */
-static int cr_str_mut_frozen_raise(CrGen *g, const char *name, int argc,
-                                   const int *argv, int block) {
+   untouched, which the shipped `scrub!` arm carries. `[]=` is not: its index is
+   validated before the frozen bit and its argument kinds are wide. `setbyte`
+   is, through the static index-in-range check (the index raises IndexError
+   first; the value converts after the frozen check). */
+static int cr_str_mut_frozen_raise(CrGen *g, const char *name, int recv,
+                                   int argc, const int *argv, int block) {
   if (!name || argc < 0 || (argc > 0 && !argv)) return 0;
   /* A spread or a keyword list is not one value: the raise would have to spell
      `__spfza0 = *xs`, which Crystal rejects. */
@@ -40667,6 +40691,22 @@ static int cr_str_mut_frozen_raise(CrGen *g, const char *name, int argc,
       if (ft != TY_INT && ft != TY_BIGINT) return 0;
     }
     return 1;
+  }
+  if (sp_streq(name, "setbyte")) {
+    /* Ruby validates the INDEX (and its integer conversion) before the frozen
+       bit, but converts the VALUE after it: probed over CRuby 4.0.9, an
+       in-range index with 300/:sym/nil answers FrozenError while an
+       out-of-range index answers IndexError and a bignum index a RangeError
+       first. So the raise is claimed for a literal Integer index Ruby keeps
+       inside the receiver's statically known byte length (a negative one
+       counts from the end), and the VALUE argument needs no gate. */
+    if (argc != 2 || block >= 0) return 0;
+    if (nt_kind(g->nt, argv[0]) != NK_IntegerNode) return 0;
+    int len = cr_frozen_str_len(g, recv, 0);
+    if (len < 0) return 0;
+    long pos = (long)nt_int(g->nt, argv[0], "value", 0);
+    if (pos < 0) pos += len;
+    return pos >= 0 && pos < len;
   }
   return 0;
 }
@@ -42987,6 +43027,18 @@ static int cr_str_transform_value(CrGen *g, int id) {
   int hit = 0;
   for (int i = 0; tr[i]; i++)
     if (sp_streq(nm, tr[i])) { hit = 1; break; }
+  /* `dup` of a String is Ruby's fresh MUTABLE copy (a `clone` keeps the frozen
+     bit, so a statically frozen one stays out). Like the transforms it answers
+     beside, the point is the value stored into a slot the program mutates. */
+  if (!hit && (sp_streq(nm, "dup") || sp_streq(nm, "clone"))) {
+    int dac = 0;
+    call_args(g->nt, id, &dac);
+    if (dac != 0) return 0;
+    if (sp_streq(nm, "clone") &&
+        cr_str_frozen_static(g, nt_ref(g->nt, id, "receiver"), 1) == 1)
+      return 0;
+    hit = 1;
+  }
   if (!hit) return 0;
   int recv = nt_ref(g->nt, id, "receiver");
   if (recv < 0) return 0;
