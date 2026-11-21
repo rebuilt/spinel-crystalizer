@@ -1,8 +1,38 @@
 # Loop state
 
-claim: pass=2153 diff=34 exitdiff=2 buildfail=108 refused=6862 measured=20261120-054418
+claim: pass=2156 diff=34 exitdiff=2 buildfail=108 refused=6859 measured=20261120-054418
 
-Last updated: 2026-11-20 (**phase n10 — an interpolated `.class` renders Ruby's
+Last updated: 2026-11-20 (**phase n11 — the `lazy` chain that materializes is
+eager**, 3 PASS): the `method 'lazy' is not in the Crystal subset` bucket was
+censused (80 programs mention `lazy`, 6 solely) and the refusal's premise was
+DISPROVED first — this toolchain's Crystal is **1.19.1**, which has NO lazy
+enumerable at all (`require "enumerable/lazy"` fails, `Enumerable#lazy` and
+`Enumerator::Lazy` are undefined), so no runtime `Lazy` could be bound and the
+handoff's plan was wrong. Ruby's observable answer for a chain that ENDS by
+materializing is the EAGER chain's answer, so `lazy` now emits as identity when
+`cr_lazy_chain_materializes` walks the nested-call chain (`lazy` -> stage -> …)
+and every stage is Ruby-faithful here (`select`/`map`/`reject`/`grep`/`compact`/
+`zip`/`first`/`take`/`take_while`/`to_a`) with a materializer last
+(`to_a`/`entries`, `first`/`take`, `to_h` over pairs). Everything else keeps the
+NAMED refusal with the allowlist's exact wording, so no ledger text moves:
+un-answered terminals, `size`/`length`, `force`, a receiver-answering stage
+(`each`, `with_index`, `each_slice`), an interprocedural chain. Ordering is load
+bearing twice: after `cr_missing_method` (a Range keeps its clearer message) and
+BEFORE the union-dispatch allowance, because the analyzer rewrites a Hash pair
+`map` INTO `to_a().lazy().map { }` and that shape used to emit `.lazy()` and
+BUILDFAIL. Manifest delta is exactly 3 programs (2,297 -> 2,300 emitted) — the
+whole blast radius: `test_issue_2996`, `test_issue_3127`, `test_issue_3128`
+REFUSED -> PASS, byte-identical to live CRuby, and the other three `lazy`-sole
+programs keep the refusal, so this rung has NO exposure and NO new DIFF: the
+whole 80-program `lazy` census re-run moves 3 rows of 80 (4 PASS / 76 REFUSED at
+baseline -> 7 PASS / 73 REFUSED). Inventory clean at 34 rows.
+HEAD reads **PASS 2,156 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,859**
+(2,150 measured at `20261120-054418`, +1 n7, +1 n8, +1 n10, +3 n11). Gate green:
+agree=129 refuse=16 diverge=0. See `docs/internals/crystal-backend.md` phase n11
+and `experiments/2026-11-20-lazy-eager-chain.md` (the Crystal-1.19.1 probe, the
+stage/terminal table and the three recorded debts).
+
+Previous (2026-11-20 -- **phase n10 — an interpolated `.class` renders Ruby's
 name**, 1 PASS): the `class` sole-obstacle bucket was censused BY OFFENDING LINE
 into four receiver shapes, and the one gap among the landed rungs (548 module,
 622 method-tail, 758 fresh-literal cast, 790 `<=>`) is the string INTERPOLATION:
@@ -4291,108 +4321,65 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Status: RUNNING. Iteration n10 **landed the interpolated `.class`** -- the
-	bucket the previous turn named (`method 'class' is not in the Crystal subset`,
-	25 sole-obstacle programs) was censused BY OFFENDING LINE, not by template,
-	and splits into four receiver shapes: the string INTERPOLATION `"#{x.class}"`
-	(4), a class-method chain `x.class.<cmeth>` (8), a constructor through the
-	class value `self.class.new(...)` (2), and a class value in `==`/`case`/`p`/
-	method tail (11). The interpolation was the only shape no landed rung covered:
-	`cr_emit_interp_parts` (src/codegen_crystal.c:16636) sets `nil_ok` for the
-	interpolated expression but not `ctx.class_render`, so the `.class` arm's
-	`int render = g->cur_ctx.class_render` (src/codegen_crystal.c:38401) fell
-	through to the allowlist refusal while `p x.class` and `.to_s`/`.name`/
-	`.inspect` all rendered through `SpClassName`. Landed: that flag, saved and
-	restored as `cr_emit_call_inner` does for a print argument, on the
-	SINGLE-expression path only (`cr_emit_expr_raw` clears the ambient context
-	for children, so it reaches only the expression that IS the interpolated
-	value; the `"#{a; b}"` path keeps the bare spelling because the rendered value
-	is the LAST statement and a statement list cannot single it out). Manifest
-	delta is exactly 5 programs (2,294 -> 2,297 emitted) -- the whole blast
-	radius: `test_class_method_bare_new_builds_descendant` REFUSED->**PASS**, the
-	two baselined PASSes `test_object_reopen_implicit_self` and
-	`test_super_to_object_method` re-emit and HOLD, and two REFUSED->BUILDFAIL
-	exposures each at its OWN unrelated next seam (`test_unreferenced_class_beside_used_class`:
-	`Array(Int64)#[]?` given a `Child` argument; `test_user_eq_hash_operand`:
-	`Expect.new` wants `SpValue`, not `Hash(String, String)`). 0 PASS
-	regressions, 0 new DIFF, inventory clean at 34 rows. HEAD reads **PASS 2,153 /
-	DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,862** (manifest 2,297 emitted
-	/ 9,159). Gate green: agree=129 refuse=16 diverge=0. Experiment:
-	`experiments/2026-11-20-class-interp-render.md`.
+	Status: RUNNING. Iteration n11 **landed the `lazy` chain that materializes**
+	-- the bucket the previous turn queued (`method 'lazy' is not in the Crystal
+	subset`, 6 sole-obstacle programs) was censused first and the handoff's
+	premise was DISPROVED: this toolchain's Crystal (1.19.1, what the corpus
+	oracle builds with) has NO lazy enumerable at all -- `require
+	"enumerable/lazy"` fails, `Enumerable#lazy` and `Enumerator::Lazy` are
+	undefined -- so a runtime `Lazy` could not have been bound (that probe is in
+	`experiments/2026-11-20-lazy-eager-chain.md`, alongside the 1.19.1-vs-1.21
+	reminder the n10 turn's `.exists?` finding hinted at). Ruby's observable
+	answers for a chain that ENDS by materializing (`to_a`/`first(n)`/`to_h`) are
+	what the EAGER chain already gives, so `lazy` is now emitted as identity on
+	exactly that shape: `cr_lazy_chain_materializes` walks the consumer chain the
+	parser left as nested calls -- `lazy` -> stage -> … -> materializer -- and
+	`cr_lazy_stage_needs_block` admits `select`/`filter`/`find_all`, `map`/
+	`collect`, `reject`, `grep`, `compact`, `zip`, `first`, `take`, `take_while`,
+	`to_a`/`entries` and the terminal `to_h`, requiring a block where Ruby
+	requires one. Anything else is a NAMED REFUSAL, worded exactly like the
+	allowlist line it replaces (`method 'lazy' is not in the Crystal subset`) so
+	no ledger text moves: terminals no landed rung answers (`min_by`, `find`,
+	`any?`, `partition`, `group_by`, `flat_map`, `filter_map`, …), `size`/
+	`length`, `force`, a stage that answers the receiver (`each`, `with_index`,
+	`each_slice`), an interprocedural chain, and an un-modelled stage. The
+	refusal sits AFTER `cr_missing_method` so a Range keeps its own clearer
+	message, and BEFORE the union/dynamic-dispatch allowance because the analyzer
+	rewrites a Hash pair `map` INTO `to_a().lazy().map { }` -- without it that
+	shape emitted `.lazy()` and BUILDFAILed. Manifest delta is EXACTLY the blast
+	radius: 2,297 -> 2,300 emitted, `test_issue_2996` (Hash `to_h`),
+	`test_issue_3127` (a staged `map`/`select`/`first`) and `test_issue_3128`
+	(`to_a` beside `first`/`last`/`take`) REFUSED->**PASS** byte-identical to
+	live CRuby; the other three `lazy`-sole programs keep the refusal, so there
+	is no REFUSED->BUILDFAIL exposure and no new DIFF. 0 PASS regressions over
+	the whole 80-program `lazy` census re-run through the corpus harness (4 PASS /
+	76 REFUSED at baseline -> 7 PASS / 73 REFUSED: exactly 3 transitions of 80), inventory
+	clean at 34 rows. HEAD reads **PASS 2,156 / DIFF 34 / EXITDIFF 2 / BUILDFAIL
+	108 / REFUSED 6,859** (manifest 2,300 emitted / 9,159). Gate green:
+	agree=129 refuse=16 diverge=0. Experiment:
+	`experiments/2026-11-20-lazy-eager-chain.md`.
 
-	The `class` bucket is now CLOSED for this loop: the remaining 21 programs are
-	all the parked class-VALUE model -- a class-method chain, `self.class.new`,
-	and a class value in `==`/`case`/array-element position. 743 measured that
-	model (a per-class metaclass if-chain plus a rescue-variable `is_a?` dispatch:
-	23 programs moved, 7 baselined PASSes regressed, because the builtin exception
-	arms already answer `message`/`to_s`/`inspect`/`backtrace`); the unblock is ONE
-	class-VALUE rung covering `SpClassName#cmeth` dispatch, `.new` over a
-	class-value array, and a rescue-variable dispatch that defers to every
-	builtin-exception arm. **Do not re-run the `class` census** and do not attempt
-	a slice of the class-value model without all three pieces.
+	The `lazy` bucket's three remaining programs are each ONE more rung, all
+	measured and recorded: `test_lazy_method_block_local` needs the nil-extension
+	GAP MODEL on an array bound by a local `lazy` method (`test_ensure_runs_on_return`
+	ICEs inside it once `p r` is added -- start there), `test_lazy_to_a_beside_user_to_a`
+	needs the `end[...]` trap plus Ruby's `Enumerator::Lazy#force`, and
+	`test_array_lazy_each_block` wants a faithful Lazy VALUE (`each` answers the
+	Lazy, not the array). Do not attempt any of them without its piece.
 
-	The ADOPTION rules are unchanged: the first corpus leg from here must be a
-	FULL run; the adoption after it rewrites `test/crystal_corpus_baseline.txt` IN
-	FULL (9,159 rows) from a 0-regression run and should read **PASS 2,153 / DIFF
-	34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,862** (its forward rows are n7's
-	and n8's lifts plus n10's `test_class_method_bare_new_builds_descendant`
-	REFUSED->PASS and the two REFUSED->BUILDFAIL exposures). CORRECTION to the
-	previous HANDOFF: the two inventory rows it called OWED are ALREADY committed
-	(`test_gc_root_fixed_param_arg`, boxed-slot;
-	`test_array_concat_typed_nil_operand`, nil-extension) --
-	`crystal_diff_inventory.sh` passes at 34 rows, so add NOTHING.
-
-	NEXT ITEM -- `lazy` (6 sole-obstacle programs, from the whole-corpus
-	refusal-reason histogram). Ranked question, as always, is WHICH receiver asks:
-	Crystal has `Enumerable#lazy` (answering `Lazy`) but no `Iterator#lazy`, and
-	767 already treats `.lazy` on the zero-argument `SpStep0` iterator as identity.
-	So sweep the six and read their `.lazy` LINES: an `Enumerable#lazy` whose chain
-	then needs the lazy-reduce model (map/select staying lazy, `first(n)`, `to_a`)
-	is a bigger rung -- measure it before landing anything -- while an iterator or
-	a value already emitted as an iterator extends 767's identity spelling. If the
-	bucket measures dead, take `setbyte` (5 sole-obstacle programs): 539 landed
-	`sp_str_setbyte` on the mutable-String model, so the census is what the other
-	five receivers are (an immutable String literal is the parked mutability model;
-	a boxed/poly receiver wants a dispatch arm). One item only; if it measures
-	dead, record it and stop.
-
-	The instrument (measured, keep using it): a whole-corpus refusal-reason sweep
-	is 62 s at `-P 24`; FILTER BY SOURCE TEXT FIRST --
-	`grep -l '\.class' $(bash scripts/crystal_corpus_list.sh)` was 1,851 programs
-	and took 13 s. Per program run
-	`SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal <f> -S` and keep the
-	`spinel-crystal-why:` lines, `sort -u`. Two traps: `-S` writes the `.cr` to
-	STDOUT (redirect it or the file you expect never appears), and `sort -u`
-	collapses REPEATED reasons, so a "sole obstacle" program can still print
-	"(5 total outside the subset)" -- that is the right set for a
-	one-construct rung. NixOS: run workers as `bash worker.sh`, never `./worker.sh`.
-	At this HEAD the corpus sweeps to 6,862 refused; largest SOLE-obstacle buckets
-	are 536 `method 'X' is not in the Crystal subset` (by name: 39 `method`, 37
-	`proc`, 31 `Rational`, 25 `class` [now closed], 18 `Complex`, 15 `ffi_func`,
-	10 `define_method`, 8 `lambda`, 6 `lazy`, 5 `setbyte`, 4 each `to_h`/`include`/
-	`encoding`/`clone`/`class_eval`), 186 exception catch mapping (parked), 167
-	poly/unknown ivar (parked), 81 lambda/proc (parked), 79 pattern matching, 67
-	the immutable-String mutator family, 63 class-body side effects, 60 64-bit
-	overflow, 48 a positional keyword-argument hash, 39 the `gone[]` Object names,
-	36 the poly-receiver yielding method (parked), 35 keyword/rest parameters.
-
-	Rules carried forward from n8 (unchanged): do NOT widen `SpValue::Raw`
-	(`src/crystal_runtime.h:692`) -- travel through `SpBox(T)`; type a
-	`sp_box_send` arm at the CONCRETE class (Crystal instantiates the generic at
-	the ARGUMENT's static type); gate runtime text on the analyzer at the box /
-	store sites so exactly the boxing programs' manifest rows move; put such a
-	helper in the GATED TAIL (beside `uses_box_spstr` / `uses_box_io`), not the
-	prelude, and emit `SpValue.new(SpBox.new(v))` so a ctor cannot recurse; answer
-	only names PROBED to compile on this Crystal, and let every other name raise
-	`sp_box_undefined`. `sp_lgamma_sign` answers `+1` at every negative integer
-	pole on this oracle -- do not restore iteration 886's `-1`.
-	`test_ruby_version_value` stays excluded (oracle drift). Do NOT re-measure as
-	sole-obstacle buckets: boxed `Hash#key?`, the `Hash is not frozen at runtime`
-	programs, the exception-catch mapping, `retry`, a class-body `include
-	Comparable`, `Queue`, the `method(:x)` value, n5j's argument temps, the
-	boxed builtin VALUE family (n9), the `class` bucket (n10).
-	House rules that bit this loop twice: verify you are the only writer
-	(`pgrep -u $USER -f agent_loop.sh` -- the other loop runs in `../vss3d`, check
-	`/proc/<pid>/cwd`), and use a UNIQUE `/tmp/opencode/<iteration>` dir: never
-	write a corpus run into a directory the driver named. Commit explicit paths,
-	never `git add -A`.
+	The next frontier item is the **`setbyte` cluster (5 sole-obstacle programs)**;
+	the other named buckets are keyword/rest parameters (32 sole), lambda/proc
+	(77, the literal landed at iteration 30), pattern matching (70) and class-body
+	statements (155, the two-phase rung landed at 525). Before that, the
+	ADOPTION rules are unchanged: `crystal_status.sh --check` wants a
+	provenance-recorded FULL run, so the first corpus leg from here must be
+	FULL; the adoption after it rewrites `test/crystal_corpus_baseline.txt` IN
+	FULL (9,159 rows) from a 0-regression run and should read **PASS 2,156 /
+	DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,859** -- its forward rows
+	are n7's two flag-word programs (`file_open_flags_word`,
+	`file_open_write_trunc_create_append`) + n8's 4 (`process_clock_gettime_res`,
+	`process_times_returns_tms_struct`, `process_times_tms_inspect`,
+	`process_times_tms_to_s`) + n9's `dir_glob_flags_no_filesystem` + n10's
+	`class_method_bare_new_builds_descendant` + n11's three `lazy` programs, and
+	its inventory rows are `test_comparator_block_arity` (sort order, owed since
+	921) and `test_array_concat_typed_nil_operand` (nil-extension, already a row).

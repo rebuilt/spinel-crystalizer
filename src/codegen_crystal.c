@@ -11541,6 +11541,101 @@ static int cr_recv_lazy_window_chain(CrGen *g, int recv, int depth) {
   return cr_node_blockless_window(g, recv) && !cr_recv_lazy_window(g, recv);
 }
 
+/* Ruby's `coll.lazy` answers an Enumerator::Lazy: the stages (map, select, ...)
+   stay lazy and the terminals (to_a, first(n), min, ...) build the Array. This
+   Crystal ships no lazy enumerable at all -- `enumerable/lazy` is not in the
+   stdlib and Enumerable#lazy is undefined -- so the value has no Crystal
+   spelling. What it is FOR, though, is the Array its terminal builds: when
+   EVERY consumer of the lazy call materializes the chain, the eager spelling
+   visits the same elements in the same order and answers Ruby's value, so
+   `lazy` emits as its own receiver and the chain keeps the Array forms this
+   pass already emits. Every name below was run through the emitter in its eager
+   form (a local bound to an array literal) and answered CRuby byte-identically;
+   the names that lower to the analyzer's Enumerable template there (min_by,
+   find, any?, all?, one?, partition, group_by, tally, flat_map, collect_concat,
+   filter_map) are left out, as is `size`/`length`: a CHAINED Lazy answers nil
+   where the Array answers its length. */
+static int cr_lazy_consumer(const char *n) {
+  if (!n) return 0;
+  /* Materializes: Ruby answers the Array, a prefix, or an element. */
+  if (sp_streq(n, "to_a") || sp_streq(n, "entries") || sp_streq(n, "first") ||
+      sp_streq(n, "last") || sp_streq(n, "to_h") || sp_streq(n, "sort") ||
+      sp_streq(n, "sort_by") || sp_streq(n, "min") || sp_streq(n, "max") ||
+      sp_streq(n, "sum") || sp_streq(n, "reduce") || sp_streq(n, "inject") ||
+      sp_streq(n, "count") || sp_streq(n, "none?") || sp_streq(n, "include?"))
+    return 1;
+  /* A stage: Ruby stays lazy and hands the next link the same elements, so the
+     chain continues. Each answers a NEW Array in Crystal, so the source the
+     chain started from cannot be aliased through it. */
+  if (sp_streq(n, "map") || sp_streq(n, "collect") || sp_streq(n, "select") ||
+      sp_streq(n, "filter") || sp_streq(n, "find_all") ||
+      sp_streq(n, "reject") || sp_streq(n, "uniq") || sp_streq(n, "compact") ||
+      sp_streq(n, "zip"))
+    return 2;
+  return 0;
+}
+
+/* A stage Ruby only answers as another Lazy when a block is given: without one
+   it is a plain new Enumerator, and Crystal's blockless Array#map answers a
+   lazy Iterator this pass does not claim. */
+static int cr_lazy_stage_needs_block(const char *n) {
+  return sp_streq(n, "map") || sp_streq(n, "collect") ||
+         sp_streq(n, "select") || sp_streq(n, "filter") ||
+         sp_streq(n, "find_all") || sp_streq(n, "reject");
+}
+
+/* The source a lazy chain may sit on: 2 for an array or hash LITERAL, 1 for a
+   local whose ONE write is such a literal, 0 for anything else. A chain whose
+   source this pass left lazy (a blockless window, a Range) has no Array to hand
+   to the stages, so it keeps its own path. */
+static int cr_lazy_source(CrGen *g, int recv, int depth) {
+  if (recv < 0 || depth > 3) return 0;
+  NodeKind k = nt_kind(g->nt, recv);
+  if (k == NK_LocalVariableReadNode)
+    return cr_lazy_source(g, cr_local_single_write_value(g, recv), depth + 1);
+  if (k != NK_ArrayNode && k != NK_HashNode) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!ty_is_array(rt) && !ty_is_hash(rt)) return 0;
+  return depth == 0 ? 2 : 1;
+}
+
+/* Does every consumer of this `lazy` call materialize the chain? The walk is
+   the chain itself: each link must be a call that takes the lazy value as its
+   RECEIVER (not an argument, not a statement, not an assignment -- those let
+   the value escape, where Ruby answers an Enumerator::Lazy and the eager value
+   would be an Array), through stages, until a terminal. */
+static int cr_lazy_chain_materializes(CrGen *g, int node, int fresh_src) {
+  int id = node;
+  for (int hop = 0; hop < 16; hop++) {
+    int p = g->parent ? g->parent[id] : -1;
+    if (p >= 0 && nt_kind(g->nt, p) == NK_ParenthesesNode &&
+        nt_ref(g->nt, p, "body") == id) {
+      id = p;
+      p = g->parent[p];
+    }
+    if (p < 0 || nt_kind(g->nt, p) != NK_CallNode) return 0;
+    if (nt_ref(g->nt, p, "receiver") != id || nt_safe_nav(g->nt, p)) return 0;
+    const char *nm = nt_str(g->nt, p, "name");
+    int what = cr_lazy_consumer(nm);
+    if (what == 2) {
+      if (nt_ref(g->nt, p, "block") < 0 && cr_lazy_stage_needs_block(nm))
+        return 0;
+      id = p;
+      continue;
+    }
+    if (what != 1) return 0;
+    /* `lazy` straight to `to_a`/`entries` is the eager receiver Array itself;
+       Ruby answers a FRESH one, so only a source nothing else holds -- the
+       literal this very expression builds -- may stand for it. A stage before
+       the terminal already answers a new Array. */
+    if (fresh_src != 2 && hop == 0 &&
+        (sp_streq(nm, "to_a") || sp_streq(nm, "entries")))
+      return 0;
+    return 1;
+  }
+  return 0;
+}
+
 /* Emit a subexpression that sits in receiver or operand position, adding the
    parentheses the operator form needs there. */
 /* The value a call answers may be nil although the analyzer typed the result
@@ -41653,6 +41748,18 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
        an ArgumentError for a name that is not a member. */
     if (sp_streq(name, "with") &&
         cr_emit_data_with(g, recv, argv, argc, block, b)) return;
+    /* Ruby's `coll.lazy` (an Enumerator::Lazy) has no Crystal counterpart at
+       all; when the whole chain it starts materializes, the eager spelling IS
+       Ruby's answer (cr_lazy_chain_materializes), so `lazy` is its receiver.
+       A program-defined `lazy` of the same name keeps its dispatch. */
+    if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "lazy") &&
+        !user_meth && !obj_meth) {
+      int fresh = cr_lazy_source(g, recv, 0);
+      if (fresh && cr_lazy_chain_materializes(g, id, fresh)) {
+        cr_emit_recv(g, recv, b);
+        return;
+      }
+    }
     /* A method Crystal does not have on THIS receiver, whatever its name is in
        the allowlist. Checked after the user-method test, so a method the program
        defines always wins, and before the allowlist gate, which cannot see a
@@ -41664,6 +41771,17 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       snprintf(why, sizeof why, "method '%s' is not available on this receiver (%s)",
                name, missing);
       cr_mark_unsupported(g, id, why);
+      buf_puts(b, "nil");
+      return;
+    }
+    /* Crystal defines no lazy enumerable for ANY receiver -- this stdlib ships
+       no `enumerable/lazy` and no builtin type answers `lazy` -- so the chain
+       the arm above cannot claim has no dynamic answer to defer to either. It
+       is named here rather than emitted as a call Crystal cannot build; the
+       wording is the one the allowlist gate below would have given. */
+    if (argc == 0 && block < 0 && sp_streq(name, "lazy") && !user_meth &&
+        !obj_meth) {
+      cr_mark_unsupported(g, id, "method 'lazy' is not in the Crystal subset");
       buf_puts(b, "nil");
       return;
     }

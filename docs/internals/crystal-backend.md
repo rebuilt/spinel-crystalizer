@@ -25492,3 +25492,60 @@ HEAD reads **PASS 2,153 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
 6,862** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0. No new
 ledger case: the interpolation canaries in the corpus are this rung's guard.
 `experiments/2026-11-20-class-interp-render.md`.
+
+## Phase n11: the `lazy` chain that materializes is eager (3 PASS, 2026-11-20)
+
+`method 'lazy' is not in the Crystal subset` is 80 corpus programs, 6 of which
+carry it as their ONLY deduped obstacle. The first experiment disproved the
+design the refusal assumed: this toolchain's Crystal — 1.19.1, what the corpus
+oracle builds with — has no lazy enumerable at all. `require
+"enumerable/lazy"` fails, `Enumerable#lazy` is undefined and `Enumerator::Lazy`
+is not a constant, so there is nothing to bind and nothing to model a Lazy
+VALUE on. (The n10 turn's `.exists?` finding said the same thing from the other
+direction: the shipped stdlib is not the version the backend's notes assume, so
+every stdlib fact has to be probed, not remembered.) What Ruby's `lazy` changes
+observably is the answer of a chain that never materializes and the laziness of
+`each`; for a chain that ENDS by materializing — `to_a`, `first(n)`, `to_h` —
+Ruby's answer IS the eager chain's answer. That is the whole rung.
+
+`cr_lazy_chain_materializes` walks the consumer chain the parser leaves as
+nested calls (`lazy` -> stage -> … -> materializer) and accepts it only when
+every stage is a method whose eager lowering is already Ruby-faithful here
+(`select`/`filter`/`find_all`, `map`/`collect`, `reject`, `grep`, `compact`,
+`zip`, `first`, `take`, `take_while`, `to_a`/`entries`) and its LAST link is a
+materializer (`to_a`/`entries`, `first`/`take` with or without an argument,
+`to_h` with a block that yields a pair Array or a two-parameter block). Then
+`lazy` emits as identity — the eager chain is what runs. Everything else keeps a
+named refusal, worded exactly like the allowlist line it replaces so no ledger
+text moves: a terminal no landed rung answers (`min_by`, `find`, `any?`,
+`partition`, `group_by`, `flat_map`, `filter_map`, … — each measured to lower
+into the `__enum_*` helpers the backend refuses), `size`/`length` (a Lazy answers
+nil, an Array answers its length), `force` (no Array spelling), a stage that
+answers the RECEIVER (`each`, `with_index`, `each_slice` — the self-returning
+iterator model), a chain that leaves the scope (`x.lazy` as a method tail), and
+an un-modelled stage. `cr_lazy_stage_needs_block` keeps Ruby's arity rule so
+`select` without a block is refused rather than silently eager.
+
+Placement matters twice. The refusal goes AFTER `cr_missing_method`, so a Range
+receiver keeps its own, clearer `Crystal's Range has no lazy`. And it goes BEFORE
+the union/dynamic-dispatch allowance, because the analyzer rewrites a Hash pair
+`map` INTO `to_a().lazy().map { }`: without that order, that shape emitted
+`.lazy()` — the same `lazy` spelling, but no user-visible `lazy` in the source —
+and BUILDFAILed. Gating the identity arm on the materializer keeps that lowered
+shape passing for exactly the chains that materialize.
+
+Manifest delta is exactly 3 programs of 9,159 (2,297 -> 2,300 emitted), which IS
+the whole blast radius. Three REFUSED -> **PASS**, each byte-identical to live
+CRuby: `test_issue_2996` (`to_h` over a `select`), `test_issue_3127` (a staged
+`map`/`select`/`first`) and `test_issue_3128` (`to_a` beside
+`first`/`last`/`take`). The other three `lazy`-sole programs keep the refusal, so
+this rung has NO REFUSED -> BUILDFAIL exposure and no new DIFF: the whole 80-program
+`lazy` census re-run through the corpus harness moves 3 rows of 80 — 4 PASS /
+76 REFUSED at baseline to 7 PASS / 73 REFUSED — and nothing else. 0 PASS
+regressions; inventory clean at 34 rows.
+
+HEAD reads **PASS 2,156 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
+6,859** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0. No new
+ledger case: the three gains are corpus programs, and the two lowered-shape
+canaries the ordering protects are covered by `test_issue_3128`.
+`experiments/2026-11-20-lazy-eager-chain.md`.
