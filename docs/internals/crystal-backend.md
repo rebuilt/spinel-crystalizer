@@ -26378,3 +26378,66 @@ boxed-container/class-value model, `test_share_stub_raise_target_handle` and
 `test_attr_assign_value_overridden_writer` want the base/override attr-writer
 widening (iteration 742's measured CRASH trap), and `test_string_chomp_scrub_rebind`
 wants `SpStr#scrub!`'s replacement forms on top of a maybe-nil ivar receiver.
+
+## Phase n27 (2026-11-21): the `chomp!` separator and `scrub!` replacement are their TEXT (+1 PASS)
+
+The last member of the `String, not SpStr` family that closes without a parked
+model was `test_string_chomp_scrub_rebind` (`s.chomp!(s = +"b")`,
+`s.scrub!(s = +"x")`, the same pair through an ivar). Its emitted program had two
+defects, each hand-patch-proved necessary
+(`experiments/2026-11-21-chomp-scrub-text-arg.md`).
+
+The first is an argument, not a receiver. Ruby converts a `chomp!` separator and
+a `scrub!` replacement with `to_str` and keeps only their TEXT, so the shared
+buffer has to hand one over with `to_s`. The analyzer types the BINDING
+`(@s = +"x")` as the String its value reads, so the emission was the handle:
+
+```crystal
+sp_str_scrub_bang(__rr_21, (s = SpStr.wrap("x")))   # expected argument #2 to be String, not SpStr
+```
+
+`sp_mut_chomp_b` looked safer because it carries an untyped arm, and that arm is
+a crash: with `other : SpStr` no typed overload matches, so
+`s.is_a?(SpStr) ? sp_mut_chomp_b(s, other) : nil` selects ITSELF — the probe
+(`/tmp/exp/scrub/rec.cr`) builds and dies with `Stack overflow`, rc=11. Grep over
+the 29 corpus programs mentioning `chomp!`/`scrub!` shows this program is the
+only one that passes a handle (the rest pass literals), so no baselined PASS
+sits on that path today; the arm stays, but no call site may reach it that way.
+`cr_emit_str_text_arg` now emits the argument, then `to_s` when the value is (or
+may be) the buffer — the analyzer kind `TY_STRBUF` or the emitter's own
+predicate, asked through the binding's value (the look-through
+`cr_scan_is_spstr_d` has and `cr_value_is_spstr` does not). That look-through
+stays inside this one call site: `cr_value_is_spstr` also feeds the
+`String | SpStr` parameter marking, phase n26's `+` routing and the `dup`-to-SpStr
+gates, so widening it for one program re-marks all of them.
+
+The second defect is the receiver of the ivar form. `CleanupHolder#run` has no
+`initialize`, so the class declares `@s : String | SpStr?` and the overload
+resolver sees the union:
+
+```crystal
+# expected argument #1 to 'sp_str_scrub_bang' to be SpStr, not (SpStr | String | Nil)
+```
+
+`sp_mut_chomp_b` answers that shape with an untyped arm; `sp_str_scrub_bang` had
+none, so it gains the same one inside the gated block. The typed
+`(SpStr, String)` overload stays more specific, so every call the arm already
+emitted — including the `slot_recv` shape's `__spsb0.as(SpStr)` — resolves as
+before.
+
+PASS count: **PASS 2,175 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 99 / REFUSED 6,849
+expected** (+1: `test_string_chomp_scrub_rebind` BUILDFAIL→PASS, byte-identical
+to CRuby on all ten lines). Manifest delta is exactly 3 rows — the target and
+the two `sp_str_scrub_bang` users the gated prelude text re-hashes
+(`test_scrub_bang_alias`, `test_scrub_bang_in_place`), all hash changes and 0
+emit↔refuse transitions; the totals stay 2,310 emitted / 9,159, 6,849 refused, so
+this step does NOT force a whole-corpus re-hash. All 29 programs mentioning
+`chomp!`/`scrub!` re-ran through the corpus harness against the rebuilt compiler:
+9 PASS, 20 REFUSED, the single transition the target, **0 baseline-PASS
+regressions**. Gate green: agree=129 refuse=16 diverge=0, manifest 2,310 emitted /
+9,159, inventory clean at 34 rows.
+
+Not built, because no program asks for it: `scrub!`'s BLOCK form (the arm's
+`block < 0` gate keeps the named refusal, and the yield-each-invalid-run rule the
+handoff sized is unexercised), and frozen-receiver fallbacks
+(`cr_recv_is_frozen_string` proves a non-nilable receiver).

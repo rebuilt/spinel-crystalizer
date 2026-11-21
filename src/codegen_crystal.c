@@ -4125,6 +4125,28 @@ static int cr_value_or_scan_is_spstr(CrGen *g, int id) {
   return cr_ivar_read_is_spstr(g, id);
 }
 
+/* Ruby's `chomp!` separator and `scrub!` replacement are converted with
+   `to_str` and keep only their TEXT, so a shared mutable handle hands one over
+   with `to_s`. Every runtime helper that takes them wants a String: an SpStr
+   there falls through to `sp_mut_chomp_b`'s untyped arm, which re-selects
+   itself and overflows the stack (measured), and `sp_str_scrub_bang` has no
+   such arm at all. The analyzer types a BINDING (`s.chomp!(s = +"b")`) as the
+   String its value reads, so the emitter asks its own handle predicate through
+   the write's value -- the look-through `cr_scan_is_spstr_d` has and the
+   emission-order predicate does not. It stays local to this call site: widening
+   `cr_value_is_spstr` would re-mark every parameter, `+` and `dup` it feeds. */
+static void cr_emit_str_text_arg(CrGen *g, int a, Buf *b) {
+  NodeKind ak = a < 0 ? NK_NONE : nt_kind(g->nt, a);
+  int v = (ak == NK_LocalVariableWriteNode || ak == NK_InstanceVariableWriteNode)
+              ? nt_ref(g->nt, a, "value")          /* `(s = +"b")` answers it */
+              : a;
+  int mut = comp_ntype(g->c, a) == TY_STRBUF ||
+            (v >= 0 && (comp_ntype(g->c, v) == TY_STRBUF ||
+                        cr_value_or_scan_is_spstr(g, v)));
+  cr_emit_expr(g, a, b);
+  if (mut) buf_puts(b, ".to_s");
+}
+
 /* The pure Struct class a `.class` receiver instantiates, when the emitter can
    decide it statically: a `X.new(...)` call, or a local whose single write is
    one (through parentheses). Used only for the class-value RENDER of a
@@ -31092,8 +31114,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
          with `to_s`, and no argument is Ruby's default U+FFFD. */
       Buf rb; memset(&rb, 0, sizeof rb);
       if (argc == 1) {
-        cr_emit_expr(g, argv[0], &rb);
-        if (srt1 == TY_STRBUF) buf_puts(&rb, ".to_s");
+        cr_emit_str_text_arg(g, argv[0], &rb);
       } else {
         buf_puts(&rb, "\"\\uFFFD\"");
       }
@@ -34954,7 +34975,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       buf_puts(b, "sp_mut_chomp_b(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
-      cr_emit_str_append_arg(g, argv[0], b);
+      cr_emit_str_text_arg(g, argv[0], b);
       buf_puts(b, ")");
       return 1;
     }
@@ -41745,7 +41766,7 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     buf_puts(b, "sp_mut_chomp_b(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
-    cr_emit_expr(g, argv[0], b);
+    cr_emit_str_text_arg(g, argv[0], b);
     buf_puts(b, ")");
     return;
   }
@@ -55171,6 +55192,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  n = sp_utf8_scrub(old, rep)\n"
     "  s.replace(n) if n != old\n"
     "  s\n"
+    "end\n"
+    /* A slot the analyzer types as the mutable String but Crystal declares
+       nilable (`@s : String | SpStr?`, no `initialize` write) is the UNION as
+       seen by the overload resolver, so it needs the same fallback arm
+       `sp_mut_chomp_b` carries: the handle rewrites in place, anything else
+       answers nil. The typed overload stays more specific, so every call the
+       arm already emitted resolves exactly as before. */
+    "def sp_str_scrub_bang(s, rep : String) : SpStr?\n"
+    "  s.is_a?(SpStr) ? sp_str_scrub_bang(s, rep) : nil\n"
     "end\n");
   if (g.uses_str_scrub_bang && (g.has_freeze_call || g.uses_frozen_error))
     buf_puts(&b,

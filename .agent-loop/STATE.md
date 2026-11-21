@@ -2,8 +2,38 @@
 
 claim: pass=2168 diff=34 exitdiff=2 buildfail=104 refused=6851 measured=20261121-030624
 
-Last updated: 2026-11-21 (**phase n26 — a `String +` on the shared handle
-answers a fresh String; the in-place bang block sees its receiver**, +1 PASS):
+Last updated: 2026-11-21 (**phase n27 — the `chomp!` separator and the `scrub!`
+replacement are their TEXT**, +1 PASS): `test_string_chomp_scrub_rebind` was the
+last member of the `String, not SpStr` BUILDFAIL family that closes without a
+parked model, and it needed TWO pieces, each hand-patch-proved necessary
+(`experiments/2026-11-21-chomp-scrub-text-arg.md`). (a) Ruby converts a `chomp!`
+separator and a `scrub!` replacement with `to_str` and keeps only their TEXT, so
+a shared handle hands one over with `to_s`; the analyzer types the BINDING
+(`s.scrub!(s = +"x")`) as the String its value reads, so the emission handed the
+helper the `SpStr`. `sp_mut_chomp_b`'s untyped arm makes that a CRASH, not a
+wrong answer: with `other : SpStr` no typed overload matches, so
+`s.is_a?(SpStr) ? sp_mut_chomp_b(s, other) : nil` selects ITSELF — the probe
+builds and dies with `Stack overflow`, rc=11 — and only this program reaches it
+(the other 28 `chomp!`/`scrub!` programs pass literals). `cr_emit_str_text_arg`
+now emits `to_s` when the value is (or may be) the buffer, asking the emitter's
+own predicate THROUGH the binding's value; that look-through is deliberately
+local, because `cr_value_is_spstr` also feeds the `String | SpStr` parameter
+marking, n26's `+` routing and the `dup`-to-SpStr gates. (b) the ivar form's
+receiver is `@s : String | SpStr?` (no `initialize` write), so
+`sp_str_scrub_bang` gained the fallback arm `sp_mut_chomp_b` already carries; the
+typed overload stays more specific, so no existing call re-resolves. Target
+byte-identical to CRuby on all ten lines; manifest delta exactly 3 rows (the
+target plus the two `sp_str_scrub_bang` users the gated prelude re-hashes, all
+hash changes, 0 emit↔refuse, totals unchanged so no whole-corpus re-hash); all
+29 `chomp!`/`scrub!` programs re-ran: 9 PASS / 20 REFUSED, the target the single
+transition, **0 baseline-PASS regressions**. HEAD reads **PASS 2,175 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 99 / REFUSED 6,849 expected**. Gate green: agree=129
+refuse=16 diverge=0, manifest 2,310 emitted / 9,159, inventory clean at 34 rows.
+`scrub!`'s BLOCK form stays refused — no corpus program asks for it.
+
+Earlier (2026-11-21, phase n26, superseded by the phase above and in
+`docs/internals/crystal-backend.md`): **a `String +` on the shared handle
+answers a fresh String; the in-place bang block sees its receiver** (+1 PASS):
 the `String, not SpStr` BUILDFAIL family was triaged over ALL 104 baseline
 BUILDFAIL programs (emit each, `crystal build --no-codegen`, record the
 compiler's first error) in
@@ -4521,77 +4551,71 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**,
 	`crystal_corpus_gate.sh` PASSes with 0 regressions, the inventory is clean at
 	34 rows (28 structural, 6 environmental, 0 fixable) and `claim:` stamps
-	`measured=20261121-030624`. Phases n23–n26 landed after it, so **HEAD reads
-	PASS 2,174 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 100 / REFUSED 6,849** and the
-	next run confirms exactly that (n23 +1 PASS; n24 +3 PASS and two
-	BUILDFAIL→REFUSED; n25 +1 PASS; n26 +1 PASS,
-	`test_inline_block_operands_not_held` BUILDFAIL→PASS). The gate corroborates
-	the refused side independently: its emission manifest reads 9,159 programs,
-	**2,310 emitted, 6,849 refused**, and 2,310 = 2,174 + 34 + 2 + 100 exactly;
-	the PASS/BUILDFAIL split is arithmetic on per-program transitions the corpus
-	harness measured. **n26 re-hashed EVERY emitted program** — its two
+	`measured=20261121-030624`. Phases n23–n27 landed after it, so **HEAD reads
+	PASS 2,175 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 99 / REFUSED 6,849** and the next
+	run confirms exactly that (n23 +1, n24 +3 and two BUILDFAIL→REFUSED, n25 +1,
+	n26 +1, n27 +1 `test_string_chomp_scrub_rebind` BUILDFAIL→PASS). The gate
+	corroborates the refused side independently: its emission manifest reads 9,159
+	programs, **2,310 emitted, 6,849 refused**, and 2,310 = 2,175 + 34 + 2 + 99
+	exactly; the PASS/BUILDFAIL split is arithmetic on per-program transitions the
+	corpus harness measured. **n26 re-hashed EVERY emitted program** — its two
 	`SpStr#sub!`/`#gsub!` block overloads live in the unconditional runtime
-	prelude — so the driver's next run must be FULL: the delta cache is stale for
-	all 2,310 emitted programs (precedent: phases n577 and n886).
+	prelude — so the driver's next run must still be FULL: the delta cache is stale
+	for all 2,310 emitted programs (precedent: phases n577 and n886). n27's own
+	manifest delta is 3 rows and does NOT re-hash the corpus.
 
-	ASSIGNED (cheapest first, from the n26 triage in
-	`experiments/2026-11-21-string-not-spstr-triage.md`, which names the first
-	real obstacle of all 104 baseline BUILDFAIL programs):
+	ASSIGNED (cheapest first):
 
-	(1) the cheapest named rung left of the `String, not SpStr` family:
-	`test_string_chomp_scrub_rebind` wants three `SpStr#scrub!` forms the runtime
-	lacks — the no-block/no-arg form, the BLOCK form (which must yield each
-	NON-UTF-8 BYTE RUN, not each byte, and answer the receiver), and the form
-	whose replacement is a mutable String (Ruby installs the replacement's TEXT;
-	the existing `sp_str_scrub_bang(s, rep : String)` is the shape to widen, and
-	Ruby returns the RECEIVER). Size it FIRST: the same program's next seam is
-	the maybe-nil `String | SpStr | Nil` ivar receiver (`@s.chomp!` after a
-	`@s = nil` branch) that the emitter does not assert, so it pays only if both
-	pieces land together — otherwise record it and take (2).
-	(2) the attr-writer / ivar `String | SpStr` widening family —
-	`test_share_stub_raise_target_handle`,
-	`test_attr_assign_value_overridden_writer`: a base-class ivar slot written
-	through an OVERRIDE's setter must widen to `String | SpStr` AND the
-	override's generated writer must widen. Carry n742's measured trap: the
-	half-open form gave BUILDFAIL→CRASH because Crystal bound the un-widened
-	override — widen both classes' slots and both writers in ONE step, and keep
-	the refusal for a program whose class answers the value. An ungated version
-	of the same widening converts many PASSes into refusals (n13's measurement:
-	24 programs), so gate on the setter/reader pair the programs actually use.
-	(3) the parked models are NOT this family's item: the container-store
-	identity rung (`test_array_const_aset_reaches_no_user_aset`,
+	(1) the attr-writer / ivar `String | SpStr` widening family — the last
+	`String, not SpStr` BUILDFAILs that name a concrete mechanism:
+	`test_share_stub_raise_target_handle`, `test_attr_assign_value_overridden_writer`.
+	A base-class ivar slot written through an OVERRIDE's setter must widen to
+	`String | SpStr` AND the override's generated writer must widen. Carry n742's
+	measured trap: the half-open form gave BUILDFAIL→CRASH because Crystal bound
+	the un-widened override — widen both classes' slots and both writers in ONE
+	step, and keep the refusal for a program whose class answers the value. An
+	ungated version of the same widening converts many PASSes into refusals (n13's
+	measurement: 24 programs), so gate on the setter/reader pair the programs
+	actually use. Size it FIRST with the cheap triage (emit, `crystal build
+	--no-codegen`) over the ~99 baseline BUILDFAIL population; the family table in
+	`experiments/2026-11-21-string-not-spstr-triage.md` is now stale by five
+	phases (n23–n27 each closed a member).
+	(2) the parked models are NOT this family's item, and each remaining member of
+	the family wants one of them: the container-store identity rung
+	(`test_array_const_aset_reaches_no_user_aset`,
 	`test_hash_each_value_into_mutable_string_param`), the emitted-union member
 	list (`test_strarray_push_handle_gc`,
-	`test_string_boxed_local_iterator_element`, `test_srange_step_enum_roots`)
-	and the boxed-container / class-value model (`test_user_eq_hash_operand`).
-	If (1) and (2) both turn out to need one of them, park them in BLOCKERS with
-	their cheapest unblock and take the next item from
-	`scripts/crystal_buildfail_survey.sh <run>` / `scripts/crystal_obstacle_survey.sh`.
-	(4) the big buckets are each a parked model — re-survey before picking one
-	(the 2026-11-21 histogram over 2,372 programs: 525 "method 'X' is not in the
-	Crystal subset", 186 exception-catch mapping, 167 poly/unknown ivars, 81
-	lambda/proc, 79 pattern matching, 65 immutable-String `<<`, 63 class-body
-	statements, 60 int64 overflow, 48 keyword-hash-in-positional-position). The
-	BUILDFAIL count is now ~100 and almost all of it is singletons: work a
-	family, not a test.
+	`test_string_boxed_local_iterator_element`, `test_srange_step_enum_roots`), the
+	boxed-container / class-value model (`test_user_eq_hash_operand`). If (1) also
+	turns out to need one, park it in BLOCKERS with its cheapest unblock and take
+	the next item from `scripts/crystal_buildfail_survey.sh <run>` /
+	`scripts/crystal_obstacle_survey.sh`.
+	(3) the big buckets are each a parked model — re-survey before picking one (the
+	2026-11-21 histogram over 2,372 programs: 525 "method 'X' is not in the Crystal
+	subset", 186 exception-catch mapping, 167 poly/unknown ivars, 81 lambda/proc,
+	79 pattern matching, 65 immutable-String `<<`, 63 class-body statements, 60
+	int64 overflow, 48 keyword-hash-in-positional-position). The BUILDFAIL count is
+	now ~99 and almost all of it is singletons: work a family, not a test.
 
 	DEAD, measured so it is not picked again: gating `sp_ruby_class_name` — every
-	emitted program references it (its own def, the unconditional `sp_box_send`
-	`<<` arm, `sp_class_of`/`sp_class_of_exc`), so the prize is 0 PASS.
-	`"abc".count(<union>)`: `sp_count0`'s String/SpStr arm has no program to fire
-	on — 0 of the BUILDFAIL population mentions `count` — so it stays latent.
-	`test_string_chomp_scrub_rebind`'s `chomp!` halves already work (n448's
-	`sp_mut_insert` ring and n451's friends) — its FIRST build error is the
-	`scrub!` argument, and only that surface plus the maybe-nil ivar receiver are
-	left. And the `+` seam is CLOSED (n26): a possibly-mutable `+` now routes
-	through `sp_str_plus`, and `test_inline_block_operands_not_held` was the only
-	program whose first build error was `String#+`.
+	emitted program references it, so the prize is 0 PASS. `"abc".count(<union>)`:
+	`sp_count0`'s String/SpStr arm has no program to fire on. `scrub!`'s BLOCK form:
+	no corpus program asks for it (n27), and the frozen variants need no fallback
+	arm because `cr_recv_is_frozen_string` proves a non-nilable receiver. The
+	`String#+` seam is CLOSED (n26) and `test_string_chomp_scrub_rebind` was the
+	last `chomp!`/`scrub!` BUILDFAIL (n27).
 
-	The cadence is set by this step: four emitter commits (n23, n24, n25, n26)
-	have landed since `20261121-030624`; the driver measures again after ~10
-	emitter commits or 20h and forces a FULL run at 168h — and n26's whole-corpus
-	re-hash forces FULL now anyway (a delta run would re-serve 2,310 stale
-	verdicts).
+	LIVE TRAP for any new call site of the shared-string helpers: an `SpStr` passed
+	to `sp_mut_chomp_b`'s untyped arm is a **stack overflow** (the arm re-selects
+	itself — measured, `Stack overflow` rc=11), because no typed overload takes an
+	SpStr `other`. Always route such an argument through `cr_emit_str_text_arg`
+	(Ruby wants its TEXT). Same for `sp_str_scrub_bang`, whose new fallback is
+	receiver-only.
+
+	The cadence is set by this step: five emitter commits (n23–n27) have landed
+	since `20261121-030624`; the driver measures again after ~10 emitter commits or
+	20h and forces a FULL run at 168h — and n26's whole-corpus re-hash forces FULL
+	now anyway (a delta run would re-serve 2,310 stale verdicts).
 
 	Ten harness traps worth carrying: the compiler must stay in `bin/` (a copy
 	elsewhere answers `builtins/enumerable.rb not found beside the compiler` and
@@ -4604,24 +4628,24 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	a whole-prelude edit must be checked for a duplicate def — Crystal accepts two
 	identical top-level defs silently, so verify `grep -c '^def <helper>'` is 0 or
 	1 across the emitted set, as n22 did; and re-baselining is `cp
-	<run>/results.txt test/crystal_corpus_baseline.txt` ONLY after checking the
-	key column is identical (`diff <(awk '{print $2}' both)`) — a key-order change
+	<run>/results.txt test/crystal_corpus_baseline.txt` ONLY after checking the key
+	column is identical (`diff <(awk '{print $2}' both)`) — a key-order change
 	would silently rewrite thousands of rows. A sixth, caught at n23: after an
 	emitter edit the subset must be run against a REBUILT `bin/spinel` — a subset
-	that ran before `make` reports the OLD verdict (it showed the target still
-	BUILDFAIL and the new arm as "not firing"). A seventh, from n24: the emission
-	manifest records a refusal as a `-` row, so a CHANGED row in its diff is an
-	emit↔refuse transition as easily as a hash change — classify the field (`-`
-	or a digest) before counting re-emissions. An eighth: a rung that CLAIMS a
-	method name takes that name out of the subset allowlist's way, so every
-	operand the new arm declines must be refused where the arm declined, or the
-	call goes out verbatim and previously-refused programs turn into BUILDFAILs
-	(n24 measured two of them that way). A ninth, from n25: hand-emitting a `.cr`
-	for a probe wants `bin/spinel --target crystal prog.rb -S > prog.cr` with
-	stderr kept OUT of the file — the `[spinel-crystal] classes=… unsupported=…`
-	summary goes to stderr, and `2>&1` pastes it onto the first line so `crystal
-	build` dies on `unexpected token: "classes"` and looks like an emitter bug. A
-	tenth, from n26: to triage a BUILDFAIL population cheaply, emit each program
-	and run `crystal build --no-codegen` (8 jobs over 104 programs ≈ 3 minutes,
-	no executable, no CRuby run) — the compiler's own error text names the real
-	obstacle, which is how the family table was built.
+	that ran before `make` reports the OLD verdict. A seventh, from n24: the
+	emission manifest records a refusal as a `-` row, so a CHANGED row in its diff
+	is an emit↔refuse transition as easily as a hash change — classify the field
+	(`-` or a digest) before counting re-emissions. An eighth: a rung that CLAIMS a
+	method name takes that name out of the subset allowlist's way, so every operand
+	the new arm declines must be refused where the arm declined, or the call goes
+	out verbatim and previously-refused programs turn into BUILDFAILs (n24 measured
+	two). A ninth, from n25: hand-emitting a `.cr` for a probe wants
+	`bin/spinel --target crystal prog.rb -S > prog.cr` with stderr kept OUT of the
+	file (`2>&1` pastes the `classes=… unsupported=…` summary onto line 1 and
+	`crystal build` dies on `unexpected token: "classes"`). A tenth, from n26: to
+	triage a BUILDFAIL population cheaply, emit each program and run `crystal build
+	--no-codegen` (8 jobs over ~100 programs ≈ 3 minutes, no executable, no CRuby
+	run) — the compiler's own error text names the real obstacle. An eleventh, from
+	n27: an `is_a?`-narrowing generic overload RE-SELECTS ITSELF when its other
+	argument matches no typed overload — the build succeeds and the binary dies
+	with `Stack overflow`, so a probe must RUN, not only build.
