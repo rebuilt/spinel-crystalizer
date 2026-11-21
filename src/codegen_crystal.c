@@ -21967,7 +21967,17 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
          /* A method call may emit a nilable result (`def own; @own; end` with
             `@own : String?`) even when the analyzer types it String; the
             helper handles both the String and the nil case. */
-         nt_kind(g->nt, argv[0]) == NK_CallNode)) {
+         nt_kind(g->nt, argv[0]) == NK_CallNode ||
+         /* An operand the ANALYZER types String but the EMITTER spells as the
+            shared-mutable buffer. Crystal's `String#+` refuses an SpStr
+            argument at COMPILE time, and `SpStr#+` answers the BUFFER where
+            Ruby's `+` answers a fresh String -- which is also what an inlined
+            block body needs (`s.gsub!("b") { |m| t + m }` types its block
+            `String -> String`). The helper answers a String for both
+            spellings, and Ruby's `+` never returns the receiver, so no
+            identity is lost. */
+         cr_value_is_spstr(g, argv[0]) || cr_read_is_spstr(g, argv[0]) ||
+         cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv))) {
       g->uses_str_plus = 1;
       buf_puts(b, "sp_str_plus(");
       cr_emit_recv(g, recv, b);

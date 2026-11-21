@@ -26310,3 +26310,71 @@ gap store (its `b[4] = 1`), so it stays refused; and the other thirteen refused
 `uniq!` programs each stop on an unrelated first obstacle (`Array#insert` past
 the end, a poly/unknown ivar, `respond_to?` on a builtin, a stored blockless
 `Enumerator`, an `__enum_*` desugar call).
+
+## Phase n26 (2026-11-21): a `String +` on the shared handle answers a fresh String; the in-place bang block sees its receiver (+1 PASS)
+
+The assignment was to name the real obstacle of the `String, not SpStr`
+BUILDFAILs before landing anything. All 104 baseline BUILDFAIL programs were
+emitted with the current compiler and run through `crystal build --no-codegen`
+(no executable, no CRuby, ~3 min at 8 jobs), and the compiler's own first error
+was recorded per program — `experiments/2026-11-21-string-not-spstr-triage.md`
+carries the table. Six programs name an SpStr argument at all; four of them want
+a parked model (the container-store identity rung, the emitted-union member list,
+the boxed-container/class-value model), one is a five-seam program, and exactly
+one — `test/inline_block_operands_not_held.rb` — is closable now. It has two
+seams, each proved necessary by hand-patching the emitted file: the `+`-only
+patch still differed from CRuby, and the two together answer it byte-identically.
+
+Seam one is the `+` gate. It required the RECEIVER's analyzer kind to be
+`TY_STRING`, and in this program the block parameter is `m` three times over in
+one scope, so its kind is the union the third `gsub!` site contributes and the
+arm declined: `m__bp19 + t` went out verbatim against a `String#+(other : self)`
+that has no SpStr overload. The arm now also fires when EITHER operand is
+emitted as the shared-mutable buffer (`cr_value_is_spstr` / `cr_read_is_spstr`),
+so the block parameter's static kind no longer decides. It routes through the
+existing `sp_str_plus`, which answers a fresh `String` for a String and for an
+SpStr alike — exactly Ruby's `String#+`, which never answers the receiver, so
+nothing that should keep a handle is asked to. `(t + m) + t` in the second block
+shows the nested form: both `+` nodes go through the helper, and the result stays
+a `String`, which is also what the inlined block body needs (Crystal restricts
+`SpStr#gsub!`'s block to `String -> String`).
+
+Seam two is a real wrong answer in the shared buffer, not a typing error:
+
+```crystal
+@io.clear; @io << old.gsub(pat) { |m| block.call(m) }   # before
+n = old.gsub(pat) { |m| block.call(m) }                 # after
+@io.clear; @io << n
+```
+
+Crystal evaluates `@io.clear` first, so the block ran against an ALREADY-EMPTIED
+receiver: `u = +"pq"; u.gsub!(/q/) { u.size.to_s + m + t }` read `u.size` as `0`
+and printed `p0qXY` where CRuby prints `p2qXY`. Ruby builds the whole replacement
+string and installs it at the END, so a block that reads (or even mutates) the
+receiver sees it as it was; the reorder is that rule. The same shape had been
+accepted for `concat` for the same reason, and both bang forms now read alike.
+
+PASS count: **PASS 2,174 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 100 / REFUSED
+6,849 expected** (+1: `test_inline_block_operands_not_held` BUILDFAIL→PASS,
+byte-identical to CRuby on all four lines). The two `SpStr` bang overloads live
+in the unconditional runtime prelude, so the emission manifest re-hashes for
+EVERY emitted program (2,310 rows changed, 2,310 emitted / 9,159, 6,849 refused)
+and **0 emit<->refuse transitions**: the driver's next run must be FULL, and it
+re-baselines (the precedent is phases n577 and n886, both whole-prelude edits).
+The affected population — every corpus program mentioning `sub!`/`gsub!` (153)
+plus every program emitting `sp_str_plus(` (107), 160 distinct — re-ran through
+the corpus harness against the rebuilt compiler: 114 PASS, 4 BUILDFAIL, 2 DIFF,
+40 REFUSED, the single transition the target, **0 baseline-PASS regressions**.
+Gate green: agree=129 refuse=16 diverge=0, manifest 2,310 emitted / 9,159,
+inventory clean at 34 rows.
+
+Residual, named so the family is not re-triaged:
+`test_array_const_aset_reaches_no_user_aset` and
+`test_hash_each_value_into_mutable_string_param` want container STORE identity (a
+value that keeps its handle through `[]=`), `test_strarray_push_handle_gc`,
+`test_string_boxed_local_iterator_element` and `test_srange_step_enum_roots` want
+the emitted-union member list, `test_user_eq_hash_operand` wants the
+boxed-container/class-value model, `test_share_stub_raise_target_handle` and
+`test_attr_assign_value_overridden_writer` want the base/override attr-writer
+widening (iteration 742's measured CRASH trap), and `test_string_chomp_scrub_rebind`
+wants `SpStr#scrub!`'s replacement forms on top of a maybe-nil ivar receiver.

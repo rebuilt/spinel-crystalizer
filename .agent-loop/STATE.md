@@ -2,8 +2,34 @@
 
 claim: pass=2168 diff=34 exitdiff=2 buildfail=104 refused=6851 measured=20261121-030624
 
-Last updated: 2026-11-21 (**phase n23 — an Array read coerces a `to_int` index;
-a singleton renders its host's name**, +1 PASS): the adoption's recorded
+Last updated: 2026-11-21 (**phase n26 — a `String +` on the shared handle
+answers a fresh String; the in-place bang block sees its receiver**, +1 PASS):
+the `String, not SpStr` BUILDFAIL family was triaged over ALL 104 baseline
+BUILDFAIL programs (emit each, `crystal build --no-codegen`, record the
+compiler's first error) in
+`experiments/2026-11-21-string-not-spstr-triage.md`; exactly one member closes
+without a parked model. `test/inline_block_operands_not_held.rb` had two seams,
+each hand-patch-proved necessary: `+` between two possibly-mutable Strings is
+emitted through `sp_str_plus` whenever EITHER operand is the shared buffer
+(`cr_value_is_spstr`/`cr_read_is_spstr`) — Crystal's `String#+` has no SpStr
+overload and `SpStr#+` answers the BUFFER where Ruby's `+` answers a fresh
+String, which is also what an inlined block body needs (Crystal restricts
+`SpStr#gsub!`'s block to `String -> String`) — and `SpStr#sub!`/`#gsub!` now
+build the replacement BEFORE `@io.clear; @io << n`, because Crystal ran the block
+against an already-emptied receiver: `u = +"pq"; u.gsub!(/q/) { u.size.to_s + .. }`
+printed `p0qXY` where CRuby prints `p2qXY`. Target byte-identical to CRuby; the
+bang overloads sit in the unconditional prelude so the manifest re-hashes for all
+2,310 emitted programs (0 emit<->refuse transitions; precedent n577/n886) and the
+driver's next run must be FULL. The 160-program affected population (`sub!`/
+`gsub!` mentions plus the `sp_str_plus(` emitters) re-ran through the corpus harness:
+114 PASS / 4 BUILDFAIL / 2 DIFF / 40 REFUSED with **0 baseline-PASS regressions**
+and exactly the target as transition. HEAD reads **PASS 2,174 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 100 / REFUSED 6,849 expected**. Gate green: agree=129
+refuse=16 diverge=0, manifest 2,310 emitted / 9,159, inventory clean at 34 rows.
+Recorded in `experiments/2026-11-21-string-not-spstr-triage.md`.
+
+Earlier (2026-11-21, phase n23, superseded by the phase above and in
+`docs/internals/crystal-backend.md`): **phase n23 — an Array read coerces a `to_int` index; the adoption's recorded
 exposure `test_unreferenced_class_beside_used_class` emitted
 `[10, 20, 30, 40, 50][ch]?` where `Child#to_int` answers 4, and Crystal rejects
 that ARGUMENT at COMPILE time (`expected argument #1 to 'Array(Int64)#[]?' to be
@@ -4489,71 +4515,85 @@ manifest 2,204 emitted / 9,159, inventory 32 rows, ledger agree=118 refuse=17
 diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
-
 ## NEXT
 	Status: RUNNING — the ledger is CURRENT. `20261121-030624` (FULL, head
 	`ed774b90e`, 9,159 programs) is the ADOPTED baseline: `test/crystal_corpus_baseline.txt`
 	reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**,
 	`crystal_corpus_gate.sh` PASSes with 0 regressions, the inventory is clean at
 	34 rows (28 structural, 6 environmental, 0 fixable) and `claim:` stamps
-	`measured=20261121-030624`. Phases n23, n24 and n25 landed after it, so
-	**HEAD reads PASS 2,173 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 101 / REFUSED
-	6,849** and the next run confirms exactly that (n23 +1 PASS; n24 +3 PASS and
-	two BUILDFAIL→REFUSED; n25 +1 PASS, `test_array_set_ops_large` REFUSED→PASS,
-	its manifest delta exactly that one program, the 20-program `uniq!` set
-	re-run with 0 regressions). The gate corroborates the refused side
-	independently: its emission manifest reads 9,159 programs, **2,310 emitted,
-	6,849 refused** = 6,851 − 2 (n24's refusals) + 1 (n25's refusal lifted), and
-	the inventory is clean at 34 rows; the PASS/BUILDFAIL split is arithmetic on
-	per-program transitions the corpus harness measured, so the next run is what
-	confirms it.
+	`measured=20261121-030624`. Phases n23–n26 landed after it, so **HEAD reads
+	PASS 2,174 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 100 / REFUSED 6,849** and the
+	next run confirms exactly that (n23 +1 PASS; n24 +3 PASS and two
+	BUILDFAIL→REFUSED; n25 +1 PASS; n26 +1 PASS,
+	`test_inline_block_operands_not_held` BUILDFAIL→PASS). The gate corroborates
+	the refused side independently: its emission manifest reads 9,159 programs,
+	**2,310 emitted, 6,849 refused**, and 2,310 = 2,174 + 34 + 2 + 100 exactly;
+	the PASS/BUILDFAIL split is arithmetic on per-program transitions the corpus
+	harness measured. **n26 re-hashed EVERY emitted program** — its two
+	`SpStr#sub!`/`#gsub!` block overloads live in the unconditional runtime
+	prelude — so the driver's next run must be FULL: the delta cache is stale for
+	all 2,310 emitted programs (precedent: phases n577 and n886).
 
-	ASSIGNED (cheapest first, from the n25 frontier):
+	ASSIGNED (cheapest first, from the n26 triage in
+	`experiments/2026-11-21-string-not-spstr-triage.md`, which names the first
+	real obstacle of all 104 baseline BUILDFAIL programs):
 
-	(1) the four `String, not SpStr` BUILDFAILs n23 left, plus
-	`test_user_eq_hash_operand` (`'Expect.new' to be SpValue, not
-	Hash(String, String)`) and `test/strarray_push_handle_gc` (three seams): all
-	want the parked mutable-String VALUE model, so NAME EACH ONE'S REAL OBSTACLE
-	before picking — the n24/n25 pattern is that the named family hides a second,
-	unrelated seam (`test_uniq_bang_block_result` is the same lesson: it also
-	wants the nil-extension gap store, so lifting the `uniq!` refusal bought it
-	nothing).
-	(2) the Array set operations are done for every shape the fold can type;
-	what is left is one named rung each, not set-operation work: a NON-array
-	operand wants Ruby's `to_ary` protocol (probed — every set op raises
-	`no implicit conversion of <Class> into Array`;
-	`test_array_setop_variadic_mixed_kinds`, `test_array_set_ops_poly_operand`,
-	the latter also caught by the `def as` refusal), a union-typed operand wants
-	the parked emitted-union member list, and `test_array_setop_splat` wants
-	keyword/rest parameters. `test_array_set_ops_large` is PASS since n25.
-	(3) Crystal rejects `def` of any of its pseudo-methods; n24 named `as`/`as?`
-	beside the existing `!`. MEASURED DEAD TODAY (n25): no corpus program defines
-	`previous_def`, `uninitialized` or `readlib` (`grep -l 'def
-	previous_def\|def uninitialized\|def readlib' test/*.rb` is empty), so that
-	refusal buys 0 BUILDFAIL→REFUSED until a program needs it — add it only
-	alongside a program that pays for it.
-	(4) the big buckets are each a parked model — re-survey with
-	`scripts/crystal_obstacle_survey.sh` before picking one (the 2026-11-21
-	histogram over 2,372 programs: 525 "method 'X' is not in the Crystal subset",
-	186 exception-catch mapping, 167 poly/unknown ivars, 81 lambda/proc, 79
-	pattern matching, 65 immutable-String `<<`, 63 class-body statements, 60
-	int64 overflow, 48 keyword-hash-in-positional-position). The BUILDFAIL count
-	is now 101 and almost all of it is singletons: work a family, not a test.
+	(1) the cheapest named rung left of the `String, not SpStr` family:
+	`test_string_chomp_scrub_rebind` wants three `SpStr#scrub!` forms the runtime
+	lacks — the no-block/no-arg form, the BLOCK form (which must yield each
+	NON-UTF-8 BYTE RUN, not each byte, and answer the receiver), and the form
+	whose replacement is a mutable String (Ruby installs the replacement's TEXT;
+	the existing `sp_str_scrub_bang(s, rep : String)` is the shape to widen, and
+	Ruby returns the RECEIVER). Size it FIRST: the same program's next seam is
+	the maybe-nil `String | SpStr | Nil` ivar receiver (`@s.chomp!` after a
+	`@s = nil` branch) that the emitter does not assert, so it pays only if both
+	pieces land together — otherwise record it and take (2).
+	(2) the attr-writer / ivar `String | SpStr` widening family —
+	`test_share_stub_raise_target_handle`,
+	`test_attr_assign_value_overridden_writer`: a base-class ivar slot written
+	through an OVERRIDE's setter must widen to `String | SpStr` AND the
+	override's generated writer must widen. Carry n742's measured trap: the
+	half-open form gave BUILDFAIL→CRASH because Crystal bound the un-widened
+	override — widen both classes' slots and both writers in ONE step, and keep
+	the refusal for a program whose class answers the value. An ungated version
+	of the same widening converts many PASSes into refusals (n13's measurement:
+	24 programs), so gate on the setter/reader pair the programs actually use.
+	(3) the parked models are NOT this family's item: the container-store
+	identity rung (`test_array_const_aset_reaches_no_user_aset`,
+	`test_hash_each_value_into_mutable_string_param`), the emitted-union member
+	list (`test_strarray_push_handle_gc`,
+	`test_string_boxed_local_iterator_element`, `test_srange_step_enum_roots`)
+	and the boxed-container / class-value model (`test_user_eq_hash_operand`).
+	If (1) and (2) both turn out to need one of them, park them in BLOCKERS with
+	their cheapest unblock and take the next item from
+	`scripts/crystal_buildfail_survey.sh <run>` / `scripts/crystal_obstacle_survey.sh`.
+	(4) the big buckets are each a parked model — re-survey before picking one
+	(the 2026-11-21 histogram over 2,372 programs: 525 "method 'X' is not in the
+	Crystal subset", 186 exception-catch mapping, 167 poly/unknown ivars, 81
+	lambda/proc, 79 pattern matching, 65 immutable-String `<<`, 63 class-body
+	statements, 60 int64 overflow, 48 keyword-hash-in-positional-position). The
+	BUILDFAIL count is now ~100 and almost all of it is singletons: work a
+	family, not a test.
 
 	DEAD, measured so it is not picked again: gating `sp_ruby_class_name` — every
 	emitted program references it (its own def, the unconditional `sp_box_send`
-	`<<` arm, `sp_class_of`/`sp_class_of_exc`), so the prize is 0 PASS. And
-	`"abc".count(<union>)`, the seam n22 measured and n23 left: `sp_count0`'s
-	String/SpStr arm has no program to fire on — 0 of the 103 BUILDFAIL programs
-	mention `count` — so it is latent, and n24 did not land it without a named
-	program. Item (3) above joins this list for today.
+	`<<` arm, `sp_class_of`/`sp_class_of_exc`), so the prize is 0 PASS.
+	`"abc".count(<union>)`: `sp_count0`'s String/SpStr arm has no program to fire
+	on — 0 of the BUILDFAIL population mentions `count` — so it stays latent.
+	`test_string_chomp_scrub_rebind`'s `chomp!` halves already work (n448's
+	`sp_mut_insert` ring and n451's friends) — its FIRST build error is the
+	`scrub!` argument, and only that surface plus the maybe-nil ivar receiver are
+	left. And the `+` seam is CLOSED (n26): a possibly-mutable `+` now routes
+	through `sp_str_plus`, and `test_inline_block_operands_not_held` was the only
+	program whose first build error was `String#+`.
 
-	The cadence is reset by this adoption: the driver measures again after ~10
-	emitter commits or 20h, and forces a FULL run at 168h; a delta run qualifies
-	because its cache key carries the toolchain fingerprint. Three emitter
-	commits (n23, n24, n25) have landed since `20261121-030624`.
+	The cadence is set by this step: four emitter commits (n23, n24, n25, n26)
+	have landed since `20261121-030624`; the driver measures again after ~10
+	emitter commits or 20h and forces a FULL run at 168h — and n26's whole-corpus
+	re-hash forces FULL now anyway (a delta run would re-serve 2,310 stale
+	verdicts).
 
-	Nine harness traps worth carrying: the compiler must stay in `bin/` (a copy
+	Ten harness traps worth carrying: the compiler must stay in `bin/` (a copy
 	elsewhere answers `builtins/enumerable.rb not found beside the compiler` and
 	every program comes out REFUSED — swap `bin/spinel` for a HEAD reference and
 	rebuild after); `crystal_corpus_delta.sh --prev DIR` with NO key list is the
@@ -4580,4 +4620,8 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	for a probe wants `bin/spinel --target crystal prog.rb -S > prog.cr` with
 	stderr kept OUT of the file — the `[spinel-crystal] classes=… unsupported=…`
 	summary goes to stderr, and `2>&1` pastes it onto the first line so `crystal
-	build` dies on `unexpected token: "classes"` and looks like an emitter bug.
+	build` dies on `unexpected token: "classes"` and looks like an emitter bug. A
+	tenth, from n26: to triage a BUILDFAIL population cheaply, emit each program
+	and run `crystal build --no-codegen` (8 jobs over 104 programs ≈ 3 minutes,
+	no executable, no CRuby run) — the compiler's own error text names the real
+	obstacle, which is how the family table was built.
