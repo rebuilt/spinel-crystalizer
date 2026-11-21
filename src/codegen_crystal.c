@@ -4821,6 +4821,81 @@ static void cr_spstr_param_prune(CrGen *g) {
   free(drop.names);
 }
 
+/* Is the ivar `iv` (spelled with its `@`) the String some call MUTATES in
+   place? Either a mutator whose receiver is the ivar read itself
+   (`def write(i, v) = @buf.setbyte(i, v)`), or one whose receiver is a local
+   bound from that read or from a zero-argument reader of the same name
+   (`w = binned.bytes; w.setbyte(1, 7)`). */
+static int cr_ivar_mutated_observed(CrGen *g, const char *iv) {
+  if (!iv) return 0;
+  const char *leaf = iv[0] == '@' ? iv + 1 : iv;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || !cr_name_is_str_mutator(n)) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0) continue;
+    if (nt_kind(g->nt, r) == NK_InstanceVariableReadNode) {
+      const char *rn = nt_str(g->nt, r, "name");
+      if (rn && sp_streq(rn[0] == '@' ? rn + 1 : rn, leaf)) return 1;
+      continue;
+    }
+    if (nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *ln = nt_str(g->nt, r, "name");
+    Scope *lsc = ln ? comp_scope_of(g->c, r) : NULL;
+    if (!lsc || !cr_local_mutated_string(g, lsc, ln)) continue;
+    for (int w = 0; w < g->nt->count; w++) {
+      if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+      const char *wn = nt_str(g->nt, w, "name");
+      if (!wn || !sp_streq(wn, ln) || comp_scope_of(g->c, w) != lsc) continue;
+      int wv = nt_ref(g->nt, w, "value");
+      if (wv < 0) continue;
+      if (nt_kind(g->nt, wv) == NK_InstanceVariableReadNode) {
+        const char *rn = nt_str(g->nt, wv, "name");
+        if (rn && sp_streq(rn[0] == '@' ? rn + 1 : rn, leaf)) return 1;
+      } else if (nt_kind(g->nt, wv) == NK_CallNode) {
+        int ac = 0;
+        call_args(g->nt, wv, &ac);
+        const char *cn = ac == 0 ? nt_str(g->nt, wv, "name") : NULL;
+        if (cn && sp_streq(cn, leaf)) return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* Does the constructor `callee` store parameter `pn` into an ivar the program
+   mutates? A fresh builtin String handed to a constructor needs the shared
+   handle only where the slot is OBSERVED through such a mutation: a slot that
+   is only read and concatenated (`P.new(@b + sep)` reading `@b` again) keeps
+   the plain String slot, whose `+` Crystal cannot type against a
+   `String | SpStr` (measured: widening it regressed that baselined PASS). */
+static int cr_ctor_param_ivar_is_mutated(CrGen *g, Scope *callee,
+                                         const char *pn) {
+  if (!callee || !pn || callee->body < 0) return 0;
+  int n = 0;
+  const int *body = nt_arr(g->nt, callee->body, "body", &n);
+  /* An endless `def initialize(b) = (@b = b)` puts the assignment itself (in
+     parentheses) where the statement list would be. */
+  int single = n > 0 ? -1 : cr_single_expr(g->nt, callee->body);
+  if (single >= 0) {
+    body = &single;
+    n = 1;
+  }
+  for (int i = 0; i < n; i++) {
+    int st = body[i];
+    if (st >= 0 && nt_kind(g->nt, st) == NK_ParenthesesNode)
+      st = cr_single_expr(g->nt, nt_ref(g->nt, st, "body"));
+    if (st < 0 || nt_kind(g->nt, st) != NK_InstanceVariableWriteNode) continue;
+    int val = nt_ref(g->nt, st, "value");
+    if (val < 0 || nt_kind(g->nt, val) != NK_LocalVariableReadNode) continue;
+    const char *vn = nt_str(g->nt, val, "name");
+    if (!vn || !sp_streq(vn, pn)) continue;
+    if (cr_ivar_mutated_observed(g, nt_str(g->nt, st, "name"))) return 1;
+  }
+  return 0;
+}
+
 static void cr_scan_spstr_params(CrGen *g) {
   NameSet locals; memset(&locals, 0, sizeof locals);
   for (int round = 0; round < 4; round++) {
@@ -4882,10 +4957,21 @@ static void cr_scan_spstr_params(CrGen *g) {
       continue;
     }
     if (!callee->pnames) continue;
+    /* Is this call site a constructor call, whose callee is the class's own
+       `initialize`? Only there does a fresh builtin String widen the parameter:
+       the object the builtin just built has no other name, and the slot the
+       initializer stores it into is the one place Ruby's shared mutation is
+       observed. A plain method's String parameter keeps its own marking rules
+       (measured: widening those too regressed nine baselined PASSes). */
+    int ctor_site = callee == cr_constructor_scope(g, nm, recv);
     for (int aa = 0; aa < argc && aa < callee->nparams; aa++) {
-      if (!cr_scan_is_spstr(g, argv[aa], &locals)) continue;
       const char *pn = callee->pnames[aa];
       if (!pn) continue;
+      /* The fresh-build admission applies only where the slot it lands in is
+         mutated (see cr_ctor_param_ivar_is_mutated). */
+      if (!cr_scan_is_spstr(g, argv[aa], &locals) &&
+          !(ctor_site && cr_call_is_fresh_str_build(g, argv[aa]) &&
+            cr_ctor_param_ivar_is_mutated(g, callee, pn))) continue;
       char key[192];
       cr_pin_scope_key(key, sizeof key, callee, pn);
       if (!nameset_has(&g->spstr_params, key)) {
@@ -20719,6 +20805,20 @@ static int cr_arg_is_index_read(CrGen *g, int id, int depth) {
   return 1;
 }
 
+/* Does this argument position take the MUTABLE-String buffer because the call is
+   a CONSTRUCTOR call whose parameter the scan marked `String | SpStr`? The
+   marking walk admits a fresh builtin String at that position only; this asks
+   the same question, so the wrap and the annotation always appear together. */
+static int cr_arg_site_is_spstr(CrGen *g, Scope *callee, int idx, int call) {
+  if (idx < 0 || call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  Scope *ini = cr_constructor_scope(g, nt_str(g->nt, call, "name"),
+                                    nt_ref(g->nt, call, "receiver"));
+  if (!ini || (callee && callee != ini)) return 0;
+  if (!ini->pnames || idx >= ini->nparams) return 0;
+  const char *pn = ini->pnames[idx];
+  return pn && cr_param_is_spstr(g, ini, pn);
+}
+
 static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, int call,
                          Buf *b) {
   if (CR_POLY_BOXED && callee && cr_param_poly(callee, idx)) {
@@ -20750,6 +20850,19 @@ static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, int call,
       buf_puts(b, ")");
       return;
     }
+  }
+  /* A fresh builtin String (`"\0" * 4`, `"a" + "b"`, `[0, 0].pack("C*")`) at a
+     CONSTRUCTOR parameter the scan spells `String | SpStr`: Ruby's answer to
+     that build is a MUTABLE object and the slot the initializer stores it into
+     models it as the shared buffer, so the argument takes the buffer's own
+     spelling. The value is fresh -- no other name holds it -- so the copy
+     `SpStr.wrap` makes is the very object the initializer receives. */
+  if (cr_arg_site_is_spstr(g, callee, idx, call) &&
+      cr_call_is_fresh_str_build(g, a)) {
+    buf_puts(b, "SpStr.wrap(");
+    cr_emit_expr(g, a, b);
+    buf_puts(b, ")");
+    return;
   }
   if (cr_is_multiline_ctl(nt_kind(g->nt, a)) || cr_node_is_blockcall(g, a)) {
     buf_puts(b, "(");

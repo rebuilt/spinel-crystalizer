@@ -25725,3 +25725,58 @@ than column, and the unchanged parked immutable-String element model.
 HEAD reads **PASS 2,161 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
 6,854** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
 `experiments/2026-11-20-spstr-push-into-typed-array.md`.
+
+## Phase n15: the fresh String crosses a constructor argument (1 PASS, 2026-11-20)
+
+Phase n12 named the two `setbyte`-sole refusals that needed the fresh builtin
+String to leave its local: `test_reader_alias_takes_handle`
+(`Binned.new("\0" * 4)`, then `w = binned.bytes; w.setbyte(1, 7)`) and
+`test_shared_handle_arg_keeps_object` (`Owner.new("\0" * 4)`, then
+`def write(i, v) = @buf.setbyte(i, v)`). Both build the String with a builtin and
+hand it straight to `.new`, so the only name it ever gets is the ivar slot. The
+parameter was not marked, so `@bytes = bytes` stored a copy, the mutation went
+into a Crystal `String` nobody read back, and both were refused.
+
+Admitting n12's `cr_call_is_fresh_str_build` in `cr_scan_spstr_params`'s
+call-site walk is one line — and the first measurement showed why it is not the
+right one: admitting it wherever a parameter mark propagates (the fixpoint that
+also marks forwarding parameters) moves **58 programs** and regresses **nine
+baselined PASSes** (`byref_param_name_group`, `frozen_nul_literal_cache`,
+`gc_root_call_args`, `gc_root_heap_param`, `poly_gc`, `op_method_shift`,
+`poly_recv_default_value_type`, `regex_globals_saved_frame_gc`, plus a second
+target), because a parameter whose callee merely passes the value along gets its
+`String | SpStr` spelling at every instantiation and breaks the concrete one.
+The admission is therefore pinned to the one place Ruby's shared mutation is
+observed: a call whose callee is the class's own `initialize`
+(`cr_constructor_scope`), AND whose initializer stores that parameter into an
+ivar the program mutates. `cr_ctor_param_ivar_is_mutated` walks the
+constructor's statements for `@iv = param` (through the parentheses an endless
+`def initialize(b) = (@b = b)` puts around it) and `cr_ivar_mutated_observed`
+asks whether some call mutates `@iv` — directly (`@buf.setbyte(i, v)`) or
+through a local bound from that read or from a zero-argument reader of the same
+name (`w = binned.bytes; w.setbyte(1, 7)`). The second condition is what keeps
+`test_poly_recv_default_value_type` passing: `P.new(@b + sep)` stores into a `@b`
+that is only read and concatenated again, and a `String | SpStr` slot makes that
+`+` untypeable — measured, that program went PASS → BUILDFAIL before the gate
+was added. `cr_emit_arg1` wraps the argument in `SpStr.wrap` through
+`cr_arg_site_is_spstr`, which re-asks the same constructor/parameter question
+from the call node, so the wrap and the annotation can never disagree. The wrap
+is a copy, and it is the right answer precisely because the build is fresh:
+nothing else holds that object.
+
+Manifest delta is exactly TWO programs of 9,159 (2,305 → 2,307 emitted), both
+previously refused, so no baselined PASS lost its emission.
+`test_reader_alias_takes_handle` goes REFUSED → **PASS**, byte-identical to live
+CRuby (`1`, `0`): the slot carries the handle, the alias mutates it in place, and
+`sum(ctx)` reads the bytes the other object wrote.
+`test_shared_handle_arg_keeps_object` goes REFUSED → BUILDFAIL at its own,
+pre-existing next seam — `Helper.open_into(io)` with `io` an `Array(SpValue)`
+element gives `expected argument #1 to 'Array(SpValue)#<<' to be SpValue, not
+String`, and HEAD's emitted file contains the identical line and fails
+identically (the parked boxed-container `<<` model). 0 PASS regressions, no new
+DIFF, inventory clean at 34 rows. Residual: the same handle has to cross a
+byref-slot argument (part (d) of that program), which is that parked model.
+
+HEAD reads **PASS 2,162 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
+6,852** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
+`experiments/2026-11-20-fresh-string-ctor-arg.md`.
