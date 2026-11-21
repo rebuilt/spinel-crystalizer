@@ -25994,3 +25994,47 @@ HEAD reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
 6,851** — unchanged, by design. Gate green: agree=129 refuse=16 diverge=0,
 manifest 2,308 emitted / 9,159, inventory clean at 34 rows.
 `experiments/2026-11-20-nometh-receiver-name.md`.
+
+## Phase n21 (2026-11-21): the poly dispatch helpers name their receiver (0 PASS)
+
+Phase n20 measured and did not land the catch-all arms INSIDE the poly helpers:
+`sp_len_any`, `sp_count0`, `sp_strx_index`, `sp_strx_match`, `sp_split_any`,
+`sp_io_sync_assign` and the `sp_strx_any` / `sp_mul_any` / `sp_cmp_any`
+fallbacks spelled Ruby's `NoMethodError` with the Crystal class — a boxed
+`1.0.chars` answered `for an instance of Float64` and `1.count`
+`for an instance of Int64`, where CRuby 4.0.9 says `Float` and `Integer`;
+`"abc".count` reached Crystal's own `String#count`, which does not compile
+(a no-arg `Char#in?` over an untyped `of`). Counting first, as the phase asked,
+found the arms are 33 message sites in 30 helper strings and every one sits
+inside an `if (g.uses_*)` gated block, so the change costs a 175-program
+re-emission, not the whole corpus.
+
+All 33 now build their message through n20's `sp_nmethod_recv_name`.
+`sp_count0` gained the String/SpStr/Char/Bool/Range/Tuple arms CRuby measures
+(a `String` or `Symbol` raises Ruby's `ArgumentError: wrong number of
+arguments`, `[].count`/`{}.count` are the size, a `Tuple` is 1) and a definite
+`String` literal receiver's `.chars` folds to the character array. Two literal
+misspellings went with it (`Int64` where Ruby says `Integer`,
+`Regex::MatchData` where it says `MatchData`), and `Object#<=>`'s documented
+"non-comparable answers nil" was added at the one site that renders a
+comparison for two program objects, so a comparator returning `false` now
+raises like Ruby instead of being read as falsy.
+
+Two ordering bugs were caught by the subset and fixed in-turn, and are the
+lesson of the phase: the def first went out at n20's fixed position, which is
+BEFORE several gated blocks, and three baselined PASSes
+(`test_boxed_time_round_ctime`, `test_io_puts_print_binary`,
+`test_string_append_boxed_integer`) came back BUILDFAIL with `undefined method
+'sp_nmethod_recv_name' for top-level`; the helper now travels with its FIRST
+user (`cr_prelude_recv_name_def`, guarded by `recv_name_emitted`), with a
+trailing backstop for a program that only asks for it while bodies are
+emitted. That backstop, left unguarded, then moved 2,304 manifest rows instead
+of 175 — the tail must check `uses_nmethod_recv_name` like every other arm.
+
+PASS count: **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
+6,851** — unchanged, by design: every corpus site that prints one of these
+messages is inside a program that stops on a residual refusal. Manifest delta
+exactly the 175 programs; the 175-program subset run measures 158 PASS / 16
+BUILDFAIL / 1 DIFF, the status-for-status identical set HEAD gives (0 row
+moves). Gate green: agree=129 refuse=16 diverge=0, manifest 2,308 emitted /
+9,159, inventory clean at 34 rows. `experiments/2026-11-21-poly-helper-nometh-name.md`.
