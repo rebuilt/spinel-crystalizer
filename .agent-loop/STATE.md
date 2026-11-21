@@ -1,6 +1,6 @@
 # Loop state
 
-claim: pass=2165 diff=34 exitdiff=2 buildfail=107 refused=6851 measured=20261120-054418
+claim: pass=2167 diff=34 exitdiff=2 buildfail=105 refused=6851 measured=20261120-054418
 
 Last updated: 2026-11-20 (**phase n15 — the fresh String crosses a constructor
 argument**, 1 PASS): rung (1) of n12's list. `Binned.new("\0" * 4)` and
@@ -4376,61 +4376,62 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Status: RUNNING. Iteration n17 **landed the `<<` dispatch on an
-	unannotated poly def parameter** -- frontier item (1) of n16.
-	`Helper.open_into(io)` has no parameter annotation and two call sites: the
-	empty literal (emitted as the boxed `Array(SpValue).new`) and the
-	`String | SpStr` handle parameter of `h`; Crystal type-checks the def body
-	per CALL-SITE instantiation, so the body's literal `io.<<("<div>")` had to
-	compile for `Array(SpValue)`, where the element must be an SpValue, and
-	failed. The new arm (after the container-element `sp_shovel_any` arm)
-	claims a `<<` (one argument, no block, no safe-nav) whose receiver is
-	TY_POLY and a read of an UNANNOTATED parameter of the enclosing scope
-	(`cr_recv_is_poly_param`, minus the `cr_param_is_spstr` parameters -- those
-	belong to the String-mutator arms, which keep Ruby's in-place mutation;
-	the helper's String arm COPIES) with a String-ish argument
-	(TY_STRING/TY_STRBUF/`cr_value_is_spstr`), and emits
-	`sp_shovel_any(recv, arg)` behind a new `uses_shovel_any` gate: one
-	appended overload `sp_shovel_any(s : String | SpStr, v)` delegating to the
-	unconditional `sp_str_shovel` (a String/SpStr instantiation is a subtype of
-	the union restriction, so one overload covers both). Manifest delta 7
-	programs of 2,308, ALL re-run: `test_shared_handle_arg_keeps_object` and
-	`test_string_global_handle_param` BUILDFAIL->**PASS**;
-	`test_string_handle_through_mutating_callee` and
-	`test_string_narrowed_element_append` HOLD PASS; `strarray_push_handle_gc`,
-	`value_leaves_logic` and `value_leaves_rescue_modifier` stay BUILDFAIL at
-	their next seam (`value_leaves_logic` is the parked unannotated-parameter
-	widening: its `w` param is TY_POLY_ARRAY emitted unannotated and its call
-	site is a block parameter `widen_arg_array` refuses to follow -- 590/592/607).
+	Status: RUNNING. Iteration n18 **landed the method-value literal the
+	analyzer already widened** -- `test/value_leaves_rescue_modifier`'s rung,
+	which also freed its BLOCKERS canary. Four methods answer Integer arrays
+	through a rescue modifier, an `if` arm and a `return`, and the caller
+	appends a String to each: Ruby widens every array either side answers, the
+	emitter spelled the tails `Array(Int64)`, and n17's
+	`sp_shovel_any(q, "s")` type-checked `a << v` at `T = Int64`, `v : String`.
+	The upstream fix `181e415f1` had already opened the ANALYZER's widening
+	walk: it sets `Scope.ret_poly_array_pin` on each answering method and
+	stamps the value-literal `arr_want = TY_POLY_ARRAY`. The new emitter
+	helper `cr_ret_poly_lit` reads THAT pair (the literal's own stamp plus its
+	scope's pin) instead of re-walking -- the debug run proved the top-level
+	`[m1, m2, ...].each` literal is TY_POLY_ARRAY only BY INFERENCE (its
+	`arr_want` stays unknown) and boxing it would bind the block parameter to
+	an SpValue with no dispatch. A stamped, pinned, non-empty literal takes the
+	boxed carrier through the `cr_scan_array_store_boxing` arm's
+	`([sp_box(...)…] of SpValue)` spelling. No analyzer change. Manifest delta
+	3 programs of 2,308, ALL re-run: `test_value_leaves_rescue_modifier` and
+	`test_typed_array_held_into_boxed_param_store` BUILDFAIL->**PASS**;
+	`test_concat_value_unheld_receiver` (880's) re-emits and HOLDS PASS.
 	0 PASS regressions, no new DIFF, inventory clean at 34 rows. HEAD reads
-	**PASS 2,165 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,851**
+	**PASS 2,167 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,851**
 	(manifest 2,308 emitted / 9,159). Gate green: agree=129 refuse=16
-	diverge=0. Experiment: `experiments/2026-11-20-poly-param-shovel-dispatch.md`.
+	diverge=0. Experiment: `experiments/2026-11-20-ret-poly-literal-boxing.md`.
 
 	The rest of the frontier, cheapest first:
-	(1) the boxed-carrier STORE twin of n17: a String/SpStr pushed into a
-	pinned `Array(SpValue)` still needs `sp_box` + an unboxing read to keep
-	Ruby's identity (`sp_box(v : SpStr)` exists since 740 but reads answer the
-	handle, not a boxed value that unboxes back to it); prototype on the three
-	programs n17 left BUILDFAIL, and the BLOCKERS rows 2026-11-02/-03/-10
-	(the boxed-container model) name the same shape with their canaries.
+	(1) the boxed-carrier STORE twin of n17, now prototype-able on ONE program:
+	`test/strarray_push_handle_gc` is BUILDFAIL at `sp_shovel_any(x, "!")` with
+	`x : Int64 | SpStr` -- the mixed-literal element `m[0]` reaching n17's
+	arm, whose `String | SpStr` restriction rejects the Int64 union member
+	even though Ruby only ever runs the String path there. The union's
+	MEMBERS are statically known (the fresh mixed literal), so a
+	`recv.is_a?(String) || recv.is_a?(SpStr)` inline `case` (Ruby's
+	NoMethodError else arm) is the shape to probe; the parked
+	emitted-union-member rows name the same wall for unions the emitter cannot
+	see through. `value_leaves_logic` stays parked (590/592/607: its `w` param
+	is TY_POLY_ARRAY emitted unannotated and its call site is a block parameter
+	`widen_arg_array` refuses to follow).
 	(2) keyword/rest parameters (32 sole-obstacle), lambda/proc (77, the
 	literal landed at iteration 30) and pattern matching (70) -- re-survey the
 	sole-obstacle histogram first (`scripts/crystal_obstacle_survey.sh`): the
-	n16 handoff's counts predate n17 and the mutable-String ring.
+	n16 handoff's counts predate n17/n18 and the mutable-String ring.
 
 	Before any of them, the ADOPTION rules are unchanged:
 	`crystal_status.sh --check` still warns that no provenance-recorded FULL
 	run exists, so the first corpus leg from here must be FULL; the adoption
 	after it rewrites `test/crystal_corpus_baseline.txt` IN FULL (9,159 rows)
-	from a 0-regression run and should read **PASS 2,165 / DIFF 34 / EXITDIFF
-	2 / BUILDFAIL 107 / REFUSED 6,851** -- its forward rows against the
-	adopted 2,150 baseline are the FIFTEEN PASS gains of n7-n17 (n7 +1, n8 +1,
-	n10 +1, n11 +3: `issue_2996`, `issue_3127`, `issue_3128`; n12 +2:
+	from a 0-regression run and should read **PASS 2,167 / DIFF 34 / EXITDIFF
+	2 / BUILDFAIL 105 / REFUSED 6,851** -- its forward rows against the
+	adopted 2,150 baseline are the SEVENTEEN PASS gains of n7-n18 (n7 +1, n8
+	+1, n10 +1, n11 +3: `issue_2996`, `issue_3127`, `issue_3128`; n12 +2:
 	`setbyte_nul_bytes`, `bundle_string_c`; n13 +1: `string_splice_repeated_gc`;
 	n14 +2: `issue_3325_poly_str_shl_store`, `issue_3327_strbuf_push_typed_array`;
 	n15 +1: `reader_alias_takes_handle`; n16 +1: `bundle_classd_43`; n17 +2:
-	`shared_handle_arg_keeps_object`, `string_global_handle_param`), the eight
-	REFUSED->BUILDFAIL exposures of n14 still open, and its inventory rows are
-	`test_comparator_block_arity` (sort order, owed since 921)
+	`shared_handle_arg_keeps_object`, `string_global_handle_param`; n18 +2:
+	`value_leaves_rescue_modifier`, `typed_array_held_into_boxed_param_store`),
+	the eight REFUSED->BUILDFAIL exposures of n14 still open, and its inventory
+	rows are `test_comparator_block_arity` (sort order, owed since 921)
 	and `test_array_concat_typed_nil_operand` (nil-extension, already a row).

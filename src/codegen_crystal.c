@@ -7076,6 +7076,22 @@ static void cr_scan_hash_elem_key_boxing(CrGen *g) {
   }
 }
 
+/* A method-value array literal the analyzer widened: `arr_want` is the stamp
+   the widening walk leaves on the LITERAL whose value reaches a parameter an
+   element write fills with a foreign kind, and `ret_poly_array_pin` the pin on
+   the scope that answers it. Ruby widens such an array in place (the String
+   `use` appends to an Integer array is the same object the caller prints), so
+   the literal is built as the boxed carrier and every arrival boxes. The stamp
+   and the pin together exclude a literal that merely CONTAINS widened arrays:
+   `[m1, m2].each` is inferred poly but not stamped, and its elements, not the
+   outer array, take the boxes. */
+static int cr_ret_poly_lit(CrGen *g, int id) {
+  if (id < 0 || id >= g->c->node_cap || !g->c->arr_want) return 0;
+  if (g->c->arr_want[id] != TY_POLY_ARRAY) return 0;
+  Scope *sc = comp_scope_of(g->c, id);
+  return sc && sc->ret_poly_array_pin;
+}
+
 /* The callee parameter a store VALUE resolves to: `h[i] = v` stores the
    parameter `v`, and `h[i] = (x; v)` does too (a parenthesised sequence answers
    its last statement). Returns -1 when the value is not a bare parameter read. */
@@ -17708,12 +17724,13 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         return;
       }
       /* A literal the callee stores a foreign kind into (`h[i] = "y"` on an
-         Array(Int64)): Ruby widens it in place and Crystal cannot, so it takes
-         the boxed carrier the store has an overload for (cr_scan_array_store_boxing). */
+         Array(Int64)), or a method-value literal the analyzer widened
+         (cr_ret_poly_lit): Ruby widens it in place and Crystal cannot, so it
+         takes the boxed carrier the stores have overloads for. */
       {
         char ak[24];
         snprintf(ak, sizeof ak, "n%d", id);
-        if (nameset_has(&g->arr_box_lits, ak) && n > 0) {
+        if ((nameset_has(&g->arr_box_lits, ak) || cr_ret_poly_lit(g, id)) && n > 0) {
           buf_puts(b, "([");
           for (int i = 0; i < n; i++) {
             if (i) buf_puts(b, ", ");

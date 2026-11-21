@@ -25855,3 +25855,35 @@ at 34 rows.
 HEAD reads **PASS 2,165 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
 6,851** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
 `experiments/2026-11-20-poly-param-shovel-dispatch.md`.
+
+## Phase n18 (2026-11-20): the method-value literal the analyzer already widened
+
+`test/value_leaves_rescue_modifier` answers four Integer arrays through a
+rescue modifier, an `if` arm and a `return`, and the caller appends a String
+to what each method answered: Ruby widens every array either side can answer,
+where the emitter spelled the tails `Array(Int64)` and the iteration-17 arm's
+`sp_shovel_any(q, "s")` type-checked `a << v` with `T = Int64`, `v : String`.
+
+The upstream fix `181e415f1` ("Look through the rescue modifier in
+value_leaves_ex") had already opened the walk in the ANALYZER: the widening
+pass sets `Scope.ret_poly_array_pin` on each answering method and stamps the
+value-literal node `arr_want = TY_POLY_ARRAY`. A debug run showed both facts
+fire on exactly the four scopes and their ten literals — and that the
+top-level `[m1, m2, ...].each` literal is `TY_POLY_ARRAY` only BY INFERENCE
+(its `arr_want` stays unknown): boxing that one would bind the block
+parameter to an `SpValue` with no dispatch. So the emitter reads the pair of
+facts rather than re-walking: `cr_ret_poly_lit` (the literal's own `arr_want`
+stamp is `TY_POLY_ARRAY` and its enclosing scope carries
+`ret_poly_array_pin`) makes a non-empty literal take the boxed carrier,
+sharing the `cr_scan_array_store_boxing` arm's `([sp_box(...)…] of SpValue)`
+spelling. No analyzer change.
+
+Manifest delta is 3 programs of 2,308, all re-run:
+`test_value_leaves_rescue_modifier` (BUILDFAIL → **PASS**) and
+`test_typed_array_held_into_boxed_param_store` (BUILDFAIL → **PASS**);
+`test_concat_value_unheld_receiver` (iteration 880's) re-emits and HOLDS
+PASS. 0 PASS regressions, no new DIFF, inventory clean at 34 rows.
+
+HEAD reads **PASS 2,167 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED
+6,851** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
+`experiments/2026-11-20-ret-poly-literal-boxing.md`.
