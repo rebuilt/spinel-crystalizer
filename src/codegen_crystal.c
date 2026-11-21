@@ -15666,8 +15666,9 @@ static int cr_builtin_ok(const char *n) {
        decides a call:
          Array   -> sort!, sort_by!, replace, product (rewritten to
                     cartesian_product, whose Tuple answer the rewrite maps
-                    back to Ruby's Arrays); uniq! passes only at statement
-                    position (Ruby answers nil when nothing was removed)
+                    back to Ruby's Arrays); uniq! answers the receiver as a
+                    statement and nil-when-unchanged in value position, the
+                    size-tested spelling cr_emit_call_special gives it
          String  -> lines (chomp: false rewrite) and each_char (blockless
                     form maps Chars back to one-character Strings, the same
                     spelling as chars above)
@@ -39946,17 +39947,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       (sp_streq(name, "uniq") || sp_streq(name, "uniq!")) &&
       (srt == TY_POLY || srt == TY_UNKNOWN || srt == TY_POLY_ARRAY) &&
       !cr_node_is_spvalue(g, recv) && cr_recv_pin_kind(g, recv) == 0 &&
-      !cr_user_method_ok(g, name, srt, 0) &&
-      (sp_streq(name, "uniq") || !g->cur_ctx.value)) {
+      !cr_user_method_ok(g, name, srt, 0)) {
     g->uses_eql = 1;
     g->uses_uniq_eql = 1;
     if (sp_streq(name, "uniq!")) {
-      /* In place: Ruby's uniq! mutates the receiver (its nil-when-unchanged
-         VALUE is refused in value position, so a statement is the only use). */
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, ".replace(sp_uniq_eql(");
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, "))");
+      /* In place: Ruby's uniq! mutates the receiver and answers nil when it
+         removed nothing, the receiver otherwise. Removal is all uniq! does, so
+         the size says it: the value position binds the receiver once and
+         answers it against the size it had (probed against CRuby). */
+      if (g->cur_ctx.value) {
+        char tn[32], nn[32];
+        snprintf(tn, sizeof tn, "__spub%u", (unsigned)g->tmp_seq);
+        snprintf(nn, sizeof nn, "__spubn%u", (unsigned)g->tmp_seq + 1);
+        g->tmp_seq += 2;
+        buf_printf(b, "(%s = ", tn);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, "; %s = %s.size; %s.replace(sp_uniq_eql(%s)); "
+                      "%s.size == %s ? nil : %s)", tn, nn, tn, tn, tn, nn, tn);
+      } else {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".replace(sp_uniq_eql(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, "))");
+      }
     } else {
       buf_puts(b, "sp_uniq_eql(");
       cr_emit_recv(g, recv, b);
@@ -39967,9 +39980,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   /* sort!/sort_by!/replace: Crystal's Array spells them identically, and all
      three answer the receiver in both languages (probed, with the block
      comparator). Only Array receivers; sort_by! needs its block in both
-     languages. uniq! is NOT rewritten here: Ruby answers nil when nothing was
-     removed while Crystal answers the receiver, so its used value diverges --
-     it passes at statement position and is named otherwise. */
+     languages. uniq! answers nil when nothing was removed where Crystal
+     answers the receiver, so it takes the size-tested spelling below in value
+     position and the plain one as a statement. */
   if (recv >= 0 && (sp_streq(name, "sort!") || sp_streq(name, "uniq!") ||
                     sp_streq(name, "sort_by!") || sp_streq(name, "replace")) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
@@ -40015,9 +40028,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       cr_emit_block(b, g, block, 0, recv, "sort_by!");
       return 1;
     } else if (sp_streq(name, "uniq!") && g->cur_ctx.value) {
-      cr_mark_unsupported(g, id, "the value of a uniq! (Ruby answers nil when "
-                                 "nothing was removed; Crystal answers the receiver)");
-      buf_puts(b, "nil");
+      /* Ruby answers nil when the uniq! removed nothing and the receiver
+         otherwise; Crystal answers the receiver always. Removal is all uniq!
+         does, so the size says it exactly: bind the receiver once, mutate it,
+         answer it against the size it had (probed against CRuby, with and
+         without the block). A boxed/pinned carrier keeps the named refusal --
+         its elements are SpValues, and Ruby's eql? on a boxed value is the
+         parked container rung. */
+      if (argc == 0 && ty_is_array(bt) && bt != TY_POLY_ARRAY &&
+          !cr_node_is_spvalue(g, recv) && cr_recv_pin_kind(g, recv) == 0) {
+        char tn[32], nn[32];
+        snprintf(tn, sizeof tn, "__spub%u", (unsigned)g->tmp_seq);
+        snprintf(nn, sizeof nn, "__spubn%u", (unsigned)g->tmp_seq + 1);
+        g->tmp_seq += 2;
+        buf_printf(b, "(%s = ", tn);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, "; %s = %s.size; %s.uniq!", nn, tn, tn);
+        if (block >= 0) {
+          buf_puts(b, " ");
+          cr_emit_block(b, g, block, 0, recv, "uniq!");
+        }
+        buf_printf(b, "; %s.size == %s ? nil : %s)", tn, nn, tn);
+      } else {
+        cr_mark_unsupported(g, id, "the value of a uniq! (Ruby answers nil when "
+                                   "nothing was removed; Crystal answers the receiver)");
+        buf_puts(b, "nil");
+      }
       return 1;
     } else if (sp_streq(name, "replace")) {
       if (argc != 1) {

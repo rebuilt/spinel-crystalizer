@@ -26256,3 +26256,57 @@ parked emitted-union member list; and `test_array_set_ops` now refuses on its
 `def as` instead of its set operations. The turn also confirmed the driver's
 other cheap item is dead: `sp_count0`'s String/SpStr arm has no program to fire
 on — 0 of the 103 BUILDFAIL programs mention `count` — so 0 PASS.
+
+## Phase n25 (2026-11-21): `uniq!` answers nil when it removed nothing (+1 PASS)
+
+Ruby's `Array#uniq!` answers the receiver when it removed a duplicate and `nil`
+when it removed none; Crystal's answers the receiver always. The backend had
+that shape as a named refusal — `the value of a uniq! (Ruby answers nil when
+nothing was removed; Crystal answers the receiver)` — so a program that printed
+or bound the value, `p u.uniq!, u.uniq!`, was refused outright even though its
+mutation was already exact.
+
+Removal is all `uniq!` does, so the size says the answer: bind the receiver
+once, mutate it, and answer it against the size it had. Emitted INLINE, one
+temp pair per site from `g->tmp_seq`:
+
+```crystal
+p ((__spub0 = u; __spubn1 = __spub0.size; __spub0.uniq!;
+    __spub0.size == __spubn1 ? nil : __spub0), …)
+```
+
+A gated prelude HELPER was the obvious spelling and does not work: forwarding a
+received block into `Array#uniq!` loses its restriction, so Crystal rejects the
+call — `def f(a : Array, &block); a.uniq!(&block); end` then
+`f(["a","B","b"]) { |v| v.downcase }` fails with `wrong number of block
+parameters (given 1, expected 0)` at the call site (probed, Crystal 1.19.1). The
+block form works only written out at the site, and the inline form also keeps
+the prelude untouched, so no program re-emits for wanting the rung. Both
+spellings — plain and block — and the poly one below were run against CRuby
+4.0.9 in `experiments/2026-11-21-uniq-bang-value.md`.
+
+The polymorphic receiver the `sp_uniq_eql` arm already takes lost its
+statement-position-only restriction the same way: in value position it binds the
+receiver and brackets the existing `replace(sp_uniq_eql(…))` between the two
+size reads, which is Ruby's answer for an emitted element union
+(`[1, "1", 2, 1]` keeps `1, "1", 2`, then `nil`). Two receivers keep the named
+refusal: a boxed/pinned `Array(SpValue)` carrier, whose elements compare with
+Ruby's `eql?` on a boxed value — the parked container rung — and a `uniq!`
+written with arguments, which Ruby does not define. The statement-position
+spelling is untouched, so the five baselined PASS programs that call `uniq!` are
+not re-emitted by this change.
+
+PASS count: **PASS 2,173 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 101 / REFUSED
+6,849 expected** (+1: `test_array_set_ops_large` REFUSED→PASS, byte-identical to
+CRuby; it was refused by this reason alone, 4 sites). Manifest delta is exactly
+ONE row, `-` → digest for that program (2,310 emitted / 9,159, from 2,309). All
+20 corpus programs that mention `uniq!` re-ran through the corpus harness
+against the rebuilt compiler: 6 PASS, 14 REFUSED, the single transition the
+target — **0 regressions**. Gate green: agree=129 refuse=16 diverge=0, inventory
+clean at 34 rows.
+
+Residual, named: `test_uniq_bang_block_result` also wants the parked nil-extension
+gap store (its `b[4] = 1`), so it stays refused; and the other thirteen refused
+`uniq!` programs each stop on an unrelated first obstacle (`Array#insert` past
+the end, a poly/unknown ivar, `respond_to?` on a builtin, a stored blockless
+`Enumerator`, an `__enum_*` desugar call).

@@ -4496,38 +4496,42 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**,
 	`crystal_corpus_gate.sh` PASSes with 0 regressions, the inventory is clean at
 	34 rows (28 structural, 6 environmental, 0 fixable) and `claim:` stamps
-	`measured=20261121-030624`. Phases n23 and n24 landed after it, so **HEAD
-	reads PASS 2,172 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 101 / REFUSED 6,850** and
-	the next run confirms exactly that (n23 +1 PASS; n24 +3 PASS and two
-	BUILDFAIL→REFUSED, its manifest delta of 11 programs all re-run, 0
-	regressions). The gate corroborates the refused side independently (its
-	emission manifest reads 9,159 programs, 2,309 emitted, 6,850 refused, with the
-	2,309 = 2,308 + 3 newly emitted − 2 now refused) and the inventory is clean at
-	34 rows; the PASS/BUILDFAIL split is arithmetic on per-program transitions the
-	corpus harness measured, so the next run is what confirms it.
+	`measured=20261121-030624`. Phases n23, n24 and n25 landed after it, so
+	**HEAD reads PASS 2,173 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 101 / REFUSED
+	6,849** and the next run confirms exactly that (n23 +1 PASS; n24 +3 PASS and
+	two BUILDFAIL→REFUSED; n25 +1 PASS, `test_array_set_ops_large` REFUSED→PASS,
+	its manifest delta exactly that one program, the 20-program `uniq!` set
+	re-run with 0 regressions). The gate corroborates the refused side
+	independently: its emission manifest reads 9,159 programs, **2,310 emitted,
+	6,849 refused** = 6,851 − 2 (n24's refusals) + 1 (n25's refusal lifted), and
+	the inventory is clean at 34 rows; the PASS/BUILDFAIL split is arithmetic on
+	per-program transitions the corpus harness measured, so the next run is what
+	confirms it.
 
-	ASSIGNED (cheapest first, from the n24 frontier):
+	ASSIGNED (cheapest first, from the n25 frontier):
 
-	(1) the Array set operations are done for every shape the fold can type;
-	what is left of that family is one named rung each, not set-operation work:
-	a NON-array operand wants Ruby's `to_ary` protocol (probed — every set op
-	raises `no implicit conversion of <Class> into Array`;
-	`test_array_setop_variadic_mixed_kinds`, `test_array_set_ops_poly_operand`),
-	a union-typed operand wants the parked emitted-union member list,
-	`test_array_set_ops_large` wants `uniq!`'s nil answer and
-	`test_array_setop_splat` wants keyword/rest parameters.
-	(2) the remaining exposures n23 did not take —
+	(1) the four `String, not SpStr` BUILDFAILs n23 left, plus
 	`test_user_eq_hash_operand` (`'Expect.new' to be SpValue, not
-	Hash(String, String)`), the four `String, not SpStr` BUILDFAILs
-	(`test_rescue_modifier_empty_container` and three setter/constructor/hash-slot
-	sites) and `test/strarray_push_handle_gc` (three seams): all want the parked
-	mutable-String VALUE model, so name each one's real obstacle before picking.
-	(3) Crystal rejects `def` of any of its pseudo-methods. n24 named `as`/`as?`
-	(both probed, in a class body too) beside the existing `!`; `previous_def`,
-	`uninitialized` and `readlib` are the same class of build error with no
-	corpus program today, so measure before adding. Cheap and honest: such a
-	refusal turns BUILDFAILs into refusals by itself — n24 turned two
-	(`test_array_set_ops_poly_operand`, `test_str_array_uniq`).
+	Hash(String, String)`) and `test/strarray_push_handle_gc` (three seams): all
+	want the parked mutable-String VALUE model, so NAME EACH ONE'S REAL OBSTACLE
+	before picking — the n24/n25 pattern is that the named family hides a second,
+	unrelated seam (`test_uniq_bang_block_result` is the same lesson: it also
+	wants the nil-extension gap store, so lifting the `uniq!` refusal bought it
+	nothing).
+	(2) the Array set operations are done for every shape the fold can type;
+	what is left is one named rung each, not set-operation work: a NON-array
+	operand wants Ruby's `to_ary` protocol (probed — every set op raises
+	`no implicit conversion of <Class> into Array`;
+	`test_array_setop_variadic_mixed_kinds`, `test_array_set_ops_poly_operand`,
+	the latter also caught by the `def as` refusal), a union-typed operand wants
+	the parked emitted-union member list, and `test_array_setop_splat` wants
+	keyword/rest parameters. `test_array_set_ops_large` is PASS since n25.
+	(3) Crystal rejects `def` of any of its pseudo-methods; n24 named `as`/`as?`
+	beside the existing `!`. MEASURED DEAD TODAY (n25): no corpus program defines
+	`previous_def`, `uninitialized` or `readlib` (`grep -l 'def
+	previous_def\|def uninitialized\|def readlib' test/*.rb` is empty), so that
+	refusal buys 0 BUILDFAIL→REFUSED until a program needs it — add it only
+	alongside a program that pays for it.
 	(4) the big buckets are each a parked model — re-survey with
 	`scripts/crystal_obstacle_survey.sh` before picking one (the 2026-11-21
 	histogram over 2,372 programs: 525 "method 'X' is not in the Crystal subset",
@@ -4542,13 +4546,14 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	`"abc".count(<union>)`, the seam n22 measured and n23 left: `sp_count0`'s
 	String/SpStr arm has no program to fire on — 0 of the 103 BUILDFAIL programs
 	mention `count` — so it is latent, and n24 did not land it without a named
-	program.
+	program. Item (3) above joins this list for today.
 
 	The cadence is reset by this adoption: the driver measures again after ~10
 	emitter commits or 20h, and forces a FULL run at 168h; a delta run qualifies
-	because its cache key carries the toolchain fingerprint.
+	because its cache key carries the toolchain fingerprint. Three emitter
+	commits (n23, n24, n25) have landed since `20261121-030624`.
 
-	Eight harness traps worth carrying: the compiler must stay in `bin/` (a copy
+	Nine harness traps worth carrying: the compiler must stay in `bin/` (a copy
 	elsewhere answers `builtins/enumerable.rb not found beside the compiler` and
 	every program comes out REFUSED — swap `bin/spinel` for a HEAD reference and
 	rebuild after); `crystal_corpus_delta.sh --prev DIR` with NO key list is the
@@ -4571,4 +4576,8 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	method name takes that name out of the subset allowlist's way, so every
 	operand the new arm declines must be refused where the arm declined, or the
 	call goes out verbatim and previously-refused programs turn into BUILDFAILs
-	(n24 measured two of them that way).
+	(n24 measured two of them that way). A ninth, from n25: hand-emitting a `.cr`
+	for a probe wants `bin/spinel --target crystal prog.rb -S > prog.cr` with
+	stderr kept OUT of the file — the `[spinel-crystal] classes=… unsupported=…`
+	summary goes to stderr, and `2>&1` pastes it onto the first line so `crystal
+	build` dies on `unexpected token: "classes"` and looks like an emitter bug.
