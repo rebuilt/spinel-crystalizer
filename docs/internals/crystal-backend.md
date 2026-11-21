@@ -26135,3 +26135,53 @@ it validates clean at **34 rows (28 structural, 6 environmental, 0 fixable)**.
 `crystal_status.sh --check`'s two open warnings — emitter commits past the limit
 since `20261120-054418` and "no provenance-recorded full run yet" — are retired
 by this adoption's `claim: ... measured=20261121-030624` stamp.
+
+## Phase n23 (2026-11-21): an Array read coerces a `to_int` index; a singleton renders its host (+1 PASS)
+
+The adoption's recorded exposure `test_unreferenced_class_beside_used_class`
+emitted `puts([10, 20, 30, 40, 50][ch]?)` where `Child#to_int` answers 4, and
+Crystal rejected it at COMPILE time — `expected argument #1 to 'Array(Int64)#[]?'
+to be Int or Range, not Child` — so no helper could answer it from inside: the
+CALL SITE must route. `cr_index_needs_to_int` answers the question the emitter can
+answer statically (an Integer or any Range kind compiles natively; POLY and
+UNKNOWN stay with `sp_arr_at_1`, whose answer must cover the slice case; every
+other kind — a user object, Float, String, Symbol, nil, Bool, a container — names
+an argument Crystal's overload list has no entry for), and a one-argument `[]`/
+`slice` over a non-empty Array literal whose index answers yes emits
+`sp_arr_at_i(a, idx)`: `sp_slice_bang_int`'s existing `to_int`/TypeError
+coercion, negative-index rule and nil-for-a-miss, without the removal, and a
+scalar answer rather than the Array-or-element union the poly form answers because
+the kind proves no Range. `cr_index_read_stored_through` guards it like its
+sibling arm.
+
+The same program's second seam is independent, measured that way by hand-patching
+the emitted file (`experiments/2026-11-21-singleton-name-and-to-int-index.md`):
+CRuby prints `#<Single:0x… @x=1>` and Crystal printed
+`#<Single__sg_94:0x… @x=1>`, because a `def (obj).m` synthesizes an anonymous
+class and `Reference#inspect(io)` bakes `{{@type.name}}` into the text — so the
+name cannot be rewritten from outside and the existing `sp_demangle_class_name`
+strip is inert for that walk. The synthesized `<Host>__sg_N` is now reopened
+right after its declaration with `to_s(io)`/`inspect(io)` that run `super`
+through `String.build` and cut the name at `__sg_`, keeping the `:0x…` that
+follows, gated off when the host chain defines `to_s` or `inspect` (that program
+owns its rendering).
+
+PASS count: **PASS 2,169 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED
+6,851 expected** (+1: `test_unreferenced_class_beside_used_class`
+BUILDFAIL→PASS, byte-identical to CRuby). Manifest delta is exactly 8 programs —
+the 6 users of the gated `uses_arr_slice_idx` prelude block (they gain the one
+new def) and the 2 emitted `__sg_` programs whose host defines neither method.
+All 8, plus `test_singleton_parent_object_poly_dispatch` (host `A` does define
+`to_s`, so unchanged, a canary for the gate), re-ran through the corpus harness
+against the rebuilt compiler: 7 PASS, `test_case_when_matcher_any_subject` still
+DIFF (its method-version inventory row), `test_float_range_index_boxed` still
+BUILDFAIL (the parked union-member rung) — **0 regressions**, both baselined
+singleton PASSes hold. Gate green: agree=129 refuse=16 diverge=0, manifest 2,308
+emitted / 9,159, inventory clean at 34 rows.
+
+The turn also killed the assigned item: gating `sp_ruby_class_name` has no
+program to fire on — all 2,308 emitted programs reference it (its own def, the
+unconditional `sp_box_send` `<<` arm, `sp_class_of`/`sp_class_of_exc`), so the
+prize is 0 PASS. Residual, named: the singleton cut is textual (`__sg_` then the
+next `:`), so an ivar whose inspect text contains `__sg_` before the address
+would be mis-cut; no corpus program has such a name.

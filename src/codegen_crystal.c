@@ -24963,6 +24963,24 @@ static int cr_index_read_stored_through(CrGen *g, int id) {
   return 0;
 }
 
+/* Does an Array index argument need Ruby's `to_int` coercion because Crystal's
+   `[]` could not take it at all? An Integer or a Range compiles natively; POLY
+   and UNKNOWN may be either (the widening arm owns those, since its answer must
+   cover the slice case); every other kind -- a user object, a Float, a String,
+   a Symbol, nil, a Bool, a container -- names a value Crystal's `Int or Range`
+   overload list has no entry for, and Ruby reads it through `to_int` (or
+   raises TypeError, which the helper reproduces). */
+static int cr_index_needs_to_int(TyKind k) {
+  switch (k) {
+    case TY_INT: case TY_BIGINT:
+    case TY_RANGE: case TY_STR_RANGE: case TY_FLOAT_RANGE:
+    case TY_POLY: case TY_UNKNOWN:
+      return 0;
+    default:
+      return 1;
+  }
+}
+
 static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
 
   int id = c->id; const char *name = c->name; int recv = c->recv;
@@ -25038,6 +25056,32 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     g->uses_arr_slice_idx = 1;
     buf_puts(b, "sp_arr_at_1(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* The same read with an index the analyzer types as a DEFINITE non-Integer,
+     non-Range value: a user object that answers `to_int` (`[10, 20][obj]`,
+     Ruby's `to_int` protocol), a Float (Ruby truncates), a String or nil (Ruby
+     raises TypeError). Crystal's `[]`/`[]?` rejects the ARGUMENT at compile
+     time -- "expected argument #1 to 'Array(Int64)#[]?' to be Int or Range" --
+     so no helper can answer it from inside: the call site itself must route.
+     Same coercion as `sp_slice_bang_int`, without the removal, and the scalar
+     half only: the kind proves no Range, so the answer is the element or nil
+     rather than the Array-or-element union the poly form above answers.
+     POLY and UNKNOWN stay with that arm, whose literal gate the widening needs. */
+  if (recv >= 0 && (sp_streq(name, "[]") || sp_streq(name, "slice")) &&
+      argc == 1 && block < 0 && nt_kind(g->nt, recv) == NK_ArrayNode &&
+      ty_is_array(comp_ntype(g->c, recv)) &&
+      comp_ntype(g->c, recv) != TY_POLY_ARRAY &&
+      !cr_index_read_stored_through(g, id) &&
+      cr_index_needs_to_int(comp_ntype(g->c, argv[0])) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_arr_slice_idx = 1;
+    buf_puts(b, "sp_arr_at_i(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
@@ -49084,6 +49128,37 @@ char *codegen_program_crystal(const NodeTable *nt) {
         cl9->is_native_class)
       continue;
     cr_emit_class(&g, cl9, &b, 0, 0, -1);
+    /* Ruby names an object by the class it was built from; the anonymous
+       singleton class a `def (obj).m` adds never shows. Crystal's default walk
+       prints `{{@type.name}}`, which for the synthesized class is
+       `<Host>__sg_N`, so reopen it with the SAME walk and the name rewritten:
+       cut at `__sg_` and keep the `:0x…` that follows it. A host chain that
+       defines `to_s` or `inspect` owns the rendering and keeps its own. */
+    if (!cr_class_defines_method(&g, ci9, "to_s") &&
+        !cr_class_defines_method(&g, ci9, "inspect")) {
+      char sgn[CR_CLASSNAME_CAP];
+      cr_emitted_class_name(c, ci9, sgn, sizeof sgn);
+      if (sgn[0])
+        buf_printf(&b,
+            "class %s\n"
+            "  def to_s(io : IO) : Nil\n"
+            "    __sgt = String.build { |__sgs| super __sgs }\n"
+            "    if (sgi = __sgt.index(\"__sg_\"))\n"
+            "      sge = __sgt.index(':', sgi)\n"
+            "      __sgt = __sgt[0, sgi] + (sge ? __sgt[sge..-1] : \"\")\n"
+            "    end\n"
+            "    io << __sgt\n"
+            "  end\n"
+            "  def inspect(io : IO) : Nil\n"
+            "    __sgi = String.build { |__sgs| super __sgs }\n"
+            "    if (sgi = __sgi.index(\"__sg_\"))\n"
+            "      sge = __sgi.index(':', sgi)\n"
+            "      __sgi = __sgi[0, sgi] + (sge ? __sgi[sge..-1] : \"\")\n"
+            "    end\n"
+            "    io << __sgi\n"
+            "  end\n"
+            "end\n", sgn);
+    }
   }
 
   /* Pass 2: executable top-level statements, in source order. */
@@ -54866,7 +54941,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
      the index through `to_int`: an Integer or a Float (truncated) answers, a
      Symbol, a Bool or nil raises TypeError -- which is why the coercion is a
      helper and not `idx.to_i64`, whose String arm silently answers 0. Appended
-     only when used. */
+     only when used. `sp_arr_at_i` is the same coercion for a plain READ whose
+     index kind Crystal's `[]` has no overload for at all (a user object that
+     answers `to_int`, a Float, a String, nil): the one element or nil, never a
+     slice, because the emitter's kind proves no Range. */
   if (g.uses_arr_slice_idx) {
     if (comp_class_index(g.c, "TypeError") < 0)
       buf_puts(&b, "class TypeError < Exception\nend\n");
@@ -54888,6 +54966,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  j = i < 0 ? a.size + i : i\n"
     "  return nil if j < 0 || j >= a.size\n"
     "  a.delete_at(j)\n"
+    "end\n"
+    "def sp_arr_at_i(a : Array(T), idx) : T? forall T\n"
+    "  i = sp_slice_bang_int(idx)\n"
+    "  j = i < 0 ? a.size + i : i\n"
+    "  return nil if j < 0 || j >= a.size\n"
+    "  a[j]\n"
     "end\n"
     "def sp_arr_at_1(a : Array(T), idx) : (Array(T) | T | Nil) forall T\n"
     "  if idx.is_a?(Range)\n"

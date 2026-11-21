@@ -2,8 +2,36 @@
 
 claim: pass=2168 diff=34 exitdiff=2 buildfail=104 refused=6851 measured=20261121-030624
 
-Last updated: 2026-11-21 (**adoption: corpus run `20261121-030624` is the
-baseline**): a FULL loop-owned run (`kind=full`, head `ed774b90e`, clean tree,
+Last updated: 2026-11-21 (**phase n23 — an Array read coerces a `to_int` index;
+a singleton renders its host's name**, +1 PASS): the adoption's recorded
+exposure `test_unreferenced_class_beside_used_class` emitted
+`[10, 20, 30, 40, 50][ch]?` where `Child#to_int` answers 4, and Crystal rejects
+that ARGUMENT at COMPILE time (`expected argument #1 to 'Array(Int64)#[]?' to be
+Int or Range, not Child`), so the CALL SITE routes: `cr_index_needs_to_int`
+decides statically which index kinds Crystal's `Int or Range` overload list has
+no entry for (an Integer and every Range kind compile; POLY/UNKNOWN stay with
+`sp_arr_at_1`, whose answer must cover the slice; a user object, Float, String,
+Symbol, nil, Bool or container does not), and those read through `sp_arr_at_i` —
+the existing `sp_slice_bang_int` `to_int`/TypeError coercion with Ruby's
+negative-index rule and nil-for-a-miss, answering the scalar because the kind
+proves no Range. The program's second seam, measured INDEPENDENT by hand-patching
+the emitted file: a `def (obj).m` synthesizes `<Host>__sg_N` and Crystal's
+default `inspect(io)` bakes `{{@type.name}}` into the text, so the class is
+reopened with `to_s(io)`/`inspect(io)` that run `super` through `String.build`
+and cut the name at `__sg_`, gated off when the host chain defines `to_s` or
+`inspect`. Target byte-identical to CRuby; manifest delta exactly 8 programs (the
+6 `uses_arr_slice_idx` prelude users plus the 2 `__sg_` programs), and all 8 with
+the host-defines-`to_s` canary re-ran: 7 PASS, `test_case_when_matcher_any_subject`
+held DIFF, `test_float_range_index_boxed` held BUILDFAIL, **0 regressions**. HEAD
+reads **PASS 2,169 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED 6,851**. The
+assigned item — gating `sp_ruby_class_name` — is DEAD: all 2,308 emitted programs
+reference it, so the prize is 0 PASS. Gate green: agree=129 refuse=16 diverge=0,
+manifest 2,308 emitted / 9,159, inventory clean at 34 rows. Recorded in
+`experiments/2026-11-21-singleton-name-and-to-int-index.md`.
+
+Earlier (the adoption `20261121-030624`, superseded by the phase above and in
+`docs/internals/crystal-backend.md`): **corpus run `20261121-030624` is the
+baseline** — a FULL loop-owned run (`kind=full`, head `ed774b90e`, clean tree,
 9,159 programs, Crystal 1.19.1 / ruby 4.0.9) reading **PASS 2,168 / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**. `test/crystal_corpus_baseline.txt`
 is re-baselined IN PLACE from it — same 9,159 keys in the same order, 20 status
@@ -21,9 +49,9 @@ regressions**; `crystal_corpus_gate.sh` PASSes against the new baseline and
 `crystal_diff_inventory.sh` is clean at 34 rows (28 structural, 6 environmental,
 0 fixable) — both owed rows (`test_comparator_block_arity` sort-order,
 `test_array_concat_typed_nil_operand` nil-extension) were already recorded, so
-none is added. n20, n21 and n22 moved no status, as measured. HEAD equals the
-adopted run, and `crystal_status.sh --check`'s stale-ledger and missing-full-run
-warnings are retired by this `measured=` stamp.
+none is added. n20, n21 and n22 moved no status, as measured. HEAD then equalled
+the adopted run (phase n23 adds the +1 above), and `crystal_status.sh --check`'s
+stale-ledger and missing-full-run warnings are retired by this `measured=` stamp.
 
 Earlier (n22, superseded by the adoption above and in
 `docs/internals/crystal-backend.md`): **phase n22 — a conversion failure names its VALUE**,
@@ -4464,52 +4492,45 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 	Status: RUNNING — the ledger is CURRENT. `20261121-030624` (FULL, head
-	`ed774b90e`, 9,159 programs) is ADOPTED: `test/crystal_corpus_baseline.txt`
+	`ed774b90e`, 9,159 programs) is the ADOPTED baseline: `test/crystal_corpus_baseline.txt`
 	reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**,
 	`crystal_corpus_gate.sh` PASSes with 0 regressions, the inventory is clean at
-	34 rows (28 structural, 6 environmental, 0 fixable) and `claim:` now stamps
-	`measured=20261121-030624`, retiring both `crystal_status.sh --check`
-	warnings. HEAD equals the adopted run, so the next gain starts from 2,168.
-	`.agent-loop/ADOPT` is removed with this commit.
+	34 rows (28 structural, 6 environmental, 0 fixable) and `claim:` stamps
+	`measured=20261121-030624`. Phase n23 landed after it, so **HEAD reads PASS
+	2,169 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED 6,851** and the next
+	run confirms exactly that (`test_unreferenced_class_beside_used_class`
+	BUILDFAIL→PASS, its manifest delta of 8 programs all re-run, 0 regressions).
 
-	ASSIGNED (cheapest first, from the n22 frontier):
+	ASSIGNED (cheapest first, from the n23 frontier):
 
-	(1) GATE `sp_ruby_class_name` on its users — the `uses_*` shape
-	`sp_nmethod_recv_name` uses — so a program that renders no class name stops
-	carrying it. The obstacle is measured, not guessed: its FIRST user is inside
-	`CR_RUNTIME` (`sp_box_send`'s `<<` arm), so a def that the runtime blob calls
-	cannot be gated by a per-program flag. The step therefore starts by moving
-	that one `<<` arm's text out of `CR_RUNTIME` into a gated block (or giving
-	`sp_box_send` the name another way); measure FIRST how many of the 2,308
-	emitted programs never reference the def (`grep -c 'sp_ruby_class_name'` over
-	the emitted `.cr` files) — that is the whole size of the prize, and if it is
-	small the item is dead. Note the payoff shape: a gate like this buys NO PASS,
-	only a smaller prelude, so weigh it against (2) before landing it, and a
-	whole-prelude edit must be re-checked for a duplicate def (see the traps).
-	(2) the two seams n22 measured while probing, both after a message that is
-	now right: `[1,2,3][obj]` where `obj#to_int` exists is refused by CRYSTAL
-	before any helper runs (`expected argument #1 to 'Array(Int64)#[]?' to be Int
-	or Range`), so the `[]`/`[]?` index-coercion arm needs `sp_slice_bang_int`-
-	style routing at the CALL site, not a message fix; and `"abc".count(<union>)`
-	dies inside Crystal's own `String#count` (`no overload matches 'Char#in_set?'
-	with type (Array(Int64) | String | Nil)`) — `sp_count0` needs a String/SpStr
-	arm that never reaches Crystal's.
-	(3) the two BUILDFAIL exposures this adoption just recorded —
-	`test_unreferenced_class_beside_used_class` and `test_user_eq_hash_operand`
-	(REFUSED→BUILDFAIL, no BLOCKERS row yet: name each one's real obstacle before
-	picking a fix) — plus the four remaining `String, not SpStr` BUILDFAILs
-	(`test_rescue_modifier_empty_container` and three program setter/constructor/
-	hash-slot sites) and `test/strarray_push_handle_gc` (three seams): all want
-	the parked mutable-String VALUE model.
-	(4) the Array set operations (`intersect?`, `&`, `-`, `|`) need eql?-based
+	(1) `"abc".count(<union>)` — the seam n22 measured and n23 did NOT touch: it
+	dies inside Crystal's own `String#count` (`no overload matches
+	'Char#in_set?' with type (Array(Int64) | String | Nil)`), so `sp_count0`
+	needs a String/SpStr arm that never reaches Crystal's. LATENT only: no
+	corpus BUILDFAIL reaches it, so measure a probe first and land it only with
+	a named program.
+	(2) the remaining exposures n23 did not take —
+	`test_user_eq_hash_operand` (`'Expect.new' to be SpValue, not
+	Hash(String, String)`), the four `String, not SpStr` BUILDFAILs
+	(`test_rescue_modifier_empty_container` and three setter/constructor/hash-slot
+	sites) and `test/strarray_push_handle_gc` (three seams): all want the parked
+	mutable-String VALUE model, so name each one's real obstacle before picking.
+	(3) the Array set operations (`intersect?`, `&`, `-`, `|`) need eql?-based
 	operations, not Crystal's `==`-based ones; a rename alone takes
 	`test_poly_array_set_eql` PASS->DIFF.
-	(5) the big buckets are each a parked model — re-survey with
+	(4) the big buckets are each a parked model — re-survey with
 	`scripts/crystal_obstacle_survey.sh` before picking one (the 2026-11-21
 	histogram over 2,372 programs: 525 "method 'X' is not in the Crystal subset",
 	186 exception-catch mapping, 167 poly/unknown ivars, 81 lambda/proc, 79
 	pattern matching, 65 immutable-String `<<`, 63 class-body statements, 60
-	int64 overflow, 48 keyword-hash-in-positional-position).
+	int64 overflow, 48 keyword-hash-in-positional-position). The n23 BUILDFAIL
+	survey over `20261121-030624` says 104 BUILDFAIL with 98 singletons: work a
+	family, not a test.
+
+	DEAD, measured at n23 so it is not picked again: gating `sp_ruby_class_name`.
+	All 2,308 emitted programs reference it (its own def, the unconditional
+	`sp_box_send` `<<` arm, `sp_class_of`/`sp_class_of_exc`), so no program can
+	drop it and the prize is 0 PASS.
 
 	The cadence is reset by this adoption: the driver measures again after ~10
 	emitter commits or 20h, and forces a FULL run at 168h; a delta run qualifies
@@ -4528,4 +4549,7 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	1 across the emitted set, as n22 did; and re-baselining is `cp
 	<run>/results.txt test/crystal_corpus_baseline.txt` ONLY after checking the
 	key column is identical (`diff <(awk '{print $2}' both)`) — a key-order change
-	would silently rewrite thousands of rows.
+	would silently rewrite thousands of rows. A sixth, caught at n23: after an
+	emitter edit the subset must be run against a REBUILT `bin/spinel` — a subset
+	that ran before `make` reports the OLD verdict (it showed the target still
+	BUILDFAIL and the new arm as "not firing").
