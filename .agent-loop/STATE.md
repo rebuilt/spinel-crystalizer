@@ -2,44 +2,44 @@
 
 claim: pass=2168 diff=34 exitdiff=2 buildfail=104 refused=6851 measured=20261120-054418
 
-Last updated: 2026-11-21 (**phase n21 — the poly dispatch helpers name their
-RECEIVER**, 0 PASS: a latent divergence closed): n20's census item, measured
-before editing as it directs. The catch-all arms inside the poly helpers
-(`sp_len_any`, `sp_count0`, `sp_strx_index`, `sp_strx_match`, `sp_split_any`,
-`sp_io_sync_assign`, the `sp_strx_any`/`sp_mul_any`/`sp_cmp_any` fallbacks)
-spelled Ruby's `NoMethodError` with the CRYSTAL class — a boxed `1.0.chars`
-answered `for an instance of Float64`, `1.count` `for an instance of Int64`,
-where CRuby 4.0.9 says `Float`/`Integer` — and `"abc".count` reached Crystal's
-own `String#count`, which cannot compile. The cheap start worked: 33 message
-sites in 30 helper strings, ALL inside `if (g.uses_*)` gated blocks, so this is
-a 175-program re-emission, not the whole corpus. All 33 now build their message
-through n20's gated `sp_nmethod_recv_name`; `sp_count0` gained the String/Char/
-Bool/Range/Tuple arms CRuby measures (a String or Symbol raises Ruby's
-`ArgumentError`, an empty Array/Hash answers its size, a Tuple is 1) and a
-definite String literal's `.chars` folds to the character array; two literal
-misspellings went with it (`Int64`, `Regex::MatchData`), plus Ruby's
-`Object#<=>` "non-comparable answers nil" at the one site that renders a
-comparison for two program objects (a comparator answering `false` now raises
-like Ruby instead of reading as falsy). Two ordering bugs, both caught by the
-subset, both fixed in-turn: emitting the def at n20's fixed position left it
-BEFORE several gated blocks and turned three baselined PASSes
-(`test_boxed_time_round_ctime`, `test_io_puts_print_binary`,
-`test_string_append_boxed_integer`) into `undefined method 'sp_nmethod_recv_name'
-for top-level` BUILDFAILs — the helper now travels with its FIRST user
-(`cr_prelude_recv_name_def`, guarded by `recv_name_emitted`); and the trailing
-backstop for a program that only asks for it while bodies are emitted must be
-gated on `uses_nmethod_recv_name`, or the manifest delta is 2,304 rows, not 175.
-Manifest delta exactly the 175 programs (verified key-for-key against the
-subset); that subset run twice, HEAD binary vs new: 158 PASS / 16 BUILDFAIL /
-1 DIFF both times and NO row moves — 0 PASS regressions, 0 new DIFF. HEAD reads
-**PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851** —
-unchanged by design (2,150 measured at `20261120-054418`, +1 n7, +1 n8, +1 n10,
-+3 n11, +2 n12, +1 n13, +2 n14, +1 n15, +1 n16, +2 n17, +2 n18, +1 n19, +0 n20,
-+0 n21). Gate green: agree=129 refuse=16 diverge=0, manifest PASS (9,159 / 2,308
-emitted), inventory clean at 34 rows. See `docs/internals/crystal-backend.md`
-phase n21 and `experiments/2026-11-21-poly-helper-nometh-name.md`.
+Last updated: 2026-11-21 (**phase n22 — a conversion failure names its VALUE**,
+0 PASS: a latent divergence closed plus one wrong answer fixed): n21's frontier
+item, measured before editing. The `TypeError` texts interpolated the operand's
+CRYSTAL class, so `s += [1]` said `Array(Int64)` where CRuby says `Array`,
+`File.join(["a", 1])` said `Int64` where it says `Integer`, `sleep [1]`
+`Array(Int64)`; and `File.join(["a", String.new("b")])` was a wrong ANSWER —
+`no implicit conversion of SpStr into String` where Ruby prints `a/b`. CRuby
+spells that name one way (`conversion_fail`: `nil`/`true`/`false` their literal,
+anything else its class), which is `sp_conv_name`; it was trapped inside the
+`uses_int_conv` block, so it now travels with its FIRST user
+(`cr_prelude_conv_name_def` + `conv_name_emitted`), the n21 shape, and the fact
+"a mutable `SpStr` is a String" moved into `sp_ruby_class_name` — one place per
+decision. Seven sites: `sp_exit_status`, `sp_str_plus`, `sp_sleep` (which also
+needed the `class TypeError` declaration: a lone `sleep <union>` was
+`undefined constant TypeError`), `sp_to_int_arg`, `sp_slice_bang_int`,
+`sp_file_join_add` (+ the `SpStr` overload) and the `count` arm, whose local
+`sp_count_arg_name` said `an instance of X` in a conversion message and is
+deleted. The exception, measured: `Hash#to_h`'s `wrong element type X at i`
+names the CLASS (`NilClass`, `TrueClass`), so `sp_to_h_class` keeps its arms and
+only its fallback became `sp_ruby_class_name`. `sp_ruby_class_name` is
+UNCONDITIONAL, so this is a whole-corpus re-emission: manifest delta 2,308 of
+2,308, refused unchanged at 6,851; gating it is the next item (its first user is
+inside `CR_RUNTIME`'s `sp_box_send` `<<` arm). 388-program validation subset
+(every emitted program whose CRuby answer names an error or a core class, plus
+the mutable-String/conversion shapes): 362 PASS / 20 BUILDFAIL / 4 DIFF / 2
+EXITDIFF and NO row move — its two BUILDFAIL→PASS rows are n17's and n19's
+already-credited gains against the stale adopted row. Seven probes are
+byte-identical to CRuby; two stop at unrelated seams (the `[i]` `to_int`
+coercion, `"abc".count(<union>)` `Char#in_set?`) and are carried as debt. HEAD
+reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851** —
+unchanged by design (2,150 measured at `20261120-054418`, +18 PASS across n7-n19,
++0 n20, +0 n21, +0 n22). Gate green: agree=129 refuse=16 diverge=0, manifest PASS
+(9,159 / 2,308 emitted), inventory clean at 34 rows. THE MEASUREMENT IS OVERDUE:
+the next corpus leg must be FULL and its adoption rewrites the baseline in full.
+See `docs/internals/crystal-backend.md` phase n22 (and n21) and
+`experiments/2026-11-21-typeerror-value-names.md`.
 
-Earlier (n19, superseded by n21 above and in
+Earlier (n19, superseded by n22 above and in
 `docs/internals/crystal-backend.md`): **phase n19 — the split helpers read the
 mutable String's buffer**, 1 PASS: `test/invalid_utf8_split_one_and_setbyte.rb` binds
 `s = String.new("a\xff,b")` and `t = "é".dup` — both the shared-mutable `SpStr`
@@ -4439,17 +4439,19 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 	Status: RUNNING — THE MEASUREMENT IS DUE FIRST. `crystal_status.sh --check`
-	reports `FAIL <N> emitter commit(s) since the measured run (limit 10): measure
-	again` (14 with this commit) beside `warn no provenance-recorded full run yet`,
-	while `crystal_agent_gate.sh` is GREEN (build, refusal, manifest 2,308 emitted /
-	9,159, inventory 34 rows, agree=129 refuse=16 diverge=0). So the driver's next
-	corpus leg must be FULL, and the adoption after it rewrites
-	`test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a 0-regression run
-	reading **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**.
-	Its forward rows against the adopted 2,150 baseline are the EIGHTEEN PASS gains
-	of n7-n19 (n7 +1, n8 +1, n10 +1, n11 +3: `issue_2996`, `issue_3127`,
-	`issue_3128`; n12 +2: `setbyte_nul_bytes`, `bundle_string_c`; n13 +1:
-	`string_splice_repeated_gc`; n14 +2: `issue_3325_poly_str_shl_store`,
+	reports emitter commits past the limit since `20261120-054418` beside
+	`warn no provenance-recorded full run yet`, while `crystal_agent_gate.sh` is
+	GREEN (build, refusal, manifest 2,308 emitted / 9,159, inventory 34 rows,
+	agree=129 refuse=16 diverge=0). The next corpus leg must be FULL, and phase
+	n22 forces it independently: `sp_ruby_class_name` is in the UNCONDITIONAL
+	prelude, so n22's manifest delta is ALL 2,308 emitted programs and every
+	delta-run cache key is invalidated. The adoption after it rewrites
+	`test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a 0-regression
+	run reading **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
+	6,851**. Its forward rows against the adopted 2,150 baseline are the EIGHTEEN
+	PASS gains of n7-n19 (n7 +1, n8 +1, n10 +1, n11 +3: `issue_2996`,
+	`issue_3127`, `issue_3128`; n12 +2: `setbyte_nul_bytes`, `bundle_string_c`;
+	n13 +1: `string_splice_repeated_gc`; n14 +2: `issue_3325_poly_str_shl_store`,
 	`issue_3327_strbuf_push_typed_array`; n15 +1: `reader_alias_takes_handle`;
 	n16 +1: `bundle_classd_43`; n17 +2: `shared_handle_arg_keeps_object`,
 	`string_global_handle_param`; n18 +2: `value_leaves_rescue_modifier`,
@@ -4457,55 +4459,59 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	`invalid_utf8_split_one_and_setbyte`), the eight REFUSED->BUILDFAIL exposures
 	of n14 still open, and its inventory rows are `test_comparator_block_arity`
 	(sort order, OWED since 921) and `test_array_concat_typed_nil_operand`
-	(nil-extension, already a row). n20 and n21 move NO status, so neither is in
-	that list: n20's seven and n21's ONE HUNDRED AND SEVENTY-FIVE re-emitted
-	programs all hold their status (n21's 175 were run HEAD-vs-new: 158 PASS / 16
-	BUILDFAIL / 1 DIFF both times, 0 row moves).
+	(nil-extension, already a row). n20, n21 and n22 move NO status: n20's seven
+	and n21's 175 re-emitted programs hold their status, and n22's 388-program
+	subset (every emitted program whose CRuby answer names an error or a core
+	class, plus the mutable-String and conversion shapes) measured 362 PASS / 20
+	BUILDFAIL / 4 DIFF / 2 EXITDIFF with NO row move.
 
-	Iteration n21 landed n20's census as the latent-divergence step it is: the
-	poly helpers' catch-alls (`sp_len_any`, `sp_count0`, `sp_strx_index`,
-	`sp_strx_match`, `sp_split_any`, `sp_io_sync_assign`, the `sp_strx_any` /
-	`sp_mul_any` / `sp_cmp_any` fallbacks) spelled Ruby's `NoMethodError` with the
-	CRYSTAL class, so a boxed `1.0.chars` answered `for an instance of Float64`
-	where CRuby 4.0.9 prints `Float`. All 33 message sites now go through n20's
-	gated `sp_nmethod_recv_name`; `sp_count0` gained String/Char/Bool/Range/Tuple
-	arms and a definite String literal's `.chars` folds. The lesson for the next
-	prelude edit, measured twice: a gated block emits its helper text at its OWN
-	place, so a helper other blocks use must travel with its FIRST user
-	(`cr_prelude_recv_name_def` + `recv_name_emitted`), and EVERY trailing
-	backstop has to check its `uses_*` flag like the arms do — an ungated one
-	moved 2,304 manifest rows instead of 175.
+	Iteration n22 closed the TypeError value-name family and is the shape to
+	copy: CRuby spells a conversion failure's value in ONE way
+	(`conversion_fail` — `nil`/`true`/`false` answer their literal, anything else
+	its class name), that is `sp_conv_name`, and it now travels with its FIRST
+	user (`cr_prelude_conv_name_def` + `conv_name_emitted`) so gated blocks in
+	six different places can call it. The frontier, cheapest first:
 
-	The rest of the frontier, cheapest first:
-	(1) the same repair for the TYPEERROR family. The `TypeError` texts
-	(`sp_sum_any`, `sp_mul_any`, the coercion helpers) still interpolate
-	`#{v.class}` for the ARGUMENT, so a boxed operand prints `Int64` where Ruby
-	prints `Integer`. That route is blocked on the helper, not the site:
-	`sp_ruby_class_name` — the one that renders a VALUE's class — is emitted
-	UNCONDITIONALLY today, so switching these arms re-emits every program. The
-	turn that lands it gates `sp_ruby_class_name` on its users (the same
-	`uses_*` shape `sp_nmethod_recv_name` uses) in one step, adds the missing
-	`SpStr` -> `String` arm (measured: `1.to_s`'s helper cannot answer a mutable
-	String today), then repairs the `TypeError` sites and re-baselines. Budget it
-	as its own step, and count the sites inside `if (g.uses_*)` blocks BEFORE
-	editing, as n21 did.
-	(2) the four remaining `String, not SpStr` BUILDFAILs —
+	(1) GATE `sp_ruby_class_name` on its users — the `uses_*` shape
+	`sp_nmethod_recv_name` uses — so a program that renders no class name stops
+	carrying it. The obstacle is measured, not guessed: its FIRST user is inside
+	`CR_RUNTIME` (`sp_box_send`'s `<<` arm), so a def that the runtime blob calls
+	cannot be gated by a per-program flag. The step therefore starts by moving
+	that one `<<` arm's text out of `CR_RUNTIME` into a gated block (or giving
+	`sp_box_send` the name another way); measure first how many of the 2,308
+	emitted programs never reference the def (`grep -c 'sp_ruby_class_name'` over
+	the emitted `.cr` files) — that is the whole size of the prize, and if it is
+	small the item is dead.
+	(2) the two seams n22 measured while probing, both after a message that is
+	now right: `[1,2,3][obj]` where `obj#to_int` exists is refused by CRYSTAL
+	before any helper runs (`expected argument #1 to 'Array(Int64)#[]?' to be Int
+	or Range`), so the `[]`/`[]?` index-coercion arm needs `sp_slice_bang_int`-
+	style routing at the CALL site, not a message fix; and `"abc".count(<union>)`
+	dies inside Crystal's own `String#count` (`no overload matches 'Char#in_set?'
+	with type (Array(Int64) | String | Nil)`) — `sp_count0` needs a String/SpStr
+	arm that never reaches Crystal's.
+	(3) the four remaining `String, not SpStr` BUILDFAILs —
 	`test_rescue_modifier_empty_container` and three program setter/constructor/
 	hash-slot sites — plus `test/strarray_push_handle_gc` (three seams): all want
 	the parked mutable-String VALUE model.
-	(3) the Array set operations (`intersect?`, `&`, `-`, `|`) need eql?-based
+	(4) the Array set operations (`intersect?`, `&`, `-`, `|`) need eql?-based
 	operations, not Crystal's `==`-based ones; a rename alone takes
 	`test_poly_array_set_eql` PASS->DIFF.
-	(4) the big buckets are each a parked model — the fresh sole-obstacle
-	histogram over 2,372 programs (2026-11-21, `scripts/crystal_obstacle_survey.sh`)
-	is 525 "method 'X' is not in the Crystal subset", 186 exception-catch mapping,
-	167 poly/unknown ivars, 81 lambda/proc, 79 pattern matching, 65
-	immutable-String `<<`, 63 class-body statements, 60 int64 overflow, 48
-	keyword-hash-in-positional-position — re-survey before picking one.
+	(5) the big buckets are each a parked model — re-survey with
+	`scripts/crystal_obstacle_survey.sh` before picking one (the 2026-11-21
+	histogram over 2,372 programs: 525 "method 'X' is not in the Crystal subset",
+	186 exception-catch mapping, 167 poly/unknown ivars, 81 lambda/proc, 79
+	pattern matching, 65 immutable-String `<<`, 63 class-body statements, 60
+	int64 overflow, 48 keyword-hash-in-positional-position).
 
-	Two harness traps worth carrying: the compiler must stay in `bin/` (a copy
+	Four harness traps worth carrying: the compiler must stay in `bin/` (a copy
 	elsewhere answers `builtins/enumerable.rb not found beside the compiler` and
 	every program comes out REFUSED — swap `bin/spinel` for a HEAD reference and
-	rebuild after), and `crystal_corpus_delta.sh --prev DIR` with NO key list is
-	the WHOLE 9,159-program corpus: a targeted check is `crystal_corpus.sh
-	<keyfile> <dir> <jobs>`.
+	rebuild after); `crystal_corpus_delta.sh --prev DIR` with NO key list is the
+	WHOLE 9,159-program corpus, a targeted check is `crystal_corpus.sh <keyfile>
+	<dir> <jobs>`; the key file wants `test/<basename>.rb` where the BASELINE key
+	is `test_<basename>` — a double-prefixed path is silently reported REFUSED
+	(n22 caught 91 such rows) and the expected file is `test/<basename>.rb.expected`;
+	and a whole-prelude edit must be checked for a duplicate def — Crystal accepts
+	two identical top-level defs silently, so verify `grep -c '^def <helper>'` is
+	0 or 1 across the emitted set, as n22 did.

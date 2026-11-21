@@ -26038,3 +26038,57 @@ exactly the 175 programs; the 175-program subset run measures 158 PASS / 16
 BUILDFAIL / 1 DIFF, the status-for-status identical set HEAD gives (0 row
 moves). Gate green: agree=129 refuse=16 diverge=0, manifest 2,308 emitted /
 9,159, inventory clean at 34 rows. `experiments/2026-11-21-poly-helper-nometh-name.md`.
+
+## Phase n22 (2026-11-21): a conversion failure names its value, not its Crystal type (0 PASS)
+
+Phase n21's frontier item, measured before editing. The `TypeError` texts were
+built by interpolating the operand's CRYSTAL class: `s += [1]` said `no implicit
+conversion of Array(Int64) into String` where CRuby 4.0.9 says `Array`,
+`File.join(["a", 1])` said `Int64` where it says `Integer`, `sleep [1]`
+`Array(Int64)` where it says `Array`, and
+`File.join(["a", String.new("b")])` was a wrong answer, not just a wrong name:
+`no implicit conversion of SpStr into String` where Ruby joins the buffer and
+prints `a/b`. `[[1,2], {"a"=>1}].to_h` named `Hash(String, Int64)` instead of
+`Hash`, and `[1,2].slice!([1])` said `type must be Integer` where Ruby says
+`no implicit conversion of Array into Integer`.
+
+CRuby spells a conversion failure's value in ONE way (`conversion_fail`):
+`nil`/`true`/`false` answer their literal, anything else its class name. That is
+exactly `sp_conv_name`, which already existed but was emitted inside the
+`uses_int_conv` block, so it could not be reused. It now travels with its FIRST
+user (`cr_prelude_conv_name_def`, guarded by `conv_name_emitted`) in the shape
+n21 established, and the fact "the shared-mutable `SpStr` is a String" moved to
+`sp_ruby_class_name` — the def that renders a VALUE's class — which is why
+`sp_conv_name`'s own `when SpStr` arm went away: one place per decision.
+Seven sites were repaired: `sp_exit_status`, `sp_str_plus`'s fallback, `sp_sleep`
+(which also gained the `class TypeError` declaration its raise site needs —
+a lone `sleep <union>` was a BUILDFAIL with `undefined constant TypeError`),
+`sp_to_int_arg`, `sp_slice_bang_int`, `sp_file_join_add` (plus the `SpStr`
+overload, the wrong-answer fix) and the count arm, whose local
+`sp_count_arg_name` answered `an instance of X` inside a *conversion* message
+and was deleted. The one place that does NOT follow the value rule is
+`Hash#to_h`'s `wrong element type X at i`, which names the CLASS (`NilClass`,
+`TrueClass`), measured, so `sp_to_h_class` keeps its arms and only its fallback
+changed, to `sp_ruby_class_name`.
+
+`sp_ruby_class_name` is emitted UNCONDITIONALLY, so this is a whole-corpus
+re-emission: manifest delta 2,308 rows of 2,308 emitted, refused set unchanged.
+Gating it, as the item suggested, is not a one-step edit — its first user is
+inside `CR_RUNTIME`'s own `sp_box_send` `<<` arm — so the correctness lands
+first and the gate is the next item.
+
+PASS count: **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
+6,851** — unchanged: no baselined PASS prints a conversion message (224
+`test/*.expected` files do, and 215 of them are in refused programs). The
+validation subset — every emitted program whose CRuby answer names an error or a
+core class, plus every program mentioning a mutable-String shape, a conversion
+method or `File.join`/`sleep`/`to_h`/`count`/`slice!` (388 programs) — measures
+362 PASS / 20 BUILDFAIL / 4 DIFF / 2 EXITDIFF with NO row move; its two
+BUILDFAIL→PASS rows are n17's and n19's already-credited gains against the stale
+adopted row. Nine probes reproduce CRuby byte-for-byte (`Array`, `Integer`,
+`Hash`, `a/b`, the `to_int gives String` form); two stop on unrelated seams
+recorded as debt — `[1,2,3][obj]` with a `to_int` object is refused by Crystal's
+`Array#[]?` before any message runs, and `"abc".count(<union>)` still dies in
+`Char#in_set?`. Gate green: agree=129 refuse=16 diverge=0, manifest 2,308
+emitted / 9,159, inventory clean at 34 rows.
+`experiments/2026-11-21-typeerror-value-names.md`.

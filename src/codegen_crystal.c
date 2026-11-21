@@ -553,6 +553,10 @@ typedef struct {
                             user does not ask for it a second time. A prelude
                             block that uses it may sit anywhere in the prelude,
                             so the helper travels with its FIRST user. */
+  int conv_name_emitted; /* sp_conv_name (the value name a conversion failure
+                            prints) is in the prelude; same travels-with-its-
+                            FIRST-user rule, since its users are six gated
+                            blocks at six different places. */
   /* Ruby's own exception classes that the emitter DECLARES (Crystal 1.21 has
      none of them) because its raise sites construct them: NoMethodError,
      NameError, TypeError and RangeError. A program that merely NAMES one of
@@ -48071,6 +48075,28 @@ static void cr_prelude_recv_name_def(CrGen *g, Buf *b) {
   buf_puts(b, CR_RECV_NAME_DEF);
 }
 
+/* Ruby names the VALUE that failed a conversion: nil, true and false answer
+   their literal (CRuby's `conversion_fail` spells them, not their class), a
+   boxed value names the value it carries, and every other kind answers its
+   Ruby class. Every conversion-failure message -- "no implicit conversion of X
+   into String", "can't convert X into time interval" -- builds that name this
+   way, so the def travels with its FIRST user like sp_nmethod_recv_name's. */
+static const char CR_CONV_NAME_DEF[] =
+    "def sp_conv_name(v) : String\n"
+    "  case v\n"
+    "  when Nil     then \"nil\"\n"
+    "  when Bool    then v ? \"true\" : \"false\"\n"
+    "  when SpValue then sp_conv_name(v.raw)\n"
+    "  else              sp_ruby_class_name(v)\n"
+    "  end\n"
+    "end\n\n";
+
+static void cr_prelude_conv_name_def(CrGen *g, Buf *b) {
+  if (g->conv_name_emitted) return;
+  g->conv_name_emitted = 1;
+  buf_puts(b, CR_CONV_NAME_DEF);
+}
+
 /* Emits one gated prelude block whose Crystal text raises a NoMethodError that
    names its RECEIVER. Ruby prints that receiver by value, and only
    sp_nmethod_recv_name spells that, so the block asks for it here, at the one
@@ -48488,6 +48514,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  n = n[0, b] if b\n"
     "  return \"Enumerator\" if n.includes?(\"Iterator\")\n"
     "  case n\n"
+    "  when \"SpStr\"\n"
+    "    \"String\"\n"
     "  when \"Int8\", \"Int16\", \"Int32\", \"Int64\", \"Int128\", \"UInt8\", \"UInt16\", \"UInt32\", \"UInt64\", \"UInt128\", \"BigInt\"\n"
     "    \"Integer\"\n"
     "  when \"Float32\", \"Float64\"\n"
@@ -49688,7 +49716,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
      Process::Status); a union status (a poly-hash read, a `cond ? 0 : "x"`)
      needs Ruby's own classification: an Integer (any width) exits with it, true
      with 0 and false with 1, and everything else raises Ruby's TypeError. */
-  if (g.uses_exit_status) buf_puts(&b,
+  if (g.uses_exit_status) {
+    cr_prelude_conv_name_def(&g, &b);
+    buf_puts(&b,
     "def sp_exit_status(v : Int32) : Int32\n"
     "  v\n"
     "end\n"
@@ -49699,15 +49729,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  v ? 0 : 1\n"
     "end\n"
     "def sp_exit_status(v)\n"
-    "  n = case v\n"
-    "      when Nil then \"nil\"\n"
-    "      when Float32, Float64 then \"Float\"\n"
-    "      when Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128\n"
-    "        \"Integer\"\n"
-    "      else v.class.to_s\n"
-    "      end\n"
-    "  raise TypeError.new(\"no implicit conversion of #{n} into Integer\")\n"
+    "  raise TypeError.new(\"no implicit conversion of #{sp_conv_name(v)} into Integer\")\n"
     "end\n\n");
+  }
 
   /* chars on a poly/union receiver. Appended only when used. */
   cr_prelude_puts_recv_name(&g, &b, g.uses_chars_any,
@@ -50512,7 +50536,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* A String `+=` whose operand is not statically a String (see
      NK_LocalVariableOperatorWriteNode). Appended only when used. */
-  if (g.uses_str_plus) buf_puts(&b,
+  if (g.uses_str_plus) {
+    cr_prelude_conv_name_def(&g, &b);
+    buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n"
     "def sp_str_plus(a : String, v) : String\n"
@@ -50524,12 +50550,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when Float then raise TypeError.new(\"no implicit conversion of Float into String\")\n"
     "  when Symbol then raise TypeError.new(\"no implicit conversion of Symbol into String\")\n"
     "  when Bool then raise TypeError.new(\"no implicit conversion of #{v} into String\")\n"
-    "  else raise TypeError.new(\"no implicit conversion of #{v.class} into String\")\n"
+    "  else raise TypeError.new(\"no implicit conversion of #{sp_conv_name(v)} into String\")\n"
     "  end\n"
     "end\n"
     "def sp_str_plus(a : SpStr, v) : String\n"
     "  sp_str_plus(a.to_s, v)\n"
     "end\n\n");
+  }
 
   /* String#* on a shared-mutable SpStr (see the `*` arm). Appended only when
      used: SpStr is an @io wrapper, so Crystal's String#* applies to its text
@@ -51255,6 +51282,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      Appended only when used. */
   if (g.uses_count_x) {
     g.uses_nmethod_recv_name = 1; /* the Bool arm names its receiver */
+    cr_prelude_conv_name_def(&g, &b);
     int obj_ci9 = comp_class_index(c, "Object");
     int has_obj_count9 = 0;
     for (int s9 = 1; obj_ci9 >= 0 && s9 < c->nscopes; s9++)
@@ -51263,10 +51291,6 @@ char *codegen_program_crystal(const NodeTable *nt) {
     buf_puts(&b,
       "class TypeError < Exception\n"
       "end\n"
-      "def sp_count_arg_name(y) : String\n"
-      "  return \"nil\" if y.nil?\n"
-      "  \"an instance of #{sp_ruby_class_name(y)}\"\n"
-      "end\n"
       "def sp_count_x_any(x : Array, v) : Int64\n"
       "  x.count(v).to_i64\n"
       "end\n"
@@ -51274,7 +51298,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  x.count(v).to_i64\n"
       "end\n"
       "def sp_count_x_any(x : String, v) : Int64\n"
-      "  raise TypeError.new(\"no implicit conversion of #{sp_count_arg_name(v)} into String\") unless v.is_a?(String)\n"
+      "  raise TypeError.new(\"no implicit conversion of #{sp_conv_name(v)} into String\") unless v.is_a?(String)\n"
       "  x.count(v).to_i64\n"
       "end\n"
       "def sp_count_x_any(x : SpStr, v) : Int64\n"
@@ -51360,7 +51384,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n\n");
 
-  if (g.uses_sleep_ret) buf_puts(&b,
+  if (g.uses_sleep_ret) {
+    cr_prelude_conv_name_def(&g, &b);
+    buf_puts(&b,
+    "class TypeError < Exception\n"
+    "end\n"
     "def sp_sleep(secs : Number) : Int64\n"
     "  raise ArgumentError.new(\"time interval must not be negative\") if secs < 0\n"
     "  return 0_i64 if secs == 0\n"
@@ -51369,8 +51397,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  ((Time.instant - t0).total_seconds).to_i64\n"
     "end\n"
     "def sp_sleep(secs) : Int64\n"
-    "  raise TypeError.new(\"can't convert #{secs.class} into time interval\")\n"
+    "  raise TypeError.new(\"can't convert #{sp_conv_name(secs)} into time interval\")\n"
     "end\n\n");
+  }
 
   if (g.uses_nilint_op) buf_puts(&b,
     "def sp_nilint_op(x, y, op : String) : Int64\n"
@@ -52422,6 +52451,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      IndexError for both. A non-Integer Array index raises Ruby's conversion
      TypeError. Appended only when used. */
   if (g.uses_dig) {
+    cr_prelude_conv_name_def(&g, &b);
     if (!g.uses_add_any && !g.uses_str_plus)
       buf_puts(&b, "class TypeError < Exception\nend\n");
     buf_puts(&b,
@@ -52434,12 +52464,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return k.to_i64 if k.is_a?(Float)\n"
     "  if k.responds_to?(:to_int)\n"
     "    v = k.to_int\n"
-    "    raise TypeError.new(\"can't convert #{k.class} to Integer (#{k.class}#to_int gives #{v.class})\") unless v.is_a?(Int)\n"
+    "    raise TypeError.new(\"can't convert #{sp_ruby_class_name(k)} to Integer (#{sp_ruby_class_name(k)}#to_int gives #{sp_ruby_class_name(v)})\") unless v.is_a?(Int)\n"
     "    return v.to_i64\n"
     "  end\n"
     "  raise TypeError.new(\"no implicit conversion from nil to integer\") if k.nil?\n"
-    "  cn = k.is_a?(Bool) ? (k ? \"true\" : \"false\") : k.class.to_s\n"
-    "  raise TypeError.new(\"no implicit conversion of #{cn} into Integer\")\n"
+    "  raise TypeError.new(\"no implicit conversion of #{sp_conv_name(k)} into Integer\")\n"
     "end\n"
     "def sp_dig_step(x, k)\n"
     "  x = x.raw if x.is_a?(SpValue)\n"
@@ -52602,7 +52631,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when Symbol then \"Symbol\"\n"
     "  when Nil    then \"NilClass\"\n"
     "  when Bool   then e ? \"TrueClass\" : \"FalseClass\"\n"
-    "  else e.class.name\n"
+    "  else sp_ruby_class_name(e)\n"
     "  end\n"
     "end\n"
     "\n"
@@ -53220,23 +53249,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
      0x/0b/0o prefixes, so the runtime reproduces CRuby's answers and
      messages. Appended only when one of them was emitted. */
   if (g.uses_int_conv || g.uses_float_conv || g.uses_to_i_base ||
-      g.uses_to_f_any || g.uses_to_i_any || g.uses_str_chr_of) buf_puts(&b,
+      g.uses_to_f_any || g.uses_to_i_any || g.uses_str_chr_of) {
+    cr_prelude_conv_name_def(&g, &b);
+    buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n"
     "class RangeError < Exception\n"
     "end\n"
     "class FloatDomainError < RangeError\n"
     "end\n"
-    "def sp_conv_name(v) : String\n"
-    "  case v\n"
-    "  when Nil     then \"nil\"\n"
-    "  when Bool    then v ? \"true\" : \"false\"\n"
-    "  when SpStr   then \"String\"\n"
-    "  when SpValue then sp_conv_name(v.raw)\n"
-    "  else              sp_ruby_class_name(v)\n"
-    "  end\n"
-    "end\n"
-    "\n"
     "def sp_conv_bad(kind : String, s : String) : NoReturn\n"
     "  raise ArgumentError.new(\"invalid value for #{kind}(): #{s.inspect}\")\n"
     "end\n"
@@ -53521,6 +53542,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise TypeError.new(\"can't convert #{sp_conv_name(v)} into Float\")\n"
     "  end\n"
     "end\n");
+  }
 
   /* Ruby's String#to_s: the receiver itself for a String (the shared-mutable
      SpStr included) and a FRESH "" for nil (a no-op mutator's answer).
@@ -54848,18 +54870,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_arr_slice_idx) {
     if (comp_class_index(g.c, "TypeError") < 0)
       buf_puts(&b, "class TypeError < Exception\nend\n");
+    cr_prelude_conv_name_def(&g, &b);
     buf_puts(&b,
     "def sp_slice_bang_int(k) : Int64\n"
     "  return k.to_i64 if k.is_a?(Int)\n"
     "  return k.to_i64 if k.is_a?(Float)\n"
     "  if k.responds_to?(:to_int)\n"
     "    v = k.to_int\n"
-    "    raise TypeError.new(\"can't convert #{k.class} to Integer (#{k.class}#to_int gives #{v.class})\") unless v.is_a?(Int)\n"
+    "    raise TypeError.new(\"can't convert #{sp_ruby_class_name(k)} to Integer (#{sp_ruby_class_name(k)}#to_int gives #{sp_ruby_class_name(v)})\") unless v.is_a?(Int)\n"
     "    return v.to_i64\n"
     "  end\n"
     "  raise TypeError.new(\"no implicit conversion from nil to integer\") if k.nil?\n"
-    "  cn = k.is_a?(Bool) ? (k ? \"true\" : \"false\") : k.class.to_s\n"
-    "  raise TypeError.new(\"no implicit conversion of #{cn} into Integer\")\n"
+    "  raise TypeError.new(\"no implicit conversion of #{sp_conv_name(k)} into Integer\")\n"
     "end\n"
     "def sp_slice_bang_idx(a : Array(T), idx) : T? forall T\n"
     "  i = sp_slice_bang_int(idx)\n"
@@ -57273,7 +57295,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* File.join: CRuby's one-separator rule plus Array flattening (see
      cr_emit_call_special). Appended only when used. */
-  if (g.uses_file_join) buf_puts(&b,
+  if (g.uses_file_join) {
+    cr_prelude_conv_name_def(&g, &b);
+    buf_puts(&b,
     "def sp_file_join(parts : Array(String)) : String\n"
     "  out = \"\"\n"
     "  parts.each_with_index do |p, i|\n"
@@ -57296,6 +57320,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_file_join_add(flat : Array(String), p : String)\n"
     "  flat << p\n"
     "end\n"
+    "def sp_file_join_add(flat : Array(String), p : SpStr)\n"
+    "  flat << p.to_s\n"
+    "end\n"
     "def sp_file_join_add(flat : Array(String), p : Array)\n"
     "  p.each { |e| sp_file_join_add(flat, e) }\n"
     "end\n"
@@ -57303,9 +57330,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  if p.is_a?(String)\n"
     "    flat << p\n"
     "  else\n"
-    "    raise TypeError.new(\"no implicit conversion of #{p.class} into String\")\n"
+    "    raise TypeError.new(\"no implicit conversion of #{sp_conv_name(p)} into String\")\n"
     "  end\n"
     "end\n\n");
+  }
 
   /* File.zero?/File.empty? answer false for a path that is not there, where
      Crystal's File.size raises (see cr_emit_call_special). Appended only when
