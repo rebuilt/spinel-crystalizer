@@ -26628,3 +26628,59 @@ inventory clean at 34 rows. The Symbol-key sibling
 refused before emission — and the n881/n918/n487 shared-handle canaries
 (`each_line_param_shared_handle`, `iter_elem_handed_to_appender`,
 `strbuf_local_fresh_rewrite`) all re-ran PASS.
+
+## Phase n31 (2026-11-21): a store on a union member dispatches per member (+1 PASS)
+
+`z = [[1], "s", {}][k]` types `z` as `Array(Int64) | String | Hash(…)`, and no
+store method answers that union: `z.push(1, [2])` was `sp_store_any` given a
+union, a build error. Ruby widens the ARRAY member and raises NoMethodError on
+every other one, so the rung marks the mixed literal's array members into the
+boxed carrier and emits the store as a run-time `case` over the member — the
+first slice of the member-list item where the members are known statically:
+they are the literal's own elements.
+
+`cr_scan_store_box_widening` walks the node table for a `<<`/`push`/`append`/
+`unshift`/`prepend`/`insert` call whose receiver is, or reads out of, an array
+literal (`cr_store_box_lit` looks through a parenthesised sequence and through a
+local's one write), with a program-defined method of that name standing down
+(`cr_any_method_named`). `cr_store_box_raises` asks, per NON-array member,
+whether Ruby really answers NoMethodError for that name — true for the five
+names, and decided per kind for `<<`, which String and IO also define, so a
+String member keeps the old spelling. `cr_store_box_foreign` (reusing
+`cr_store_elem_token`, trap #2) is the widening question: some stored value no
+member's element type can hold, the stored value for `insert`'s index excluded.
+Members are array literals with no splat and at least one element; the union
+form also requires a `sp_box`-able spelling.
+
+`cr_emit_store_box` then wraps the call in `tap` (Ruby's stores answer the
+array, `tap` does too, and the receiver is evaluated once): the `Array(SpValue)`
+arm stores through `sp_store_any`, `sp_store_insert_ruby` for `insert` — Ruby
+4.0's `insert` takes several values at consecutive positions, which the `.expected`
+confirms, so the k-th value emits index + k, and a multi-value `insert` is only
+claimed with a non-negative literal index — `unshift(sp_box(…))` for the front
+names, and every other member `sp_nomethod_union`.
+
+Two build-level facts the rung exposed, both measured. Marking the literal is
+what makes the store foreign, so the scan's widening question must not be
+re-asked at emission: `cr_store_box_site` carries `need_widens` and the emitter
+trusts the registered call id plus the shape, or the old tap-store arm re-emits
+the broken call (it did — `((log << :e; c)).unshift([1], 2)` came out raw,
+`Array(SpValue)#unshift` given an `Array(Int64)`). And the gated
+`sp_nomethod_union` helper raises `NoMethodError`, which is only declared by the
+prelude gate at `uses_step`/`uses_mut_*`; a program that emits the helper joins
+that list, so the helper's other caller (the union call arm) is now usable too —
+both were dead because no program had reached them.
+
+PASS count: **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,849
+expected** (+1: `test_push_widens_through_boxed_and_sequence` BUILDFAIL→PASS,
+eleven print lines byte-identical to CRuby 4.0.9). Manifest delta is 12 rows —
+the target plus eleven programs whose local/literal store site the rung now
+answers instead of the tap-store arm — and all twelve re-ran through the corpus
+harness at **11 PASS / 1 BUILDFAIL**: ten baselined PASSes re-emitted and held,
+0 regressions, 0 new DIFF. The survivor `test_array_push_value_poly_elem` keeps
+its BUILDFAIL one step later, `Array(Int64)#<<` given `SpValue` — the typed
+container the pushed value escapes into is not a literal, so no member list
+exists for it. The three other `sp_store_any` survivors
+(`poly_array_push_with_user_push`, `safe_nav_push_nil_array`,
+`poly_str_hash_keys_boxed`) are unchanged: their receiver is not read out of a
+literal. Gate green: agree=129 refuse=16 diverge=0, inventory clean at 34 rows.

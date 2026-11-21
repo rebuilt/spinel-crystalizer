@@ -179,6 +179,14 @@ typedef struct {
                               of another kind into it (`h[i] = v`, Ruby widens
                               in place) and Crystal cannot widen Array(T).
                               Keyed "n<id>" by cr_scan_array_store_boxing. */
+  NameSet store_box_calls; /* store calls (push/append/unshift/prepend/insert/<<)
+                              whose receiver is read out of a MIXED array
+                              literal (or is such a literal itself): the
+                              literal's array members take the boxed carrier
+                              and the store dispatches on the receiver's member
+                              at run time, the non-Array members answering
+                              Ruby's NoMethodError. Keyed "n<id>" by
+                              cr_scan_store_box_widening. */
   NameSet hash_box_locals; /* the same widening for a local bound to such a
                               literal and handed to such a parameter: its
                               literals box and its slot is a poly_hashes pin. */
@@ -23117,6 +23125,274 @@ static const char *cr_store_elem_token(CrGen *g, int id) {
   return NULL;
 }
 
+/* ---- Stores on a value Crystal types as a union (member dispatch) ----
+   `z = [[1], "s"][k]` (a dynamic index over a mixed literal) types `z` as
+   `Array(Int64) | String`, and no single store method answers that union.
+   Ruby widens the ARRAY and raises NoMethodError on the String, so the
+   literal's array members take the boxed carrier (`arr_box_lits`) and the
+   store dispatches on the member at run time; `cr_scan_store_box_widening`
+   registers the call, and cr_emit_poly_call emits the tap + `case`. */
+
+/* The store names this rung claims, or NULL. A program-defined method of the
+   name keeps its dispatch (the arms below would answer the array instead). */
+static const char *cr_store_box_name(CrGen *g, int call) {
+  if (nt_ref(g->nt, call, "block") >= 0) return NULL;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return NULL;
+  if (!sp_streq(nm, "<<") && !sp_streq(nm, "push") &&
+      !sp_streq(nm, "append") && !sp_streq(nm, "unshift") &&
+      !sp_streq(nm, "prepend") && !sp_streq(nm, "insert")) return NULL;
+  if (cr_any_method_named(g, nm)) return NULL;
+  return nm;
+}
+
+/* A `<<` also lives on String and IO, so only the members Ruby answers
+   NoMethodError for may sit in the else arm of a shovel dispatch. */
+static int cr_store_box_shovel_ok(CrGen *g, int elem) {
+  if (nt_kind(g->nt, elem) == NK_StringNode) return 0;
+  TyKind t = comp_ntype(g->c, elem);
+  switch (t) {
+    case TY_INT: case TY_FLOAT: case TY_NIL: case TY_BOOL: case TY_SYMBOL:
+    case TY_TIME: case TY_REGEX: case TY_RANGE: case TY_STR_RANGE:
+      return 1;
+    default:
+      return ty_is_hash(t);
+  }
+}
+
+/* A non-array member of the union: does Ruby answer this store name with a
+   NoMethodError on it? push/append/unshift/prepend/insert name no non-Array
+   core class (a program class of those names is guarded above). A hash
+   literal answers neither family; an empty one has no static type of its own. */
+static int cr_store_box_raises(CrGen *g, const char *nm, int elem) {
+  if (nt_kind(g->nt, elem) == NK_HashNode ||
+      nt_kind(g->nt, elem) == NK_KeywordHashNode) return 1;
+  if (!sp_streq(nm, "<<")) {
+    TyKind t = comp_ntype(g->c, elem);
+    return t != TY_POLY && t != TY_UNKNOWN;
+  }
+  return cr_store_box_shovel_ok(g, elem);
+}
+
+/* The array literal a store receiver reads (or is): an element read of a
+   literal with a NON-literal index (through a parenthesised sequence), or the
+   literal a local's only write is, or the receiver literal itself. `via_read`
+   records the union shape: the receiver is ONE OF the literal's members. */
+static int cr_store_box_lit(CrGen *g, int recv, int *via_read, int depth) {
+  int r = cr_seq_value(g, recv);
+  *via_read = 0;
+  if (r < 0) return -1;
+  if (nt_kind(g->nt, r) == NK_CallNode &&
+      sp_streq(nt_str(g->nt, r, "name") ? nt_str(g->nt, r, "name") : "", "[]") &&
+      nt_ref(g->nt, r, "block") < 0 && !nt_safe_nav(g->nt, r)) {
+    int na = 0;
+    const int *aa = call_args(g->nt, r, &na);
+    if (na != 1 || !aa || aa[0] < 0) return -1;
+    int ix = cr_seq_value(g, aa[0]);
+    if (ix < 0 || nt_kind(g->nt, ix) == NK_IntegerNode) return -1;
+    int base = cr_seq_value(g, nt_ref(g->nt, r, "receiver"));
+    if (base >= 0 && nt_kind(g->nt, base) == NK_ArrayNode) {
+      *via_read = 1;
+      return base;
+    }
+    return -1;
+  }
+  if (nt_kind(g->nt, r) == NK_LocalVariableReadNode && depth > 0) {
+    int w = cr_local_single_write_value(g, r);
+    if (w < 0) return -1;
+    int wv = cr_seq_value(g, w);
+    if (wv >= 0 && nt_kind(g->nt, wv) == NK_ArrayNode) return wv;
+    return cr_store_box_lit(g, w, via_read, depth - 1);
+  }
+  if (nt_kind(g->nt, r) == NK_ArrayNode) return r;
+  return -1;
+}
+
+/* Some store argument no element of type `et` can hold before the widening
+   (the insert index is not a stored value). */
+static int cr_store_box_foreign(CrGen *g, const char *nm, const int *argv,
+                                int argc, const char *et, int lit) {
+  char k[24];
+  snprintf(k, sizeof k, "n%d", lit);
+  if (nameset_has(&g->arr_box_lits, k)) return 0; /* already widened */
+  if (!et || strcmp(et, "MIXED") == 0) return 0;  /* already widened */
+  for (int a = sp_streq(nm, "insert") ? 1 : 0; a < argc; a++) {
+    const char *at = cr_store_elem_token(g, argv[a]);
+    if (!at || strcmp(at, et) != 0) return 1;
+  }
+  return 0;
+}
+
+/* Decide the site. Fills *lit (the literal to widen or read through),
+   *via_read (the receiver is one member of the literal) and *nmember (the
+   number of NON-array members, which decide the `case`). 0 when the rung
+   cannot answer the call (the current spelling stays).
+   `need_widens` asks whether the store still NEEDS the widening: the scan asks
+   it before marking, the emitter does not, because marking the literal is what
+   makes it foreign in the first place (the registered call id is the emitter's
+   answer to that question). */
+static int cr_store_box_site(CrGen *g, int call, const char *nm, int *lit_out,
+                             int *via_read_out, int *nmember_out,
+                             int need_widens) {
+  const NodeTable *nt = g->nt;
+  int argc = 0;
+  const int *argv = call_args(nt, call, &argc);
+  if (argc < 1 || !argv) return 0;
+  if (sp_streq(nm, "<<") && argc != 1) return 0;
+  for (int i = 0; i < argc; i++)
+    if (argv[i] < 0 || nt_kind(nt, argv[i]) == NK_SplatNode ||
+        cr_value_is_spstr(g, argv[i])) return 0;
+  int recv = nt_ref(nt, call, "receiver");
+  if (recv < 0 || nt_safe_nav(nt, recv)) return 0;
+  if (sp_streq(nm, "insert")) {
+    /* Ruby 4.0 inserts several objects at consecutive positions; the helper
+       maps each position from the (mutated) size, so a multi-value insert
+       needs a plain non-negative literal index to stay faithful. */
+    int ix = cr_seq_value(g, argv[0]);
+    if (ix < 0 || nt_kind(nt, ix) != NK_IntegerNode) return 0;
+    if (argc > 2 && nt_int(nt, ix, "value", 0) < 0) return 0;
+  }
+  int via_read = 0;
+  int lit = cr_store_box_lit(g, recv, &via_read, 2);
+  if (lit < 0) return 0;
+  int ne = 0;
+  const int *els = nt_arr(nt, lit, "elements", &ne);
+  if (ne <= 0 || !els) return 0;
+  if (!via_read) {
+    /* The receiver IS the array: the literal itself takes the carrier when a
+       value of another kind joins it. An empty or splatted literal, and one
+       whose elements already disagree, belongs to the other arms. */
+    for (int i = 0; i < ne; i++)
+      if (nt_kind(nt, els[i]) == NK_SplatNode) return 0;
+    const char *et = cr_arr_elem_token(g, lit);
+    if (need_widens && !cr_store_box_foreign(g, nm, argv, argc, et, lit))
+      return 0;
+    *lit_out = lit;
+    *via_read_out = 0;
+    *nmember_out = 0;
+    return 1;
+  }
+  int narr = 0, nonarr = 0;
+  for (int i = 0; i < ne; i++) {
+    if (nt_kind(nt, els[i]) == NK_SplatNode) return 0;
+    if (nt_kind(nt, els[i]) != NK_ArrayNode) {
+      if (!cr_store_box_raises(g, nm, els[i])) return 0;
+      nonarr++;
+      continue;
+    }
+    int mk = 0;
+    const int *me = nt_arr(nt, els[i], "elements", &mk);
+    if (mk <= 0) return 0;
+    for (int j = 0; j < mk; j++)
+      if (me && nt_kind(nt, me[j]) == NK_SplatNode) return 0;
+    narr++;
+  }
+  if (narr == 0) return 0;
+  int foreign = nonarr > 0; /* the union itself has no store spelling */
+  for (int i = 0; i < ne && !foreign; i++) {
+    if (nt_kind(nt, els[i]) != NK_ArrayNode) continue;
+    if (cr_store_box_foreign(g, nm, argv, argc, cr_arr_elem_token(g, els[i]),
+                             els[i]))
+      foreign = 1;
+  }
+  if (need_widens && !foreign) return 0;
+  *lit_out = lit;
+  *via_read_out = via_read;
+  *nmember_out = nonarr;
+  return 1;
+}
+
+/* Ruby widens an array a foreign element joins; a value read out of a MIXED
+   literal has no single Crystal store spelling for the resulting union. The
+   literal's array members therefore take the boxed carrier and the store
+   dispatches on the member (see cr_store_box_site). */
+static void cr_scan_store_box_widening(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  if (!CR_POLY_CONTAINERS) return;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = cr_store_box_name(g, id);
+    if (!nm) continue;
+    int lit = -1, via_read = 0, nmember = 0;
+    if (!cr_store_box_site(g, id, nm, &lit, &via_read, &nmember, 1)) continue;
+    if (via_read) {
+      int ne = 0;
+      const int *els = nt_arr(nt, lit, "elements", &ne);
+      for (int i = 0; i < ne; i++) {
+        if (nt_kind(nt, els[i]) != NK_ArrayNode) continue;
+        char k[24];
+        snprintf(k, sizeof k, "n%d", els[i]);
+        nameset_add_copy(&g->arr_box_lits, k);
+      }
+    } else {
+      char k[24];
+      snprintf(k, sizeof k, "n%d", lit);
+      nameset_add_copy(&g->arr_box_lits, k);
+    }
+    char ck[24];
+    snprintf(ck, sizeof ck, "n%d", id);
+    nameset_add_copy(&g->store_box_calls, ck);
+  }
+}
+
+/* The store a registered site answers: the receiver is bound once by `tap`
+   (Ruby's stores answer the array, and `tap` does too), the Array member
+   takes the values and every other member answers Ruby's NoMethodError. */
+static int cr_emit_store_box(CrGen *g, int id, Buf *b) {
+  char ck[24];
+  snprintf(ck, sizeof ck, "n%d", id);
+  if (!g->store_box_calls.n || !nameset_has(&g->store_box_calls, ck))
+    return 0;
+  const char *nm = cr_store_box_name(g, id);
+  int lit = -1, via_read = 0, nmember = 0;
+  if (!nm || !cr_store_box_site(g, id, nm, &lit, &via_read, &nmember, 0))
+    return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  int recv = nt_ref(g->nt, id, "receiver");
+  int use_case = via_read && nmember > 0;
+  buf_puts(b, "(");
+  cr_emit_recv(g, recv, b);
+  buf_puts(b, ").tap { |__spsb| ");
+  if (use_case) {
+    g->uses_nomethod_union = 1;
+    buf_puts(b, "case __spsb\nwhen Array(SpValue)\n  ");
+  }
+  if (sp_streq(nm, "insert")) {
+    g->uses_store_insert_any = 1;
+    for (int a = 1; a < argc; a++) {
+      if (a > 1) buf_puts(b, "; ");
+      buf_puts(b, "sp_store_insert_ruby(__spsb, ");
+      cr_emit_expr(g, argv[0], b);
+      if (a > 1) buf_printf(b, " + %d", a - 1);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[a], b);
+      buf_puts(b, ")");
+    }
+  } else if (sp_streq(nm, "unshift") || sp_streq(nm, "prepend")) {
+    buf_puts(b, "__spsb.unshift(");
+    for (int a = 0; a < argc; a++) {
+      if (a > 0) buf_puts(b, ", ");
+      buf_puts(b, "sp_box(");
+      cr_emit_expr(g, argv[a], b);
+      buf_puts(b, ")");
+    }
+    buf_puts(b, ")");
+  } else {
+    g->uses_store_any = 1;
+    for (int a = 0; a < argc; a++) {
+      if (a > 0) buf_puts(b, "; ");
+      buf_puts(b, "sp_store_any(__spsb, ");
+      cr_emit_expr(g, argv[a], b);
+      buf_puts(b, ")");
+    }
+  }
+  if (use_case)
+    buf_printf(b, "\nelse\n  sp_nomethod_union(\"%s\", __spsb)\nend", nm);
+  buf_puts(b, " }");
+  return 1;
+}
+
 /* The array value this scan can re-spell as the boxed carrier: one nothing else
    observes, because it is what the slot's binding BUILDS -- an array literal, or
    the `Array.new(n) { … }` form. A read (`a[0]`), a method's answer or any other
@@ -23506,6 +23782,11 @@ static int cr_bare_getter_boxed_array(CrGen *g, int recv) {
 static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* A store on a value read out of a MIXED literal (or a foreign value joining
+     a literal): the member dispatch the scan registered (cr_emit_store_box).
+     It owns the site before any container arm can claim it. */
+  if (CR_POLY_CONTAINERS && g->store_box_calls.n &&
+      cr_emit_store_box(g, id, b)) return 1;
   /* A pinned-container holder is a NAKED Array(SpValue) / Hash(...) local, not
      an SpValue: its own methods (size, empty?, min, max, nil?, ...) answer
      through Crystal's real forms, and its pushes/[]=/[] go through the box arms
@@ -49483,6 +49764,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_hash_store_boxing(&g);
   cr_scan_array_store_boxing(&g);
   cr_scan_fill_boxing(&g);
+  cr_scan_store_box_widening(&g);
   cr_scan_proc_literals(&g);
   cr_scan_self_hold_arrays(&g);
   cr_scan_callee_store_widening(&g);
@@ -50952,7 +51234,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op ||
       g.uses_len_any || g.uses_sum_any || g.uses_no_method_error ||
       g.uses_mut_aset || g.uses_mut_insert || g.uses_mut_prepend ||
-      g.uses_mut_prepend_n) {
+      g.uses_mut_prepend_n || g.uses_nomethod_union) {
     int u_name = comp_class_index(g.c, "NameError") >= 0;
     int u_nm = comp_class_index(g.c, "NoMethodError") >= 0;
     if (!u_nm) {
