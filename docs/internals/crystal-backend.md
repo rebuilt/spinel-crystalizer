@@ -26560,3 +26560,71 @@ Array(String)` and Crystal will not dispatch a `forall T` restriction over a
 union argument. All four are therefore the parked emitted-union member list
 (one arm per member at the call site), recorded with this measurement in
 BLOCKERS; no `sp_store_any` overload or scan gate reaches them.
+
+## Phase n30 (2026-11-21): a foreign store value widens the hash literal; a yielded `+` is a fresh mutable String (+2 PASS)
+
+The item was the pair `test_string_hash_key_block_param_store` and
+`test_string_hash_alias_block_param_store`, both BUILDFAIL on the same line —
+`expected argument #2 to 'Hash(Symbol, Array(SpValue))#[]=' to be Array(SpValue),
+not String` — where a user method `yield`s `"a" + ""`, the block stores that value
+under a second key, a third statement copies it back out and appends to it, and
+CRuby prints `{dirs: "ax", name: "ax"}`: one String, visible through both keys.
+n885 had parked it as needing three pieces; the probe (`patch3.cr`, a hand-patched
+emission) showed the missing pieces were the hash VALUE slot, an in-place `<<` on
+the carrier's element read, and the yielded value's mutability — the boxed carrier
+alone prints `{dirs: "a"}`.
+
+`cr_scan_hash_store_boxing` is the VALUE twin of `cr_scan_hash_elem_key_boxing`: a
+`[]=` with two arguments whose receiver is a local, whose analyzer type the store
+arm already treats as poly (poly, unknown, or a `Hash` whose K/V `cr_map_type`
+cannot spell), whose literal — the local's only write — answers ONE value family,
+and whose stored value answers a different one, calls `cr_mark_hash_box` on the
+receiver. That helper already marks the literal and registers both the
+`hash_box_locals` and `poly_hashes` pins, so the boxed-key read, the
+`sp_hash_store_any` store and the boxed element read all follow from it; the
+families are `cr_val_family_ty`/`cr_val_family_node` (int, float, string, symbol,
+array, hash — 0 for a kind that cannot be compared, so a poly or user-object value
+leaves the hash concrete).
+
+The gate that makes it safe is `cr_boxed_hash_reads_modelled`. Without it the rule
+turned a REFUSED program into a WRONG ANSWER: `test_hash_poly_value_local` stores
+an Array, a Bool, a Float, a Hash, nil and a String into `{"int" => -9}` — exactly
+the disagreeing-family shape — and then does `value = h[key]` followed by
+`value.is_a?(Array)` and `value.length`, dispatch on the ELEMENT that the `SpValue`
+slot cannot answer (it built and raised `undefined method 'length' for an instance
+of SpBox(Array(Int64))`). So the boxing is claimed only while every read of the
+values is one the carrier answers: a store, an append, or a value merely rendered.
+A `[]`/`slice`/`fetch` read used as a call receiver — directly, or through a local
+whose single write is that read, which is what `value = h[key]` is — keeps the
+concrete spelling and the honest build error the boxed-container dispatch model
+owes. With that gate `hash_poly_value_local` re-runs REFUSED, unchanged.
+
+`cr_shovel_recv_boxed_hash_elem` claims `h[k] << x` where `h` is that carrier: the
+element read answers an `SpValue`, which has no Crystal `<<` at all, so the call
+emits `sp_shovel_boxed(<read>, sp_box(x))` — the helper an earlier phase added for
+a boxed VALUE receiver, whose SpStr arm appends IN PLACE, which is why the second
+key sees the append. `uses_boxed_shovel` and both overloads were already there and
+the prelude is generated after the statements, so the flag needs no pre-pass: a
+scan that hoisted it was built, measured byte-identical, and dropped.
+
+`cr_yield_arg_is_fresh_mut` supplies the handle itself. A one-argument `yield`
+whose expression is `<String> + <String>`, with neither side already a handle and
+no `+` of the program's own on that kind, emits `SpStr.new("a" + "")`: Crystal
+constant-folds the literal `+` into one frozen String, so the block's `v << "x"`
+would have nowhere to go, while Ruby builds a fresh String per call that the block
+may mutate. A `yield "x"` literal is NOT wrapped — Ruby yields the same object
+every call, and the literal's spelling stands everywhere else. The parser nests a
+yield's expression under an `ArgumentsNode`, and the operator's arguments are read
+with `call_args` (field `arguments`, not `args`); the first version's wrap silently
+never fired, which is what a debug print at the yield arm caught.
+
+PASS count: **PASS 2,180 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,849
+expected** (+2: the two targets BUILDFAIL→PASS, both byte-identical to CRuby).
+Manifest delta is exactly 2 rows — the two targets, hash changes only, 0
+emit↔refuse transitions, totals unchanged at 2,310 emitted / 9,159, so this step
+does not force a whole-corpus re-hash. Gate green: agree=129 refuse=16 diverge=0,
+inventory clean at 34 rows. The Symbol-key sibling
+`test_hash_key_no_string_block_param_store` stays REFUSED — its first obstacle is
+refused before emission — and the n881/n918/n487 shared-handle canaries
+(`each_line_param_shared_handle`, `iter_elem_handed_to_appender`,
+`strbuf_local_fresh_rewrite`) all re-ran PASS.

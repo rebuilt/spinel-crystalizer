@@ -2,33 +2,55 @@
 
 claim: pass=2168 diff=34 exitdiff=2 buildfail=104 refused=6851 measured=20261121-030624
 
-Last updated: 2026-11-21 (**phase n29 -- a callee's store widens the caller's fresh
-array**, +1 PASS): Ruby widens an Array in place when a store hands it a foreign
-kind, and the widening reaches whoever holds it -- including the CALLER whose array
-a method just pushed into. `cr_scan_callee_store_widening` pairs a caller's SLOT (a
-call argument resolved to a local whose ONE write builds the array: a literal, or
-`Array.new(n) { ... }`, so a copy is invisible) with a store INSIDE the callee on its
-own parameter (`<<`/push/append/unshift/prepend/`[]=`/`insert`) whose stored value
-holds a token the slot's elements do not (`cr_store_elem_token` adds the Array/Hash
-tokens the scalar-only `cr_scalar_elem_token` lacks; a MIXED literal is already the
-widened shape), and emits `c = sp_boxed_arr(<value>)` at the binding -- n880/n910's
-existing spelling and helper, no new runtime text, and it yields to the nil-gap model
-when a local is both. The third gate is the callee's parameter
-(`cr_param_takes_boxed_arg`): only one the emitter leaves un-annotated (or the boxed
-`Array(SpValue)` the poly-array mark emits), because Crystal monomorphizes such a def
-per call site while an annotated `Array(Int64)` is a contract the widening would
-break at the CALL instead of the store (`experiments/2026-11-21-callee-store-container-widening.md`).
-`test_issue_3157` BUILDFAIL->PASS, byte-identical; manifest delta exactly that one
-row, totals unchanged (2,310 emitted / 6,849 refused of 9,159), and the seven programs
-that already emit `sp_boxed_arr` all re-ran PASS. The same turn CLOSED the cluster:
-its four survivors are NOT scan gaps -- each stores through a UNION operand, and a
-hand-patch of `poly_str_hash_keys_boxed` (`ks = sp_boxed_arr(h.keys())`) proved no
-overload spelling compiles, because `h.keys` answers
-`Array(Int64) | Array(SpValue) | Array(String)` and a `forall T` restriction is not
-dispatched over a union argument. All four are parked in BLOCKERS on the
-emitted-union member list. HEAD reads **PASS 2,178 / DIFF 34 / EXITDIFF 2 /
-BUILDFAIL 96 / REFUSED 6,849 expected**. Gate green: agree=129 refuse=16 diverge=0,
-manifest 2,310 emitted / 9,159, inventory clean at 34 rows.
+Last updated: 2026-11-21 (**phase n30 -- a foreign store value widens the hash
+literal; a yielded `+` is a fresh mutable String**, +2 PASS): the yielded-String
+pair `test_string_hash_key_block_param_store` and
+`test_string_hash_alias_block_param_store` went BUILDFAIL->PASS, byte-identical.
+Three pieces, all gated on the shape alone. `cr_scan_hash_store_boxing` is the
+VALUE twin of the key-side rung: a `[]=` on a local the store arm already treats as
+poly, whose only-write hash literal answers ONE value family and whose stored value
+answers another, calls the existing `cr_mark_hash_box` (which marks the literal and
+registers `hash_box_locals` + `poly_hashes`, so the boxed-key read, the
+`sp_hash_store_any` store and the boxed element read all follow). Its safety gate
+is `cr_boxed_hash_reads_modelled`: without it `test_hash_poly_value_local` (an
+Integer literal, six foreign stores) boxed and then raised `undefined method
+'length' for an instance of SpBox(Array(Int64))` on `value = h[key]` /
+`value.is_a?(Array)` -- a REFUSED->DIFF wrong answer, caught and reverted -- so the
+boxing is claimed only while every read of the values is a store, an append, or a
+value merely rendered (a `[]` read used as a call receiver, directly or through a
+local whose one write is that read, keeps the concrete spelling). `<<` on the
+carrier's element read now emits the pre-existing `sp_shovel_boxed`, whose SpStr arm
+appends IN PLACE -- that is what makes the second key see the append -- and the
+prelude is generated after the statements, so no pre-pass is needed (a flag-hoisting
+scan was built, measured byte-identical, dropped). `cr_yield_arg_is_fresh_mut`
+wraps a one-argument `yield` of `<String> + <String>` in `SpStr.new(...)`: Crystal
+folds the literal `+` to one frozen String, so the block's `v << "x"` had nowhere to
+go; a `yield "x"` LITERAL is never wrapped. Two measurement traps: the parser nests
+a yield's expression under an `ArgumentsNode` and the operator's arguments come from
+`call_args` (field `arguments`), not `nt_arr(..., "args")` -- the first version's
+wrap silently never fired; and the family test must answer 0 (incomparable) for poly
+and user objects or every poly-valued hash boxes
+(`experiments/2026-11-21-yielded-mutable-string-store.md`). Manifest delta is exactly
+those 2 rows (hash changes, 0 emit<->refuse transitions, totals still 2,310 emitted /
+6,849 refused), the 7-program subset including the n881/n918/n487 shared-handle
+canaries reads 5 PASS / 2 REFUSED, and `hash_poly_value_local` re-runs REFUSED. HEAD
+reads **PASS 2,180 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,849 expected**.
+Gate green: agree=129 refuse=16 diverge=0, inventory clean at 34 rows.
+
+Earlier (2026-11-21, phase n29 -- a callee's store widens the caller's fresh array,
++1 PASS, superseded by the phase above and written up in
+`docs/internals/crystal-backend.md`): `cr_scan_callee_store_widening` pairs a
+caller's SLOT (a call argument resolved to a local whose ONE write builds the array)
+with a store INSIDE the callee on its own parameter whose stored value holds a token
+the slot's elements do not, and emits `c = sp_boxed_arr(<value>)` at the binding --
+gated on the callee's parameter being one the emitter leaves un-annotated, because
+Crystal monomorphizes such a def per call site. `test_issue_3157` BUILDFAIL->PASS;
+manifest delta 1 row. The same turn CLOSED the `sp_store_any` container-store
+cluster: its four survivors each store through a UNION operand, and a hand-patch of
+`poly_str_hash_keys_boxed` (`ks = sp_boxed_arr(h.keys())`) proved no overload
+spelling compiles, because `h.keys` answers `Array(Int64) | Array(SpValue) |
+Array(String)` and a `forall T` restriction is not dispatched over a union argument.
+All four are parked in BLOCKERS on the emitted-union member list.
 
 Earlier (2026-11-21, phase n28 -- a generated attr writer's slot takes the shared
 handle, +2 PASS, superseded by the phase above and written up in
@@ -4579,56 +4601,39 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**,
 	`crystal_corpus_gate.sh` PASSes with 0 regressions, the inventory is clean at
 	34 rows (28 structural, 6 environmental, 0 fixable) and `claim:` stamps
-	`measured=20261121-030624`. Phases n23--n29 landed after it, so **HEAD reads
-	PASS 2,178 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,849** and the next
+	`measured=20261121-030624`. Phases n23--n30 landed after it, so **HEAD reads
+	PASS 2,180 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,849** and the next
 	run confirms exactly that (n23 +1, n24 +3 and two BUILDFAIL->REFUSED, n25 +1,
-	n26 +1, n27 +1, n28 +2, n29 +1 `test_issue_3157` BUILDFAIL->PASS). The gate
-	corroborates the refused side independently: its emission manifest reads 9,159
-	programs, **2,310 emitted, 6,849 refused**, and 2,310 = 2,178 + 34 + 2 + 96
-	exactly; the PASS/BUILDFAIL split is arithmetic on per-program transitions the
-	corpus harness measured. **n26 re-hashed EVERY emitted program** -- its two
-	`SpStr#sub!`/`#gsub!` block overloads live in the unconditional runtime
-	prelude -- so the driver's next run must still be FULL: the delta cache is stale
-	for all 2,310 emitted programs (precedent: phases n577 and n886). n27, n28 and
-	n29's own manifest deltas are 3, 2 and 1 rows and do NOT re-hash the corpus.
+	n26 +1, n27 +1, n28 +2, n29 +1 `test_issue_3157`, n30 +2
+	`test_string_hash_key_block_param_store` and `test_string_hash_alias_block_param_store`
+	BUILDFAIL->PASS). The gate corroborates the refused side independently: its
+	emission manifest reads 9,159 programs, **2,310 emitted, 6,849 refused**, and
+	2,310 = 2,180 + 34 + 2 + 94 exactly; the PASS/BUILDFAIL split is arithmetic on
+	per-program transitions the corpus harness measured. **n26 re-hashed EVERY emitted
+	program** -- its two `SpStr#sub!`/`#gsub!` block overloads live in the unconditional
+	runtime prelude -- so the driver's next run must still be FULL: the delta cache is
+	stale for all 2,310 emitted programs (precedent: phases n577 and n886). n27--n30's
+	own manifest deltas are 3, 2, 1 and 2 rows and do NOT re-hash the corpus.
 
 	ASSIGNED (cheapest first):
 
-	(1) the yielded-mutable-String pair -- `test_string_hash_key_block_param_store`
-	and `test_string_hash_alias_block_param_store` (2 PASS, both 15 lines, both with
-	the SAME first error: `expected argument #2 to 'Hash(Symbol, Array(SpValue))#[]='
-	to be Array(SpValue), not String`). Shape: `def each_opt; yield "a" + ""; end`
-	then `options = { dirs: [] }` and `each_opt { |v| options[:name] = v }`, then
-	`options[:dirs] = options[:name]` and `options[:dirs] << "x"`, and `p options`
-	wants the mutation to reach the stored String. n885 parked this with THREE pieces
-	(`experiments/2026-11-13-*`, STATE n885 note: "the boxed carrier alone does not
-	build, carrier plus an unboxing `<<` arm answers `{dirs: "a"}` where CRuby answers
-	`{dirs: "ax"}`"): (a) the hash VALUE slot must be the boxed carrier instead of
-	`Array(SpValue)` -- the `{ dirs: [] }` literal's value pin (n736's
-	`sp_str_hash_to_poly`, n534/n535's callee-store hash marking); (b) the STORE
-	`options[:name] = v` must keep the SHARED HANDLE (n941's `sp_spstr_store_or`,
-	n780's `cr_shovel_recv_may_spstr`); (c) `v` must BE a mutable `SpStr` -- and here
-	the yield is a USER method yielding `"a" + ""`, NOT a String iterator, so
-	n881/n918's `cr_block_escapes_param` gate (whose `sp_each_char_mut`/
-	`sp_each_line_mut` cover an iterator's block parameter) does not reach it:
-	`cr_scan_is_spstr` must answer for a block parameter bound from a yield whose
-	value is a fresh mutable expression. Run the probe FIRST: emit the key variant,
-	hand-patch the three pieces in order and record which one is missing today and
-	whether the `.cr` prints CRuby's `{:dirs=>["ax"], :name=>"ax"}`. Gate on the
-	yield-shape only; require every n881/n918 shared-handle PASS to hold.
-	(2) the emitted-union MEMBER LIST -- the biggest owner now, and the reason four
-	BUILDFAILs stay open (the `sp_store_any` survivors `poly_array_push_with_user_push`,
+	(1) the emitted-union MEMBER LIST -- the biggest owner now, and the reason these
+	BUILDFAILs stay open: the `sp_store_any` survivors `poly_array_push_with_user_push`,
 	`safe_nav_push_nil_array`, `push_widens_through_boxed_and_sequence`,
-	`poly_str_hash_keys_boxed`, BLOCKERS 2026-11-21, plus several parked DIFFs and
-	exposures). n511/n512/n670 measured three spellings that fail (a run-time
-	`is_a?`/`responds_to?` catch-all cannot carry a `forall` block, and a `case` whose
-	`else` raises swallows members the old spelling served) and the root is that the
-	emitter does not know the MEMBERS of the union it emits. Cheapest probe:
-	`test_push_widens_through_boxed_and_sequence.rb`, whose four lines (`z.push(1, [2])`,
-	`y.append([3], 4)`, `x.unshift(2.5, ["a"])`, `w.insert(1, [7], 8)` over
-	`[[1], "s", {}][k]`) are four shapes of one per-member store dispatch.
-	(3) re-survey before picking anything else. `/tmp/opencode/exp/n28/triage.tsv`
-	(104 rows at n28 HEAD, 103 left after n29) has every BUILDFAIL's first Crystal
+	`poly_str_hash_keys_boxed` (BLOCKERS 2026-11-21) plus the boxed-container dispatch
+	the n30 gate now refuses for (`hash_poly_value_local`: `value = h[key]` then
+	`value.is_a?(Array)` / `value.length` on the `SpValue` slot) and several parked DIFFs
+	and exposures. n511/n512/n670 measured three spellings that fail (a run-time
+	`is_a?`/`responds_to?` catch-all cannot carry a `forall` block; a `case` whose `else`
+	raises swallows members the old spelling served; a union containing a HASH lands in
+	the `else` arm) and the root is that the emitter does not know the MEMBERS of the
+	union it emits. Cheapest probe: `test_push_widens_through_boxed_and_sequence.rb`,
+	whose four lines (`z.push(1, [2])`, `y.append([3], 4)`, `x.unshift(2.5, ["a"])`,
+	`w.insert(1, [7], 8)` over `[[1], "s", {}][k]`) are four shapes of one per-member
+	store dispatch. STOP RULE: the first subset run that regresses a baselined PASS is a
+	record-and-move-on, not a second spelling -- three are already on record.
+	(2) re-survey before picking anything else. `/tmp/opencode/exp/n28/triage.tsv`
+	(104 rows at n28 HEAD, 101 left after n29/n30) has every BUILDFAIL's first Crystal
 	error; there is NO cluster larger than 2 -- the survivors are singletons, and the
 	setter/constructor and union-store families are parked. Fresh work therefore comes
 	from `scripts/crystal_buildfail_survey.sh <run-dir>` on the next run, or from the
@@ -4640,43 +4645,41 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 	DEAD, measured so it is not picked again: gating `sp_ruby_class_name` -- every
 	emitted program references it, so the prize is 0 PASS. `"abc".count(<union>)`:
-	`sp_count0`/`sp_len_any` already answer it, no program fires. `scrub!`'s BLOCK
-	form: no corpus program asks for it (n27), and the frozen variants need no
-	fallback arm because `cr_recv_is_frozen_string` proves a non-nilable receiver.
-	The `String#+` seam is CLOSED (n26), `chomp!`/`scrub!` CLOSED (n27), generated
-	attr-writer slot widening CLOSED (n28). The `sp_store_any` CONTAINER-STORE
-	cluster is CLOSED (n29): one slice landed and the four survivors are union
-	operands -- a `sp_store_any(x, v) forall x` generic arm compiles but is DEAD (the
-	`Array(T)` forall is more specific, so the store keeps binding the typed arm),
-	and `sp_boxed_arr(...)` cannot wrap a union-typed array because Crystal will not
-	dispatch a `forall T` restriction over a union ARGUMENT. Widening a
-	builtin-call answer (`ks = h.keys` + a foreign push, the naive extension of (1)
-	or n715) fires on EVERY program that binds such a local and pushes -- no static
-	element type to compare against, so it cannot be gated; the member list is the
-	only sound form.
+	`sp_count0`/`sp_len_any` already answer it, no program fires. `scrub!`'s BLOCK form:
+	no corpus program asks for it (n27), and the frozen variants need no fallback arm
+	because `cr_recv_is_frozen_string` proves a non-nilable receiver. The `String#+`
+	seam is CLOSED (n26), `chomp!`/`scrub!` CLOSED (n27), generated attr-writer slot
+	widening CLOSED (n28), the `sp_store_any` CONTAINER-STORE cluster CLOSED (n29 -- the
+	four survivors are union operands), the yielded-mutable-String store pair CLOSED
+	(n30). Widening a builtin-call answer (`ks = h.keys` + a foreign push) fires on
+	EVERY program that binds such a local and pushes -- no static element type to
+	compare against, so it cannot be gated; the member list is the only sound form.
 
 	TRAP for emitting a program by hand: `bin/spinel --target crystal -o x.cr prog.rb`
 	writes an ELF executable (it compiles C and links). Use
 	`bin/spinel --target crystal -S prog.rb > x.cr`.
 
-	TRAP #2, from n29: a pre-scan that walks the whole node table per candidate
-	callee is O(nodes^2) and the corpus has multi-thousand-node programs -- keep the
-	candidate set small (resolve the callee first, then walk) and time a
+	TRAP #2, from n29: a pre-scan that walks the whole node table per candidate callee
+	is O(nodes^2) and the corpus has multi-thousand-node programs -- keep the candidate
+	set small (resolve the callee first, then walk) and time a
 	`crystal_emission_manifest.sh generate`. `cr_arr_elem_token`/`cr_scalar_elem_token`
 	answer NULL for an Array/Hash ELEMENT, so a store-evidence test built on them
 	silently skips the nested `[]`/`{}` values that are this family's whole subject;
 	`cr_store_elem_token` adds those two tokens -- reuse it rather than the scalar pair.
 
-	LIVE TRAP for any new call site of the shared-string helpers: an `SpStr` passed
-	to `sp_mut_chomp_b`'s untyped arm is a **stack overflow** (the arm re-selects
-	itself -- measured, `Stack overflow` rc=11), because no typed overload takes an
-	SpStr `other`. Always route such an argument through `cr_emit_str_text_arg`
-	(Ruby wants its TEXT). Same for `sp_str_scrub_bang`, whose new fallback is
-	receiver-only.
-
 	TRAP #3, from n28: widening an ivar SLOT does not widen a writer's PARAMETER
 	annotation. A generated writer over an ivar the analyzer left un-typed emits
 	`def a=(v)` bare and Crystal infers from the slot; a user-written setter, a
-	generated writer whose ivar the analyzer DID type, and every `initialize` carry
-	the analyzer's type, and those are n24's crash wall (half-open ivar -> SIGSEGV
-	in `cr_emit_initialize`).
+	generated writer whose ivar the analyzer DID type, and every `initialize` carry the
+	analyzer's type, and those are n24's crash wall (half-open ivar -> SIGSEGV in
+	`cr_emit_initialize`).
+
+	TRAP #4, from n30: a kind/family test used to widen a container must answer
+	"incomparable" (0) for TY_POLY, TY_UNKNOWN and a user object -- answering a family
+	there boxes the container and then MISANSWERS (n30's first version turned
+	`hash_poly_value_local` REFUSED->DIFF). Read a Prism operator's arguments with
+	`call_args` (field `arguments`), never `nt_arr(..., "args")` (which answers 0 for a
+	CallNode), and remember a `yield`/`super` nests its expression(s) under an
+	`ArgumentsNode`. The boxed `Hash(SpValue, SpValue)` carrier answers stores, appends
+	through `sp_shovel_boxed` and rendering -- NOTHING that dispatches on the element
+	(`is_a?`, `length`, `+`), so any rule that widens into it needs a read-side gate.

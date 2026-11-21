@@ -1603,6 +1603,7 @@ static int cr_recv_boxed_global(CrGen *g, int id);
 static int cr_getter_answers_boxed_ivar(CrGen *g, int recv);
 static int cr_call_answers_boxed_obj_ivar(CrGen *g, int id);
 static int cr_shovel_recv_boxed_elem(CrGen *g, int recv);
+static int cr_shovel_recv_boxed_hash_elem(CrGen *g, int recv);
 static int cr_local_literal_array(CrGen *g, int id, int *out);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
 static const char *cr_scope_name(Scope *s);
@@ -4152,6 +4153,49 @@ static void cr_emit_str_text_arg(CrGen *g, int a, Buf *b) {
                         cr_value_or_scan_is_spstr(g, v)));
   cr_emit_expr(g, a, b);
   if (mut) buf_puts(b, ".to_s");
+}
+
+/* The argument of a `yield` that names a FRESH String Ruby builds for the block:
+   `<string> + <string>`, whose result the block may mutate through its own
+   parameter (`yield "a" + ""; ... { |v| v << "x" }` appends to the value the
+   yield built). Crystal constant-folds a literal `+` into one frozen String, so
+   the mutation has nowhere to go; the value is emitted as `SpStr.new(...)`, the
+   mutable copy Ruby's `+` already returns. A String LITERAL (`yield "x"`) is
+   deliberately NOT wrapped: Ruby yields the same object every call, and the
+   literal's own spelling stands everywhere else. Neither side may already be a
+   mutable handle, which would be copied (and so detached) by `SpStr.new`, and a
+   program's own `+` keeps the plain call. */
+static int cr_seq_value(CrGen *g, int id);
+
+/* A `yield` argument the parser grouped in an ArgumentsNode, peeled to the
+   expression itself (`yield x` nests the expression under one). */
+static int cr_yield_arg_expr(CrGen *g, int arg) {
+  if (arg >= 0 && nt_kind(g->nt, arg) == NK_ArgumentsNode) {
+    int n = 0;
+    const int *av = nt_arr(g->nt, arg, "arguments", &n);
+    if (n != 1 || !av) return -1;
+    return cr_seq_value(g, av[0]);
+  }
+  return cr_seq_value(g, arg);
+}
+
+static int cr_yield_arg_is_fresh_mut(CrGen *g, int arg) {
+  arg = cr_yield_arg_expr(g, arg);
+  if (arg < 0 || nt_kind(g->nt, arg) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, arg, "name");
+  if (!nm || !sp_streq(nm, "+")) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, arg, &argc);
+  if (argc != 1 || !argv || argv[0] < 0) return 0;
+  int recv = nt_ref(g->nt, arg, "receiver");
+  if (recv < 0) return 0;
+  if (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv) ||
+      cr_value_is_spstr(g, argv[0]) || cr_read_is_spstr(g, argv[0]))
+    return 0;
+  return comp_ntype(g->c, arg) == TY_STRING &&
+         comp_ntype(g->c, recv) == TY_STRING &&
+         comp_ntype(g->c, argv[0]) == TY_STRING &&
+         !cr_user_method_ok(g, "+", comp_ntype(g->c, arg), 0);
 }
 
 /* The pure Struct class a `.class` receiver instantiates, when the emitter can
@@ -7183,6 +7227,155 @@ static void cr_scan_hash_elem_key_boxing(CrGen *g) {
         break;
       }
     }
+  }
+}
+
+static int cr_peek(CrGen *g, int id);
+
+/* The VALUE family a TyKind names: 1 int, 2 float, 3 string, 4 symbol, 5 array,
+   6 hash, 0 a kind whose family cannot be compared (a user object, poly). */
+static int cr_val_family_ty(TyKind t) {
+  switch (t) {
+    case TY_INT: return 1;
+    case TY_FLOAT: return 2;
+    case TY_STRING: case TY_STRBUF: return 3;
+    case TY_SYMBOL: return 4;
+    default: break;
+  }
+  if (ty_is_array(t) || ty_is_obj_array(t)) return 5;
+  if (ty_is_hash(t)) return 6;
+  return 0;
+}
+
+/* The value family a node answers: its literal kind when it is one, else the
+   family of its analyzer kind. */
+static int cr_val_family_node(CrGen *g, int id) {
+  if (id < 0) return 0;
+  switch (nt_kind(g->nt, id)) {
+    case NK_IntegerNode: return 1;
+    case NK_FloatNode: return 2;
+    case NK_StringNode: return 3;
+    case NK_SymbolNode: return 4;
+    case NK_ArrayNode: return 5;
+    case NK_HashNode: case NK_KeywordHashNode: return 6;
+    default: break;
+  }
+  return cr_val_family_ty(comp_ntype(g->c, id));
+}
+
+/* The single VALUE family of a hash literal's assocs (0 when a value is not a
+   literal or the families disagree). */
+static int cr_hash_lit_value_family(CrGen *g, int lit) {
+  int n = 0;
+  const int *els = nt_arr(g->nt, lit, "elements", &n);
+  if (n <= 0) return 0;
+  int f0 = 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) != NK_AssocNode) return 0;
+    int f = cr_val_family_node(g, cr_seq_value(g, nt_ref(g->nt, els[i], "value")));
+    if (f == 0) return 0;
+    if (i == 0) f0 = f;
+    else if (f != f0) return 0;
+  }
+  return f0;
+}
+
+/* Whether `id` reads an element of the hash local `name` (`h[k]`, `h.slice(k)`,
+   `h.fetch(k)`). */
+static int cr_hash_elem_read_of(CrGen *g, int id, const char *name, Scope *sc) {
+  id = cr_peek(g, id);
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !(sp_streq(nm, "[]") || sp_streq(nm, "slice") ||
+               sp_streq(nm, "fetch")))
+    return 0;
+  int r = cr_peek(g, nt_ref(g->nt, id, "receiver"));
+  if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, r, "name");
+  return rn && sp_streq(rn, name) && comp_scope_of(g->c, r) == sc;
+}
+
+/* Every read of the hash's VALUES has to be one the boxed carrier answers: a
+   store into it, an append through sp_shovel_boxed, or a value merely rendered.
+   A value the program tests or sends another message to (`value = h[k]` then
+   `value.is_a?(Array)` / `value.length`) is dispatch on the ELEMENT, which the
+   SpValue slot cannot answer -- the emitter has no member list for the union it
+   stands for -- so such a hash keeps its concrete spelling (and its store stays
+   the build error the boxed-container model owes). */
+static int cr_boxed_hash_reads_modelled(CrGen *g, const char *name, Scope *sc) {
+  const NodeTable *nt = g->nt;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    int r = nt_ref(nt, id, "receiver");
+    if (r < 0) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm) continue;
+    int direct = cr_hash_elem_read_of(g, r, name, sc);
+    if (direct) {
+      if (sp_streq(nm, "<<")) continue;   /* sp_shovel_boxed answers it */
+      return 0;
+    }
+    if (nt_kind(nt, r) != NK_LocalVariableReadNode) continue;
+    const char *ln = nt_str(nt, r, "name");
+    Scope *lsc = comp_scope_of(g->c, r);
+    if (!ln || !lsc || lsc != sc) continue;
+    int wv = cr_local_single_write_value(g, r);
+    if (wv < 0 || !cr_hash_elem_read_of(g, cr_seq_value(g, wv), name, sc))
+      continue;
+    if (sp_streq(nm, "<<")) continue;
+    return 0;
+  }
+  return 1;
+}
+
+/* Ruby widens a Hash's VALUE type in place: `{ dirs: [] }` beside
+   `h[:name] = "a"` is one Hash holding an Array and a String, while Crystal's
+   Hash(Symbol, Array(SpValue))#[]= rejects the String, which leaves the emitter
+   with a build error at the store the analyzer already typed as a poly one. The
+   hash literal a store receiver names therefore takes the boxed
+   Hash(SpValue, SpValue) carrier when the STORED value's family differs from the
+   literal's own value family -- the VALUE side of cr_scan_hash_elem_key_boxing's
+   KEY side -- and only while every read of the values stays one the carrier
+   answers (cr_boxed_hash_reads_modelled). Gated on that disagreement itself, on
+   the analyzer treating the store as a poly one (the same evidence the store arm
+   reads), and on the receiver having no `[]=` of the program's own, so a hash
+   whose values agree keeps its concrete spelling and no program that builds today
+   changes shape. */
+static void cr_scan_hash_store_boxing(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm || !sp_streq(nm, "[]=")) continue;
+    int argc = 0;
+    const int *argv = call_args(nt, id, &argc);
+    if (argc != 2 || !argv || nt_ref(nt, id, "block") >= 0) continue;
+    int recv = nt_ref(nt, id, "receiver");
+    if (recv < 0 || nt_kind(nt, recv) != NK_LocalVariableReadNode) continue;
+    TyKind rt = comp_ntype(g->c, recv);
+    /* A receiver whose class answers `[]=` itself keeps its own dispatch. */
+    if (cr_user_method_ok(g, nm, rt, 0)) continue;
+    int widened = rt == TY_POLY || rt == TY_UNKNOWN || rt == TY_POLY_POLY_HASH;
+    if (!widened && ty_is_hash(rt)) {
+      Buf probe;
+      memset(&probe, 0, sizeof probe);
+      int concrete = cr_map_type(g, rt, &probe);
+      free(probe.p);
+      widened = !concrete;
+    }
+    if (!widened) continue;
+    if (cr_recv_pin_kind(g, recv) == 2) continue;   /* already the carrier */
+    int hlit = cr_local_hash_literal(g, recv);
+    if (hlit < 0) continue;
+    int vf = cr_hash_lit_value_family(g, hlit);
+    if (vf == 0) continue;
+    int sf = cr_val_family_node(g, cr_seq_value(g, argv[1]));
+    if (sf == 0 || sf == vf) continue;
+    const char *rn = nt_str(nt, recv, "name");
+    Scope *rsc = comp_scope_of(g->c, recv);
+    if (!rn || !rsc) continue;
+    if (!cr_boxed_hash_reads_modelled(g, rn, rsc)) continue;
+    cr_mark_hash_box(g, recv);
   }
 }
 
@@ -16232,6 +16425,23 @@ static int cr_shovel_recv_boxed_elem(CrGen *g, int recv) {
   return 1;
 }
 
+/* `h[k] << x` where `h` is the boxed Hash(SpValue, SpValue) carrier (a local the
+   hash-store pre-pass pinned): the element read answers an SpValue, which has no
+   Crystal `<<` at all, while Ruby appends to whatever the slot holds -- and when
+   two keys hold the same mutable String, the append is seen through both. */
+static int cr_shovel_recv_boxed_hash_elem(CrGen *g, int recv) {
+  recv = cr_peek(g, recv);
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm || !(sp_streq(nm, "[]") || sp_streq(nm, "slice"))) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, recv, &argc);
+  if (argc != 1 || !argv) return 0;
+  int r = cr_peek(g, nt_ref(g->nt, recv, "receiver"));
+  if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
+  return cr_recv_pin_kind(g, r) == 2;
+}
+
 /* Emit a constant path (C::CONST, A::B::C) by walking the parent chain. */
 /* A Crystal constant must start with an uppercase letter. The analyzer's
    qualified name for a class that shares its Ruby name with another one is a run
@@ -18613,7 +18823,12 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
           continue;
         }
         buf_puts(b, i ? ", " : "(");
+        /* Ruby hands the block the FRESH String a `+` built, mutable through
+         * the parameter; Crystal folds the same expression to a frozen String.
+         * See cr_yield_arg_is_fresh_mut. */
+        if (cr_yield_arg_is_fresh_mut(g, argv[i])) buf_puts(b, "SpStr.new(");
         cr_emit_expr(g, argv[i], b);
+        if (cr_yield_arg_is_fresh_mut(g, argv[i])) buf_puts(b, ")");
         /* A yield of a nilable reader/getter: the analyzer typed the value
            concretely (the ivar's inferred kind), while the declaration is
            `T?` because no initialize assigns it. Ruby would pass nil and the
@@ -34545,6 +34760,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
 
+  /* `h[k] << x` on the boxed Hash(SpValue, SpValue) carrier: the element read
+     answers an SpValue and Crystal has no `<<` on it, while Ruby appends to
+     whatever the slot holds -- in place, so a second key naming the same mutable
+     String sees it. The same carrier dispatch answers a boxed Array (append) and
+     a kind Ruby cannot append to (its NoMethodError). */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
+      !cr_user_method_ok(g, name, TY_POLY, 0) &&
+      cr_shovel_recv_boxed_hash_elem(g, recv)) {
+    g->uses_boxed_shovel = 1;
+    buf_puts(b, "sp_shovel_boxed(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_boxed(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* Ruby's `String#=~` answers the match's INDEX. A receiver whose emitted
      type is the `String | SpStr` union (a borrowed mutable handle) has no
      Crystal `=~` -- Object#=~ answers nil -- so the gated helper dispatches per
@@ -49248,6 +49480,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_gap_ivars(&g);
   cr_scan_hash_arg_boxing(&g);
   cr_scan_hash_elem_key_boxing(&g);
+  cr_scan_hash_store_boxing(&g);
   cr_scan_array_store_boxing(&g);
   cr_scan_fill_boxing(&g);
   cr_scan_proc_literals(&g);
