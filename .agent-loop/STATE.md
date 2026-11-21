@@ -1,27 +1,43 @@
 # Loop state
 
-claim: pass=2168 diff=34 exitdiff=2 buildfail=104 refused=6851 measured=20261121-030624
+claim: pass=2181 diff=34 exitdiff=2 buildfail=93 refused=6849 measured=20261121-141553
 
-Last updated: 2026-11-21 (**phase n32 -- the union-member store answers nil for
-`&.`, 0 PASS**): the n31 rung's safe-navigation slice, and a latent divergence the
-corpus does not exercise. `cr_store_box_site` refused every `&.` call
-(`nt_safe_nav`), so `z = [[1], 2][k]; z&.push(3)` reached the old tap-store arm and
-emitted a call Crystal rejects on the `Int64 | Array(SpValue)` union -- and inside
-the rung's own `case`, the `else` arm RAISES `NoMethodError` where Ruby SKIPS the
-call. The site gate now lets a safe-nav call through and reads its receiver
-nil-tolerantly, and the emit path wraps the same `case` in
-`(recv).try { |__spsn| __spsn.tap { |__spsb| ... } }`: Crystal's `try` IS Ruby's
-`&.` (defined on `Nil` to answer nil, so `Nil` needs no `push`), the inner `tap`
-keeps Ruby's "a store answers its receiver", and a skipped call evaluates neither
-the method nor its arguments. The emission manifest is BYTE-IDENTICAL over all
-9,159 programs -- of the 8 corpus programs that use `&.` on a store name, 7 refuse
-at an earlier obstacle and `test_safe_nav_push_nil_array`'s receiver is a
-user-method answer the rung cannot trace (parked, BLOCKERS.md line 82) -- so HEAD
-still reads **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,849
-expected**. A 102-program subset (every non-REFUSED store-name user plus those 8)
-reads 85 PASS / 10 BUILDFAIL / 7 REFUSED with 0 regressions, its only transition
-being n31's pending `test_push_widens_through_boxed_and_sequence` BUILDFAIL->PASS.
-Gate green: agree=129 refuse=16 diverge=0, inventory clean at 34 rows.
+Last updated: 2026-11-21 (**adoption of corpus run 20261121-141553 -- baseline
+re-baselined to 2,181 PASS, 0 regressions**): an adoption turn, no emitter change.
+`test/crystal_corpus_baseline.txt` is re-baselined IN PLACE from the loop-owned run
+`20261121-141553` (`kind=delta`, head `9fcd290a8`, clean tree, 9,159 programs,
+Crystal 1.19.1, ruby 4.0.9): **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 93 /
+REFUSED 6,849**, i.e. **HEAD now equals the adopted baseline**. The delta is a
+complete re-measure of the emitted set -- `partition.tsv` reads 2,312
+`run`/`emit-changed` rows against 6,847 `reuse`/`unchanged`, every reused row is a
+REFUSED program whose emission is unchanged, and all 2,181 PASS / 93 BUILDFAIL /
+34 DIFF / 2 EXITDIFF rows come from the re-run side (which is what n26's
+whole-prelude re-hash needed; the last FULL run `20261121-030624` is same-day).
+Against the adopted 2,168 baseline, 15 rows move and 0 PASS regress: the thirteen
+gains phases n23--n31 each credited, program for program as recorded, plus n24's
+two named refusals (`test_array_set_ops_poly_operand`, `test_str_array_uniq`
+BUILDFAIL->REFUSED), which is why BUILDFAIL is 93 and not 91. `crystal_corpus_gate.sh`
+reports `PASS (2181 PASS baselined, 0 regressions)`; the inventory is clean at 34
+rows (28 structural, 6 environmental, **0 fixable**) and no transition lands on a
+DIFF, so no row was owed. `.agent-loop/ADOPT` is removed. Fresh BUILDFAIL survey
+over this run: 93 programs, 89 singletons, two clusters of 2 (`[]` on `Int64`;
+`Pointer(…)#copy_from`) -- the BUILDFAIL frontier is a long tail, so the PASS
+frontier is the refusal histogram. Gate green: agree=129 refuse=16 diverge=0.
+
+Earlier (2026-11-21, phase n32 -- the union-member store answers nil for `&.`,
+0 PASS, superseded by the phase above and written up in
+`docs/internals/crystal-backend.md`): `cr_store_box_site` had refused every safe-nav
+call (`nt_safe_nav`), so `z = [[1], 2][k]; z&.push(3)` reached the old tap-store arm
+and, inside the rung's own `case`, the `else` arm RAISED `NoMethodError` where Ruby
+SKIPS the call. The site gate now lets a `&.` call through and reads its receiver
+nil-tolerantly, and the emit path wraps the `case` in `(recv).try { |__spsn|
+__spsn.tap { |__spsb| ... } }` -- Crystal's `try` IS Ruby's `&.` (`Nil` answers nil,
+so it needs no `push`), the inner `tap` keeps "a store answers its receiver", and a
+skipped call evaluates neither method nor arguments. The manifest is BYTE-IDENTICAL
+over all 9,159 programs (of the 8 corpus programs using `&.` on a store name, 7
+refuse earlier and `test_safe_nav_push_nil_array`'s receiver is a user-method answer
+the rung cannot trace -- parked, BLOCKERS.md line 82); a 102-program subset reads
+85 PASS / 10 BUILDFAIL / 7 REFUSED with 0 regressions.
 
 Earlier (2026-11-21, phase n31 -- a store on a union member dispatches per
 member, +1 PASS, superseded by the phase above and written up in
@@ -4634,38 +4650,48 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 ## NEXT
-	Status: RUNNING — the ledger is CURRENT. `20261121-030624` (FULL, head
-	`ed774b90e`, 9,159 programs) is the ADOPTED baseline: `test/crystal_corpus_baseline.txt`
-	reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**.
-	HEAD reads **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,849
-	expected** (n29 +2 `test_string_hash_key_block_param_store` and
-	`test_string_hash_alias_block_param_store` BUILDFAIL->PASS, n31 +1
-	`test_push_widens_through_boxed_and_sequence` BUILDFAIL->PASS, n32 +0). The
-	gate corroborates the refused side independently: its emission manifest reads
-	9,159 programs, **2,310 emitted, 6,849 refused**, and 2,310 = 2,181 + 34 + 2
-	+ 93 exactly; the PASS/BUILDFAIL split is arithmetic on per-program
-	transitions the corpus harness measured. **n26 re-hashed EVERY emitted
-	program** -- its two `SpStr#sub!`/`#gsub!` block overloads live in the
-	unconditional runtime prelude -- so the driver's next run must still be FULL:
-	the delta cache is stale for all 2,310 emitted programs (precedent: phases
-	n577 and n886). n27--n32's own manifest deltas are 3, 2, 1, 2, 12 and 0 rows
-	and do NOT re-hash the corpus; a delta run is correct once a FULL run has
-	refreshed the cache. n32 changed NO emitted program's bytes -- it closes a
-	divergence the corpus does not currently exercise -- so it moves no count.
+	Status: RUNNING — the ledger is CURRENT. `20261121-141553` (DELTA, head
+	`9fcd290a8`, 9,159 programs) is the ADOPTED baseline:
+	`test/crystal_corpus_baseline.txt` reads **PASS 2,181 / DIFF 34 / EXITDIFF 2 /
+	BUILDFAIL 93 / REFUSED 6,849** and **HEAD equals it** — n32 changed no emitted
+	byte, so no count is pending. The gate corroborates the refused side
+	independently: its emission manifest reads 9,159 programs, **2,310 emitted,
+	6,849 refused**, and 2,310 = 2,181 + 34 + 2 + 93 exactly. The delta cache is
+	FRESH for every emitted program at this HEAD (`partition.tsv`: 2,312
+	`run`/`emit-changed` rows re-measured — all PASS/BUILDFAIL/DIFF/EXITDIFF rows
+	come from that side — against 6,847 `reuse`/`unchanged`, every one REFUSED), so
+	the driver's next run may be a DELTA; the FULL backstop is due by 2026-11-28
+	(last full `20261121-030624`). Inventory clean at 34 rows (28 structural, 6
+	environmental, **0 fixable**), `crystal_status.sh --check` current at the
+	`measured=20261121-141553` stamp, `.agent-loop/ADOPT` removed.
+
+	Fresh BUILDFAIL survey over the ADOPTED run (`bash
+	scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261121-141553`): 93
+	programs, **89 singletons**, and only two clusters of 2 — `/tmp/opencode/exp/n28/triage.tsv`
+	(104 rows at n28 HEAD) is now stale, re-derive from the run dir if needed. The
+	refusal frontier is `scripts/crystal_obstacle_survey.sh` (the 2026-11-21
+	histogram over 2,372 refused-with-a-named-obstacle programs: 525 "method 'X' is
+	not in the Crystal subset", 186 exception-catch mapping, 167 poly/unknown ivars,
+	81 lambda/proc, 79 pattern matching, 65 immutable-String `<<`, 63 class-body
+	statements, 60 int64 overflow, 48 keyword-hash-in-positional-position).
 
 	ASSIGNED (cheapest first):
 
-	(1) re-survey, then take the largest cluster. `/tmp/opencode/exp/n28/triage.tsv`
-	(104 rows at n28 HEAD) has every BUILDFAIL's first Crystal error and is now
-	STALE -- re-derive it after the driver's next run, or use
-	`scripts/crystal_buildfail_survey.sh <run-dir>` (there is NO cluster larger
-	than 2 -- the survivors are singletons, and the setter/constructor and
-	union-store families are parked). The refusal frontier is
-	`scripts/crystal_obstacle_survey.sh` (the 2026-11-21 histogram over 2,372
-	refused-with-a-named-obstacle programs: 525 "method 'X' is not in the Crystal
-	subset", 186 exception-catch mapping, 167 poly/unknown ivars, 81 lambda/proc,
-	79 pattern matching, 65 immutable-String `<<`, 63 class-body statements, 60
-	int64 overflow, 48 keyword-hash-in-positional-position).
+	(1) the only BUILDFAIL clusters left are two PAIRS; triage both with the
+	cheapest discriminating probe (hand-patch the emitted `.cr` — `bin/spinel
+	--target crystal -S prog.rb > x.cr` — edit, `crystal build --release`, diff
+	against CRuby) and land only what the probe proves:
+	  (a) `undefined method '[]' for Int64` — `test_dup_untyped_index_write_shape`
+	      fails at `build((node[0_i64]).not_nil!, n - 1_i64)`: an index read the
+	      emitter asserts non-nil and then indexes a second time, on a receiver the
+	      analyzer typed by its FIRST element. Ask the probe whether a nil-tolerant
+	      inner read (or the `sp_masgn_at`-style destructure) is enough; if the next
+	      error is another seam, record and move on.
+	  (b) `Pointer(…)#copy_from` — `test_array_concat_boxed_into_nilable_number`
+	      fails at `(@buffer + index).copy_from(other.to_unsafe, other.size)`: the
+	      PARKED nil-extension element model (a growable element slot is `T?`, so the
+	      pointer types disagree). n900 and n973 both measured this wall — do not
+	      re-pick it without the element model, so (a) is the real candidate.
 	(2) the emitted-union MEMBER LIST, in its third slice -- but only as an
 	ANALYZER hop, not another emitter arm. n31 closed the members that are literal
 	elements; n32 closed the safe-nav variant (`&.` answers nil). Both measured the
@@ -4674,13 +4700,13 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	receiver is a user-method answer and a `sp_masgn_at` pair read, so
 	`cr_store_box_lit` finds no literal; BLOCKERS.md line 82) and
 	`test_poly_str_hash_keys_boxed` (`ks = h.keys` then `ks << "zz"`, the
-	builtin-call answer with no static element type). The cheap discriminating
-	probe for either is: hand-patch the emitted `.cr` with the boxed carrier and
-	see whether the program then agrees with CRuby -- if it does not, the piece is
-	not the store. `poly_array_push_with_user_push` and
-	`array_push_value_poly_elem` are outside the rung by design -- a
-	program-defined `push` stands down (`cr_any_method_named`), and `x << {}[3]` on
-	a PARAMETER is the parked parameter-widening wall. STOP RULE unchanged: the
+	builtin-call answer with no static element type; n29 hand-patched it and
+	disproved the store-only fix — `sp_boxed_arr(h.keys)` does not compile over the
+	union). `test_array_push_value_poly_elem` is outside the rung by design: the
+	typed container the pushed value escapes into is not a literal, so no member
+	list exists for it. `poly_array_push_with_user_push` also stands down because a
+	program-defined `push` owns the name (`cr_any_method_named`), and `x << {}[3]`
+	on a PARAMETER is the parked parameter-widening wall. STOP RULE unchanged: the
 	first subset run that regresses a baselined PASS is a record-and-move-on --
 	three member-dispatch spellings are already on record (n511/n512/n670).
 	(3) if neither yields, land a measured latent-divergence closure the way n32
@@ -4696,7 +4722,9 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	`"abc".count(<union>)`: `sp_count0`/`sp_len_any` already answer it, no program
 	fires. `scrub!`'s BLOCK form: no corpus program asks for it (n27), and the
 	frozen variants need no fallback arm because `cr_recv_is_frozen_string` proves
-	a non-nilable receiver. The `String#+` seam is CLOSED (n26),
+	a non-nilable receiver. The `Pointer#copy_from`/`concat`-into-nilable-number
+	cluster is the parked nil-extension element model (n900, n973, and the survey
+	again at this adoption). The `String#+` seam is CLOSED (n26),
 	`chomp!`/`scrub!` CLOSED (n27), generated attr-writer slot widening CLOSED
 	(n28), the `sp_store_any` CONTAINER-STORE cluster CLOSED (n29 -- the four
 	survivors are union operands), the yielded-mutable-String store pair CLOSED

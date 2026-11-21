@@ -311,11 +311,11 @@ PASS        test_array_rotate_bang_kinds
 PASS        test_array_sample_min_max_mutates_element
 REFUSED     test_array_select_bang
 PASS        test_array_setop_assign
-REFUSED     test_array_set_ops_large
+PASS        test_array_set_ops_large
 REFUSED     test_array_setop_splat
-BUILDFAIL   test_array_set_ops_poly_operand
+REFUSED     test_array_set_ops_poly_operand
 REFUSED     test_array_set_ops
-REFUSED     test_array_set_ops_to_ary_operand
+PASS        test_array_set_ops_to_ary_operand
 REFUSED     test_array_setop_variadic_mixed_kinds
 REFUSED     test_array_shift_queue
 PASS        test_array_slice_bang_bounds
@@ -409,13 +409,13 @@ REFUSED     test_at_exit_skipped_by_exit_bang
 REFUSED     test_at_receiver_without_at_arg_order
 REFUSED     test_at_receiver_without_at
 REFUSED     test_attr_accessor_dead_writer_ptr_array_narrow
-BUILDFAIL   test_attr_assign_value_arg_mutates
+PASS        test_attr_assign_value_arg_mutates
 REFUSED     test_attr_assign_value_case_in_accessor
 REFUSED     test_attr_assign_value_case_in_struct
 REFUSED     test_attr_assign_value_case_in_writer
 PASS        test_attr_assign_value_interp_order
 REFUSED     test_attr_assign_value_ivar_target
-BUILDFAIL   test_attr_assign_value_overridden_writer
+PASS        test_attr_assign_value_overridden_writer
 PASS        test_attr_assign_value_shared_string
 REFUSED     test_attr_decl_value
 REFUSED     test_attr_forms_from_load_record
@@ -1101,7 +1101,7 @@ REFUSED     test_builtin_value_methods_reopen
 REFUSED     test_bundle_array_a
 PASS        test_bundle_array_b
 REFUSED     test_bundle_array_c
-REFUSED     test_bundle_array_d
+PASS        test_bundle_array_d
 REFUSED     test_bundle_array_e
 REFUSED     test_bundle_array_f
 PASS        test_bundle_class_01
@@ -3650,7 +3650,7 @@ PASS        test_inject_symbol_root
 PASS        test_inject_symbol_to_proc
 PASS        test_inject_symbol_variable
 REFUSED     test_inline_arg_forwards_caller_block
-BUILDFAIL   test_inline_block_operands_not_held
+PASS        test_inline_block_operands_not_held
 REFUSED     test_inline_call_receiver_root
 PASS        test_inline_call_value_receiver
 REFUSED     test_inline_ctor_cell_capture
@@ -4327,7 +4327,7 @@ REFUSED     test_issue_3153
 BUILDFAIL   test_issue_3154
 REFUSED     test_issue_3155
 REFUSED     test_issue_3156
-BUILDFAIL   test_issue_3157
+PASS        test_issue_3157
 REFUSED     test_issue_3158
 REFUSED     test_issue_3159
 PASS        test_issue_3160
@@ -5747,7 +5747,7 @@ BUILDFAIL   test_poly_array_push_with_user_push
 PASS        test_poly_array_range_aref
 PASS        test_poly_array_readers
 REFUSED     test_poly_array_rindex_combination_block
-REFUSED     test_poly_array_set_eql
+PASS        test_poly_array_set_eql
 REFUSED     test_poly_array_set_inline
 REFUSED     test_poly_array_shuffle_result
 REFUSED     test_poly_array_slice_bang_open_range
@@ -6565,7 +6565,7 @@ REFUSED     test_push_onto_boxed_builtin_array
 PASS        test_push_onto_fresh_typed_array
 REFUSED     test_push_splat_poly_receiver
 BUILDFAIL   test_push_through_boxed_param_into_literal
-BUILDFAIL   test_push_widens_through_boxed_and_sequence
+PASS        test_push_widens_through_boxed_and_sequence
 REFUSED     test_putc_boxed_nil
 PASS        test_puts_array_call_once
 PASS        test_puts_class_value
@@ -7710,7 +7710,7 @@ REFUSED     test_str_array_max_min_by
 PASS        test_str_array_min_max
 BUILDFAIL   test_strarray_push_handle_gc
 PASS        test_str_array_sort_by
-BUILDFAIL   test_str_array_uniq
+REFUSED     test_str_array_uniq
 REFUSED     test_str_aset_user_aset_dispatch_strict
 REFUSED     test_str_bang_value_on_reader_call
 PASS        test_str_between_boxed_bound
@@ -7842,7 +7842,7 @@ PASS        test_string_charset_range_notation
 REFUSED     test_string_chars_local_each_mutation
 PASS        test_string_chomp_bang_mutates
 REFUSED     test_string_chomp_lf_separator
-BUILDFAIL   test_string_chomp_scrub_rebind
+PASS        test_string_chomp_scrub_rebind
 REFUSED     test_string_clamp_operand_identity
 PASS        test_string_clamp_ranges
 REFUSED     test_string_class_check_builder
@@ -7976,7 +7976,7 @@ REFUSED     test_string_handle_yield_nil_local
 REFUSED     test_string_handle_yield_nil
 REFUSED     test_string_handle_yield_paths
 REFUSED     test_string_handle_yield_splat
-BUILDFAIL   test_string_hash_alias_block_param_store
+PASS        test_string_hash_alias_block_param_store
 PASS        test_string_hash_call
 PASS        test_string_hash_chained_index_alias
 PASS        test_string_hash_chained_index_observed
@@ -7990,7 +7990,7 @@ PASS        test_string_hash_fresh_store
 PASS        test_string_hash_fresh_value_compat
 PASS        test_string_hash_fresh_values
 PASS        test_string_hash_interpolated
-BUILDFAIL   test_string_hash_key_block_param_store
+PASS        test_string_hash_key_block_param_store
 REFUSED     test_string_hash_literal_captured
 PASS        test_string_hash_pair_variable
 REFUSED     test_string_hash_read_or_bang_self
@@ -8877,7 +8877,7 @@ REFUSED     test_unpack1_literal_format
 REFUSED     test_unpack1_short_input_nil
 REFUSED     test_unpack_ber_bignum
 REFUSED     test_unpack_u64_bignum
-BUILDFAIL   test_unreferenced_class_beside_used_class
+PASS        test_unreferenced_class_beside_used_class
 REFUSED     test_unreferenced_class_no_object_machinery
 REFUSED     test_unreferenced_class_switch_callers
 REFUSED     test_unresolved_call_evaluates_receiver

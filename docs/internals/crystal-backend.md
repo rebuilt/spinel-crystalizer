@@ -26723,3 +26723,54 @@ those 8, report 85 PASS / 10 BUILDFAIL / 7 REFUSED with exactly one transition
 against the baseline — n31's not-yet-adopted `test_push_widens_through_boxed_and_sequence`
 BUILDFAIL→PASS — so 0 regressions and no new movement. Gate green: agree=129
 refuse=16 diverge=0, inventory clean at 34 rows.
+
+## Adoption: corpus run 20261121-141553 (2,181 PASS, 2026-11-21)
+
+No emitter change. `test/crystal_corpus_baseline.txt` is re-baselined in place
+from the loop-owned run `20261121-141553` (`kind=delta`, head `9fcd290a8`, clean
+tree, 9,159 programs, Crystal 1.19.1, ruby 4.0.9): **PASS 2,181 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,849**. The delta is a complete re-measure of
+the emitted set: `partition.tsv` records 2,312 `run`/`emit-changed` rows against
+6,847 `reuse`/`unchanged`, every reused row is a `REFUSED` program whose emission
+is unchanged, and all 2,181 PASS / 93 BUILDFAIL / 34 DIFF / 2 EXITDIFF rows come
+from the re-run side — which is what phase n26's whole-prelude re-hash required,
+so no `kind=full` backstop was needed (the last full run, `20261121-030624`, is
+from the same day).
+
+Against the adopted 2,168 baseline (run `20261121-030624`) **15 status rows** move
+and **0 PASS regressions** — `crystal_corpus_gate.sh` reports
+`PASS (2181 PASS baselined, 0 regressions)`. Thirteen are the PASS gains phases
+n23–n31 had already credited, per program exactly as each phase recorded it:
+
+- n23 `unreferenced_class_beside_used_class` (BUILDFAIL→PASS)
+- n24 `array_set_ops_to_ary_operand`, `bundle_array_d`, `poly_array_set_eql`
+  (REFUSED→PASS)
+- n25 `array_set_ops_large` (REFUSED→PASS)
+- n26 `inline_block_operands_not_held` (BUILDFAIL→PASS)
+- n27 `string_chomp_scrub_rebind` (BUILDFAIL→PASS)
+- n28 `attr_assign_value_arg_mutates`, `attr_assign_value_overridden_writer`
+  (BUILDFAIL→PASS)
+- n29 `issue_3157` (BUILDFAIL→PASS)
+- n30 `string_hash_key_block_param_store`,
+  `string_hash_alias_block_param_store` (BUILDFAIL→PASS)
+- n31 `push_widens_through_boxed_and_sequence` (BUILDFAIL→PASS)
+
+The other two are the exposures phase n24 recorded when it named the `def as`
+refusal — `test_array_set_ops_poly_operand` and `test_str_array_uniq`
+BUILDFAIL→REFUSED — honest refusals at a program's own next seam, and the reason
+BUILDFAIL is 93 rather than 91. Phase n32 moves no status, exactly as its
+measurement predicted (its manifest is byte-identical over all 9,159 programs),
+so **HEAD equals the adopted run**.
+
+The DIFF inventory needed no new row: no transition lands on a DIFF, and the two
+rows the previous turns owed (`test_case_when_matcher_any_subject`,
+`test_comparator_block_arity`) were already recorded, so it validates clean at
+**34 rows (28 structural, 6 environmental, 0 fixable)** with `fixable` at zero.
+`crystal_status.sh --check`'s ledger is current at this adoption's
+`claim: … measured=20261121-141553` stamp. The fresh BUILDFAIL survey over this
+run is 93 programs with 89 singletons and only two clusters of 2 — the `[]`-on-`Int64`
+write shape and the `Pointer(…)#copy_from` nil-extension element model — so the
+BUILDFAIL frontier is now a long tail, and the PASS frontier is the refusal
+histogram (`crystal_obstacle_survey.sh`: 525 "method not in the Crystal subset",
+186 exception-catch mapping, 167 poly/unknown ivars, 81 lambda/proc, 79 pattern
+matching).
