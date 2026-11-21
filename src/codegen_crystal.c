@@ -196,6 +196,12 @@ typedef struct {
                           takes sp_boxed_arr(...) and the local is really an
                           Array(SpValue). Keyed scope@name by
                           cr_scan_self_hold_arrays. */
+  NameSet callee_box_arrays; /* locals bound to a FRESH array a CALLEE's store
+                          widens (`def push_it(a); a << 5; end` called with
+                          `Array.new(2) { [] }`): Ruby widens the array in
+                          place, so the binding takes sp_boxed_arr(...) and the
+                          local is really an Array(SpValue). Keyed scope@name by
+                          cr_scan_callee_store_widening. */
   NameSet gap_aliases; /* locals whose only write is a SELF-RETURNING iterator
                           over a gap-widened local (`b = a.each_slice(2) { }`):
                           Ruby answers `a` itself, so `b` and `a` are the same
@@ -1642,6 +1648,7 @@ static void cr_scan_dir_errno(CrGen *g);
 static void cr_scan_struct_deconstruct(CrGen *g);
 static void cr_scan_last_match(CrGen *g);
 static void cr_scan_self_hold_arrays(CrGen *g);
+static void cr_scan_callee_store_widening(CrGen *g);
 static int cr_lit_push_needs_lift(CrGen *g, int recv, const int *argv, int argc);
 static int cr_node_is_pure_read(CrGen *g, int id);
 static int cr_is_binop(const char *n);
@@ -22877,6 +22884,161 @@ static int cr_fresh_widen_scalar(CrGen *g, int recv, int arg) {
   if (arg < 0 || nt_kind(g->nt, arg) == NK_SplatNode) return 0;
   const char *at = cr_scalar_elem_token(g, arg);
   return at && strcmp(at, rt);
+}
+
+/* The token a STORED element holds: the scalar tokens, plus the CONTAINER kinds
+   Ruby puts in an Array (`a << [1]`, `a << {}`). NULL when nothing is known
+   about the value (a poly, a user object), which keeps the old spelling. */
+static const char *cr_store_elem_token(CrGen *g, int id) {
+  if (id < 0) return NULL;
+  if (nt_kind(g->nt, id) == NK_ArrayNode) return "Array";
+  if (nt_kind(g->nt, id) == NK_HashNode ||
+      nt_kind(g->nt, id) == NK_KeywordHashNode) return "Hash";
+  const char *sc = cr_scalar_elem_token(g, id);
+  if (sc) return sc;
+  TyKind t = comp_ntype(g->c, id);
+  if (ty_is_array(t) || t == TY_POLY_ARRAY) return "Array";
+  if (ty_is_hash(t) || t == TY_POLY_POLY_HASH) return "Hash";
+  return NULL;
+}
+
+/* The array value this scan can re-spell as the boxed carrier: one nothing else
+   observes, because it is what the slot's binding BUILDS -- an array literal, or
+   the `Array.new(n) { … }` form. A read (`a[0]`), a method's answer or any other
+   expression may be a shared array, and copying it would break Ruby's aliasing. */
+static int cr_slot_value_fresh(CrGen *g, int val) {
+  if (val < 0) return 0;
+  if (nt_kind(g->nt, val) == NK_ArrayNode) return 1;
+  if (nt_kind(g->nt, val) != NK_CallNode) return 0;
+  if (!sp_streq(nt_str(g->nt, val, "name") ? nt_str(g->nt, val, "name") : "", "new"))
+    return 0;
+  int recv = nt_ref(g->nt, val, "receiver");
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_ConstantReadNode) return 0;
+  const char *cn = nt_str(g->nt, recv, "name");
+  if (!cn || !sp_streq(cn, "Array")) return 0;
+  return comp_class_index(g->c, "Array") < 0;
+}
+
+/* The element token a fresh-array slot value holds. Every literal element must
+   agree (a MIXED literal is already the widened shape, and an element whose
+   kind is unknown keeps the old spelling); for `Array.new(n) { … }` every
+   element IS the block's single value. */
+static const char *cr_slot_elem_token(CrGen *g, int val) {
+  if (val < 0) return NULL;
+  if (nt_kind(g->nt, val) == NK_ArrayNode) {
+    int n = 0;
+    const int *els = nt_arr(g->nt, val, "elements", &n);
+    if (n <= 0) return NULL;
+    const char *one = NULL;
+    for (int i = 0; i < n; i++) {
+      if (nt_kind(g->nt, els[i]) == NK_SplatNode) return NULL;
+      const char *k = cr_store_elem_token(g, els[i]);
+      if (!k) return NULL;
+      if (!one) one = k;
+      else if (strcmp(one, k)) return "MIXED";
+    }
+    return one;
+  }
+  int blk = nt_ref(g->nt, val, "block");
+  if (blk < 0 || nt_kind(g->nt, blk) != NK_BlockNode) return NULL;
+  int body = nt_ref(g->nt, blk, "body");
+  int one = cr_single_expr(g->nt, body);
+  if (one < 0) return NULL;
+  return cr_store_elem_token(g, one);
+}
+
+/* Will the callee's parameter be emitted WITHOUT a concrete Crystal type, so the
+   caller may hand it the boxed carrier? An annotated parameter is the analyzer's
+   own contract (`def setit(arr : Array(Int64), i)`), and widening the caller's
+   array there breaks the CALL instead of the store. The boxed `Array(SpValue)`
+   the poly-array mark emits is exactly this carrier, so it is accepted. */
+static int cr_param_takes_boxed_arg(CrGen *g, Scope *s, const char *name) {
+  if (!s || !name) return 0;
+  if (cr_param_is_poly_array(g, s, name)) return 1;
+  if (cr_param_is_spstr_array(g, s, name) || cr_param_is_poly_hash(g, s, name) ||
+      cr_param_is_spstr(g, s, name))
+    return 0;
+  LocalVar *lv = scope_local(s, name);
+  Buf tmp; memset(&tmp, 0, sizeof tmp);
+  int concrete = cr_map_type(g, lv ? lv->type : TY_UNKNOWN, &tmp);
+  free(tmp.p);
+  return !concrete;
+}
+
+/* Ruby widens an Array in place when a store hands it a value of a kind the
+   element type cannot hold; Crystal's Array(T) cannot, so the slot has to be
+   spelled as the boxed carrier where it is CREATED. n884 read that evidence in
+   the store's own VALUE being a callee parameter; the missing half is a store
+   inside a CALLEE: `def push_it(a); a << 5; end` called with
+   `Array.new(2) { [] }` widens the CALLER's array, because Ruby's `a` IS the
+   caller's object. The slot is therefore the caller argument resolved to a
+   local whose ONE write builds a fresh array (cr_slot_value_fresh) -- a copy is
+   invisible there -- and the evidence is any `<<`/push/unshift/`[]=`/`insert`
+   in the callee's body on that parameter whose stored value holds a token the
+   slot's elements do not. The callee's parameter must be emitted un-annotated
+   (or `Array(SpValue)`), since Crystal monomorphizes such a def per call site
+   and an annotated one is a contract this widening would break. */
+static void cr_scan_callee_store_widening(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  if (!CR_POLY_CONTAINERS) return;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm) continue;
+    int argc = 0;
+    const int *argv = call_args(nt, id, &argc);
+    if (argc <= 0 || !argv) continue;
+    int recv = nt_ref(nt, id, "receiver");
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!callee || !callee->pnames || callee->body < 0) continue;
+    for (int x = 0; x < nt->count; x++) {
+      if (nt_kind(nt, x) != NK_CallNode) continue;
+      if (comp_scope_of(g->c, x) != callee) continue;
+      if (nt_ref(nt, x, "block") >= 0 || nt_safe_nav(nt, x)) continue;
+      const char *cn = nt_str(nt, x, "name");
+      if (!cn) continue;
+      /* Which store argument holds the VALUE: `[]=`/`insert` take the index
+         first; the push names store every argument. */
+      int vi = -2;
+      if (sp_streq(cn, "[]=") || sp_streq(cn, "insert")) vi = 1;
+      else if (!(sp_streq(cn, "<<") || sp_streq(cn, "push") ||
+                 sp_streq(cn, "append") || sp_streq(cn, "unshift") ||
+                 sp_streq(cn, "prepend")))
+        continue;
+      int sr = cr_seq_value(g, nt_ref(nt, x, "receiver"));
+      if (sr < 0 || nt_kind(nt, sr) != NK_LocalVariableReadNode) continue;
+      const char *rn = nt_str(nt, sr, "name");
+      if (!rn) continue;
+      int pi = -1;
+      for (int j = 0; j < callee->nparams; j++)
+        if (callee->pnames[j] && sp_streq(callee->pnames[j], rn)) { pi = j; break; }
+      if (pi < 0 || pi >= argc || argv[pi] < 0) continue;
+      if (nt_kind(nt, argv[pi]) == NK_SplatNode) continue;
+      int sargc = 0;
+      const int *sargv = call_args(nt, x, &sargc);
+      if (!sargv) continue;
+      if (vi >= 0 && (sargc <= vi || sargv[vi] < 0)) continue;
+      /* The slot: a local whose one write builds the fresh array. */
+      int slot = -1;
+      if (nt_kind(nt, argv[pi]) == NK_LocalVariableReadNode) {
+        const char *sn = nt_str(nt, argv[pi], "name");
+        int val = cr_local_single_write_value(g, argv[pi]);
+        if (!sn || !cr_slot_value_fresh(g, val)) continue;
+        const char *et = cr_slot_elem_token(g, val);
+        if (!et || strcmp(et, "MIXED") == 0) continue;
+        int from = vi >= 0 ? vi : 0, to = vi >= 0 ? vi + 1 : sargc;
+        for (int k = from; k < to; k++) {
+          if (sargv[k] < 0 || nt_kind(nt, sargv[k]) == NK_SplatNode) continue;
+          const char *vt = cr_store_elem_token(g, sargv[k]);
+          if (vt && strcmp(vt, et) && cr_param_takes_boxed_arg(g, callee, rn)) {
+            cr_pin_add_local(g, &g->callee_box_arrays, argv[pi], sn);
+            break;
+          }
+        }
+      }
+    }
+  }
 }
 
 /* The array literal that a zero-argument call's callee BODY is, for either a
@@ -44503,6 +44665,23 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           buf_puts(b, "\n");
           return;
         }
+        if (name && cr_pin_has(g, &g->callee_box_arrays, id, name) &&
+            !cr_pin_has(g, &g->gap_arrays, id, name) && /* the nil-gap model wins */
+            cr_slot_value_fresh(g, val)) {
+          /* A CALLEE's store widens this local's fresh array (`push_it(c)` with
+             `def push_it(a); a << 5; end`): Ruby widens in place and Crystal's
+             Array(T) cannot, so the binding copies the array it just built into
+             the boxed carrier -- nothing else has observed it, so the copy is
+             invisible, and the callee's un-annotated parameter monomorphizes
+             onto Array(SpValue), whose sp_store_any overload boxes. */
+          g->uses_widen_boxed = 1;
+          buf_printf(b, "%s = sp_boxed_arr(", cr_local(name));
+          cr_emit_expr(g, val, b);
+          buf_puts(b, ")");
+          nameset_add(&g->locals, name);
+          buf_puts(b, "\n");
+          return;
+        }
         if (name && cr_pin_has(g, &g->gap_arrays, id, name) &&
             nt_kind(g->nt, val) == NK_ArrayNode) {
           /* The element type comes from the literal's own node kind, or -- for
@@ -49073,6 +49252,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_fill_boxing(&g);
   cr_scan_proc_literals(&g);
   cr_scan_self_hold_arrays(&g);
+  cr_scan_callee_store_widening(&g);
   cr_scan_rb_backtrace(&g);
   cr_scan_ie_ivars(&g);
   cr_scan_ie_ivar_writes(&g);

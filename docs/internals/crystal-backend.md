@@ -26500,3 +26500,63 @@ question. `string_handle_initialize_arms` is n22's constructor shape (its
 with the same boxed-label seam behind it. Both stay honest BUILDFAILs; the first
 is parked with the virtual-dispatch/parameter-annotation item, the second with
 the constructor and boxed-slot models.
+
+## Phase n29 (2026-11-21): a callee's store widens the caller's fresh array (+1 PASS)
+
+Ruby widens an Array in place when a store hands it a value its element type
+cannot hold, and the widening is visible to everyone who holds that array —
+including the caller whose array a method just pushed into. Crystal's `Array(T)`
+cannot, so the slot has to be spelled as the boxed carrier where it is CREATED.
+n884 read that evidence in the store's own VALUE being a callee parameter; the
+missing half was a store inside the CALLEE. `def push_it(a); a << 5; end` called
+with `c = Array.new(2) { [] }` widens the CALLER's array, because Ruby's `a` IS
+the caller's object; the emitted `c` was `Array(Array(SpValue))` (the block's
+element) and the store became `sp_store_any`, which has no
+`Array(Array(SpValue))` + `Int64` overload — `test_issue_3157` BUILDFAIL.
+
+`cr_scan_callee_store_widening` (run after `cr_scan_self_hold_arrays`) pairs a
+caller's SLOT with a callee's STORE. The slot is a call argument resolved to a
+local whose ONE write builds the array — an array literal, or the
+`Array.new(n) { … }` form (`cr_slot_value_fresh`) — because a copy is invisible
+only where nothing else observes the value: a read, a method's answer or a
+shared array is refused. Its element token comes from the literal's elements,
+which must agree, or from the `Array.new` block's single value
+(`cr_slot_elem_token`, over `cr_store_elem_token`, which adds the `Array`/`Hash`
+tokens the scalar-only `cr_scalar_elem_token` does not know); a MIXED literal is
+already the widened shape. The evidence is any `<<`/`push`/`append`/`unshift`/
+`prepend`/`[]=`/`insert` inside that callee's own scope, on its own parameter,
+whose stored value holds a token the slot's elements do not. The third gate is
+the callee's parameter: `cr_param_takes_boxed_arg` accepts only one the emitter
+leaves un-annotated (or the boxed `Array(SpValue)` the poly-array mark emits),
+because Crystal monomorphizes such a def per call site while an annotated
+`Array(Int64)` parameter is a contract this widening would break at the CALL
+instead of the store. At the binding, the arm emits `c = sp_boxed_arr(<value>)` —
+n880/n910's existing self-hold spelling and helper, so no new runtime text — and
+yields to the nil-gap model when a local is both (`cr_pin_has(&g->gap_arrays)`).
+
+`test_issue_3157` BUILDFAIL→PASS, byte-identical to CRuby (`[0, 99, 2, 3]`,
+`[1, 11, 21]`, `[[], [], 5]`). Manifest delta is exactly that one row: 2,310
+emitted / 9,159 and 6,849 refused are unchanged, so this step does not force a
+whole-corpus re-hash. A seven-program subset over every program that already
+emits `sp_boxed_arr` reads seven PASS (the target plus `iter_bound_evaluated_once`,
+`concat_value_unheld_receiver`, `array_push_lift_root`, `bundle_int_a`,
+`array_local_append_prepend_widen`, `push_onto_fresh_typed_array`), 0
+regressions. Gate green: agree=129 refuse=16 diverge=0, inventory clean at 34 rows.
+
+The same turn finished the triage of that cluster and CLOSED it. Of its five
+members, the four left do NOT have a scan gap: each stores through an operand
+whose compile-time type is a UNION. `poly_array_push_with_user_push` and
+`safe_nav_push_nil_array` fail with "expected argument #1/#2 to `sp_store_any`
+to be `Array(Int64)`, not `(Array(Int64) | Array(String) | …)`" — the carrier in
+the first, the stored value in the second.
+`push_widens_through_boxed_and_sequence` fails at the same kind of line, where
+`z = [[1], "s", {}][k]` is `Array(Int64) | String | Hash(SpValue, SpValue)` and
+`z.push(1, [2])` needs one arm per member. `poly_str_hash_keys_boxed` looked like the one cheap
+slice left — a local whose one write is a builtin array-building call
+(`ks = h.keys`) plus a foreign push, which the scan does not model — and was
+hand-patched to disprove itself: `ks = sp_boxed_arr(h.keys())` does not compile,
+because `h.keys` on the boxed hash union answers `Array(Int64) | Array(SpValue) |
+Array(String)` and Crystal will not dispatch a `forall T` restriction over a
+union argument. All four are therefore the parked emitted-union member list
+(one arm per member at the call site), recorded with this measurement in
+BLOCKERS; no `sp_store_any` overload or scan gate reaches them.
