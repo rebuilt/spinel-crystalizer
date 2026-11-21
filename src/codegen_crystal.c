@@ -4354,6 +4354,12 @@ static int cr_ivar_slot_is_spstr_only(CrGen *g, int recv) {
 static int cr_scan_ivar_written_spstr(CrGen *g, int cid, const char *iv,
                                       NameSet *locals, int depth) {
   if (!iv || cid < 0) return 0;
+  /* A slot any marking source pinned to the handle reads as the handle. The
+     marks are collected before emission, so inside the scan itself this only
+     answers for a mark the scan has already made. */
+  char mkey[192];
+  snprintf(mkey, sizeof mkey, "c%d@%s", cid, iv);
+  if (nameset_has(&g->spstr_ivars, mkey)) return 1;
   for (int w = 0; w < g->nt->count; w++) {
     if (nt_kind(g->nt, w) != NK_InstanceVariableWriteNode) continue;
     const char *wn = nt_str(g->nt, w, "name");
@@ -4937,6 +4943,62 @@ static int cr_ctor_param_ivar_is_mutated(CrGen *g, Scope *callee,
   return 0;
 }
 
+/* An attribute writer's parameter IS its slot: `o.a = s` with `s` the shared
+   mutable String stores the handle, so `o.a << "x"` appends to `s` and
+   `s << "x"` shows through `o.a`. That writer is GENERATED -- it has no def
+   scope, so the call-site marking above has nothing to mark -- but its body is
+   the one assignment `@a = v`, whose type Crystal reads off the DECLARATION, so
+   marking the ivar (the `spstr_ivars` key below) widens the slot and the
+   writer's parameter together. Marking only half of it is what crashed the
+   earlier attempt: an un-widened slot beside a widened parameter is a value of
+   the wrong type in the slot.
+   Only a writer this class GENERATES is marked. A program-written `def a=` is a
+   def scope, and the call-site loop above marks its parameter from the same
+   argument; a chain whose first answer is such a definition is left alone,
+   because widening a setter across a class hierarchy is the virtual-dispatch
+   question, not this one. */
+static void cr_scan_attr_writer_slots(CrGen *g, NameSet *locals) {
+  const NodeTable *nt = g->nt;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm) continue;
+    size_t nl = strlen(nm);
+    /* a setter: its name's only `=` is the last character, so `==`, `<=>` and
+       friends are not it */
+    if (nl < 2 || nm[nl - 1] != '=' || strchr(nm, '=') != nm + nl - 1) continue;
+    int recv = nt_ref(nt, id, "receiver");
+    if (recv < 0 || nt_ref(nt, id, "block") >= 0) continue;
+    int argc = 0; const int *argv = call_args(nt, id, &argc);
+    if (argc != 1 || nt_kind(nt, argv[0]) == NK_SplatNode) continue;
+    if (!cr_scan_is_spstr(g, argv[0], locals)) continue;
+    TyKind rt = comp_ntype(g->c, recv);
+    if (!ty_is_object(rt)) continue;
+    char iv[136];
+    snprintf(iv, sizeof iv, "@%.*s", (int)(nl - 1), nm);
+    for (int c = ty_object_class(rt); c >= 0 && c < g->c->nclasses;
+         c = cr_emitted_parent(g, &g->c->classes[c])) {
+      ClassInfo *cl = &g->c->classes[c];
+      Scope *ms = cr_method_scope_in_chain(g, nm, c);
+      if (ms && ms->class_id == c) break;   /* the program writes this setter */
+      int gen = 0;
+      for (int i = 0; i < cl->nwriters; i++)
+        if (cl->writers[i] && sp_streq(cl->writers[i], iv + 1)) { gen = 1; break; }
+      if (!gen) continue;                   /* inherited from a further ancestor */
+      int idx = -1;
+      for (int v = 0; v < cl->nivars; v++)
+        if (cl->ivars[v] && sp_streq(cl->ivars[v], iv)) { idx = v; break; }
+      if (idx < 0) break;
+      if (cl->ivar_types[idx] == TY_STRING || cl->ivar_types[idx] == TY_STRBUF) {
+        char key[192];
+        snprintf(key, sizeof key, "c%d@%s", c, iv);
+        cr_ns_add_key(&g->spstr_ivars, key, NULL);
+      }
+      break;                                /* this class owns the writer */
+    }
+  }
+}
+
 static void cr_scan_spstr_params(CrGen *g) {
   NameSet locals; memset(&locals, 0, sizeof locals);
   for (int round = 0; round < 4; round++) {
@@ -5178,6 +5240,9 @@ static void cr_scan_spstr_params(CrGen *g) {
     snprintf(key, sizeof key, "c%d@%s", sc->class_id, iv);
     cr_ns_add_key(&g->spstr_ivars, key, NULL);
   }
+  /* The generated attribute writer's slot, marked from the call sites that hand
+     it the handle (see cr_scan_attr_writer_slots). */
+  cr_scan_attr_writer_slots(g, &locals);
   /* Any mark whose call sites disagree with the annotation is dropped HERE,
      after every marking source has run. */
   cr_spstr_param_prune(g);

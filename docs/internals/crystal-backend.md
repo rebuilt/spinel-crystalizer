@@ -26441,3 +26441,62 @@ Not built, because no program asks for it: `scrub!`'s BLOCK form (the arm's
 `block < 0` gate keeps the named refusal, and the yield-each-invalid-run rule the
 handoff sized is unexercised), and frozen-receiver fallbacks
 (`cr_recv_is_frozen_string` proves a non-nilable receiver).
+
+## Phase n28 (2026-11-21): a generated attr writer's slot takes the shared handle (+2 PASS)
+
+The item was the `String | SpStr` ivar widening family — the setter half of
+n22's constructor-value rung — entered from `test_attr_assign_value_arg_mutates`
+and `test_attr_assign_value_overridden_writer`, both
+`undefined method '<<' for String, not SpStr`. `cr_scan_ivar_written_spstr`
+already widens a slot written from a parameter or a call site, but it walks the
+receiver class chain looking for *write nodes*: `attr_writer :code` creates the
+slot in the emitter and the analyzer leaves no `InstanceVariableWriteNode`
+behind, so a slot fed only through the writer stays un-widened.
+
+The scan's missing half is the CALL SITE, and a generated writer needs no
+parameter annotation of its own. The probe (`/tmp/exp/n24/probe.cr`) is
+`attr_accessor :a` over a plain `@a` — a type error with `x = 1; o.a = s;
+x = o.a` — while declaring `@a : String | SpStr` makes the same program print
+`SpStr` and then fail at `x + "z"`, the exact wrongness that made n24 reject the
+same shape for a USER-WRITTEN setter's parameter. Both targets emit the writer
+bare (`def a=(v)`) because the analyzer has no static ivar type there, so
+Crystal infers the parameter from the widened slot; where the analyzer DOES have
+one the emitter annotates it from that type, which this step does not touch (see
+the last paragraph). The body the emitter generates for a writer is the single
+assignment `@v = v`, so n24's half-open `initialize` crash cannot arise here.
+
+`cr_scan_attr_writer_slots` (run after the local scan, before
+`cr_spstr_param_prune`) marks `c<owner>@<name>` when a call's name is `name=`
+with one argument, its receiver is statically a program class (the class-receiver
+fold's own rules), the receiver's class chain GENERATES `attr_accessor` or
+`attr_writer` for that name — a program-written `def name=` wins the walk and is
+left to the parked virtual-dispatch rung — and the argument is a shared handle by
+the four predicates the ivar walk already uses, or a local bound to one. A slot
+already in `spstr_ivars` is answered from the set, so the marking is
+order-independent.
+
+PASS count: **PASS 2,177 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,849
+expected** (+2: `test_attr_assign_value_arg_mutates` and
+`test_attr_assign_value_overridden_writer` BUILDFAIL→PASS, both byte-identical to
+CRuby). Manifest delta is exactly 2 rows — the two targets, hash changes only,
+0 emit↔refuse transitions, totals unchanged at 2,310 emitted / 9,159, so this
+step does not force a whole-corpus re-hash. Gate green: agree=129 refuse=16
+diverge=0, inventory clean at 34 rows.
+
+The turn also re-triaged ALL 104 baseline BUILDFAIL programs (emit plus
+`crystal build --no-codegen`, first error recorded:
+`/tmp/opencode/exp/n28/triage.tsv`): 99 fail to build, 3 build and fail another
+way, 2 fail in the emitter; 14 name `SpStr`, and the setter/constructor cluster
+is four — these two, plus `test_share_stub_raise_target_handle` and
+`test_string_handle_initialize_arms`. Neither of those two is this rung, and both
+were measured to say so. `share_stub_raise_target_handle` writes its setters by
+hand (`def code=(v); @code = v; end`), and the pre-existing ivar walk had already
+widened its slot: the single error left is the user setter's own `v : String`
+annotation rejecting the handle at `self.code = make_code` — n24's measured wall —
+and a hand-patched run with that annotation widened builds and prints `"t"` for
+the label where CRuby prints `"t?"`, the boxed `@label : SpValue?` slot's
+question. `string_handle_initialize_arms` is n22's constructor shape (its
+`initialize` gets `s : SpStr` from `@s = s` while the call site holds the handle)
+with the same boxed-label seam behind it. Both stay honest BUILDFAILs; the first
+is parked with the virtual-dispatch/parameter-annotation item, the second with
+the constructor and boxed-slot models.
