@@ -25617,3 +25617,55 @@ clean at 34 rows.
 HEAD reads **PASS 2,158 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 111 / REFUSED
 6,854** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
 `experiments/2026-11-20-fresh-builtin-string-is-mutable.md`.
+
+## Phase n13: the mutable String's byte-indexed read (1 PASS, 2026-11-20)
+
+Phase n12's cheapest exposure was `test_string_splice_repeated_gc`, BUILDFAIL on
+`undefined method 'byte_slice?' for SpStr`: the program binds its buffer to
+`Array.new(4096, 65).pack("C*")`, which is now the shared-mutable `SpStr`, and
+splices it 2,000 times before asking
+
+```ruby
+buf.byteslice(0, CHUNK * 32) == Array.new(CHUNK * 32, 66).pack('C*')
+```
+
+`SpStr` carries `bytesize`, `size`, `[]`, `[]=`, the `!` mutators and `count`, but
+no byte-indexed read: the `byteslice` arm (iteration 667) emits Crystal's
+`byte_slice?`, which only `String` has, and the one-index form emits
+`sp_byteslice1(s : String, i : Int)`.
+
+The whole `byteslice` bucket was censused first — 33 programs, 6 PASS / 1
+BUILDFAIL / 26 REFUSED at baseline — and every REFUSED member names a different
+first obstacle (`[]=`, `slice!` with a Regexp, `encoding`, `b`,
+`valid_encoding?`, `ascii_only?`, the `pack` format allowlist, `sysread`), so the
+rung's gain is exactly that one program.
+
+What the fix may NOT do is give the read back through the buffer's identity. A
+34-label table over a NUL-bearing String (nine one-index shapes, thirteen
+`(start, count)` pairs, twelve Range shapes) shows CRuby's `byteslice` and
+Crystal's `byte_slice?` agreeing on every row of the pair and Range forms, with
+`sp_byteslice1` reproducing the one-index nil rule — and CRuby's answer in every
+form is a **fresh, mutable** String (`b.byteslice(0,3) << "z"` leaves `b` alone).
+So the buffer's snapshot IS Ruby's value: the arm now appends `.to_s` to the
+emitted receiver when `cr_spstr_mutator_recv` proves it is the handle (or an
+earlier mutator's answer), for both spellings, and clears `nil_ok` around that
+read because Ruby raises for a nil receiver where `nil.to_s` would answer `""` —
+the trade-off iteration 881 accepted for `sp_mut_slice`. A receiver that is not
+the handle keeps its byte-for-byte old spelling, so the four baselined PASSes in
+the bucket do not even re-emit. A reopen of `SpStr` with the three `byte_slice?`
+overloads was the alternative and is the larger blast radius for the same answer.
+
+Manifest delta is exactly ONE program of 9,159 (2,305 emitted, unchanged), and an
+`SpStr` receiver was a build error before it, so no baselined PASS lost its
+emission: `test_string_splice_repeated_gc` goes BUILDFAIL → **PASS**, byte-identical
+to live CRuby. A 40-program subset (all 33 `byteslice` programs plus n12's five)
+holds n12's two PASSes and its two remaining exposures, 0 PASS regressions.
+Recorded residuals: a negative `count` raises Crystal's `ArgumentError` where Ruby
+answers nil (pre-existing on the `String` path, unreachable here), and when a local
+IS the handle, `s + "!"` answers `SpStr` while the receiving local stays typed as
+an immutable String — measured to surface as a NAMED REFUSAL, not a wrong answer.
+Inventory clean at 34 rows.
+
+HEAD reads **PASS 2,159 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,854** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
+`experiments/2026-11-20-spstr-byte-indexed-read.md`.

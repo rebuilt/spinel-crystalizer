@@ -1,36 +1,47 @@
 # Loop state
 
-claim: pass=2156 diff=34 exitdiff=2 buildfail=108 refused=6859 measured=20261120-054418
+claim: pass=2159 diff=34 exitdiff=2 buildfail=110 refused=6854 measured=20261120-054418
 
-Last updated: 2026-11-20 (**phase n11 — the `lazy` chain that materializes is
-eager**, 3 PASS): the `method 'lazy' is not in the Crystal subset` bucket was
-censused (80 programs mention `lazy`, 6 solely) and the refusal's premise was
-DISPROVED first — this toolchain's Crystal is **1.19.1**, which has NO lazy
-enumerable at all (`require "enumerable/lazy"` fails, `Enumerable#lazy` and
-`Enumerator::Lazy` are undefined), so no runtime `Lazy` could be bound and the
-handoff's plan was wrong. Ruby's observable answer for a chain that ENDS by
-materializing is the EAGER chain's answer, so `lazy` now emits as identity when
-`cr_lazy_chain_materializes` walks the nested-call chain (`lazy` -> stage -> …)
-and every stage is Ruby-faithful here (`select`/`map`/`reject`/`grep`/`compact`/
-`zip`/`first`/`take`/`take_while`/`to_a`) with a materializer last
-(`to_a`/`entries`, `first`/`take`, `to_h` over pairs). Everything else keeps the
-NAMED refusal with the allowlist's exact wording, so no ledger text moves:
-un-answered terminals, `size`/`length`, `force`, a receiver-answering stage
-(`each`, `with_index`, `each_slice`), an interprocedural chain. Ordering is load
-bearing twice: after `cr_missing_method` (a Range keeps its clearer message) and
-BEFORE the union-dispatch allowance, because the analyzer rewrites a Hash pair
-`map` INTO `to_a().lazy().map { }` and that shape used to emit `.lazy()` and
-BUILDFAIL. Manifest delta is exactly 3 programs (2,297 -> 2,300 emitted) — the
-whole blast radius: `test_issue_2996`, `test_issue_3127`, `test_issue_3128`
-REFUSED -> PASS, byte-identical to live CRuby, and the other three `lazy`-sole
-programs keep the refusal, so this rung has NO exposure and NO new DIFF: the
-whole 80-program `lazy` census re-run moves 3 rows of 80 (4 PASS / 76 REFUSED at
-baseline -> 7 PASS / 73 REFUSED). Inventory clean at 34 rows.
-HEAD reads **PASS 2,156 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,859**
-(2,150 measured at `20261120-054418`, +1 n7, +1 n8, +1 n10, +3 n11). Gate green:
-agree=129 refuse=16 diverge=0. See `docs/internals/crystal-backend.md` phase n11
-and `experiments/2026-11-20-lazy-eager-chain.md` (the Crystal-1.19.1 probe, the
-stage/terminal table and the three recorded debts).
+Last updated: 2026-11-20 (**phase n13 — the mutable String's byte-indexed
+read is its buffer's snapshot**, 1 PASS): `SpStr` — the shared-mutable buffer
+the n1/n5a/n7/n12 rungs produce — carried `bytesize`, `[]`/`[]=` and its
+mutators but NO byte-indexed read, so `byteslice` on one was a build error. The
+33-program `byteslice`/`byte_slice` census (baseline 6 PASS / 1 BUILDFAIL /
+26 REFUSED) showed every REFUSED member stops on another first obstacle, so this
+rung's gain is the one BUILDFAIL: the receiver is proven by `cr_spstr_mutator_recv`,
+and Ruby's `byteslice` answers a NEW mutable String (probed, and shown live in
+the target: `setbyte` on the slice leaves the receiver alone), so the pair and
+Range forms emit `(recv).to_s.byte_slice?(...)` and the one-index form
+`sp_byteslice1((recv).to_s, i)` — the buffer's CURRENT bytes, copied. `nil_ok` is
+cleared around that receiver read because Ruby raises for a nil receiver where
+`nil.to_s` would answer `""` (iteration 881's `sp_mut_slice` trade-off), and a
+nilable or union receiver keeps its path. Manifest delta is exactly 1 row — one
+hash change, 2,305 emitted unchanged: `test_string_splice_repeated_gc`
+BUILDFAIL -> PASS,
+byte-identical to live CRuby, and a 40-program subset (this family plus n12's)
+moves that one row — n12's two PASSes and its two exposures unchanged, 0 PASS
+regressions. Inventory clean at 34 rows.
+HEAD reads **PASS 2,159 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,854**
+(2,150 measured at `20261120-054418`, +1 n7, +1 n8, +1 n10, +3 n11, +2 n12,
++1 n13). Gate green: agree=129 refuse=16 diverge=0.
+See `docs/internals/crystal-backend.md` phase n13 and
+`experiments/2026-11-20-spstr-byte-indexed-read.md` (the CRuby-vs-Crystal
+34-label semantics table, the live mutation interplay, and the two residuals).
+
+Previous: **phase n12 — the String a builtin just built is the mutable buffer**
+(2 PASS, 3 exposures): `s = +"\0" * 4` / `"ab" + "cd"` / `[1,2].pack("C*")` binds
+a String the BUILTIN built, which is typed `TY_STRING` and emitted immutable, so
+every in-place mutator on the local was refused. `cr_call_is_fresh_str_build` now
+claims such a `+`/`*`/`pack` call and `cr_local_write_is_fresh_str_build` requires
+that EVERY write to the mutated local is one, so the arm emits `name =
+SpStr.wrap(<expr>)` and registers it in `spstr_locals` (copying at each use was
+rejected: a mutator would hit a COPY). Manifest delta exactly 5 rows, all
+previously refused: `test_setbyte_nul_bytes` and `test_bundle_string_c`
+REFUSED -> PASS, plus three REFUSED -> BUILDFAIL exposures — `Array(String)#push`
+handed an SpStr for `test_issue_3325_poly_str_shl_store` and
+`test_issue_3327_strbuf_push_typed_array` (iteration 429's twin, now the next
+item) and `undefined method 'byte_slice?' for SpStr` for
+`test_string_splice_repeated_gc` (closed by n13).
 
 Previous (2026-11-20 -- **phase n10 — an interpolated `.class` renders Ruby's
 name**, 1 PASS): the `class` sole-obstacle bucket was censused BY OFFENDING LINE
@@ -4321,73 +4332,73 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Status: RUNNING. Iteration n12 **landed the String the builtin just built as
-	the mutable buffer** -- the `setbyte` cluster the previous handoff queued was
-	censused first (38 programs mention `setbyte`; five were refused for nothing
-	else) and none of them has a receiver problem. Each binds a LOCAL to a String
-	the BUILTIN built -- `+"\0" * 4`, `"abcd" + "efgh"`, `Array.new(5, 0).pack("C*")`
-	-- and all three of `String#+`, `String#*`, `Array#pack` are typed `TY_STRING`
-	and emit as an immutable Crystal String, so every in-place mutator on the local
-	was refused. Ruby's answer in all three is a FRESH HEAP STRING the program may
-	mutate; the `setbyte` arm's own comment had conflated that with the LITERAL
-	case that really is frozen. `cr_call_is_fresh_str_build` claims such a call
-	(typed `TY_STRING`, no block, one argument, the three names with their operand
-	kinds, no already-SpStr operand, no program reopen of the name),
-	`cr_local_write_is_fresh_str_build` adds "the name is a mutated String AND
-	every write to it in its scope is such a build" (a rebind would assign a
-	Crystal String into the `SpStr` slot), the local-write arm emits
-	`name = SpStr.wrap(<expr>)` and registers `spstr_locals`, and
-	`cr_scan_spstr_params` admits the same shape so a callee's parameter widens to
-	`String | SpStr`. Copying at the point of use (iteration 880's fresh-array
-	value model) was REJECTED: a `SpStr.wrap` at each use mutates a COPY, so
-	`s.setbyte(0, 67); p s` would print the unmutated string -- a silent
-	divergence; binding the local once is sound only because the value is fresh.
-	Manifest delta is EXACTLY the blast radius, 2,300 -> 2,305 emitted, and all
-	five rows were previously refused, so no baselined PASS lost its emission:
-	`test_setbyte_nul_bytes` and `test_bundle_string_c` REFUSED->**PASS**
-	byte-identical to live CRuby; three REFUSED->BUILDFAIL exposures at their own
-	next seam (`expected argument #1 to 'Array(String)#push' to be String, not
-	SpStr` for `test_issue_3325_poly_str_shl_store` and
-	`test_issue_3327_strbuf_push_typed_array`; `undefined method 'byte_slice?' for
-	SpStr` for `test_string_splice_repeated_gc`). `reader_alias_takes_handle`,
-	`shared_handle_arg_keeps_object` and `bundle_classd_43` keep their refusals
-	(deferred rungs below). 0 PASS regressions, no new DIFF, inventory clean at 34
-	rows. HEAD reads **PASS 2,158 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 111 / REFUSED
+	Status: RUNNING. Iteration n13 **landed `SpStr`'s byte-indexed read** -- rung
+	(1) of n12's list and the cheapest item on the frontier. `SpStr` carries
+	`bytesize`, `[]`/`[]=` and its mutators but NO byte slice, so `byteslice` on
+	the mutable String was `undefined method 'byte_slice?' for SpStr`. The census
+	first (33 programs mention `byteslice`/`byte_slice`: 6 PASS / 1 BUILDFAIL /
+	26 REFUSED at baseline) showed every REFUSED member stops on a DIFFERENT first
+	obstacle, so the rung's gain is the one BUILDFAIL; a 34-label CRuby-vs-Crystal
+	table (9 one-index, 13 pair, 12 Range shapes) showed `byte_slice?` plus the
+	existing `sp_byteslice1` agree with Ruby on every row, and the target itself
+	prints the live evidence that a slice is a snapshot (`setbyte` on it leaves the
+	receiver alone). The arm is gated on `cr_spstr_mutator_recv` -- a PROVEN handle
+	-- and emits `(recv).to_s.byte_slice?(...)` for the pair and Range forms and
+	`sp_byteslice1((recv).to_s, i)` for the one-index form: Ruby's `byteslice`
+	answers a NEW mutable String, so reading the buffer's CURRENT bytes and
+	slicing the copy is exactly Ruby's value and the copy's identity is never
+	handed back. `nil_ok` is cleared around that receiver read because Ruby raises
+	for a nil receiver where `nil.to_s` would answer `""` (iteration 881's
+	`sp_mut_slice` trade-off); a nilable or union receiver keeps its old path.
+	Manifest delta is EXACTLY one row -- one hash change, 2,305 emitted
+	unchanged:
+	`test_string_splice_repeated_gc` BUILDFAIL->**PASS**, byte-identical to live
+	CRuby; the 40-program subset (this family plus n12's five) moves that one row
+	-- 9 PASS / 3 BUILDFAIL / 28 REFUSED, n12's two PASSes and its two remaining
+	exposures unchanged, 0 PASS regressions, no new DIFF, inventory clean at 34
+	rows. HEAD reads **PASS 2,159 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
 	6,854** (manifest 2,305 emitted / 9,159). Gate green: agree=129 refuse=16
-	diverge=0. Experiment:
-	`experiments/2026-11-20-fresh-builtin-string-is-mutable.md`.
+	diverge=0. Experiment: `experiments/2026-11-20-spstr-byte-indexed-read.md`.
 
-	The four rungs that rung exposed or left, cheapest first, each measured:
-	(1) `SpStr`'s byte surface -- `byte_slice?`/`byteslice` on the mutable String
-	(the one-program exposure `test_string_splice_repeated_gc`, a runtime
-	`SpStr` arm, the cheapest item on the frontier); (2) a container that must
-	WIDEN for a pushed `SpStr` (`Array(String)#push` handed the handle -- the
-	twin of iteration 429's String-into-`Array(SpStr)` wrap, 2 programs, and note
-	the container-widening family measured 1 PASS for 10 exposures at 707, so
-	gate it on the literal's own element tokens); (3) the fresh String travelling
-	through a CONSTRUCTOR ARGUMENT into an ivar slot (`Owner.new("\0" * 4)` ->
-	`@buf`: `reader_alias_takes_handle`, `shared_handle_arg_keeps_object` -- make
+	Residuals this rung measured and left open (both in the note, neither
+	reachable as a wrong answer today): a NEGATIVE `count` raises Crystal's
+	`ArgumentError` where Ruby answers nil -- unreachable because
+	`cr_arg_static_index_miss` refuses the only negative-count shape before it is
+	emitted; and `s + "!"` where `s` IS the handle yields `SpStr` into a local the
+	analyzer types as an immutable String -- it surfaces as a NAMED REFUSAL, and
+	it is the same wall as rung (2) below.
+
+	The rest of n12's list, cheapest first, each measured:
+	(1) a container that must WIDEN for a pushed `SpStr` -- `expected argument #1
+	to 'Array(String)#push' to be String, not SpStr` for
+	`test_issue_3325_poly_str_shl_store` and `test_issue_3327_strbuf_push_typed_array`
+	(both push `line = name + "=" + value`, an SpStr-shaped value, into
+	`@cookies.push(line)`): iteration 429's twin, where a String pushed into an
+	`Array(SpStr)` is wrapped -- here the carrier has to become the boxed one. The
+	container-widening family measured 1 PASS for 10 exposures at iteration 707, so
+	gate it on the literal's own element tokens and re-run the whole `push`/`concat`
+	subset before landing; (2) the fresh String travelling through a CONSTRUCTOR
+	ARGUMENT into an ivar slot (`Owner.new("\0" * 4)` -> `@buf`:
+	`reader_alias_takes_handle`, `shared_handle_arg_keeps_object` -- make
 	`cr_scan_is_spstr_d` answer `cr_call_is_fresh_str_build` for the call-site
-	walk's argument source); (4) Ruby's `FrozenError` for `setbyte` on a FROZEN
+	walk's argument source); (3) Ruby's `FrozenError` for `setbyte` on a FROZEN
 	literal (`bundle_classd_43` carries `# frozen_string_literal: true`; the
-	916/918 registry exists, the `setbyte` arm needs the `SpFrz` check and
-	CRuby's `can't modify frozen String: ...` text).
+	916/918 `SpFrz` registry exists, the `setbyte` arm needs its check and CRuby's
+	`can't modify frozen String: ...` text).
 
-	The next frontier bucket after those is keyword/rest parameters (32
-	sole-obstacle), then lambda/proc (77, the literal landed at iteration 30) and
-	pattern matching (70). Before any of them, the ADOPTION rules are unchanged:
-	`crystal_status.sh --check` wants a provenance-recorded FULL run, so the first
-	corpus leg from here must be FULL; the adoption after it rewrites
-	`test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a 0-regression run
-	and should read **PASS 2,158 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 111 / REFUSED
-	6,854** -- its forward rows are n7's two flag-word programs
-	(`file_open_flags_word`, `file_open_write_trunc_create_append`) + n8's 4
-	(`process_clock_gettime_res`, `process_times_returns_tms_struct`,
-	`process_times_tms_inspect`, `process_times_tms_to_s`) + n9's
-	`dir_glob_flags_no_filesystem` + n10's `class_method_bare_new_builds_descendant`
-	+ n11's three `lazy` programs (`issue_2996`, `issue_3127`, `issue_3128`) +
-	n12's two `setbyte` programs (`setbyte_nul_bytes`, `bundle_string_c`), with
-	eleven REFUSED->BUILDFAIL exposures (n12's three are `issue_3325_poly_str_shl_store`,
-	`issue_3327_strbuf_push_typed_array`, `string_splice_repeated_gc`), and its
-	inventory rows are `test_comparator_block_arity` (sort order, owed since 921)
-	and `test_array_concat_typed_nil_operand` (nil-extension, already a row).
+	After those: keyword/rest parameters (32 sole-obstacle), lambda/proc (77, the
+	literal landed at iteration 30) and pattern matching (70). Before any of them,
+	the ADOPTION rules are unchanged: `crystal_status.sh --check` wants a
+	provenance-recorded FULL run, so the first corpus leg from here must be FULL;
+	the adoption after it rewrites `test/crystal_corpus_baseline.txt` IN FULL
+	(9,159 rows) from a 0-regression run and should read **PASS 2,159 / DIFF 34 /
+	EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,854** -- its forward rows against the
+	adopted 2,150 baseline are the nine PASS gains of n7-n13 (n7 +1, n8 +1, n10 +1,
+	n11 +3: `issue_2996`, `issue_3127`, `issue_3128`; n12 +2: `setbyte_nul_bytes`,
+	`bundle_string_c`; n13 +1: `string_splice_repeated_gc`, which cancels one of
+	n12's exposures), ten REFUSED->BUILDFAIL exposures (n12's
+	`issue_3325_poly_str_shl_store` and `issue_3327_strbuf_push_typed_array` are
+	still among them), and its inventory rows are `test_comparator_block_arity`
+	(sort order, owed since 921) and `test_array_concat_typed_nil_operand`
+	(nil-extension, already a row).
+

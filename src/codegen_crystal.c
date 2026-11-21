@@ -41186,6 +41186,16 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     TyKind bt = comp_ntype(g->c, argv[0]);
     int range_arg = (bt == TY_RANGE || bt == TY_FLOAT_RANGE || bt == TY_STR_RANGE ||
                      nt_kind(g->nt, argv[0]) == NK_RangeNode);
+    /* The shared-mutable buffer carries no byte-indexed read of its own.
+       Ruby's byteslice answers a NEW String (probed: the answer is mutable and
+       changing it leaves the receiver alone), so taking the buffer's CURRENT
+       bytes with `to_s` and slicing that copy is exactly Ruby's answer, and the
+       copy is never handed back, so its identity is not observable. The read is
+       not nil-tolerant: Ruby raises for a nil receiver where `nil.to_s` would
+       answer "". */
+    int buf_recv = cr_spstr_mutator_recv(g, recv);
+    int sb_nil_ok = g->nil_ok;
+    if (buf_recv) g->nil_ok = 0;
     /* The ONE-index form answers nil for an index outside
        [-bytesize, bytesize-1] (`"abc".byteslice(3)` is nil), while
        `byte_slice?(3, 1)` clamps to "". */
@@ -41193,12 +41203,16 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       g->uses_byteslice1 = 1;
       buf_puts(b, "sp_byteslice1(");
       cr_emit_recv(g, recv, b);
+      if (buf_recv) buf_puts(b, ".to_s");
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")");
+      g->nil_ok = sb_nil_ok;
       return;
     }
     cr_emit_recv(g, recv, b);
+    if (buf_recv) buf_puts(b, ".to_s");
+    g->nil_ok = sb_nil_ok;
     buf_puts(b, ".byte_slice?(");
     cr_emit_expr(g, argv[0], b);
     if (argc == 2) {
