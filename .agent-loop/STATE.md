@@ -1,6 +1,6 @@
 # Loop state
 
-claim: pass=2163 diff=34 exitdiff=2 buildfail=109 refused=6851 measured=20261120-054418
+claim: pass=2165 diff=34 exitdiff=2 buildfail=107 refused=6851 measured=20261120-054418
 
 Last updated: 2026-11-20 (**phase n15 — the fresh String crosses a constructor
 argument**, 1 PASS): rung (1) of n12's list. `Binned.new("\0" * 4)` and
@@ -4376,59 +4376,61 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Status: RUNNING. Iteration n16 **landed Ruby's FrozenError for `setbyte` on
-	a frozen literal** -- frontier item (1) of n15. `cr_str_mut_frozen_raise`
-	(the n916/917 gate answering `concat`/`<<`/`slice!` through
-	`SpFrz.raise_frz`) gained `setbyte` (argc 2, no block), gated by a new
-	`cr_frozen_str_len`: the raise is claimed exactly when the receiver's byte
-	length is STATIC (file-frozen StringNode, a parenthesised one, or a local
-	whose only write is one) and the literal index sits in `[-len, len-1]`.
-	The gate order is CRuby's measured one (probe in the experiment note):
-	index conversion and bounds raise BEFORE the frozen bit, the value
-	argument converts AFTER it -- so no gate on the value, and an
-	out-of-range/non-integer index keeps the existing subset refusal. The
-	function's signature grew to `(g, name, recv, argc, argv, block)` so the
-	gate can see the index; the single call site follows. The program then
-	diverged on a second, unclaimed seam: `@s = "abc".dup` into a
-	`String | SpStr` ivar slot emitted the plain Crystal copy and
-	`sp_str_setbyte`'s generic arm made the mutation a silent no-op -- so
-	`cr_str_transform_value` gained Ruby's fresh copies (zero-argument `dup`,
-	and `clone` except of a statically frozen String, which keeps Ruby's
-	frozen bit): stored into the mutated slot it takes the same
-	`SpStr.wrap(...)` the transforms already take. Manifest delta EXACTLY 1
-	row -- 2,307 -> 2,308 emitted: `test_bundle_classd_43`
-	REFUSED->**PASS** byte-identical to live CRuby; a 61-program
-	`setbyte`/`freeze` subset shows no other transition. 0 PASS regressions,
-	no new DIFF, inventory clean at 34 rows. HEAD reads
-	**PASS 2,163 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED 6,851**
+	Status: RUNNING. Iteration n17 **landed the `<<` dispatch on an
+	unannotated poly def parameter** -- frontier item (1) of n16.
+	`Helper.open_into(io)` has no parameter annotation and two call sites: the
+	empty literal (emitted as the boxed `Array(SpValue).new`) and the
+	`String | SpStr` handle parameter of `h`; Crystal type-checks the def body
+	per CALL-SITE instantiation, so the body's literal `io.<<("<div>")` had to
+	compile for `Array(SpValue)`, where the element must be an SpValue, and
+	failed. The new arm (after the container-element `sp_shovel_any` arm)
+	claims a `<<` (one argument, no block, no safe-nav) whose receiver is
+	TY_POLY and a read of an UNANNOTATED parameter of the enclosing scope
+	(`cr_recv_is_poly_param`, minus the `cr_param_is_spstr` parameters -- those
+	belong to the String-mutator arms, which keep Ruby's in-place mutation;
+	the helper's String arm COPIES) with a String-ish argument
+	(TY_STRING/TY_STRBUF/`cr_value_is_spstr`), and emits
+	`sp_shovel_any(recv, arg)` behind a new `uses_shovel_any` gate: one
+	appended overload `sp_shovel_any(s : String | SpStr, v)` delegating to the
+	unconditional `sp_str_shovel` (a String/SpStr instantiation is a subtype of
+	the union restriction, so one overload covers both). Manifest delta 7
+	programs of 2,308, ALL re-run: `test_shared_handle_arg_keeps_object` and
+	`test_string_global_handle_param` BUILDFAIL->**PASS**;
+	`test_string_handle_through_mutating_callee` and
+	`test_string_narrowed_element_append` HOLD PASS; `strarray_push_handle_gc`,
+	`value_leaves_logic` and `value_leaves_rescue_modifier` stay BUILDFAIL at
+	their next seam (`value_leaves_logic` is the parked unannotated-parameter
+	widening: its `w` param is TY_POLY_ARRAY emitted unannotated and its call
+	site is a block parameter `widen_arg_array` refuses to follow -- 590/592/607).
+	0 PASS regressions, no new DIFF, inventory clean at 34 rows. HEAD reads
+	**PASS 2,165 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED 6,851**
 	(manifest 2,308 emitted / 9,159). Gate green: agree=129 refuse=16
-	diverge=0. Experiment: `experiments/2026-11-20-setbyte-frozen-literal.md`.
+	diverge=0. Experiment: `experiments/2026-11-20-poly-param-shovel-dispatch.md`.
 
-	The rest of the frontier, cheapest first, each measured:
-	(1) `test_shared_handle_arg_keeps_object`'s part (d) -- `Helper.open_into(io)`
-	where `io` is an `Array(SpValue)` element gives `expected argument #1 to
-	'Array(SpValue)#<<' to be SpValue, not String`; that is the PARKED
-	boxed-container `<<` model (the handle must be stored as the boxed value
-	and unboxed at the read), and the program's other three parts already
-	carry the handle. The n16 `dup`-wrap is a first slice of the mutable-String
-	VALUE model: a `SpStr` stored INTO a boxed carrier is still not tracked
-	(`sp_box(v : SpStr)` exists since 740, but reads answer the handle, not a
-	boxed value that unboxes back to it), and that is the shape part (d) needs.
+	The rest of the frontier, cheapest first:
+	(1) the boxed-carrier STORE twin of n17: a String/SpStr pushed into a
+	pinned `Array(SpValue)` still needs `sp_box` + an unboxing read to keep
+	Ruby's identity (`sp_box(v : SpStr)` exists since 740 but reads answer the
+	handle, not a boxed value that unboxes back to it); prototype on the three
+	programs n17 left BUILDFAIL, and the BLOCKERS rows 2026-11-02/-03/-10
+	(the boxed-container model) name the same shape with their canaries.
+	(2) keyword/rest parameters (32 sole-obstacle), lambda/proc (77, the
+	literal landed at iteration 30) and pattern matching (70) -- re-survey the
+	sole-obstacle histogram first (`scripts/crystal_obstacle_survey.sh`): the
+	n16 handoff's counts predate n17 and the mutable-String ring.
 
-	After that: keyword/rest parameters (32 sole-obstacle), lambda/proc (77,
-	the literal landed at iteration 30) and pattern matching (70). Before any
-	of them, the ADOPTION rules are unchanged: `crystal_status.sh --check`
-	still warns that no provenance-recorded FULL run exists, so the first
-	corpus leg from here must be FULL; the adoption after it rewrites
-	`test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a
-	0-regression run and should read **PASS 2,163 / DIFF 34 / EXITDIFF 2 /
-	BUILDFAIL 109 / REFUSED 6,851** -- its forward rows against the adopted
-	2,150 baseline are the thirteen PASS gains of n7-n16 (n7 +1, n8 +1, n10
-	+1, n11 +3: `issue_2996`, `issue_3127`, `issue_3128`; n12 +2:
+	Before any of them, the ADOPTION rules are unchanged:
+	`crystal_status.sh --check` still warns that no provenance-recorded FULL
+	run exists, so the first corpus leg from here must be FULL; the adoption
+	after it rewrites `test/crystal_corpus_baseline.txt` IN FULL (9,159 rows)
+	from a 0-regression run and should read **PASS 2,165 / DIFF 34 / EXITDIFF
+	2 / BUILDFAIL 107 / REFUSED 6,851** -- its forward rows against the
+	adopted 2,150 baseline are the FIFTEEN PASS gains of n7-n17 (n7 +1, n8 +1,
+	n10 +1, n11 +3: `issue_2996`, `issue_3127`, `issue_3128`; n12 +2:
 	`setbyte_nul_bytes`, `bundle_string_c`; n13 +1: `string_splice_repeated_gc`;
 	n14 +2: `issue_3325_poly_str_shl_store`, `issue_3327_strbuf_push_typed_array`;
-	n15 +1: `reader_alias_takes_handle`; n16 +1: `bundle_classd_43`), the nine
-	REFUSED->BUILDFAIL exposures still open (n14's eight plus
-	`shared_handle_arg_keeps_object`), and its inventory rows are
+	n15 +1: `reader_alias_takes_handle`; n16 +1: `bundle_classd_43`; n17 +2:
+	`shared_handle_arg_keeps_object`, `string_global_handle_param`), the eight
+	REFUSED->BUILDFAIL exposures of n14 still open, and its inventory rows are
 	`test_comparator_block_arity` (sort order, owed since 921)
 	and `test_array_concat_typed_nil_operand` (nil-extension, already a row).

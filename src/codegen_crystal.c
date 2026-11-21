@@ -1165,6 +1165,9 @@ typedef struct {
                           foreign element, so the call site copies it into the
                           boxed carrier (sp_boxed_arr + the concat/push/unshift/
                           insert spellings). */
+  int uses_shovel_any;  /* a `<<` on an UNANNOTATED poly def parameter was
+                          routed through sp_shovel_any: the String-kind
+                          overload is appended only then. */
   int uses_uniq_eql;   /* uniq/uniq! on a poly receiver: the eql?-comparing
                            dedupe helper is appended then. */
   int uses_flt_pad;    /* a Float was rendered (print position, interpolation
@@ -23429,6 +23432,34 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
     return 1;
+  }
+  /* A push of a String onto an UNANNOTATED def parameter the analyzer left
+     POLY: Crystal type-checks the def body per CALL-SITE instantiation, and a
+     call site may pass the boxed `Array(SpValue)` carrier, for which a literal
+     `io.<<("s")` does not compile (the element must be an SpValue). Route the
+     push through sp_shovel_any: the Array(SpValue) overload boxes the element,
+     and the String kinds append through the gated String|SpStr overload. A
+     parameter the SpStr marking annotates `String | SpStr` belongs to the
+     String-mutator arms above (they keep Ruby's in-place mutation; the
+     helper's String arm copies), and other argument kinds keep their path. */
+  if (CR_POLY_CONTAINERS && recv >= 0 && argc == 1 && block < 0 &&
+      sp_streq(name, "<<") && !nt_safe_nav(g->nt, id) &&
+      comp_ntype(g->c, recv) == TY_POLY && cr_recv_is_poly_param(g, recv) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      (comp_ntype(g->c, argv[0]) == TY_STRING ||
+       comp_ntype(g->c, argv[0]) == TY_STRBUF ||
+       cr_value_is_spstr(g, argv[0]))) {
+    Scope *psc = comp_scope_of(g->c, recv);
+    const char *pn = psc ? nt_str(g->nt, recv, "name") : NULL;
+    if (!(psc && pn && cr_param_is_spstr(g, psc, pn))) {
+      g->uses_shovel_any = 1;
+      buf_puts(b, "sp_shovel_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
   }
 
   /* A FRESH array (a literal, or a call that builds one) that a foreign SCALAR
@@ -55747,6 +55778,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  d.each { |x| x.each { |e| r << sp_box(e) } }\n"
     "  r\n"
     "end\n\n");
+
+  /* A `<<` on an unannotated POLY def parameter (instantiated per call site):
+     the Array overloads live in the unconditional prelude; the String kinds
+     append through sp_str_shovel on this one. */
+  if (g.uses_shovel_any) buf_puts(&b,
+    "def sp_shovel_any(s : String | SpStr, v) : String | SpStr\n"
+    "  sp_str_shovel(s, v)\n"
+    "end\n");
 
   /* A FRESH array (a literal, or a call that builds one) that Ruby widens with
      a foreign element: the value nothing else holds is copied into the boxed

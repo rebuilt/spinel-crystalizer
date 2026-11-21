@@ -25817,3 +25817,41 @@ inventory clean at 34 rows.
 HEAD reads **PASS 2,163 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 109 / REFUSED
 6,851** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
 `experiments/2026-11-20-setbyte-frozen-literal.md`.
+
+## Phase n17 (2026-11-20): `<<` on an unannotated poly def parameter dispatches
+
+Iteration n17. `test/shared_handle_arg_keeps_object.rb` part (d) is a module
+method `Helper.open_into(io)` with NO parameter annotation and two call sites:
+the empty literal (which emits the boxed carrier `Array(SpValue).new`) and the
+`String | SpStr` handle parameter of `h`. Crystal type-checks the def body per
+CALL-SITE instantiation, so the body's literal `io.<<("<div>")` had to compile
+for `Array(SpValue)` — where the element must be an `SpValue` — and failed the
+build for the whole program.
+
+The prelude already owns `sp_shovel_any` (the `Array(SpValue)` arm boxes, the
+`Array(T) forall T` arm passes through, since the container-element-read arm).
+The new emitter arm (after that one) claims a `<<` with one argument and no
+block whose receiver is TY_POLY and a read of an UNANNOTATED parameter of the
+enclosing scope (`cr_recv_is_poly_param`, minus the parameters `cr_param_is_spstr`
+annotates — those belong to the String-mutator arms, which keep Ruby's in-place
+mutation; the helper's String arm copies) and a String-ish argument
+(TY_STRING/TY_STRBUF/`cr_value_is_spstr`), emitting `sp_shovel_any(recv, arg)`
+behind a new `uses_shovel_any` gate: one appended overload
+`sp_shovel_any(s : String | SpStr, v)` delegating to the unconditional
+`sp_str_shovel`. Gating keeps the manifest untouched for the other 2,301
+programs; a String or SpStr instantiation is a subtype of the union
+restriction, so one overload covers both, and the Array instantiations keep
+the two pre-existing ones.
+
+Manifest delta is 7 programs of 2,308: `test_shared_handle_arg_keeps_object`
+(BUILDFAIL → **PASS**) and `test_string_global_handle_param` (BUILDFAIL →
+**PASS**) — the run's two gains; `test_string_handle_through_mutating_callee`
+and `test_string_narrowed_element_append` re-emit and HOLD PASS;
+`test_strarray_push_handle_gc`, `test_value_leaves_logic` and
+`test_value_leaves_rescue_modifier` stay BUILDFAIL one seam later. All 7
+re-ran: 4 PASS / 3 BUILDFAIL, 0 PASS regressions, no new DIFF, inventory clean
+at 34 rows.
+
+HEAD reads **PASS 2,165 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 107 / REFUSED
+6,851** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
+`experiments/2026-11-20-poly-param-shovel-dispatch.md`.
