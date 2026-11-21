@@ -25669,3 +25669,59 @@ Inventory clean at 34 rows.
 HEAD reads **PASS 2,159 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
 6,854** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
 `experiments/2026-11-20-spstr-byte-indexed-read.md`.
+
+## Phase n14: pushing the mutable String stores its snapshot (2 PASS, 2026-11-20)
+
+Phase n12's two exposures were `test_issue_3325_poly_str_shl_store` and
+`test_issue_3327_strbuf_push_typed_array`, both REFUSED → BUILDFAIL on
+
+```
+Error: expected argument #1 to 'Array(String)#push' to be String, not SpStr
+```
+
+Each program builds a fresh String (`line = name + "=" + value`, which n12 binds
+as the shared-mutable `SpStr`), mutates it in place, and pushes it into
+`@cookies` — an ivar the emitter spells `Array(String)`. Ruby stores that same
+object in the array; Crystal cannot store an `SpStr` in an `Array(String)`.
+
+Two representations were possible, and the note records why only one is honest.
+Widening the carrier to `Array(SpStr)`/`Array(SpValue)` keeps the identity but is
+the container-widening family iteration 707 measured at 1 PASS for 10 exposures,
+and here it also breaks the READ side: the element flows into
+`"Set-Cookie: " + line + "\r\n"`, the analyzer types the element `TY_STRING`, so
+the `+` arm does not route through `sp_str_plus` and Crystal rejects
+`String + SpStr`. Storing the String the buffer holds — `push(line.to_s)` — was
+verified by hand first: both programs become byte-identical to live CRuby,
+because every in-place mutation in them runs BEFORE the push, so the buffer's
+bytes never change after the store and the copy IS the element Ruby shows.
+
+The copy is wrong exactly when the buffer changes after the store, so
+`cr_spstr_push_snapshot_ok` proves that cannot happen, and fails closed (the
+probe `@items.push(line); line << "!"` keeps its honest build error rather than
+printing a stale element). It walks the node table for other reads of the pushed
+local's NAME: a read in a different lexical `def` names that def's own local
+(Ruby locals do not cross a def; a nested block keeps this def as its region
+through `g->parent`) and is skipped — that is what lets the three-method program
+3327 work, since each of its methods owns a `line`; a read as the receiver of a
+`cr_name_is_str_mutator` call must run at a line before the push; a read as an
+argument of a new-value operator (`+`, `*`, `==`, `!=`, `<=>`, `equal?`, `eql?`)
+or of Kernel's printers is allowed, since those render or copy; and ANY other
+role — a write's value, a container element, another call's argument, a return —
+refuses, because there the handle escapes into something that could keep or
+change it. The receiver side is gated on `TY_STR_ARRAY`, not an `Array(SpStr)`
+receiver (iteration 429's arm covers that direction), no program-defined
+`push`/`<<`/`unshift` on the kind, `CR_POLY_CONTAINERS`, one argument, no block,
+and a definite `cr_value_is_spstr` argument.
+
+Manifest delta is exactly TWO programs of 9,159 (2,305 emitted, unchanged) — the
+two exposures — and a fresh run of the five-program n12/n13 family reports five
+PASS: both targets go BUILDFAIL → **PASS**, byte-identical to live CRuby, and
+n13's and n12's three PASSes hold. 0 PASS regressions, no new DIFF, inventory
+clean at 34 rows. Residuals, none reachable as a wrong answer today: a post-push
+mutation through an ALIAS the scan cannot see (every such corpus program refuses
+at its own seam first), a same-line mutation and push ordered by node id rather
+than column, and the unchanged parked immutable-String element model.
+
+HEAD reads **PASS 2,161 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
+6,854** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
+`experiments/2026-11-20-spstr-push-into-typed-array.md`.

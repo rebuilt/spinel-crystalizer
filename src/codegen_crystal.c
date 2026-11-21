@@ -3011,6 +3011,80 @@ static int cr_refuse_ivar_context(CrGen *g, int id) {
 
 /* The methods a Ruby-mutable SpStr answers. Only reads pinned as SpStr bypass
    the String-immutability refusals; a plain String still refuses them. */
+static int cr_name_is_str_mutator(const char *n);
+
+/* The lexical method a node runs in, through the parent map (-1 for top-level
+   code): the scope a local read resolves through is the nearest enclosing def. */
+static int cr_lex_def_of(CrGen *g, int id) {
+  if (!g->parent || id < 0) return -1;
+  for (int p = g->parent[id], guard = 0; p >= 0 && guard++ < 512;
+       p = g->parent[p])
+    if (nt_kind(g->nt, p) == NK_DefNode) return p;
+  return -1;
+}
+
+/* A push of the mutable-String HANDLE into an array the emitter spells
+   `Array(String)` stores Ruby's same object where Crystal stores a value, so
+   the push converts the buffer to the String it holds (`cr_spstr_push_snapshot_ok`
+   is the proof that conversion is exact). The copy is Ruby's element exactly
+   when no one changes the buffer after the store: every other read of the
+   local's name is a read-only use (an operator that builds a new value, one of
+   Kernel's printers, a plain reader), or a String mutator that runs BEFORE the
+   push in the same method, and the handle never escapes into a variable, a
+   container element, a `return`, or a call that could keep it. The name is
+   matched program-wide, so a same-name local in another scope only ever makes
+   the answer more conservative (a refusal, not a wrong value). */
+static int cr_spstr_push_snapshot_ok(CrGen *g, int arg, int call) {
+  if (!g->parent || arg < 0 || call < 0) return 0;
+  if (nt_kind(g->nt, arg) != NK_LocalVariableReadNode) return 0;
+  const char *name = nt_str(g->nt, arg, "name");
+  if (!name) return 0;
+  long long pline = nt_int(g->nt, call, "node_line", 0);
+  if (pline <= 0) return 0;            /* no position to order the writes by */
+  int preg = cr_lex_def_of(g, call);
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n || !sp_streq(n, name)) continue;
+    if (id == arg) continue;           /* this push's own argument */
+    /* A read in a different lexical method names that method's own local:
+       Ruby locals do not cross a def, and a block nested in THIS one keeps its
+       parent def as the region, so anything else cannot be this buffer. */
+    if (cr_lex_def_of(g, id) != preg) continue;
+    int par = g->parent[id];
+    if (par >= 0 && nt_kind(g->nt, par) == NK_ParenthesesNode)
+      par = g->parent[par];
+    int argpar = -1;
+    if (par >= 0 && nt_kind(g->nt, par) == NK_ArgumentsNode)
+      argpar = g->parent[par];
+    if (argpar >= 0 && nt_kind(g->nt, argpar) == NK_CallNode) {
+      /* Concatenation and comparison answer a NEW value and Kernel's printers
+         render the bytes: none of them holds the buffer afterwards. */
+      const char *cn = nt_str(g->nt, argpar, "name");
+      if (cn && (sp_streq(cn, "+") || sp_streq(cn, "*") ||
+                 sp_streq(cn, "==") || sp_streq(cn, "!=") ||
+                 sp_streq(cn, "<=>") || sp_streq(cn, "equal?") ||
+                 sp_streq(cn, "eql?") || sp_streq(cn, "p") ||
+                 sp_streq(cn, "pp") || sp_streq(cn, "puts") ||
+                 sp_streq(cn, "print") || sp_streq(cn, "printf")))
+        continue;
+      return 0;                        /* any other call may keep or change it */
+    }
+    if (par >= 0 && nt_kind(g->nt, par) == NK_CallNode &&
+        nt_ref(g->nt, par, "receiver") == id) {
+      const char *cn = nt_str(g->nt, par, "name");
+      if (!cr_name_is_str_mutator(cn)) continue;   /* a plain reader */
+      /* A mutation of the buffer: Ruby's array would show it, so it has to run
+         before the push. (The region test above already scoped it to this def.) */
+      long long ml = nt_int(g->nt, par, "node_line", 0);
+      if (ml > pline || (ml == pline && par >= call)) return 0;
+      continue;
+    }
+    return 0;   /* a write's value, a container element, a return: it escapes */
+  }
+  return 1;
+}
+
 static int cr_spstr_mutator(const char *n) {
   return sp_streq(n, "<<") || sp_streq(n, "concat") ||
          sp_streq(n, "replace") || sp_streq(n, "upcase!") ||
@@ -23195,6 +23269,25 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     buf_printf(b, ".%s(SpStr.wrap(", name);
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, "))");
+    return 1;
+  }
+  /* A push of the mutable-String HANDLE into an array the emitter spells
+     `Array(String)` (the mirror of the arm above): Ruby stores the same object
+     and Crystal cannot, so the push stores the String the buffer holds. The
+     scan is the proof that no later mutation of the buffer could be seen
+     through the element, which is exactly when the copy is Ruby's value. */
+  if (CR_POLY_CONTAINERS && recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "<<") || sp_streq(name, "push") ||
+       sp_streq(name, "unshift")) &&
+      comp_ntype(g->c, recv) == TY_STR_ARRAY &&
+      !cr_recv_is_spstr_array(g, recv) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      cr_value_is_spstr(g, argv[0]) &&
+      cr_spstr_push_snapshot_ok(g, argv[0], id)) {
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ".%s(", name);
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ".to_s)");
     return 1;
   }
   /* A push whose receiver is a CONTAINER-ELEMENT read (`a[0] << x`,

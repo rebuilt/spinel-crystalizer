@@ -1,9 +1,35 @@
 # Loop state
 
-claim: pass=2159 diff=34 exitdiff=2 buildfail=110 refused=6854 measured=20261120-054418
+claim: pass=2161 diff=34 exitdiff=2 buildfail=108 refused=6854 measured=20261120-054418
 
-Last updated: 2026-11-20 (**phase n13 — the mutable String's byte-indexed
-read is its buffer's snapshot**, 1 PASS): `SpStr` — the shared-mutable buffer
+Last updated: 2026-11-20 (**phase n14 — pushing the mutable String stores its
+snapshot**, 2 PASS): `@cookies = [""]` is an ivar the emitter declares
+`Array(String)`, `line = name + "=" + value` is n12's mutable `SpStr`, and
+`@cookies.push(line)` stores Ruby's SAME object where Crystal cannot hold an
+`SpStr` in an `Array(String)`. Widening the carrier is the family iteration 707
+measured at 1 PASS for 10 exposures and it also breaks the READ side (the element
+flows into `"Set-Cookie: " + line`, typed `TY_STRING`, so Crystal rejects
+`String + SpStr`), so the push stores the String the buffer HOLDS —
+`push(line.to_s)` — which is exactly Ruby's element when nothing changes the
+buffer afterwards. `cr_spstr_push_snapshot_ok` is that proof, scanned program-wide
+over reads of the local's NAME: a read in another lexical `def` names that def's
+own local (so 3327's three methods each work), a String mutator on the handle
+must run BEFORE the push, a new-value operator or a Kernel printer only renders
+or copies, and any other role (a write's value, a container element, another
+call's argument, a return) refuses because the handle escapes. Both aliasing
+probes fail CLOSED — an old build error, never a stale element. Manifest delta is
+exactly 2 rows, n12's two exposures, 2,305 emitted unchanged: both go
+BUILDFAIL -> PASS, byte-identical to live CRuby; the 5-program n12/n13 family
+reports 5 PASS, 0 PASS regressions, no new DIFF, inventory clean at 34 rows.
+HEAD reads **PASS 2,161 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,854**
+(2,150 measured at `20261120-054418`, +1 n7, +1 n8, +1 n10, +3 n11, +2 n12,
++1 n13, +2 n14). Gate green: agree=129 refuse=16 diverge=0.
+See `docs/internals/crystal-backend.md` phase n14 and
+`experiments/2026-11-20-spstr-push-into-typed-array.md` (the hand-patch evidence,
+the three aliasing probes, the three residuals).
+
+Previous: **phase n13 — the mutable String's byte-indexed read is its buffer's
+snapshot** (1 PASS): `SpStr` — the shared-mutable buffer
 the n1/n5a/n7/n12 rungs produce — carried `bytesize`, `[]`/`[]=` and its
 mutators but NO byte-indexed read, so `byteslice` on one was a build error. The
 33-program `byteslice`/`byte_slice` census (baseline 6 PASS / 1 BUILDFAIL /
@@ -4332,73 +4358,71 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Status: RUNNING. Iteration n13 **landed `SpStr`'s byte-indexed read** -- rung
-	(1) of n12's list and the cheapest item on the frontier. `SpStr` carries
-	`bytesize`, `[]`/`[]=` and its mutators but NO byte slice, so `byteslice` on
-	the mutable String was `undefined method 'byte_slice?' for SpStr`. The census
-	first (33 programs mention `byteslice`/`byte_slice`: 6 PASS / 1 BUILDFAIL /
-	26 REFUSED at baseline) showed every REFUSED member stops on a DIFFERENT first
-	obstacle, so the rung's gain is the one BUILDFAIL; a 34-label CRuby-vs-Crystal
-	table (9 one-index, 13 pair, 12 Range shapes) showed `byte_slice?` plus the
-	existing `sp_byteslice1` agree with Ruby on every row, and the target itself
-	prints the live evidence that a slice is a snapshot (`setbyte` on it leaves the
-	receiver alone). The arm is gated on `cr_spstr_mutator_recv` -- a PROVEN handle
-	-- and emits `(recv).to_s.byte_slice?(...)` for the pair and Range forms and
-	`sp_byteslice1((recv).to_s, i)` for the one-index form: Ruby's `byteslice`
-	answers a NEW mutable String, so reading the buffer's CURRENT bytes and
-	slicing the copy is exactly Ruby's value and the copy's identity is never
-	handed back. `nil_ok` is cleared around that receiver read because Ruby raises
-	for a nil receiver where `nil.to_s` would answer `""` (iteration 881's
-	`sp_mut_slice` trade-off); a nilable or union receiver keeps its old path.
-	Manifest delta is EXACTLY one row -- one hash change, 2,305 emitted
-	unchanged:
-	`test_string_splice_repeated_gc` BUILDFAIL->**PASS**, byte-identical to live
-	CRuby; the 40-program subset (this family plus n12's five) moves that one row
-	-- 9 PASS / 3 BUILDFAIL / 28 REFUSED, n12's two PASSes and its two remaining
-	exposures unchanged, 0 PASS regressions, no new DIFF, inventory clean at 34
-	rows. HEAD reads **PASS 2,159 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
-	6,854** (manifest 2,305 emitted / 9,159). Gate green: agree=129 refuse=16
-	diverge=0. Experiment: `experiments/2026-11-20-spstr-byte-indexed-read.md`.
+	Status: RUNNING. Iteration n14 **landed the push of the mutable String
+	handle into an `Array(String)`** -- rung (1) of n12's list. `@cookies = [""]`
+	is an ivar the emitter declares `Array(String)`, `line = name + "=" + value`
+	is n12's `SpStr`, and `@cookies.push(line)` stores Ruby's SAME object where
+	Crystal cannot: `expected argument #1 to 'Array(String)#push' to be String,
+	not SpStr`. Widening the carrier was rejected -- the container-widening family
+	measured 1 PASS for 10 exposures at iteration 707, and here it also breaks the
+	READ side (the element flows into `"Set-Cookie: " + line`, the analyzer types
+	it `TY_STRING`, so the `+` arm does not route through `sp_str_plus` and
+	Crystal rejects `String + SpStr`). The push instead stores the String the
+	buffer HOLDS: the hand-patched `push(line.to_s)` is byte-identical to live
+	CRuby for both programs because every in-place mutation runs BEFORE the push,
+	so the copy IS Ruby's element. `cr_spstr_push_snapshot_ok` proves nothing
+	changes the buffer afterwards, scanning every read of the local's NAME: a read
+	in another lexical `def` names that def's own local (`cr_lex_def_of`, which is
+	what makes 3327's three methods work), a `cr_name_is_str_mutator` receiver
+	must run at a line before the push, an argument of a new-value operator
+	(`+ * == != <=> equal? eql?`) or of Kernel's printers renders or copies, and
+	ANY other role (a write's value, a container element, another call's argument,
+	a return) refuses because the handle escapes. Both aliasing probes were
+	measured to fail CLOSED -- a post-push mutation keeps the honest build error,
+	an aliased mutation refuses at its own seam -- never a stale element. The
+	receiver gate is `TY_STR_ARRAY`, not an `Array(SpStr)` receiver (iteration
+	429's arm is the other direction), no program-defined push/<<, one argument,
+	no block. Manifest delta EXACTLY 2 rows -- n12's two exposures -- 2,305 emitted
+	unchanged: `test_issue_3325_poly_str_shl_store` and
+	`test_issue_3327_strbuf_push_typed_array` BUILDFAIL->**PASS**, byte-identical
+	to live CRuby, and a clean 5-program run of the n12/n13 family reports 5 PASS,
+	0 PASS regressions, no new DIFF, inventory clean at 34 rows. HEAD reads **PASS
+	2,161 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,854** (manifest 2,305
+	emitted / 9,159). Gate green: agree=129 refuse=16 diverge=0. Experiment:
+	`experiments/2026-11-20-spstr-push-into-typed-array.md` (the three residuals:
+	an ALIAS the scan cannot see, a same-line mutation ordered by node id not
+	column, and the unchanged immutable-String element model).
 
-	Residuals this rung measured and left open (both in the note, neither
-	reachable as a wrong answer today): a NEGATIVE `count` raises Crystal's
-	`ArgumentError` where Ruby answers nil -- unreachable because
-	`cr_arg_static_index_miss` refuses the only negative-count shape before it is
-	emitted; and `s + "!"` where `s` IS the handle yields `SpStr` into a local the
-	analyzer types as an immutable String -- it surfaces as a NAMED REFUSAL, and
-	it is the same wall as rung (2) below.
+	Two residuals stay open (neither is reachable as a wrong answer today):
+	`s + "!"` where `s` IS the handle answers an `SpStr` into a local the analyzer
+	types as an immutable String (n13's residual, a NAMED REFUSAL), and a push
+	whose buffer is later mutated through an ALIAS refuses at that mutation (the
+	alias-marking wall n14's probe hit). Both are the same wall as rung (1) below
+	-- a String-typed slot that must hold the live handle.
 
 	The rest of n12's list, cheapest first, each measured:
-	(1) a container that must WIDEN for a pushed `SpStr` -- `expected argument #1
-	to 'Array(String)#push' to be String, not SpStr` for
-	`test_issue_3325_poly_str_shl_store` and `test_issue_3327_strbuf_push_typed_array`
-	(both push `line = name + "=" + value`, an SpStr-shaped value, into
-	`@cookies.push(line)`): iteration 429's twin, where a String pushed into an
-	`Array(SpStr)` is wrapped -- here the carrier has to become the boxed one. The
-	container-widening family measured 1 PASS for 10 exposures at iteration 707, so
-	gate it on the literal's own element tokens and re-run the whole `push`/`concat`
-	subset before landing; (2) the fresh String travelling through a CONSTRUCTOR
-	ARGUMENT into an ivar slot (`Owner.new("\0" * 4)` -> `@buf`:
-	`reader_alias_takes_handle`, `shared_handle_arg_keeps_object` -- make
-	`cr_scan_is_spstr_d` answer `cr_call_is_fresh_str_build` for the call-site
-	walk's argument source); (3) Ruby's `FrozenError` for `setbyte` on a FROZEN
-	literal (`bundle_classd_43` carries `# frozen_string_literal: true`; the
-	916/918 `SpFrz` registry exists, the `setbyte` arm needs its check and CRuby's
+	(1) the fresh String travelling through a CONSTRUCTOR ARGUMENT into an ivar
+	slot (`Owner.new("\0" * 4)` -> `@buf`: `reader_alias_takes_handle`,
+	`shared_handle_arg_keeps_object` -- make `cr_scan_is_spstr_d` answer
+	`cr_call_is_fresh_str_build` for the call-site walk's argument source, the
+	shape iteration 542 and 733 already follow for a plain argument and a binding;
+	(2) Ruby's `FrozenError` for `setbyte` on a FROZEN literal
+	(`bundle_classd_43` carries `# frozen_string_literal: true`; the 916/918
+	`SpFrz` registry exists, the `setbyte` arm needs its check and CRuby's
 	`can't modify frozen String: ...` text).
 
 	After those: keyword/rest parameters (32 sole-obstacle), lambda/proc (77, the
 	literal landed at iteration 30) and pattern matching (70). Before any of them,
-	the ADOPTION rules are unchanged: `crystal_status.sh --check` wants a
-	provenance-recorded FULL run, so the first corpus leg from here must be FULL;
-	the adoption after it rewrites `test/crystal_corpus_baseline.txt` IN FULL
-	(9,159 rows) from a 0-regression run and should read **PASS 2,159 / DIFF 34 /
-	EXITDIFF 2 / BUILDFAIL 110 / REFUSED 6,854** -- its forward rows against the
-	adopted 2,150 baseline are the nine PASS gains of n7-n13 (n7 +1, n8 +1, n10 +1,
-	n11 +3: `issue_2996`, `issue_3127`, `issue_3128`; n12 +2: `setbyte_nul_bytes`,
-	`bundle_string_c`; n13 +1: `string_splice_repeated_gc`, which cancels one of
-	n12's exposures), ten REFUSED->BUILDFAIL exposures (n12's
-	`issue_3325_poly_str_shl_store` and `issue_3327_strbuf_push_typed_array` are
-	still among them), and its inventory rows are `test_comparator_block_arity`
-	(sort order, owed since 921) and `test_array_concat_typed_nil_operand`
-	(nil-extension, already a row).
-
+	the ADOPTION rules are unchanged: `crystal_status.sh --check` still warns that
+	no provenance-recorded FULL run exists, so the first corpus leg from here must
+	be FULL; the adoption after it rewrites `test/crystal_corpus_baseline.txt` IN
+	FULL (9,159 rows) from a 0-regression run and should read **PASS 2,161 / DIFF
+	34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED 6,854** -- its forward rows against
+	the adopted 2,150 baseline are the eleven PASS gains of n7-n14 (n7 +1, n8 +1,
+	n10 +1, n11 +3: `issue_2996`, `issue_3127`, `issue_3128`; n12 +2:
+	`setbyte_nul_bytes`, `bundle_string_c`; n13 +1: `string_splice_repeated_gc`;
+	n14 +2: `issue_3325_poly_str_shl_store`, `issue_3327_strbuf_push_typed_array`),
+	the eight REFUSED->BUILDFAIL exposures still open (the ten n13 recorded, minus
+	n12's two that n14 closed), and its inventory rows are
+	`test_comparator_block_arity` (sort order, owed since 921) and
+	`test_array_concat_typed_nil_operand` (nil-extension, already a row).
