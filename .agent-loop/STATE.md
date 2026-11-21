@@ -4496,47 +4496,59 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**,
 	`crystal_corpus_gate.sh` PASSes with 0 regressions, the inventory is clean at
 	34 rows (28 structural, 6 environmental, 0 fixable) and `claim:` stamps
-	`measured=20261121-030624`. Phase n23 landed after it, so **HEAD reads PASS
-	2,169 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED 6,851** and the next
-	run confirms exactly that (`test_unreferenced_class_beside_used_class`
-	BUILDFAIL→PASS, its manifest delta of 8 programs all re-run, 0 regressions).
+	`measured=20261121-030624`. Phases n23 and n24 landed after it, so **HEAD
+	reads PASS 2,172 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 101 / REFUSED 6,850** and
+	the next run confirms exactly that (n23 +1 PASS; n24 +3 PASS and two
+	BUILDFAIL→REFUSED, its manifest delta of 11 programs all re-run, 0
+	regressions). The gate corroborates the refused side independently (its
+	emission manifest reads 9,159 programs, 2,309 emitted, 6,850 refused, with the
+	2,309 = 2,308 + 3 newly emitted − 2 now refused) and the inventory is clean at
+	34 rows; the PASS/BUILDFAIL split is arithmetic on per-program transitions the
+	corpus harness measured, so the next run is what confirms it.
 
-	ASSIGNED (cheapest first, from the n23 frontier):
+	ASSIGNED (cheapest first, from the n24 frontier):
 
-	(1) `"abc".count(<union>)` — the seam n22 measured and n23 did NOT touch: it
-	dies inside Crystal's own `String#count` (`no overload matches
-	'Char#in_set?' with type (Array(Int64) | String | Nil)`), so `sp_count0`
-	needs a String/SpStr arm that never reaches Crystal's. LATENT only: no
-	corpus BUILDFAIL reaches it, so measure a probe first and land it only with
-	a named program.
+	(1) the Array set operations are done for every shape the fold can type;
+	what is left of that family is one named rung each, not set-operation work:
+	a NON-array operand wants Ruby's `to_ary` protocol (probed — every set op
+	raises `no implicit conversion of <Class> into Array`;
+	`test_array_setop_variadic_mixed_kinds`, `test_array_set_ops_poly_operand`),
+	a union-typed operand wants the parked emitted-union member list,
+	`test_array_set_ops_large` wants `uniq!`'s nil answer and
+	`test_array_setop_splat` wants keyword/rest parameters.
 	(2) the remaining exposures n23 did not take —
 	`test_user_eq_hash_operand` (`'Expect.new' to be SpValue, not
 	Hash(String, String)`), the four `String, not SpStr` BUILDFAILs
 	(`test_rescue_modifier_empty_container` and three setter/constructor/hash-slot
 	sites) and `test/strarray_push_handle_gc` (three seams): all want the parked
 	mutable-String VALUE model, so name each one's real obstacle before picking.
-	(3) the Array set operations (`intersect?`, `&`, `-`, `|`) need eql?-based
-	operations, not Crystal's `==`-based ones; a rename alone takes
-	`test_poly_array_set_eql` PASS->DIFF.
+	(3) Crystal rejects `def` of any of its pseudo-methods. n24 named `as`/`as?`
+	(both probed, in a class body too) beside the existing `!`; `previous_def`,
+	`uninitialized` and `readlib` are the same class of build error with no
+	corpus program today, so measure before adding. Cheap and honest: such a
+	refusal turns BUILDFAILs into refusals by itself — n24 turned two
+	(`test_array_set_ops_poly_operand`, `test_str_array_uniq`).
 	(4) the big buckets are each a parked model — re-survey with
 	`scripts/crystal_obstacle_survey.sh` before picking one (the 2026-11-21
 	histogram over 2,372 programs: 525 "method 'X' is not in the Crystal subset",
 	186 exception-catch mapping, 167 poly/unknown ivars, 81 lambda/proc, 79
 	pattern matching, 65 immutable-String `<<`, 63 class-body statements, 60
-	int64 overflow, 48 keyword-hash-in-positional-position). The n23 BUILDFAIL
-	survey over `20261121-030624` says 104 BUILDFAIL with 98 singletons: work a
-	family, not a test.
+	int64 overflow, 48 keyword-hash-in-positional-position). The BUILDFAIL count
+	is now 101 and almost all of it is singletons: work a family, not a test.
 
-	DEAD, measured at n23 so it is not picked again: gating `sp_ruby_class_name`.
-	All 2,308 emitted programs reference it (its own def, the unconditional
-	`sp_box_send` `<<` arm, `sp_class_of`/`sp_class_of_exc`), so no program can
-	drop it and the prize is 0 PASS.
+	DEAD, measured so it is not picked again: gating `sp_ruby_class_name` — every
+	emitted program references it (its own def, the unconditional `sp_box_send`
+	`<<` arm, `sp_class_of`/`sp_class_of_exc`), so the prize is 0 PASS. And
+	`"abc".count(<union>)`, the seam n22 measured and n23 left: `sp_count0`'s
+	String/SpStr arm has no program to fire on — 0 of the 103 BUILDFAIL programs
+	mention `count` — so it is latent, and n24 did not land it without a named
+	program.
 
 	The cadence is reset by this adoption: the driver measures again after ~10
 	emitter commits or 20h, and forces a FULL run at 168h; a delta run qualifies
 	because its cache key carries the toolchain fingerprint.
 
-	Five harness traps worth carrying: the compiler must stay in `bin/` (a copy
+	Eight harness traps worth carrying: the compiler must stay in `bin/` (a copy
 	elsewhere answers `builtins/enumerable.rb not found beside the compiler` and
 	every program comes out REFUSED — swap `bin/spinel` for a HEAD reference and
 	rebuild after); `crystal_corpus_delta.sh --prev DIR` with NO key list is the
@@ -4552,4 +4564,11 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	would silently rewrite thousands of rows. A sixth, caught at n23: after an
 	emitter edit the subset must be run against a REBUILT `bin/spinel` — a subset
 	that ran before `make` reports the OLD verdict (it showed the target still
-	BUILDFAIL and the new arm as "not firing").
+	BUILDFAIL and the new arm as "not firing"). A seventh, from n24: the emission
+	manifest records a refusal as a `-` row, so a CHANGED row in its diff is an
+	emit↔refuse transition as easily as a hash change — classify the field (`-`
+	or a digest) before counting re-emissions. An eighth: a rung that CLAIMS a
+	method name takes that name out of the subset allowlist's way, so every
+	operand the new arm declines must be refused where the arm declined, or the
+	call goes out verbatim and previously-refused programs turn into BUILDFAILs
+	(n24 measured two of them that way).

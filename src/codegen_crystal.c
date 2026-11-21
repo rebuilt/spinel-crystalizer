@@ -964,6 +964,10 @@ typedef struct {
   int uses_update_any;  /* the two-argument `update` on a poly/union receiver
                            went through sp_update_any (Hash arm raises Ruby's
                            TypeError, otherwise the receiver's own method). */
+  int uses_ary_set_ops; /* an Array set operation (- & | union difference
+                           intersection intersect?) went through the sp_ary_*
+                           helpers, which match elements by Ruby's hash/eql?
+                           where Crystal compares with ==. */
   int uses_aref_any;    /* an index read on a poly/union receiver went through
                            sp_aref_any (Hash arm answers Ruby's nil-or-value
                            read, else NoMethodError). */
@@ -21278,6 +21282,65 @@ static int cr_emit_eqq_poly(CrGen *g, int recv, int arg, Buf *b) {
   return 1;
 }
 
+/* Ruby's Array set operations by the name the program spells them: `-` and
+   `difference` remove, `&` and `intersection` keep the shared elements, `|` and
+   `union` append the new ones, and `intersect?` asks whether any element is
+   shared (Ruby's `intersect?` takes exactly one argument). Answers the gated
+   helper's name, or NULL for a name that is not one. */
+static const char *cr_ary_set_helper(const char *name, int argc) {
+  if (!name) return NULL;
+  if (sp_streq(name, "-") || sp_streq(name, "difference")) return "sp_ary_minus";
+  if (sp_streq(name, "&") || sp_streq(name, "intersection")) return "sp_ary_and";
+  if (sp_streq(name, "|") || sp_streq(name, "union")) return "sp_ary_or";
+  if (sp_streq(name, "intersect?") && argc == 1) return "sp_ary_intersect_q";
+  return NULL;
+}
+
+/* Every Array kind the set-operation helpers walk, including the boxed element
+   carrier and an array of program objects. */
+static int cr_ty_is_any_array(TyKind t) {
+  return ty_is_array(t) || ty_is_obj_array(t);
+}
+
+/* Ruby's variadic set operation is the LEFT FOLD of its one-argument form:
+   `a.union(b, c)` is `a.union(b).union(c)`, so the receiver and every argument
+   are evaluated in source order and each step answers a fresh Array. `any` asks
+   the run-time dispatch for the FIRST step (a poly or union receiver may hold no
+   Array at all, and Ruby answers NoMethodError there); after it the value is an
+   Array, so the later steps take the typed helper. */
+static void cr_emit_ary_set_fold(CrGen *g, int recv, const char *hlp, int any,
+                                 const int *argv, int argc, Buf *b) {
+  Buf acc;
+  memset(&acc, 0, sizeof acc);
+  buf_puts(&acc, hlp);
+  if (any) buf_puts(&acc, "_any");
+  buf_puts(&acc, "(");
+  /* A receiver that carries a `do ... end` block must be parenthesized: Crystal
+     ends the argument list at its `end`, so the following comma is a syntax
+     error (the same reason cr_emit_operand parenthesizes an operand). */
+  int paren = cr_needs_parens(g, recv) || cr_node_is_blockcall(g, recv) ||
+              (recv >= 0 && cr_is_multiline_ctl(nt_kind(g->nt, recv)));
+  if (paren) buf_puts(&acc, "(");
+  cr_emit_recv(g, recv, &acc);
+  if (paren) buf_puts(&acc, ")");
+  buf_puts(&acc, ", ");
+  cr_emit_operand(g, argv[0], &acc);
+  buf_puts(&acc, ")");
+  for (int i = 1; i < argc; i++) {
+    Buf nx;
+    memset(&nx, 0, sizeof nx);
+    buf_printf(&nx, "%s(", hlp);
+    buf_puts(&nx, acc.p ? acc.p : "");
+    buf_puts(&nx, ", ");
+    cr_emit_operand(g, argv[i], &nx);
+    buf_puts(&nx, ")");
+    free(acc.p);
+    acc = nx;
+  }
+  buf_puts(b, acc.p ? acc.p : "");
+  free(acc.p);
+}
+
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -21625,6 +21688,42 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
         buf_puts(b, ", ");
         cr_emit_expr(g, argv[0], b);
         buf_puts(b, ")");
+        return 1;
+      }
+    }
+    /* Ruby's Array set operations choose their elements with Hash#eql?, which is
+       CLASS-sensitive for numbers: `[1, 2, "y"] - [2.0]` keeps 2, because
+       Integer#eql? is false for a Float. Crystal's operators compare with `==`, so
+       they answer `[1, "y"]`, and its nested-array compare is `==` elementwise for
+       the same reason. The gated helpers are Ruby's rule, order and duplicate
+       removal. A POLY or union receiver that may hold an Array asks the run-time
+       dispatch, which answers Ruby's NoMethodError for the arm that has none; a
+       boxed SpValue receiver keeps the old path, since the box is not an Array the
+       helper can walk. */
+    if (recv >= 0 && argc == 1 && block < 0 &&
+        (sp_streq(name, "-") || sp_streq(name, "&") || sp_streq(name, "|")) &&
+        cr_ty_is_any_array(comp_ntype(g->c, argv[0])) &&
+        !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0])) {
+      TyKind srt = comp_ntype(g->c, recv);
+      const char *hlp = cr_ary_set_helper(name, argc);
+      int any = 0;
+      if (!cr_ty_is_any_array(srt)) {
+        if (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv))
+          any = 1;
+        else
+          hlp = NULL;
+      }
+      /* A program class that answers the operator keeps its own dispatch: the
+         typed path asks the receiver's class, the run-time one cannot. */
+      if (hlp && any && cr_program_defines_method(g, name)) hlp = NULL;
+      if (hlp && !any && cr_user_method_ok(g, name, srt, 0)) hlp = NULL;
+      if (hlp) {
+        g->uses_ary_set_ops = 1;
+        if (any) {
+          g->uses_named_error = 1;
+          g->uses_nmethod_recv_name = 1;
+        }
+        cr_emit_ary_set_fold(g, recv, hlp, any, argv, argc, b);
         return 1;
       }
     }
@@ -42201,6 +42300,49 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         return;
       }
     }
+    /* Ruby's named Array set operations (`union`, `difference`, `intersection`,
+       `intersect?`) compare with Hash#eql?, exactly as the operators do: Crystal
+       spells `union` not at all and the other three with `==`. The fold is Ruby's
+       left-to-right evaluation of every argument, each step answering a fresh
+       Array. An operand that is not already an Array is not claimed: Ruby
+       converts it through `to_ary`, which is its own rung. */
+    if (recv >= 0 && argc >= 1 && block < 0 && !user_meth && !obj_meth && !bare) {
+      const char *shlp = cr_ary_set_helper(name, argc);
+      if (shlp) {
+        int sany = 0, sok = 1;
+        if (cr_ty_is_any_array(rt)) ;
+        else if (rt == TY_POLY || rt == TY_UNKNOWN ||
+                 cr_value_emitted_union(g, recv)) sany = 1;
+        else sok = 0;
+        if (cr_node_is_spvalue(g, recv)) sok = 0;
+        for (int i = 0; i < argc; i++)
+          if (!cr_ty_is_any_array(comp_ntype(g->c, argv[i])) ||
+              cr_node_is_spvalue(g, argv[i])) sok = 0;
+        /* A program class that answers the name keeps its own dispatch: the
+           typed path asks the receiver's class, the run-time one cannot. */
+        if (sany && cr_program_defines_method(g, name)) sok = 0;
+        if (sok) {
+          g->uses_ary_set_ops = 1;
+          if (sany) {
+            g->uses_named_error = 1;
+            g->uses_nmethod_recv_name = 1;
+          }
+          cr_emit_ary_set_fold(g, recv, shlp, sany, argv, argc, b);
+          return;
+        }
+        /* Claiming the NAME takes it out of the allowlist gate's way, so an
+           operand this fold cannot type has to be named here: emitting the
+           call verbatim would be a build error Crystal reports against the
+           union (`pick(true).intersect?([])`). */
+        char why[176];
+        snprintf(why, sizeof why,
+                 "method '%s' outside the Array set-operation fold (the fold "
+                 "needs an Array receiver and Array operands it can type)", name);
+        cr_mark_unsupported(g, id, why);
+        buf_puts(b, "nil");
+        return;
+      }
+    }
     /* A method Crystal does not have on THIS receiver, whatever its name is in
        the allowlist. Checked after the user-method test, so a method the program
        defines always wins, and before the allowlist gate, which cannot see a
@@ -44874,6 +45016,15 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
   if (s->name && sp_streq(s->name, "!")) {
     cr_mark_unsupported(g, s->def_node,
       "a user-defined `!` (Crystal's ! is a pseudo-method that cannot be redefined)");
+    return;
+  }
+  /* The same for `as` and `as?`, the pseudo-methods behind Crystal's cast
+     syntax: the compiler rejects `def as(x)` in any class, so a Ruby program
+     that defines one (`test_array_set_ops`) has no emitted form. */
+  if (s->name && (sp_streq(s->name, "as") || sp_streq(s->name, "as?"))) {
+    cr_mark_unsupported(g, s->def_node,
+      "a user-defined `as` (Crystal's as is a pseudo-method that cannot be "
+      "redefined)");
     return;
   }
   /* A TOP-LEVEL method named like a Crystal MACRO: the macro wins at every call
@@ -52011,6 +52162,108 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_delete_any(x, a)\n"
     "  raise SpNamedError.new(\"NoMethodError\", \"undefined method 'delete' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "end\n\n");
+
+  /* Ruby's Array set operations (`-`, `&`, `|` and the named union/difference/
+     intersection/intersect?) choose their elements with Hash#eql?, which is
+     class-sensitive for numbers: `[1, 2, "y"] - [2.0]` keeps 2 because
+     Integer#eql? is false for a Float. Crystal's operators compare with `==`, so
+     they answer [1, "y"]; and `union` does not even exist on Crystal's Array.
+     `sp_set_eql` is Ruby's eql? over the values this backend emits (a Bignum is
+     refused, so Int64 is the only integer kind; a nested Array, Hash or Range
+     compares elementwise like Ruby's), the three helpers are Ruby's order and
+     duplicate-removal rules, and the `_any` pair answers Ruby's NoMethodError
+     for a receiver that holds no Array. Appended only when used. */
+  if (g.uses_ary_set_ops) buf_puts(&b,
+    "def sp_set_eql(a, b) : Bool\n"
+    "  if a.is_a?(SpValue) || b.is_a?(SpValue)\n"
+    "    sp_set_eql(a.is_a?(SpValue) ? a.raw : a, b.is_a?(SpValue) ? b.raw : b)\n"
+    "  elsif (a.is_a?(Int) || a.is_a?(Float)) && (b.is_a?(Int) || b.is_a?(Float))\n"
+    "    a.class == b.class && a == b\n"
+    "  elsif (a.is_a?(String) || a.is_a?(SpStr)) && (b.is_a?(String) || b.is_a?(SpStr))\n"
+    "    a.to_s == b.to_s\n"
+    "  elsif a.is_a?(Array) && b.is_a?(Array)\n"
+    "    sp_set_eql_ary(a, b)\n"
+    "  else\n"
+    "    a == b\n"
+    "  end\n"
+    "end\n"
+    "def sp_set_eql_ary(a : Array, b : Array) : Bool\n"
+    "  return false unless a.size == b.size\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    return false unless sp_set_eql(a[i], b[i])\n"
+    "    i += 1\n"
+    "  end\n"
+    "  true\n"
+    "end\n"
+    "def sp_set_has(a : Array, e) : Bool\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    return true if sp_set_eql(a[i], e)\n"
+    "    i += 1\n"
+    "  end\n"
+    "  false\n"
+    "end\n"
+    "def sp_ary_minus(a : Array(T), b : Array) : Array(T) forall T\n"
+    "  res = Array(T).new\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    e = a[i]\n"
+    "    res << e unless sp_set_has(b, e)\n"
+    "    i += 1\n"
+    "  end\n"
+    "  res\n"
+    "end\n"
+    "def sp_ary_and(a : Array(T), b : Array) : Array(T) forall T\n"
+    "  res = Array(T).new\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    e = a[i]\n"
+    "    res << e if sp_set_has(b, e) && !sp_set_has(res, e)\n"
+    "    i += 1\n"
+    "  end\n"
+    "  res\n"
+    "end\n"
+    "def sp_ary_or(a : Array(T), b : Array(U)) : Array(T | U) forall T, U\n"
+    "  res = Array(T | U).new\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    e = a[i]\n"
+    "    res << e unless sp_set_has(res, e)\n"
+    "    i += 1\n"
+    "  end\n"
+    "  j = 0\n"
+    "  while j < b.size\n"
+    "    e = b[j]\n"
+    "    res << e unless sp_set_has(res, e)\n"
+    "    j += 1\n"
+    "  end\n"
+    "  res\n"
+    "end\n"
+    "def sp_ary_intersect_q(a : Array, b : Array) : Bool\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    return true if sp_set_has(b, a[i])\n"
+    "    i += 1\n"
+    "  end\n"
+    "  false\n"
+    "end\n"
+    "def sp_ary_minus_any(v, b : Array)\n"
+    "  return sp_ary_minus(v, b) if v.is_a?(Array)\n"
+    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '-' for #{sp_nmethod_recv_name(v)}\")\n"
+    "end\n"
+    "def sp_ary_and_any(v, b : Array)\n"
+    "  return sp_ary_and(v, b) if v.is_a?(Array)\n"
+    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '&' for #{sp_nmethod_recv_name(v)}\")\n"
+    "end\n"
+    "def sp_ary_or_any(v, b : Array)\n"
+    "  return sp_ary_or(v, b) if v.is_a?(Array)\n"
+    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '|' for #{sp_nmethod_recv_name(v)}\")\n"
+    "end\n"
+    "def sp_ary_intersect_q_any(v, b : Array) : Bool\n"
+    "  return sp_ary_intersect_q(v, b) if v.is_a?(Array)\n"
+    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method 'intersect?' for #{sp_nmethod_recv_name(v)}\")\n"
     "end\n\n");
 
   /* The two-argument `update` on a POLY/union receiver (a method answering a

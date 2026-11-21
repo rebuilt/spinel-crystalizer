@@ -26185,3 +26185,74 @@ unconditional `sp_box_send` `<<` arm, `sp_class_of`/`sp_class_of_exc`), so the
 prize is 0 PASS. Residual, named: the singleton cut is textual (`__sg_` then the
 next `:`), so an ivar whose inspect text contains `__sg_` before the address
 would be mis-cut; no corpus program has such a name.
+
+## Phase n24 (2026-11-21): the Array set operations compare with `eql?` (+3 PASS)
+
+Ruby's set operations use Hash-key equality: `1.eql?(2.0)` and `1.eql?(true)`
+are false. Crystal's `-`/`&`/`|` use `==`, where `1 == 2.0` is true, so the
+three operators answered the wrong thing for `[1, 2, "y"] - [2.0]` (Ruby keeps
+`2`, Crystal dropped it), `[1, 2] & [2.0]`, `[1, 2] | [2.0]` and
+`[1, 2].intersect?([2.0])`; and `union`, `difference` and `intersection` are
+outside the subset entirely — this stdlib has **no `Array#union` at all** in
+either supported Crystal version, and `intersect?` (since 1.19) takes
+`Array(T)`, so `Array(Int64)#intersect?(Array(String))` does not compile. CRuby's
+answer for each spelling, and the byte-identical probe, are in
+`experiments/2026-11-21-array-set-ops.md`.
+
+The fold, not a rename. A gated `uses_ary_set_ops` prelude block emits
+`sp_set_eql` / `sp_set_eql_ary` / `sp_set_has` and
+`sp_ary_minus` / `sp_ary_and` / `sp_ary_or` / `sp_ary_intersect_q`, each `forall
+T` over the RECEIVER's element type (Ruby's answer keeps the receiver's elements,
+so `Array(T) - Array(U)` is `Array(T)`), plus a `_any` twin per op that walks the
+receiver only when it IS an Array and otherwise raises Ruby's `NoMethodError`
+through the n20 `sp_nmethod_recv_name`. `sp_set_eql` cannot reuse the prelude's
+`sp_eql` — that one carries `def sp_eql(a : Array, b) : Bool; false; end`, which
+Crystal binds for every Array-first pair, so an array element would never match.
+Neither can it use Crystal's own `eql?` (measured: a Crystal `struct` answers
+`eql?` by IDENTITY where Ruby's `Struct#eql?` is value-based, and Crystal's
+`Object#eql?` is identity for every reference), so the arms are exactly the places
+where `==` and Ruby's `eql?` disagree — numeric compared as
+`a.class == b.class && a == b` (which is what separates `1` from `1.0` and from
+`true`), String against SpStr by content, Array element-wise, `SpValue` unwrapped
+to its `raw` first — and the fallback stays `a == b`, never worse than the `==`
+the operator it replaces used. `cr_emit_ary_set_fold` emits Ruby's left-to-right
+evaluation of every argument, one temp per step, with the receiver parenthesized
+so that a `do…end` block receiver stays inside the argument list; `cr_emit_binop_call`
+claims `-`/`&`/`|` and `cr_emit_call_inner` the named spellings.
+
+Which spelling: a concrete array receiver takes the typed helper, an emitted
+union or a polymorphic read takes the `_any` twin (instantiating the typed one
+against `(Array(Int64) | String)` is the build error
+`undefined method 'intersect?' for Array(Int64) (compile-time type is …)`), a
+boxed `SpValue` receiver and a program class that answers one of these names keep
+their existing dispatch. And because claiming the NAME takes it out of the subset
+allowlist's way, an operand the fold cannot type — a polymorphic argument, a
+non-Array where Ruby would call `to_ary` — is refused where the arm declined
+rather than emitted verbatim: `test_poly_array_intersect` and
+`test_array_set_ops_poly_operand` measured that as REFUSED→BUILDFAIL before the
+refusal was added.
+
+The rung's own exposure was not a set operation at all. `test_array_set_ops`
+emits, then dies on `Error: 'as' is a pseudo-method and can't be redefined`:
+Crystal rejects `def as`/`def as?` in any class (probed both), exactly like the
+existing `def !` refusal, so it is named there — which also turns
+`test_array_set_ops_poly_operand` and `test_str_array_uniq` BUILDFAIL→REFUSED.
+
+PASS count: **PASS 2,172 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 101 / REFUSED
+6,850 expected** (+3: `test_array_set_ops_to_ary_operand`, `test_bundle_array_d`
+and `test_poly_array_set_eql` REFUSED→PASS, byte-identical to CRuby; plus two
+BUILDFAIL→REFUSED). Manifest delta is exactly 11 programs — the 3 newly emitted,
+the 2 now refused, and the 6 baselined PASSes (`test_array_empty_and_pattern`,
+`test_array_op_to_ary_typed`, `test_bundle_array_b`,
+`test_fold_nonempty_array_seed`, `test_lvar_reassigned_in_operand`,
+`test_poly_map_receiver_rooted`) that re-emit with the gated block. All 11
+re-ran through the corpus harness against the rebuilt compiler: 9 PASS, 2
+REFUSED, 0 DIFF — **0 regressions**. Gate green: agree=129 refuse=16 diverge=0,
+manifest 2,309 emitted / 9,159, inventory clean at 34 rows.
+
+Residual, named: a non-Array operand is a refusal, not Ruby's `to_ary` coercion;
+a polymorphic (union-typed) operand is refused for the same reason, which is the
+parked emitted-union member list; and `test_array_set_ops` now refuses on its
+`def as` instead of its set operations. The turn also confirmed the driver's
+other cheap item is dead: `sp_count0`'s String/SpStr arm has no program to fire
+on — 0 of the 103 BUILDFAIL programs mention `count` — so 0 PASS.
