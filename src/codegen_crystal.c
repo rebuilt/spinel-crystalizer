@@ -23337,7 +23337,8 @@ static void cr_scan_store_box_widening(CrGen *g) {
 
 /* The store a registered site answers: the receiver is bound once by `tap`
    (Ruby's stores answer the array, and `tap` does too), the Array member
-   takes the values and every other member answers Ruby's NoMethodError. */
+   takes the values and every other member answers Ruby's NoMethodError.
+   A `&.` site puts that inside `try`, where Ruby skips the call for nil. */
 static int cr_emit_store_box(CrGen *g, int id, Buf *b) {
   char ck[24];
   snprintf(ck, sizeof ck, "n%d", id);
@@ -23351,9 +23352,24 @@ static int cr_emit_store_box(CrGen *g, int id, Buf *b) {
   const int *argv = call_args(g->nt, id, &argc);
   int recv = nt_ref(g->nt, id, "receiver");
   int use_case = via_read && nmember > 0;
+  /* `x&.push(v)` skips the call AND its arguments when x is nil and answers nil.
+     `try` is that rewrite (Crystal defines it on Nil to answer nil, and on any
+     other value to yield it), so the store body -- every argument sits inside
+     it -- runs only for a non-nil receiver; the `tap` inside keeps Ruby's
+     answer, the receiver itself. */
+  int sn = nt_safe_nav(g->nt, id);
+  char st[32];
   buf_puts(b, "(");
+  int sav = g->nil_ok;
+  if (sn) g->nil_ok = 1; /* a nil receiver is what `&.` is for: never assert it */
   cr_emit_recv(g, recv, b);
-  buf_puts(b, ").tap { |__spsb| ");
+  g->nil_ok = sav;
+  if (sn) {
+    snprintf(st, sizeof st, "__spsn%d", g->tmp_seq++);
+    buf_printf(b, ").try { |%s| %s.tap { |__spsb| ", st, st);
+  } else {
+    buf_puts(b, ").tap { |__spsb| ");
+  }
   if (use_case) {
     g->uses_nomethod_union = 1;
     buf_puts(b, "case __spsb\nwhen Array(SpValue)\n  ");
@@ -23389,7 +23405,7 @@ static int cr_emit_store_box(CrGen *g, int id, Buf *b) {
   }
   if (use_case)
     buf_printf(b, "\nelse\n  sp_nomethod_union(\"%s\", __spsb)\nend", nm);
-  buf_puts(b, " }");
+  buf_puts(b, sn ? " } }" : " }");
   return 1;
 }
 

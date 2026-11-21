@@ -26684,3 +26684,42 @@ exists for it. The three other `sp_store_any` survivors
 (`poly_array_push_with_user_push`, `safe_nav_push_nil_array`,
 `poly_str_hash_keys_boxed`) are unchanged: their receiver is not read out of a
 literal. Gate green: agree=129 refuse=16 diverge=0, inventory clean at 34 rows.
+
+## Phase n32 (2026-11-21): the union-member store answers nil for `&.` (no PASS move, latent divergence closed)
+
+n31's rung claims a store site before any container arm can, and the scan never
+asked whether the site is a safe-navigation call: `n&.push(v)` was emitted as the
+same `(recv).tap { |__spsb| … }` as a plain call. `tap` runs its block for nil,
+so the arguments were evaluated, the store was attempted, and for a nilable
+receiver neither `sp_store_any` overload matches — a build error — while with a
+`nil` member of the literal the `else` arm raised `NoMethodError` where Ruby
+SKIPS the call and answers nil.
+
+`cr_emit_store_box` now wraps that body in `try` for a `&.` site —
+`(recv).try { |t| t.tap { |__spsb| … } }` — Crystal's own `&.` rewrite (it is
+defined on `Nil` to answer nil and on any other value to yield it, so it is also
+exact for a non-nilable receiver, the same reasoning as the emitter's generic
+safe-nav path), with the receiver read emitted nil-tolerantly because `&.`
+tolerates nil by definition. The `tap` stays INSIDE so Ruby's answer is kept: the
+store answers the array, and the whole expression answers nil only for nil. Every
+argument is inside the block, which is where Ruby skips them.
+
+Probe (`i = 0; n = [[1,2],["a","b"]][i]; n&.push("c")`) went BUILDFAIL→PASS, and
+the `nil`-member form (`[[1,2],["a","b"],nil][i]`) — whose `else` arm used to
+raise — now matches CRuby byte-identically.
+
+PASS count: unchanged at **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 93 /
+REFUSED 6,849 expected**. The change is corpus-neutral and the emission manifest
+proves it: regenerating it over all 9,159 programs leaves every row identical
+(2,310 emitted / 6,849 refused) — no corpus program emits a rung-registered `&.`
+store site. Only 8 programs use `&.` on a store name at all; seven refuse at an
+earlier obstacle and the eighth, `test_safe_nav_push_nil_array`, never reaches
+the rung: its receiver is `n = mk(false, arr)` (`def mk(f, v) = f ? v : nil`,
+`arr` a `sp_masgn_at` pair read), so `cr_store_box_lit` stops at the call and the
+first build error is the same `sp_store_any` union argument as before — the
+member list carried from the analyzer, now named as that program's blocker.
+Targeted subset: the 102 programs that use a store name and are not refused, plus
+those 8, report 85 PASS / 10 BUILDFAIL / 7 REFUSED with exactly one transition
+against the baseline — n31's not-yet-adopted `test_push_widens_through_boxed_and_sequence`
+BUILDFAIL→PASS — so 0 regressions and no new movement. Gate green: agree=129
+refuse=16 diverge=0, inventory clean at 34 rows.
