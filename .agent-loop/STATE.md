@@ -1,9 +1,33 @@
 # Loop state
 
-claim: pass=2167 diff=34 exitdiff=2 buildfail=105 refused=6851 measured=20261120-054418
+claim: pass=2168 diff=34 exitdiff=2 buildfail=104 refused=6851 measured=20261120-054418
 
-Last updated: 2026-11-20 (**phase n15 — the fresh String crosses a constructor
-argument**, 1 PASS): rung (1) of n12's list. `Binned.new("\0" * 4)` and
+Last updated: 2026-11-20 (**phase n19 — the split helpers read the mutable
+String's buffer**, 1 PASS): `test/invalid_utf8_split_one_and_setbyte.rb` binds
+`s = String.new("a\xff,b")` and `t = "é".dup` — both the shared-mutable `SpStr`
+since n12/n16 — and only READS them, through `split`. The analyzer types a
+mutable String `TY_STRING`, so the call took the `TY_STRING`-gated helper arm and
+the emitter, which alone knows the receiver is the buffer, died at
+`expected argument #1 to 'sp_regex_split' to be String, not SpStr`.
+`cr_emit_str_subject` emits `(<recv>).to_s` for exactly that case at the two
+gated arms (`sp_ruby_split`, `sp_regex_split`) — the answer the union arm's
+`when SpStr` branch already gives — and read-only `split` is where it is safe:
+Ruby's value is a fresh Array of fresh Strings, so no identity question arises
+(the parked mutable-String VALUE sites are where the handle must stay live).
+Manifest delta exactly ONE row (2,308 emitted, unchanged); the whole 222-program
+`split` population re-ran and moves 62 → 63 PASS with exactly one transition,
+0 PASS regressions and 0 new DIFF. A fresh emit-and-build of all 104 BUILDFAIL
+programs counts five `String, not SpStr` errors, so the family is named; the
+other split member (`test_rescue_modifier_empty_container`) is multi-seam. HEAD
+reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**
+(2,150 measured at `20261120-054418`, +1 n7, +1 n8, +1 n10, +3 n11, +2 n12,
++1 n13, +2 n14, +1 n15, +1 n16, +2 n17, +2 n18, +1 n19). Gate green: agree=129
+refuse=16 diverge=0. See `docs/internals/crystal-backend.md` phase n19 and
+`experiments/2026-11-20-split-spstr-subject.md`.
+
+Earlier (n15, superseded by n16-n19 above and in
+`docs/internals/crystal-backend.md`): **phase n15 — the fresh String crosses a
+constructor argument**, 1 PASS. rung (1) of n12's list. `Binned.new("\0" * 4)` and
 `Owner.new("\0" * 4)` hand the builtin's fresh String straight to `.new`, so the
 ivar slot is the object's only name; the parameter was not marked, the
 initializer stored a copy, and the mutation through a reader alias
@@ -4376,62 +4400,68 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Status: RUNNING. Iteration n18 **landed the method-value literal the
-	analyzer already widened** -- `test/value_leaves_rescue_modifier`'s rung,
-	which also freed its BLOCKERS canary. Four methods answer Integer arrays
-	through a rescue modifier, an `if` arm and a `return`, and the caller
-	appends a String to each: Ruby widens every array either side answers, the
-	emitter spelled the tails `Array(Int64)`, and n17's
-	`sp_shovel_any(q, "s")` type-checked `a << v` at `T = Int64`, `v : String`.
-	The upstream fix `181e415f1` had already opened the ANALYZER's widening
-	walk: it sets `Scope.ret_poly_array_pin` on each answering method and
-	stamps the value-literal `arr_want = TY_POLY_ARRAY`. The new emitter
-	helper `cr_ret_poly_lit` reads THAT pair (the literal's own stamp plus its
-	scope's pin) instead of re-walking -- the debug run proved the top-level
-	`[m1, m2, ...].each` literal is TY_POLY_ARRAY only BY INFERENCE (its
-	`arr_want` stays unknown) and boxing it would bind the block parameter to
-	an SpValue with no dispatch. A stamped, pinned, non-empty literal takes the
-	boxed carrier through the `cr_scan_array_store_boxing` arm's
-	`([sp_box(...)…] of SpValue)` spelling. No analyzer change. Manifest delta
-	3 programs of 2,308, ALL re-run: `test_value_leaves_rescue_modifier` and
-	`test_typed_array_held_into_boxed_param_store` BUILDFAIL->**PASS**;
-	`test_concat_value_unheld_receiver` (880's) re-emits and HOLDS PASS.
-	0 PASS regressions, no new DIFF, inventory clean at 34 rows. HEAD reads
-	**PASS 2,167 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED 6,851**
-	(manifest 2,308 emitted / 9,159). Gate green: agree=129 refuse=16
-	diverge=0. Experiment: `experiments/2026-11-20-ret-poly-literal-boxing.md`.
+	Status: RUNNING. Iteration n19 **landed the split helpers reading the mutable
+	String's buffer** -- `cr_emit_str_subject` emits `(<recv>).to_s` exactly where
+	`cr_value_is_spstr` proves the receiver is the shared-mutable buffer, at the two
+	`TY_STRING`-gated arms (`sp_ruby_split`, `sp_regex_split`); the union arm's
+	`when SpStr` branch already answered that way. The analyzer types a mutable
+	String `TY_STRING`, so the call took the gated arm and only the EMITTER knew
+	the receiver was an SpStr: `expected argument #1 to 'sp_regex_split' to be
+	String, not SpStr`. Read-only `split` is where the snapshot IS Ruby's value --
+	its answer is a fresh Array of fresh Strings -- so no identity question arises
+	(the parked mutable-String VALUE sites are where the handle must stay live).
+	`test_invalid_utf8_split_one_and_setbyte` BUILDFAIL->**PASS**, byte-identical;
+	manifest delta exactly ONE row (2,308 emitted, unchanged -- it was already
+	emitted and merely failed to build); the whole 222-program `split` population
+	re-ran and moves 62 -> 63 PASS with exactly ONE transition, 0 PASS regressions
+	and 0 new DIFF. Inventory clean at 34 rows. HEAD reads **PASS 2,168 / DIFF 34 /
+	EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851** (manifest 2,308 emitted / 9,159).
+	Gate green: agree=129 refuse=16 diverge=0. Experiment:
+	`experiments/2026-11-20-split-spstr-subject.md`.
 
 	The rest of the frontier, cheapest first:
-	(1) the boxed-carrier STORE twin of n17, now prototype-able on ONE program:
-	`test/strarray_push_handle_gc` is BUILDFAIL at `sp_shovel_any(x, "!")` with
-	`x : Int64 | SpStr` -- the mixed-literal element `m[0]` reaching n17's
-	arm, whose `String | SpStr` restriction rejects the Int64 union member
-	even though Ruby only ever runs the String path there. The union's
-	MEMBERS are statically known (the fresh mixed literal), so a
-	`recv.is_a?(String) || recv.is_a?(SpStr)` inline `case` (Ruby's
-	NoMethodError else arm) is the shape to probe; the parked
-	emitted-union-member rows name the same wall for unions the emitter cannot
-	see through. `value_leaves_logic` stays parked (590/592/607: its `w` param
-	is TY_POLY_ARRAY emitted unannotated and its call site is a block parameter
-	`widen_arg_array` refuses to follow).
-	(2) keyword/rest parameters (32 sole-obstacle), lambda/proc (77, the
-	literal landed at iteration 30) and pattern matching (70) -- re-survey the
-	sole-obstacle histogram first (`scripts/crystal_obstacle_survey.sh`): the
-	n16 handoff's counts predate n17/n18 and the mutable-String ring.
+	(1) the honest half of the `String, not SpStr` family this rung censused (5 of
+	the 104 BUILDFAILs): the `split` union arm's NIL member. A receiver that may be
+	nil falls to the union `case`'s `else`, which raises Ruby's `no implicit
+	conversion of NilClass into String` where Ruby raises `NoMethodError: undefined
+	method 'split' for nil`. No corpus program reaches it (no DIFF moved), so it is
+	an honesty item worth no PASS; the `when Nil` arm that names the method is the
+	shape.
+	(2) the four remaining `String, not SpStr` BUILDFAILs -- `split`'s partner
+	`test_rescue_modifier_empty_container` and three program setter/constructor/
+	hash-slot sites -- all want the parked mutable-String VALUE model; and n18's
+	item (1) `test/strarray_push_handle_gc` is THREE seams, so the measured
+	`is_a?(String) || is_a?(SpStr)` inline `case` for `sp_shovel_any(x, "!")` with
+	`x : Int64 | SpStr` does not build the program without the parked
+	container-widening carrier (the element's union is the next error).
+	(3) the Array set operations (`intersect?`, `&`, `-`, `|`) need eql?-based
+	operations, not Crystal's `==`-based ones: probed, for an element whose class
+	defines `==` but not `eql?`, `b & f` answers `[2, 3]` where CRuby answers
+	`[]`, so a rename makes `test_poly_array_set_eql` PASS->DIFF.
+	(4) the big first-obstacle buckets are each a parked model -- keyword/rest
+	parameters (552 first / 32 sole), lambda/proc (140), pattern matching (100),
+	poly/unknown ivars (820), exception-catch mapping (152+118), class-body
+	statements (288) -- re-survey with `scripts/crystal_obstacle_survey.sh` before
+	picking one; this turn's sole-obstacle name histogram (359 pairs) is scratch in
+	`/tmp/exp/n19/sole_names.tsv`.
 
-	Before any of them, the ADOPTION rules are unchanged:
-	`crystal_status.sh --check` still warns that no provenance-recorded FULL
-	run exists, so the first corpus leg from here must be FULL; the adoption
-	after it rewrites `test/crystal_corpus_baseline.txt` IN FULL (9,159 rows)
-	from a 0-regression run and should read **PASS 2,167 / DIFF 34 / EXITDIFF
-	2 / BUILDFAIL 105 / REFUSED 6,851** -- its forward rows against the
-	adopted 2,150 baseline are the SEVENTEEN PASS gains of n7-n18 (n7 +1, n8
-	+1, n10 +1, n11 +3: `issue_2996`, `issue_3127`, `issue_3128`; n12 +2:
-	`setbyte_nul_bytes`, `bundle_string_c`; n13 +1: `string_splice_repeated_gc`;
-	n14 +2: `issue_3325_poly_str_shl_store`, `issue_3327_strbuf_push_typed_array`;
+	Before any of them, the ADOPTION rules are unchanged and the MEASUREMENT IS
+	OVERDUE: `crystal_status.sh --check` at this commit reports
+	`FAIL 11 emitter commit(s) since the measured run (limit 10): measure again`
+	alongside `warn no provenance-recorded full run yet`, so the driver's next
+	corpus leg is due and must be FULL (that FAIL is the cadence ratchet working,
+	not a gate regression -- `crystal_agent_gate.sh` is green). The adoption after
+	it rewrites `test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a
+	0-regression run and should read **PASS 2,168 / DIFF 34 / EXITDIFF 2 /
+	BUILDFAIL 104 / REFUSED 6,851** -- its forward rows against the adopted 2,150
+	baseline are the EIGHTEEN PASS gains of n7-n19 (n7 +1, n8 +1, n10 +1, n11 +3:
+	`issue_2996`, `issue_3127`, `issue_3128`; n12 +2: `setbyte_nul_bytes`,
+	`bundle_string_c`; n13 +1: `string_splice_repeated_gc`; n14 +2:
+	`issue_3325_poly_str_shl_store`, `issue_3327_strbuf_push_typed_array`;
 	n15 +1: `reader_alias_takes_handle`; n16 +1: `bundle_classd_43`; n17 +2:
 	`shared_handle_arg_keeps_object`, `string_global_handle_param`; n18 +2:
-	`value_leaves_rescue_modifier`, `typed_array_held_into_boxed_param_store`),
-	the eight REFUSED->BUILDFAIL exposures of n14 still open, and its inventory
-	rows are `test_comparator_block_arity` (sort order, owed since 921)
-	and `test_array_concat_typed_nil_operand` (nil-extension, already a row).
+	`value_leaves_rescue_modifier`, `typed_array_held_into_boxed_param_store`;
+	n19 +1: `invalid_utf8_split_one_and_setbyte`), the eight REFUSED->BUILDFAIL
+	exposures of n14 still open, and its inventory rows are
+	`test_comparator_block_arity` (sort order, owed since 921) and
+	`test_array_concat_typed_nil_operand` (nil-extension, already a row).

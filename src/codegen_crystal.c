@@ -28230,6 +28230,20 @@ static int cr_const_visible(CrGen *g, int ci, const char *sym, int call_id) {
   return 0;
 }
 
+/* The value a String-reading runtime helper takes as its subject. A mutable
+   String hands off its BUFFER: Ruby's `split` reads the receiver and answers
+   fresh Strings, so the snapshot is the same value the handle names, and the
+   helper (which only reads) is declared over the immutable String. */
+static void cr_emit_str_subject(CrGen *g, int recv, Buf *b) {
+  if (recv >= 0 && cr_value_is_spstr(g, recv)) {
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ").to_s");
+    return;
+  }
+  cr_emit_recv(g, recv, b);
+}
+
 /* True when the value a `split` receiver names may have a UNION emitted type
    even though the analyzer called it String: a pinned union local, a poly slot,
    a `not_nil!` chain, or a local bound to a user method whose tail is an `if`
@@ -37592,7 +37606,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       return 1;
     }
     buf_puts(b, "sp_ruby_split(");
-    cr_emit_recv(g, recv, b);
+    cr_emit_str_subject(g, recv, b);
     buf_puts(b, ", ");
     if (argc >= 1) cr_emit_expr(g, argv[0], b); else buf_puts(b, "nil");
     if (argc == 2) {
@@ -37624,7 +37638,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       !cr_user_method_ok(g, name, TY_STRING, 0)) {
     g->uses_regex_split = 1;
     buf_puts(b, "sp_regex_split(");
-    cr_emit_recv(g, recv, b);
+    cr_emit_str_subject(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     if (argc == 2) { buf_puts(b, ", "); cr_emit_expr(g, argv[1], b); }

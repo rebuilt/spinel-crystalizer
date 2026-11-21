@@ -25887,3 +25887,55 @@ PASS. 0 PASS regressions, no new DIFF, inventory clean at 34 rows.
 HEAD reads **PASS 2,167 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 105 / REFUSED
 6,851** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0.
 `experiments/2026-11-20-ret-poly-literal-boxing.md`.
+
+## Phase n19 (2026-11-20): the split helpers read the mutable String's buffer (1 PASS)
+
+`test/invalid_utf8_split_one_and_setbyte.rb` binds `s = String.new("a\xff,b")` and
+`t = "é".dup` — the n12/n16 rungs bind both as the shared-mutable `SpStr` — and
+then only READS them, through `split`. The analyzer types a mutable String
+`TY_STRING`, so the call takes the `TY_STRING`-gated helper arm, and the emitted
+`p(sp_regex_split(s, /,/, 1_i64))` died at the build with
+`expected argument #1 to 'sp_regex_split' to be String, not SpStr`. Nothing about
+Ruby's behaviour was unmodelled: the emitter alone knows the receiver is the
+buffer (`cr_value_is_spstr`), and the helper is declared over the immutable
+`String`. A fresh emit-and-build of all 104 BUILDFAIL programs counts five of them
+failing that way (`expected argument #N to 'X' to be String, not SpStr`), two at
+the split helpers, and the error histogram is otherwise a flat tail — the largest
+first-error cluster is 3, so the unit of work stays a rung, not a test.
+
+The union path already answers this: `cr_split_recv_unionish` emits a `case` whose
+`when SpStr` branch takes `__sp.to_s`. `split` is the cheapest place to take the
+same answer for a DEFINITE receiver precisely because it is read-only — Ruby reads
+the receiver and answers a fresh Array of fresh Strings, so no identity or
+later-mutation question arises, unlike the parked mutable-String VALUE sites where
+the handle has to stay live. `cr_emit_str_subject(g, recv)` emits `(<recv>).to_s`
+exactly when `cr_value_is_spstr` proves the buffer, the expression byte-identical
+otherwise, and the two `TY_STRING`-gated arms (`sp_ruby_split`, `sp_regex_split`)
+call it. No runtime change: both helpers are already gated (`uses_ruby_split`,
+`uses_regex_split`) and take `s : String`. The hand-patched emitted file was built
+and compared to live CRuby 4.0.9 before the emitter arm was written.
+
+Manifest delta is exactly ONE row of 9,159 (2,308 emitted, unchanged — the program
+was already emitted and merely failed to build): `test_invalid_utf8_split_one_and_setbyte`
+BUILDFAIL → **PASS**, byte-identical. The whole `split` population — all 222
+programs whose source mentions `split` — re-ran through the corpus harness as one
+subset: PASS 63 / BUILDFAIL 3 / REFUSED 156, and against the committed baseline
+that is exactly ONE transition (62 → 63 PASS) with 0 PASS regressions and 0 new
+DIFF. `test_rescue_modifier_empty_container`, the split family's other
+`String, not SpStr` program, stays BUILDFAIL: its second error is a program
+setter/hash-slot store that wants the parked VALUE model. Also measured and NOT
+landed: n18's item (1) `test_strarray_push_handle_gc` is three seams, not one —
+an `is_a?(String) || is_a?(SpStr)` inline `case` for the Int64 union member does
+not build the program without the parked container-widening carrier; and the
+`intersect?` family cannot be a rename to Crystal's `&`/`-`/`|`, because Ruby's
+set operations compare with `hash`/`eql?` and Crystal's with `==` — probed, for an
+element whose class defines `==` but not `eql?`, `b & f` answers `[2, 3]` where
+CRuby answers `[]`, so the rename alone would make `test_poly_array_set_eql`
+PASS → DIFF.
+
+HEAD reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
+6,851** (sums to 9,159). Gate green: agree=129 refuse=16 diverge=0, inventory
+clean at 34 rows. Recorded residual, unreachable as a wrong answer today: the
+union arm's `Nil` member falls to the `else` that raises Ruby's `no implicit
+conversion of NilClass into String` where Ruby raises `NoMethodError: undefined
+method 'split' for nil`. `experiments/2026-11-20-split-spstr-subject.md`.
