@@ -1145,7 +1145,7 @@ REFUSED     test_bundle_classd_35
 REFUSED     test_bundle_classd_36
 PASS        test_bundle_classd_38
 PASS        test_bundle_classd_39
-REFUSED     test_bundle_classd_43
+PASS        test_bundle_classd_43
 PASS        test_bundle_classd_45
 PASS        test_bundle_classd_46
 PASS        test_bundle_classd_48
@@ -1180,7 +1180,7 @@ PASS        test_bundle_poly_b1
 PASS        test_bundle_poly
 REFUSED     test_bundle_string_a
 REFUSED     test_bundle_string_b
-REFUSED     test_bundle_string_c
+PASS        test_bundle_string_c
 REFUSED     test_bundle_sym
 REFUSED     test_bundle_tiny_array
 REFUSED     test_bundle_tiny_misc
@@ -1489,7 +1489,7 @@ REFUSED     test_class_macro_through_superclass
 PASS        test_class_maker_through_send
 REFUSED     test_class_member_beats_kernel
 REFUSED     test_class_method_attr_macro
-REFUSED     test_class_method_bare_new_builds_descendant
+PASS        test_class_method_bare_new_builds_descendant
 REFUSED     test_class_method_define_method_macro
 REFUSED     test_class_method_instance_exec_ivars
 PASS        test_class_method_int_table_arg
@@ -2803,7 +2803,7 @@ REFUSED     test_file_null_constant
 REFUSED     test_file_open_block_next
 REFUSED     test_file_open_flag_constants
 REFUSED     test_file_open_param_captured_by_proc
-REFUSED     test_file_open_poly_mode
+PASS        test_file_open_poly_mode
 PASS        test_file_path_predicates
 PASS        test_file_pid_closed
 PASS        test_file_pipe_io_operand
@@ -3914,7 +3914,7 @@ PASS        test_int_to_enum_times
 REFUSED     test_int_unbox_nil_ops
 REFUSED     test_int_unbox_nil_sentinel
 PASS        test_int_word_end_ranges
-BUILDFAIL   test_invalid_utf8_split_one_and_setbyte
+PASS        test_invalid_utf8_split_one_and_setbyte
 REFUSED     test_io_access_mode_checks
 REFUSED     test_io_binary_write_paths
 REFUSED     test_io_buffer_from_required_file
@@ -4176,7 +4176,7 @@ REFUSED     test_issue_2992
 REFUSED     test_issue_2993
 REFUSED     test_issue_2994
 PASS        test_issue_2995
-REFUSED     test_issue_2996
+PASS        test_issue_2996
 REFUSED     test_issue_2997
 REFUSED     test_issue_2998
 REFUSED     test_issue_3000
@@ -4300,8 +4300,8 @@ REFUSED     test_issue_3121
 REFUSED     test_issue_3124
 PASS        test_issue_3125
 REFUSED     test_issue_3126
-REFUSED     test_issue_3127
-REFUSED     test_issue_3128
+PASS        test_issue_3127
+PASS        test_issue_3128
 REFUSED     test_issue_3129
 PASS        test_issue_3130
 REFUSED     test_issue_3131
@@ -4465,9 +4465,9 @@ PASS        test_issue_3321_dir_reopen
 REFUSED     test_issue_3322_regex_escaped_quote_scan
 REFUSED     test_issue_3323_lazy_var_each_cons
 REFUSED     test_issue_3324_lazy_var_each_cons_relazy
-REFUSED     test_issue_3325_poly_str_shl_store
+PASS        test_issue_3325_poly_str_shl_store
 PASS        test_issue_3326_seeded_strarray_clear
-REFUSED     test_issue_3327_strbuf_push_typed_array
+PASS        test_issue_3327_strbuf_push_typed_array
 REFUSED     test_issue_3328_poly_int_chr
 PASS        test_issue_3329_yield_local_poly_box
 REFUSED     test_issue_3330_unresolved_at_typed_slots
@@ -6020,7 +6020,7 @@ REFUSED     test_poly_io_native_class_def
 REFUSED     test_poly_io_print_puts
 REFUSED     test_poly_io_reader_arms
 REFUSED     test_poly_io_readpartial
-REFUSED     test_poly_io_value_names
+PASS        test_poly_io_value_names
 REFUSED     test_poly_is_a_included_module
 PASS        test_poly_is_a
 REFUSED     test_poly_is_a_reopened_builtin_with_user_is_a
@@ -6779,7 +6779,7 @@ REFUSED     test_rbs_array_seed_box_violation
 REFUSED     test_rbs_hash_return_box
 REFUSED     test_rbs_hash_return_box_violation
 PASS        test_rbs_inline_boxed_local_return
-REFUSED     test_reader_alias_takes_handle
+PASS        test_reader_alias_takes_handle
 REFUSED     test_reader_args_call_enum_map_symbol
 REFUSED     test_reader_dispatch_struct_member_handle
 REFUSED     test_reader_index_write
@@ -7356,7 +7356,7 @@ REFUSED     test_set_basic
 REFUSED     test_set_block_autosplat
 REFUSED     test_set_bracket_ctor
 PASS        test_setbyte_handle_in_place
-REFUSED     test_setbyte_nul_bytes
+PASS        test_setbyte_nul_bytes
 REFUSED     test_set_comparator_block
 REFUSED     test_set_conformance_batch2
 REFUSED     test_set_delete
@@ -7413,7 +7413,7 @@ REFUSED     test_share_call_past_plan_super_reader
 REFUSED     test_share_chr_and_safe_itself_handles
 REFUSED     test_share_const_get_handle_constant
 REFUSED     test_shared_copy_beside_alloc_arg
-REFUSED     test_shared_handle_arg_keeps_object
+PASS        test_shared_handle_arg_keeps_object
 REFUSED     test_shared_handle_nonunique_callee
 REFUSED     test_shared_handle_poly_args
 REFUSED     test_share_dropped_literal_return
@@ -7922,7 +7922,7 @@ PASS        test_string_global_after_mutations
 REFUSED     test_string_global_alias_mutation
 PASS        test_string_global_array_each_mutation
 REFUSED     test_string_global_cvar_shared
-BUILDFAIL   test_string_global_handle_param
+PASS        test_string_global_handle_param
 PASS        test_string_global_hash_element_mutation
 PASS        test_string_global_identity_after_mutations
 REFUSED     test_string_global_nested_case
@@ -8194,7 +8194,7 @@ REFUSED     test_string_sort_block_param_handle
 REFUSED     test_string_splat_changed_array
 REFUSED     test_string_splat_global_toplevel
 REFUSED     test_string_splice_family
-REFUSED     test_string_splice_repeated_gc
+PASS        test_string_splice_repeated_gc
 PASS        test_string_split_block
 PASS        test_string_split_capture
 PASS        test_string_split_element_read_mutation
@@ -8816,7 +8816,7 @@ REFUSED     test_typed_array_boxed_source_widen
 PASS        test_typed_array_concat_poly_arg
 REFUSED     test_typed_array_empty_pick_nil
 PASS        test_typed_array_empty_returns_nil
-BUILDFAIL   test_typed_array_held_into_boxed_param_store
+PASS        test_typed_array_held_into_boxed_param_store
 REFUSED     test_typed_array_include_boxed_needle
 PASS        test_typed_array_include_cross_type
 REFUSED     test_typed_array_include_rational_exact
@@ -8877,7 +8877,7 @@ REFUSED     test_unpack1_literal_format
 REFUSED     test_unpack1_short_input_nil
 REFUSED     test_unpack_ber_bignum
 REFUSED     test_unpack_u64_bignum
-REFUSED     test_unreferenced_class_beside_used_class
+BUILDFAIL   test_unreferenced_class_beside_used_class
 REFUSED     test_unreferenced_class_no_object_machinery
 REFUSED     test_unreferenced_class_switch_callers
 REFUSED     test_unresolved_call_evaluates_receiver
@@ -8917,7 +8917,7 @@ REFUSED     test_user_enumerable_each_and_for
 REFUSED     test_user_enumerable_first_boxed
 REFUSED     test_user_enumerable_reach
 PASS        test_user_eq_dispatch_fills_default
-REFUSED     test_user_eq_hash_operand
+BUILDFAIL   test_user_eq_hash_operand
 PASS        test_user_eq_on_nil_slot
 REFUSED     test_user_hook_self_rooted
 REFUSED     test_user_inject_forwarded_block
@@ -8949,7 +8949,7 @@ REFUSED     test_valued_break_yield
 REFUSED     test_value_leaves_begin
 REFUSED     test_value_leaves_case_in
 BUILDFAIL   test_value_leaves_logic
-BUILDFAIL   test_value_leaves_rescue_modifier
+PASS        test_value_leaves_rescue_modifier
 PASS        test_value_obj_boxed_to_s
 PASS        test_value_obj_boxing_clamp
 PASS        test_value_obj_default_inspect_in_container

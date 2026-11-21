@@ -26092,3 +26092,46 @@ recorded as debt — `[1,2,3][obj]` with a `to_int` object is refused by Crystal
 `Char#in_set?`. Gate green: agree=129 refuse=16 diverge=0, manifest 2,308
 emitted / 9,159, inventory clean at 34 rows.
 `experiments/2026-11-21-typeerror-value-names.md`.
+
+## Adoption: corpus run 20261121-030624 (2,168 PASS, 2026-11-21)
+
+No emitter change. `test/crystal_corpus_baseline.txt` is re-baselined in place
+from the loop-owned FULL run `20261121-030624` (`kind=full`, head `ed774b90e`,
+clean tree, 9,159 programs, Crystal 1.19.1, ruby 4.0.9): **PASS 2,168 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**. The run had to be full: phase n22
+reached the unconditional prelude, so its manifest delta was all 2,308 emitted
+programs and every delta-run cache key was invalidated.
+
+Against the adopted 2,150 baseline (run `20261120-054418`) **20 status rows**
+move and **0 PASS regressions** — `crystal_corpus_gate.sh` reports
+`PASS (2168 PASS baselined, 0 regressions)`. Eighteen are the PASS gains phases
+n7–n19 had already credited:
+
+- n7 `file_open_poly_mode`, n8 `poly_io_value_names`, n10
+  `class_method_bare_new_builds_descendant`, n11 `issue_2996`, `issue_3127`,
+  `issue_3128` (all REFUSED→PASS)
+- n12 `setbyte_nul_bytes`, `bundle_string_c`; n13 `string_splice_repeated_gc`;
+  n14 `issue_3325_poly_str_shl_store`, `issue_3327_strbuf_push_typed_array`
+  (REFUSED→PASS)
+- n15 `reader_alias_takes_handle`, n16 `bundle_classd_43` (REFUSED→PASS); n17
+  `shared_handle_arg_keeps_object` (REFUSED→PASS) and
+  `string_global_handle_param` (BUILDFAIL→PASS)
+- n18 `value_leaves_rescue_modifier` and
+  `typed_array_held_into_boxed_param_store` (BUILDFAIL→PASS); n19
+  `invalid_utf8_split_one_and_setbyte` (BUILDFAIL→PASS)
+
+The other two are REFUSED→BUILDFAIL exposures —
+`test_unreferenced_class_beside_used_class` and `test_user_eq_hash_operand` —
+programs an earlier rung unblocked into a build error at their own next seam;
+they are honest build errors, not regressions, and they are why BUILDFAIL is 104
+rather than 106. Phases n20, n21 and n22 move no status, exactly as their
+measurements predicted (n22's 388-program validation subset had already reported
+no row move), so HEAD equals the adopted run.
+
+The DIFF inventory needed no new row: both rows the previous turn owed —
+`test_comparator_block_arity` (sort order) and
+`test_array_concat_typed_nil_operand` (nil-extension) — were already recorded, so
+it validates clean at **34 rows (28 structural, 6 environmental, 0 fixable)**.
+`crystal_status.sh --check`'s two open warnings — emitter commits past the limit
+since `20261120-054418` and "no provenance-recorded full run yet" — are retired
+by this adoption's `claim: ... measured=20261121-030624` stamp.
