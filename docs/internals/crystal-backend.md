@@ -25939,3 +25939,58 @@ clean at 34 rows. Recorded residual, unreachable as a wrong answer today: the
 union arm's `Nil` member falls to the `else` that raises Ruby's `no implicit
 conversion of NilClass into String` where Ruby raises `NoMethodError: undefined
 method 'split' for nil`. `experiments/2026-11-20-split-spstr-subject.md`.
+
+## Phase n20 (2026-11-20): a NoMethodError names its receiver, not its class (0 PASS)
+
+That residual, measured: the `Nil` member does NOT reach a TypeError — it falls
+to the arm's `else`, which already raises a `NoMethodError`, but spells the
+receiver with `sp_ruby_class_name`, the `.class`-name helper. Probed against CRuby
+4.0.9, Ruby renders the receiver of a NoMethodError BY VALUE — `nil`, `true`,
+`false` answer their literal and every other kind answers `an instance of
+<Class>` (a Symbol is not special the way Ruby 3.x spelled it) — so the arm was
+wrong for three shapes of member, not one:
+
+    CRuby                                  emitted before
+    undefined method 'split' for nil       undefined method 'split' for NilClass
+    undefined method 'gsub'  for nil       undefined method 'gsub'  for NilClass
+    undefined method 'split' for true      undefined method 'split' for TrueClass
+    undefined method 'split' for an        undefined method 'split' for Integer
+      instance of Integer
+
+The rule already lives twice in the runtime (`sp_binop_recv_name`,
+`sp_rel_recv_name`), so the emitter sites got a third copy of it rather than a
+home: `sp_nmethod_recv_name(x)`, gated on `uses_nmethod_recv_name`, nil → `"nil"`,
+Bool → `"true"`/`"false"`, else `"an instance of #{sp_ruby_class_name(x)}"`. The
+four union-dispatch `else` arms that build a NoMethodError from a receiver — the
+two `split` arms (`sp_ruby_split`, `sp_regex_split`), the `sub`/`gsub`
+Hash-replacement arm, and the pick-style `size`/`length` arm — all call it, so
+they cannot drift apart and a later arm reuses the decision instead of copying
+the string.
+
+Manifest delta is exactly SEVEN rows of 9,159, and every one is a baselined PASS
+re-emitted with the new helper: `test_boxed_split_regexp_limit`,
+`test_issue_3164`, `test_paren_arg_fresh_element_shared`,
+`test_poly_gsub_str_str_hash`, `test_share_strings_boxed_fresh_array_element_arg`,
+`test_split_nil_poly_receiver`, `test_string_split_empty_separator_limit`. All
+seven re-ran through the corpus harness: **PASS 7 / 0 regressions, 0 new DIFF, 0
+emitted-count change (2,308)** — the divergence is LATENT, no corpus program's
+union receiver is a nil or boolean at run time, which is why this step is worth
+no PASS (as n19 measured: no DIFF moves either). The probe
+(`/tmp/exp/n20/probe3.rb`: a mixed-literal local read as the receiver of `split`
+and `gsub(/a/, {…})` on the nil, Integer and true members) is byte-identical to
+CRuby after the change and differed in four lines before.
+
+Also measured and NOT landed, as the census of the same message family: the
+catch-all arms INSIDE the poly helpers (`sp_step*`, `sp_chars_any`, `sp_each_*`,
+`sp_codepoints`, `sp_lines_any`) spell `for an instance of #{x.class}`, which
+renders Crystal's `Float64`/`Int64` where CRuby says `Float`/`Integer` — several
+of those sit in the unconditional prelude, so repairing them is a whole-corpus
+re-emission and belongs in a turn that carries that validation cost. The
+pick-style `size`/`length` arm additionally does not fire for a local bound from
+a mixed-literal element read (`cr_len_recv_pickish`), so that shape stays a
+BUILDFAIL rather than a message problem.
+
+HEAD reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
+6,851** — unchanged, by design. Gate green: agree=129 refuse=16 diverge=0,
+manifest 2,308 emitted / 9,159, inventory clean at 34 rows.
+`experiments/2026-11-20-nometh-receiver-name.md`.

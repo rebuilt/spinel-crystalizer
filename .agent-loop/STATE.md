@@ -2,8 +2,42 @@
 
 claim: pass=2168 diff=34 exitdiff=2 buildfail=104 refused=6851 measured=20261120-054418
 
-Last updated: 2026-11-20 (**phase n19 — the split helpers read the mutable
-String's buffer**, 1 PASS): `test/invalid_utf8_split_one_and_setbyte.rb` binds
+Last updated: 2026-11-20 (**phase n20 — a NoMethodError names its RECEIVER, not
+its class**, 0 PASS: a latent divergence closed): n19's residual, measured. The
+`split` union arm's `Nil` member does not reach a TypeError — it falls to the
+arm's `else`, which already raises a `NoMethodError` but spells the receiver with
+`sp_ruby_class_name`, the `.class`-name helper. Probed: CRuby 4.0.9 renders that
+receiver BY VALUE (`nil`/`true`/`false` answer their literal, every other kind
+`an instance of <Class>`, and a Symbol is NOT spelled `:sym` as in Ruby 3.x), so
+the arms were wrong for a nil member (`for NilClass`), a boolean one
+(`for TrueClass`) AND every non-immediate (`for Integer`, missing "an instance
+of"). The rule already lives twice in the runtime (`sp_binop_recv_name`,
+`sp_rel_recv_name`) and the four union-dispatch arms each carried their own
+copy; they now share the gated `sp_nmethod_recv_name(x)`: the two `split` arms
+(`sp_ruby_split`, `sp_regex_split`), the `sub`/`gsub` Hash-replacement arm, and
+the pick-style `size`/`length` arm. Manifest delta exactly SEVEN rows —
+`test_boxed_split_regexp_limit`, `test_issue_3164`,
+`test_paren_arg_fresh_element_shared`, `test_poly_gsub_str_str_hash`,
+`test_share_strings_boxed_fresh_array_element_arg`, `test_split_nil_poly_receiver`,
+`test_string_split_empty_separator_limit` — ALL baselined PASSes, all re-ran and
+HELD: PASS 7 / 0 regressions / 0 new DIFF, 2,308 emitted unchanged. No corpus
+program's union receiver is nil or boolean at run time, so the divergence was
+latent and this step is worth no PASS. Not landed, as the census: the catch-all
+arms INSIDE the poly helpers (`sp_step*`, `sp_chars_any`, `sp_each_*`,
+`sp_codepoints`, `sp_lines_any`) spell `for an instance of #{x.class}`, which
+answers Crystal's `Float64`/`Int64` where CRuby says `Float`/`Integer` — several
+sit in the unconditional prelude, so that repair is a whole-corpus re-emission
+turn. HEAD reads **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
+6,851** — unchanged by design (2,150 measured at `20261120-054418`, +1 n7, +1
+n8, +1 n10, +3 n11, +2 n12, +1 n13, +2 n14, +1 n15, +1 n16, +2 n17, +2 n18, +1
+n19, +0 n20). Gate green: agree=129 refuse=16 diverge=0, manifest PASS
+(9,159 / 2,308 emitted), inventory clean at 34 rows. See
+`docs/internals/crystal-backend.md` phase n20 and
+`experiments/2026-11-20-nometh-receiver-name.md`.
+
+Earlier (n19, superseded by n20 above and in
+`docs/internals/crystal-backend.md`): **phase n19 — the split helpers read the
+mutable String's buffer**, 1 PASS: `test/invalid_utf8_split_one_and_setbyte.rb` binds
 `s = String.new("a\xff,b")` and `t = "é".dup` — both the shared-mutable `SpStr`
 since n12/n16 — and only READS them, through `split`. The analyzer types a
 mutable String `TY_STRING`, so the call took the `TY_STRING`-gated helper arm and
@@ -4400,68 +4434,66 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-	Status: RUNNING. Iteration n19 **landed the split helpers reading the mutable
-	String's buffer** -- `cr_emit_str_subject` emits `(<recv>).to_s` exactly where
-	`cr_value_is_spstr` proves the receiver is the shared-mutable buffer, at the two
-	`TY_STRING`-gated arms (`sp_ruby_split`, `sp_regex_split`); the union arm's
-	`when SpStr` branch already answered that way. The analyzer types a mutable
-	String `TY_STRING`, so the call took the gated arm and only the EMITTER knew
-	the receiver was an SpStr: `expected argument #1 to 'sp_regex_split' to be
-	String, not SpStr`. Read-only `split` is where the snapshot IS Ruby's value --
-	its answer is a fresh Array of fresh Strings -- so no identity question arises
-	(the parked mutable-String VALUE sites are where the handle must stay live).
-	`test_invalid_utf8_split_one_and_setbyte` BUILDFAIL->**PASS**, byte-identical;
-	manifest delta exactly ONE row (2,308 emitted, unchanged -- it was already
-	emitted and merely failed to build); the whole 222-program `split` population
-	re-ran and moves 62 -> 63 PASS with exactly ONE transition, 0 PASS regressions
-	and 0 new DIFF. Inventory clean at 34 rows. HEAD reads **PASS 2,168 / DIFF 34 /
-	EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851** (manifest 2,308 emitted / 9,159).
-	Gate green: agree=129 refuse=16 diverge=0. Experiment:
-	`experiments/2026-11-20-split-spstr-subject.md`.
+	Status: RUNNING — THE MEASUREMENT IS DUE FIRST. `crystal_status.sh --check`
+	reports `FAIL 12 emitter commit(s) since the measured run (limit 10): measure
+	again` beside `warn no provenance-recorded full run yet`, while
+	`crystal_agent_gate.sh` is GREEN (build, refusal, manifest 2,308 emitted /
+	9,159, inventory 34 rows, agree=129 refuse=16 diverge=0). So the driver's next
+	corpus leg must be FULL, and the adoption after it rewrites
+	`test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a 0-regression run
+	reading **PASS 2,168 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,851**.
+	Its forward rows against the adopted 2,150 baseline are the EIGHTEEN PASS gains
+	of n7-n19 (n7 +1, n8 +1, n10 +1, n11 +3: `issue_2996`, `issue_3127`,
+	`issue_3128`; n12 +2: `setbyte_nul_bytes`, `bundle_string_c`; n13 +1:
+	`string_splice_repeated_gc`; n14 +2: `issue_3325_poly_str_shl_store`,
+	`issue_3327_strbuf_push_typed_array`; n15 +1: `reader_alias_takes_handle`;
+	n16 +1: `bundle_classd_43`; n17 +2: `shared_handle_arg_keeps_object`,
+	`string_global_handle_param`; n18 +2: `value_leaves_rescue_modifier`,
+	`typed_array_held_into_boxed_param_store`; n19 +1:
+	`invalid_utf8_split_one_and_setbyte`), the eight REFUSED->BUILDFAIL exposures
+	of n14 still open, and its inventory rows are `test_comparator_block_arity`
+	(sort order, OWED since 921) and `test_array_concat_typed_nil_operand`
+	(nil-extension, already a row). n20 moves NO status, so it is not in that list:
+	its seven re-emitted programs are all baselined PASSes that held.
+
+	Iteration n20 then closed n19's residual as the honesty step it is: the
+	union-dispatch arms' NoMethodError spelled its receiver with
+	`sp_ruby_class_name`, so a nil member printed `for NilClass` and a boolean one
+	`for TrueClass` where CRuby 4.0.9 prints `for nil` / `for true`, and a
+	non-immediate printed `for Integer` where Ruby prints `for an instance of
+	Integer` (probe: `experiments/2026-11-20-nometh-receiver-name.md`; the three
+	singletons answer their literal, everything else `an instance of <Class>`, and
+	a Symbol is NOT spelled `:sym` as Ruby 3.x did). One gated helper
+	`sp_nmethod_recv_name`, used by all four sites that build that message out of a
+	receiver — the two `split` arms, the `sub`/`gsub` Hash-replacement arm, the
+	pick-style `size`/`length` arm — replaces four copies of the rule. Manifest
+	delta exactly 7 rows, all baselined PASSes, all re-ran and HELD (PASS 7 / 0
+	regressions / 0 new DIFF): the divergence is LATENT, worth no PASS.
 
 	The rest of the frontier, cheapest first:
-	(1) the honest half of the `String, not SpStr` family this rung censused (5 of
-	the 104 BUILDFAILs): the `split` union arm's NIL member. A receiver that may be
-	nil falls to the union `case`'s `else`, which raises Ruby's `no implicit
-	conversion of NilClass into String` where Ruby raises `NoMethodError: undefined
-	method 'split' for nil`. No corpus program reaches it (no DIFF moved), so it is
-	an honesty item worth no PASS; the `when Nil` arm that names the method is the
-	shape.
-	(2) the four remaining `String, not SpStr` BUILDFAILs -- `split`'s partner
+	(1) the census n20 measured and did NOT land — the catch-all arms INSIDE the
+	poly helpers (`sp_step*`, `sp_chars_any`, `sp_each_*`, `sp_codepoints`,
+	`sp_lines_any`) spell `for an instance of #{x.class}`, which renders Crystal's
+	`Float64`/`Int64` where CRuby says `Float`/`Integer`. The repair is the same
+	`sp_nmethod_recv_name` (or `sp_ruby_class_name`) at those sites, but SEVERAL
+	sit in the UNCONDITIONAL prelude, so the turn that lands it must carry a
+	whole-corpus re-emission and re-baseline — budget it as its own step, not a
+	free rider. Cheap start: count which of those helper strings sit inside an
+	`if (g.uses_*)` block before editing.
+	(2) the four remaining `String, not SpStr` BUILDFAILs — `split`'s partner
 	`test_rescue_modifier_empty_container` and three program setter/constructor/
-	hash-slot sites -- all want the parked mutable-String VALUE model; and n18's
+	hash-slot sites — all want the parked mutable-String VALUE model; and n18's
 	item (1) `test/strarray_push_handle_gc` is THREE seams, so the measured
 	`is_a?(String) || is_a?(SpStr)` inline `case` for `sp_shovel_any(x, "!")` with
 	`x : Int64 | SpStr` does not build the program without the parked
 	container-widening carrier (the element's union is the next error).
 	(3) the Array set operations (`intersect?`, `&`, `-`, `|`) need eql?-based
 	operations, not Crystal's `==`-based ones: probed, for an element whose class
-	defines `==` but not `eql?`, `b & f` answers `[2, 3]` where CRuby answers
-	`[]`, so a rename makes `test_poly_array_set_eql` PASS->DIFF.
-	(4) the big first-obstacle buckets are each a parked model -- keyword/rest
+	defines `==` but not `eql?`, `b & f` answers `[2, 3]` where CRuby answers `[]`,
+	so a rename makes `test_poly_array_set_eql` PASS->DIFF.
+	(4) the big first-obstacle buckets are each a parked model — keyword/rest
 	parameters (552 first / 32 sole), lambda/proc (140), pattern matching (100),
 	poly/unknown ivars (820), exception-catch mapping (152+118), class-body
-	statements (288) -- re-survey with `scripts/crystal_obstacle_survey.sh` before
-	picking one; this turn's sole-obstacle name histogram (359 pairs) is scratch in
-	`/tmp/exp/n19/sole_names.tsv`.
-
-	Before any of them, the ADOPTION rules are unchanged and the MEASUREMENT IS
-	OVERDUE: `crystal_status.sh --check` at this commit reports
-	`FAIL 11 emitter commit(s) since the measured run (limit 10): measure again`
-	alongside `warn no provenance-recorded full run yet`, so the driver's next
-	corpus leg is due and must be FULL (that FAIL is the cadence ratchet working,
-	not a gate regression -- `crystal_agent_gate.sh` is green). The adoption after
-	it rewrites `test/crystal_corpus_baseline.txt` IN FULL (9,159 rows) from a
-	0-regression run and should read **PASS 2,168 / DIFF 34 / EXITDIFF 2 /
-	BUILDFAIL 104 / REFUSED 6,851** -- its forward rows against the adopted 2,150
-	baseline are the EIGHTEEN PASS gains of n7-n19 (n7 +1, n8 +1, n10 +1, n11 +3:
-	`issue_2996`, `issue_3127`, `issue_3128`; n12 +2: `setbyte_nul_bytes`,
-	`bundle_string_c`; n13 +1: `string_splice_repeated_gc`; n14 +2:
-	`issue_3325_poly_str_shl_store`, `issue_3327_strbuf_push_typed_array`;
-	n15 +1: `reader_alias_takes_handle`; n16 +1: `bundle_classd_43`; n17 +2:
-	`shared_handle_arg_keeps_object`, `string_global_handle_param`; n18 +2:
-	`value_leaves_rescue_modifier`, `typed_array_held_into_boxed_param_store`;
-	n19 +1: `invalid_utf8_split_one_and_setbyte`), the eight REFUSED->BUILDFAIL
-	exposures of n14 still open, and its inventory rows are
-	`test_comparator_block_arity` (sort order, owed since 921) and
-	`test_array_concat_typed_nil_operand` (nil-extension, already a row).
+	statements (288) — re-survey with `scripts/crystal_obstacle_survey.sh` before
+	picking one; the sole-obstacle name histogram (359 pairs) is scratch in
+	`/tmp/exp/n19/sole_names.tsv` (a /tmp path, so re-derive it if it is gone).

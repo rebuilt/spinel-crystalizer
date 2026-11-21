@@ -545,6 +545,10 @@ typedef struct {
   int uses_named_error; /* a builtin exception class whose Crystal spelling is a
                            DIFFERENT class was raised; SpNamedError (carrying the
                            RUBY name) and the name helpers are appended then. */
+  int uses_nmethod_recv_name; /* a NoMethodError raised at a union-dispatch arm
+                                 renders its RECEIVER; the one helper that spells
+                                 Ruby's rule (nil/true/false by value, every other
+                                 kind "an instance of <Class>") is appended then. */
   /* Ruby's own exception classes that the emitter DECLARES (Crystal 1.21 has
      none of them) because its raise sites construct them: NoMethodError,
      NameError, TypeError and RangeError. A program that merely NAMES one of
@@ -30523,8 +30527,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_printf(b, "\nwhen SpStr then sp_gsub_hash(%s.to_s, %s, %s, %s)",
                us, ps, hs, sub_only);
     buf_printf(b, "\nelse raise(SpNamedError.new(\"NoMethodError\", "
-                  "\"undefined method '%s' for \" + sp_ruby_class_name(%s)))\nend)",
+                  "\"undefined method '%s' for \" + sp_nmethod_recv_name(%s)))\nend)",
                name, us);
+    g->uses_nmethod_recv_name = 1;
     return 1;
   }
   /* Ruby's Range#cover? answers false for a value it cannot compare and walks
@@ -37076,9 +37081,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_printf(b, "\nwhen String then sp_len_any(__sp_ln%d, \"%s\")\n", lt, name);
     buf_printf(b, "when SpStr then sp_len_any(__sp_ln%d.to_s, \"%s\")\n", lt, name);
     buf_printf(b, "else raise(SpNamedError.new(\"NoMethodError\", "
-                  "\"undefined method '%s' for \" + sp_ruby_class_name(__sp_ln%d)))\nend)", name, lt);
+                  "\"undefined method '%s' for \" + sp_nmethod_recv_name(__sp_ln%d)))\nend)", name, lt);
     g->uses_len_any = 1;
     g->uses_named_error = 1;
+    g->uses_nmethod_recv_name = 1;
     return 1;
   }
   /* `bytesize` on a receiver whose emitted Crystal type may be a union (a poly
@@ -37676,11 +37682,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_printf(b, ")\nwhen SpStr then sp_regex_split(%s.to_s, %s", us, ss);
     if (argc == 2) buf_printf(b, ", %s", ls);
     buf_puts(b, ")\nelse raise(SpNamedError.new(\"NoMethodError\", "
-                "\"undefined method 'split' for \" + sp_ruby_class_name(");
+                "\"undefined method 'split' for \" + sp_nmethod_recv_name(");
     buf_puts(b, us);
     buf_puts(b, ")))\nend)");
     g->uses_regex_split = 1;
     g->uses_named_error = 1;
+    g->uses_nmethod_recv_name = 1;
     return 1;
   }
   /* `cr_value_emitted_union` recognises a local pinned to a union, a paren and
@@ -37778,10 +37785,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_printf(b, ")\nwhen SpStr then sp_ruby_split(%s.to_s, %s", us, ss);
     if (argc == 2) buf_printf(b, ", %s", ls);
     buf_puts(b, ")\nelse raise(SpNamedError.new(\"NoMethodError\", "
-                "\"undefined method 'split' for \" + sp_ruby_class_name(");
+                "\"undefined method 'split' for \" + sp_nmethod_recv_name(");
     buf_puts(b, us);
     buf_puts(b, ")))\nend)");
     g->uses_named_error = 1;
+    g->uses_nmethod_recv_name = 1;
     return 1;
   }
 
@@ -52936,6 +52944,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_exc_name(e) : String\n"
     "  e.is_a?(SpNamedError) ? e.rname : sp_ruby_class_name(e)\n"
+    "end\n\n");
+  /* Ruby renders the RECEIVER of a NoMethodError BY VALUE: nil, true and false
+     answer their literal, every other kind answers "an instance of <Class>"
+     (measured against CRuby 4.0.9, experiments/2026-11-20-nometh-receiver-name.md;
+     a Symbol is NOT special the way Ruby 3.x spelled it). The union-dispatch
+     arms' else all use this one spelling so a nil or boolean member cannot print
+     a class name where Ruby prints the value. Appended only when used. */
+  if (g.uses_nmethod_recv_name) buf_puts(&b,
+    "def sp_nmethod_recv_name(x) : String\n"
+    "  return \"nil\" if x.nil?\n"
+    "  return (x ? \"true\" : \"false\") if x.is_a?(Bool)\n"
+    "  \"an instance of #{sp_ruby_class_name(x)}\"\n"
     "end\n\n");
   /* A class VALUE's `.new(msg)`: SpClassName answers the constructor by NAME,
      so the union of a Crystal metaclass arm and an SpClassName arm compiles and
