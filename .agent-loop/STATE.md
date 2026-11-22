@@ -1,8 +1,26 @@
 # Loop state
 
-claim: pass=2181 diff=34 exitdiff=2 buildfail=93 refused=6849 measured=20261121-141553
+claim: pass=2189 diff=34 exitdiff=2 buildfail=104 refused=6830 measured=20261122-142215
 
-Last updated: 2026-11-22 (**phase n37 -- Ruby's Mixed-number rule reaches the
+Last updated: 2026-11-22 (**adoption -- corpus run `20261122-142215` is the
+baseline: PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830, 0
+regressions; no source change**). `test/crystal_corpus_baseline.txt` is
+re-baselined IN PLACE from the loop-owned DELTA run `20261122-142215` (head
+`d2c78759d`, `dirty=0`, 9,159 programs, Crystal 1.19.1, ruby 4.0.9): the same keys
+in the same order, 21 status rows rewritten, and `partition.tsv` records 25 `run`
+rows against 9,134 `reuse` -- every reused verdict was measured by the same
+compiler, because the toolchain fingerprint is part of the cache key. Against the
+adopted 2,181 baseline (`20261121-141553`) **21 rows move with 0 PASS
+regressions**: n36's 7 REFUSED→PASS, n37's `test_issue_3308_mixed_fold_seed` (it
+reads REFUSED→PASS here because the adopted baseline predates n36, where it became
+a DIFF), n36's 12 REFUSED→BUILDFAIL exposures, and n33's
+`test_dup_untyped_index_write_shape` BUILDFAIL→REFUSED. No transition lands on a
+DIFF, so the inventory stays clean at **34 rows (28 structural, 6 environmental,
+0 fixable)** and no manifest row moved: **HEAD equals the adopted run** -- 2,329
+emitted = 2,189 + 34 + 2 + 104 exactly. Gate green (agree=130 refuse=17
+diverge=0); the FULL backstop is due by 2026-11-28 (last full `20261121-030624`).
+
+Previous entry: 2026-11-22 (**phase n37 -- Ruby's Mixed-number rule reaches the
 fold dispatch: 1 DIFF→PASS, 0 PASS lost**). Item 1 of the handoff was "measure
 how many of n36's 12 exposures reach a fold before taking the fold arm" -- they
 do not: emitted at HEAD and put through `crystal build --no-codegen`, each of the
@@ -26,7 +44,7 @@ inventory stays at 34 rows. Manifest 2,329 emitted / 6,830 refused; HEAD expects
 (agree=130 refuse=17 diverge=0), `crystal_status.sh --check` PASSes at the
 `measured=20261121-141553` stamp.
 
-Previous entry: 2026-11-22 (**phase n36 -- the Rational value model: 7
+Earlier: 2026-11-22 (**phase n36 -- the Rational value model: 7
 REFUSED→PASS, 1 REFUSED→DIFF, 12 exposures, 0 PASS lost**). `TY_RATIONAL` maps to
 a CONCRETE `SpRational` value, the struct grew to Ruby's full surface (Int128
 `build` with sign normalisation, gcd reduction, `divided by 0` and a RangeError
@@ -4739,27 +4757,17 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 ## NEXT
-  Status: RUNNING -- n37 landed an EMITTER change (Ruby's Mixed-number rule
-  inside the fold dispatch: `sp_add_any`/`sp_sub_any`/`sp_mul_any` gain the
-  `SpRational` overload set -- **1 DIFF→PASS, 0 PASS lost**), asked under
-  `uses_rational` BESIDE the existing fold flag, so the manifest delta is
-  exactly 5 programs (`issue_3308_mixed_fold_seed` + the four exposures that set
-  both flags: `int_step_rational`, `issue_2934`, `poly_rational_arithmetic`,
-  `rational_step`). The adopted baseline is still the DELTA run
-  `20261121-141553` (head `9fcd290a8`, 9,159 programs) and LAGS HEAD: it reads
-  **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,849** while HEAD
-  expects **PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830**
-  (`crystal_emission_manifest.sh generate` at this HEAD: 2,329 emitted / 6,830
-  refused, and 2,329 = 2,189 + 34 + 2 + 104 exactly). The programs whose cache
-  key moved since that run are n36's 24 -- n37's 5 all sit inside them -- so the
-  driver's next run may be a DELTA, and the manifest delta IS the no-regression
-  proof for everything outside it. **NO inventory row is owed any more**: the row
-  n36 owed was `test_issue_3308_mixed_fold_seed` and n37 made it PASS, so the
-  inventory stays at 34 rows (28 structural, 6 environmental, **0 fixable**) and
-  the adoption should read **PASS 2,189 / DIFF 34**. The FULL backstop is due by
-  2026-11-28 (last full `20261121-030624`); `crystal_status.sh --check` PASSes at
-  the `measured=20261121-141553` stamp; gate green at n37 (agree=130 refuse=17
-  diverge=0). See `experiments/2026-11-22-rational-fold-dispatch.md`.
+  Status: RUNNING -- the ADOPTION landed: `test/crystal_corpus_baseline.txt` now
+  names the DELTA run `20261122-142215` (head `d2c78759d`, `dirty=0`, 9,159
+  programs, Crystal 1.19.1, ruby 4.0.9) at **PASS 2,189 / DIFF 34 / EXITDIFF 2 /
+  BUILDFAIL 104 / REFUSED 6,830**, 0 regressions, 21 rewritten status rows, and
+  `.agent-loop/ADOPT` is gone. **HEAD equals the adopted run**: no emitter change
+  is pending, the manifest is untouched (2,329 emitted = 2,189 + 34 + 2 + 104),
+  the inventory is clean at 34 rows (28 structural, 6 environmental, 0 fixable,
+  **no row owed**), and `crystal_status.sh --check` reads this adoption's
+  `measured=20261122-142215` stamp. The FULL backstop is due by 2026-11-28 (last
+  full `20261121-030624`); the driver may keep running DELTAs until then. Gate
+  green at this HEAD (agree=130 refuse=17 diverge=0).
 
   Item 1 -- **the Rational rung, third slice: the three ONE-LINE seams n37's
   first-error table names.** That experiment note carries the full table of the

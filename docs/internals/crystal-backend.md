@@ -26965,3 +26965,49 @@ is **DIFF→PASS**, byte-identical to CRuby, 0 PASS lost, 0 new DIFF, and the
 inventory row n36 owed is no longer owed. HEAD expects **PASS 2,189 / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830** (manifest 2,329 emitted); gate
 green, agree=130 refuse=17 diverge=0.
+
+## Adoption: corpus run 20261122-142215 (2,189 PASS, 2026-11-22)
+
+No emitter change. `test/crystal_corpus_baseline.txt` is re-baselined in place from
+the loop-owned run `20261122-142215` (`kind=delta`, head `d2c78759d`, `dirty=0`,
+9,159 programs, Crystal 1.19.1, ruby 4.0.9): **PASS 2,189 / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 104 / REFUSED 6,830**. The run re-measured the 25 programs whose cache key
+moved since `20261121-141553` — phase n36's 24 plus phase n33's
+`test_dup_untyped_index_write_shape` — against 9,134 `reuse` rows; the toolchain
+fingerprint is part of that key, so every reused verdict was produced by the same
+compiler and no `kind=full` backstop was due (the last full run, `20261121-030624`,
+is two days old; the next is due by 2026-11-28).
+
+Against the adopted 2,181 baseline **21 status rows** move and **0 PASS regressions**
+— `crystal_corpus_gate.sh` reports `PASS (2189 PASS baselined, 0 regressions)`. Eight
+are the PASS gains the two Rational phases credited, per program exactly as each
+recorded it:
+
+- n36 `int_case_eq_rational`, `issue_2918`, `issue_3186`, `nil_to_r_rational`,
+  `rational_ctor_exact`, `rational_reduce_wide_and_min`,
+  `typed_array_include_rational_reopen_float` (REFUSED→PASS)
+- n37 `issue_3308_mixed_fold_seed` — REFUSED→PASS in this delta, because the adopted
+  baseline predates n36 (where the program became a DIFF) and n37 closed that DIFF
+
+Twelve are the exposures phase n36 recorded when it landed the value model —
+`coerce_factory_and_explicit_call`, `int_step_rational`, `issue_2934`, `issue_3159`,
+`issue_3233`, `kernel_rational_string_zerodenom`, `poly_rational_arithmetic`,
+`range_sum_empty_float_seed`, `rational_div_family`, `rational_step`,
+`rational_to_i_from_sum`, `typed_array_include_reopened_eq` — each REFUSED→BUILDFAIL
+at its own next seam, each with its first compiler error tabulated in
+`experiments/2026-11-22-rational-fold-dispatch.md`; the last is
+`dup_untyped_index_write_shape` BUILDFAIL→REFUSED, phase n33's honest refusal at the
+polymorphic parameter its own header describes. That is why BUILDFAIL is
+104 = 93 + 12 − 1.
+
+No transition lands on a DIFF, so the inventory needed no new row — the row n36 owed
+(`test_issue_3308_mixed_fold_seed`) was retired by n37 — and it validates clean at
+**34 rows (28 structural, 6 environmental, 0 fixable)**. No manifest row moved, so
+**HEAD equals the adopted run**: 2,329 emitted programs = 2,189 + 34 + 2 + 104.
+`crystal_status.sh --check` is current at this adoption's
+`claim: … measured=20261122-142215` stamp. The BUILDFAIL frontier is the twelve
+Rational seams and then the long tail: the three one-line fixes the first-error table
+names (`Char#ascii_number?` in n36's String-parse helper, `SpRational.self.zero` for
+Crystal's `Enumerable#sum` seed, the bare `Rational` class name), and behind them the
+native-operator, emitted-union-dispatch and boxed-value rungs `.agent-loop/STATE.md`'s
+`## NEXT` names.

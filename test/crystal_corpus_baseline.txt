@@ -1705,7 +1705,7 @@ PASS        test_codegen_class_in_module_with_explicit_parent
 PASS        test_codegen_const_lookup_in_toplevel_method
 REFUSED     test_codegen_settled_operand_types
 REFUSED     test_coerce_error_value_spelling
-REFUSED     test_coerce_factory_and_explicit_call
+BUILDFAIL   test_coerce_factory_and_explicit_call
 REFUSED     test_coerce_factory_param_types
 REFUSED     test_coerce_non_numeric_argument
 REFUSED     test_coerce_operator_param
@@ -2201,7 +2201,7 @@ REFUSED     test_dup_in_base_method_subclass
 REFUSED     test_dup_in_proc_declares_pool
 REFUSED     test_dup_in_proc_subclass
 PASS        test_duplicate_underscore_params
-BUILDFAIL   test_dup_untyped_index_write_shape
+REFUSED     test_dup_untyped_index_write_shape
 PASS        test_dynamic_class_new_defaults
 REFUSED     test_dynamic_class_new_fed_back
 PASS        test_dynamic_class_new
@@ -3800,7 +3800,7 @@ REFUSED     test_int_bitop_operand_type
 REFUSED     test_int_bits_bignum_mask
 PASS        test_int_bitwise_raise_operand
 PASS        test_int_bracket_skip_sym_idx
-REFUSED     test_int_case_eq_rational
+PASS        test_int_case_eq_rational
 PASS        test_int_ceil_floor_round
 PASS        test_int_ceil_floor_round_truncate_ndigits
 REFUSED     test_int_chr_high_byte_is_binary
@@ -3907,7 +3907,7 @@ REFUSED     test_int_sentinel_class_nilclass
 REFUSED     test_int_slot_rational_complex_empty
 REFUSED     test_int_step_array_too_large
 BUILDFAIL   test_int_step_blockless_enumerator
-REFUSED     test_int_step_rational
+BUILDFAIL   test_int_step_rational
 REFUSED     test_int_succ_pred_overflow
 REFUSED     test_int_table_subclass_of_float_table
 PASS        test_int_to_enum_times
@@ -4105,7 +4105,7 @@ PASS        test_issue_2913
 PASS        test_issue_2915
 PASS        test_issue_2916
 REFUSED     test_issue_2917
-REFUSED     test_issue_2918
+PASS        test_issue_2918
 PASS        test_issue_2919
 PASS        test_issue_2921
 PASS        test_issue_2923
@@ -4119,7 +4119,7 @@ PASS        test_issue_2930
 REFUSED     test_issue_2931
 REFUSED     test_issue_2932
 REFUSED     test_issue_2933
-REFUSED     test_issue_2934
+BUILDFAIL   test_issue_2934
 PASS        test_issue_2935
 REFUSED     test_issue_2936
 REFUSED     test_issue_2937
@@ -4329,7 +4329,7 @@ REFUSED     test_issue_3155
 REFUSED     test_issue_3156
 PASS        test_issue_3157
 REFUSED     test_issue_3158
-REFUSED     test_issue_3159
+BUILDFAIL   test_issue_3159
 PASS        test_issue_3160
 REFUSED     test_issue_3161
 REFUSED     test_issue_3162
@@ -4356,7 +4356,7 @@ REFUSED     test_issue_3182
 REFUSED     test_issue_3183
 REFUSED     test_issue_3184
 REFUSED     test_issue_3185
-REFUSED     test_issue_3186
+PASS        test_issue_3186
 BUILDFAIL   test_issue_3187
 PASS        test_issue_3188
 PASS        test_issue_3189
@@ -4408,7 +4408,7 @@ PASS        test_issue_3228
 PASS        test_issue_3229
 REFUSED     test_issue_3231
 REFUSED     test_issue_3232
-REFUSED     test_issue_3233
+BUILDFAIL   test_issue_3233
 REFUSED     test_issue_3235
 REFUSED     test_issue_3236
 PASS        test_issue_3238
@@ -4448,7 +4448,7 @@ REFUSED     test_issue_3304_method_reflection
 REFUSED     test_issue_3305_int_enum_with_index
 REFUSED     test_issue_3306_shared_strarray_insert_delete_at
 REFUSED     test_issue_3307_container_reader_mutation
-REFUSED     test_issue_3308_mixed_fold_seed
+PASS        test_issue_3308_mixed_fold_seed
 PASS        test_issue_3309_lambda_param_reassign
 REFUSED     test_issue_3310_lambda_loop_tail
 PASS        test_issue_3311_time_poly_compare
@@ -4610,7 +4610,7 @@ REFUSED     test_kernel_method_obj
 REFUSED     test_kernel_module_receiver
 PASS        test_kernel_puts_nul
 REFUSED     test_kernel_rational_strict
-REFUSED     test_kernel_rational_string_zerodenom
+BUILDFAIL   test_kernel_rational_string_zerodenom
 REFUSED     test_kernel_readline_bare
 REFUSED     test_kernel_recv_beside_own_method
 REFUSED     test_kernel_recv_in_thread_reopen
@@ -5392,7 +5392,7 @@ PASS        test_nil_time_return_narrow_case
 PASS        test_nil_time_return_narrow_logic
 PASS        test_nil_time_return_narrow_rescue_mod
 REFUSED     test_nil_to_h_beside_user_to_h
-REFUSED     test_nil_to_r_rational
+PASS        test_nil_to_r_rational
 PASS        test_nil_typed_arg_object_param
 PASS        test_nil_typed_call_equality
 PASS        test_nil_typed_equality
@@ -6114,7 +6114,7 @@ REFUSED     test_poly_queue_push_counts
 REFUSED     test_poly_range_bsearch_float_arm
 PASS        test_poly_range_exclude_end
 REFUSED     test_poly_range_not_array
-REFUSED     test_poly_rational_arithmetic
+BUILDFAIL   test_poly_rational_arithmetic
 PASS        test_poly
 PASS        test_poly_readbyte_nilable_int_io_arm
 REFUSED     test_poly_reader_alias_named_like_proc_method
@@ -6734,7 +6734,7 @@ REFUSED     test_range_step_negative
 REFUSED     test_range_step_paren_empty_stride
 PASS        test_range_step
 PASS        test_range_string_cover
-REFUSED     test_range_sum_empty_float_seed
+BUILDFAIL   test_range_sum_empty_float_seed
 REFUSED     test_range_sum_endless_wave10
 REFUSED     test_range_symbol_endpoints
 PASS        test_range_to_s_inspect
@@ -6749,8 +6749,8 @@ REFUSED     test_rational_coerce_user_object
 REFUSED     test_rational_complex_literals
 REFUSED     test_rational_complex_reopen_shared_name
 REFUSED     test_rational_complex_wave9
-REFUSED     test_rational_ctor_exact
-REFUSED     test_rational_div_family
+PASS        test_rational_ctor_exact
+BUILDFAIL   test_rational_div_family
 REFUSED     test_rational_eq_poly_operand
 REFUSED     test_rational_from_sum_rounding
 REFUSED     test_rational_i_to_complex
@@ -6766,13 +6766,13 @@ REFUSED     test_rational_pow_boxed_exponent
 REFUSED     test_rational_predicates_boxed
 REFUSED     test_rational_predicates_boxed_user_dispatch
 REFUSED     test_rational_rationalize_eps_abs
-REFUSED     test_rational_reduce_wide_and_min
+PASS        test_rational_reduce_wide_and_min
 REFUSED     test_rational_round_digits_integer
 REFUSED     test_rational_round_half_keyword
 REFUSED     test_rational_round_inferred_plan
-REFUSED     test_rational_step
+BUILDFAIL   test_rational_step
 REFUSED     test_rational_string_overflow
-REFUSED     test_rational_to_i_from_sum
+BUILDFAIL   test_rational_to_i_from_sum
 REFUSED     test_rb_equal_identity_first
 REFUSED     test_rbs_array_seed_box
 REFUSED     test_rbs_array_seed_box_violation
@@ -8821,8 +8821,8 @@ REFUSED     test_typed_array_include_boxed_needle
 PASS        test_typed_array_include_cross_type
 REFUSED     test_typed_array_include_rational_exact
 REFUSED     test_typed_array_include_rational
-REFUSED     test_typed_array_include_rational_reopen_float
-REFUSED     test_typed_array_include_reopened_eq
+PASS        test_typed_array_include_rational_reopen_float
+BUILDFAIL   test_typed_array_include_reopened_eq
 PASS        test_typed_array_into_mutated_poly_param
 PASS        test_typed_array_kept_by_ivar_into_boxed_param_store
 PASS        test_typed_array_kept_by_ivar_into_mutated_param
