@@ -26825,3 +26825,47 @@ REFUSED and PASS. Two ledger cases guard it: `dup_poly_param_all_string_sources`
 (AGREE, byte-identical: `"zot"`, `"zce"`) and a REFUSE for the array-source shape,
 so the lie cannot return silently — agree=130 refuse=17 diverge=0, gate green,
 inventory clean at 34 rows (0 fixable).
+
+## Probe n34 (2026-11-21): the exception-catch mapping measured at HEAD (no source change)
+
+The `rescue NoMethodError`/`TypeError`/`NameError`/`RangeError` refusal is the
+largest single named obstacle left: 166 programs refuse on it and nothing else.
+Its stated reason — that `.not_nil!` raises `NilAssertionError` where Ruby raises
+`NoMethodError`, so a mapped clause "would silently miss" — was measured rather
+than believed, by temporarily lifting `cr_exc_declared_class` (never committed),
+emitting all 166, building, and comparing each binary with live CRuby. The rung
+reads **16 PASS / 38 DIFF / 112 BUILDFAIL**, matching iteration 964's 17/42/117
+over 201 programs and loop-iteration-4's 14/34/109 over 157, so it stays
+un-shippable: no static predicate tells the 16 from the 38, because what
+separates them is "the program's OTHER raise sites happen to be faithful".
+
+Two facts the earlier measurements did not have. The catch side is no longer
+the problem: `NilAssertionError` appears nowhere in the run — the nil-receiver
+call sites go through `sp_nil_recv`, which raises the emitter's own
+`NoMethodError` with Ruby's message text, and `test_array_each_nil_receiver_raises`
+(which prints `e.message` twice) is byte-identical to CRuby — and not one of the
+38 DIFFs is a clause catching the wrong class. The hand-off's alternative catch
+spelling, `rescue e` plus `raise e unless sp_ruby_class_name(e) == "<Class>"`,
+was hand-patched onto three programs and behaves exactly like the class mapping
+(it can only catch MORE, i.e. add divergence), so there is no second catch-side
+design to try. The 38 are 12 uncaught `IndexError` from the parked nil-extension
+element model, 7 uncaught Crystal-class raises, and 19 where the emitted program
+never raises where CRuby raises (a private call, `Module#allocate`, a `const_get`
+miss, a call on a nil element) or renders the receiver name without Ruby's value
+rule (the last family is `sp_ljust_s`/`sp_rjust_s`/`sp_center_s`
+and the two `sp_mut_prepend` arms spell `"for an instance of #{sp_ruby_class_name(s)}"`,
+so a nil receiver prints `an instance of NilClass` where Ruby prints `nil`, and
+`sp_box_undefined` prints Crystal's `typeof(v)` outright; `sp_nmethod_recv_name`
+is already the correct spelling). Counts unchanged at **PASS 2,181 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,850**; gate green.
+
+
+Correction, same turn: the receiver-name family is **not** the next PASS item. Over
+the 229 corpus programs whose CRuby output contains `an instance of`, 221 are REFUSED
+(13 of them solely by this catch refusal), 4 are PASS, 4 are outside the corpus, and
+only 4 of the 229 emit cleanly at HEAD — so no program that builds today prints an
+unfaithful receiver name, and the family is latent work that pays only inside this
+parked rung. `## NEXT` item 1 is instead `Kernel#Rational`: 31 programs refuse on
+`method 'Rational' is not in the Crystal subset` and nothing else, and the value they
+need (`struct SpRational`, `sp_rat_make(n, d)`, Ruby's `(n/d)` inspect) already exists
+from iteration 888.

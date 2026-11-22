@@ -2,7 +2,34 @@
 
 claim: pass=2181 diff=34 exitdiff=2 buildfail=93 refused=6849 measured=20261121-141553
 
-Last updated: 2026-11-21 (**phase n33 -- the mutable-`dup` arm proves its poly
+Last updated: 2026-11-21 (**probe n34 -- the exception-catch mapping measured at
+HEAD and PARKED; no source change**): the 166 corpus programs whose only emitter
+obstacle is `the exception class 'X' has no Crystal equivalent to catch` were
+emitted with the refusal switched off and run against CRuby: **16 PASS / 38 DIFF /
+112 BUILDFAIL** (`.agent-loop/experiments/2026-11-21-exception-catch-mapping-scan.md`).
+No static predicate separates the 16 from the 38: the DIFFs are three RAISE-side
+gaps -- 12 uncaught `IndexError`s from the parked nil-extension element model, 7
+builtin operations that raise Crystal's own class where Ruby raises its own, and
+19 NoMethodError/TypeError/ArgumentError sites whose class or message the emitter
+does not build. The handoff's alternative catch spelling (`rescue e` +
+`raise e unless sp_ruby_class_name(e) == "C"`) was hand-patched onto three
+programs and is behaviourally identical to the class mapping -- a rescue clause
+cannot be made narrower than the class it names -- so no catch-side design moves
+the 38. The refusal's own reason is now stale too: no `.not_nil!` read feeds a
+rescue any more (a nil receiver answers `sp_nil_recv`'s own `NoMethodError` with
+Ruby's message) and no corpus DIFF comes from the catch side. Parked in
+`BLOCKERS.md` with its unblock order (the nil-extension element model first, then
+the missing raise arms). The same probe falsified the other candidate the handoff
+named: the `an instance of <Class>` receiver-name rendering is NOT a bounded win
+-- of the 229 corpus programs whose CRuby output names a receiver that way, 221
+are REFUSED (13 of them solely by the catch mapping), 4 are PASS and none is a
+DIFF -- so the 39 `#{v.class}` arms are latent work that pays only inside the
+parked rung. Gate green (manifest 2,309 emitted / 6,850 refused, agree=130
+refuse=17 diverge=0, inventory 34 rows), `src/codegen_crystal.c` byte-identical
+to `5bde68d54`, so HEAD still reads **PASS 2,181 / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 92 / REFUSED 6,850**.
+
+Earlier (2026-11-21, **phase n33 -- the mutable-`dup` arm proves its poly
 parameter's sources; 0 PASS, one latent divergence closed**): the `dup`/`clone`
 arm bound `SpStr.new((recv).to_s)` for ANY receiver the analyzer leaves POLY,
 asking only that it be a parameter. `def store(src); copy = src.dup;
@@ -4675,72 +4702,78 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 ## NEXT
-	Status: RUNNING -- the ledger is CURRENT. The adopted baseline is still the
-	DELTA run `20261121-141553` (head `9fcd290a8`, 9,159 programs):
+	Status: RUNNING -- the ledger is CURRENT and no emitter change landed at n34.
+	`src/codegen_crystal.c` is byte-identical to `5bde68d54`, so the adopted baseline
+	is still the DELTA run `20261121-141553` (head `9fcd290a8`, 9,159 programs):
 	`test/crystal_corpus_baseline.txt` reads **PASS 2,181 / DIFF 34 / EXITDIFF 2 /
 	BUILDFAIL 93 / REFUSED 6,849**. n33 landed after it and moves ONE program, so
 	HEAD reads **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,850**
-	and the driver's next run may be a DELTA: the emission manifest is byte-identical
-	for the other 2,309 emitted programs (`crystal_emission_manifest.sh generate`
-	runs 2,309 emitted / 6,850 refused at this HEAD, and 2,309 = 2,181 + 34 + 2 + 92
-	exactly), so only `test_dup_untyped_index_write_shape` needs re-measuring. The
-	FULL backstop is due by 2026-11-28 (last full `20261121-030624`). Inventory
-	clean at 34 rows (28 structural, 6 environmental, **0 fixable**);
-	`crystal_status.sh --check` PASSes at the `measured=20261121-141553` stamp.
+	(`crystal_emission_manifest.sh generate` at this HEAD: 2,309 emitted / 6,850
+	refused, and 2,309 = 2,181 + 34 + 2 + 92 exactly), so the driver's next run may
+	be a DELTA that re-measures only `test_dup_untyped_index_write_shape`. The FULL
+	backstop is due by 2026-11-28 (last full `20261121-030624`). Inventory clean at
+	34 rows (28 structural, 6 environmental, **0 fixable**);
+	`crystal_status.sh --check` PASSes at the `measured=20261121-141553` stamp; gate
+	green at n34 (agree=130 refuse=17 diverge=0).
 
-	Frontier, re-derived this turn (`.agent-loop/corpus/20261121-141553` plus the
-	per-program first-obstacle logs, method names preserved -- the survey script and
-	its `sole.tsv` shape are in `/tmp/opencode/exp/n29/name_survey.sh` if it needs
-	re-running): 2,153 SOLE-obstacle programs. Largest first obstacles: 167 poly
-	/unknown instance variables, **93 `rescue NoMethodError` + 45 `TypeError` + 20
-	`NameError` (the exception-catch mapping, ~186 in total)**, 81 lambda/proc, 79
-	pattern matching, 65 immutable-String `<<`, 64 compiler-synthesized helper calls,
-	63 class-body statements, 60 int64 overflow, 48 keyword-hash-in-positional-position,
-	39 `method`, 38 `proc`, 36 keyword/rest parameters, 36 "yielding method + a call
-	on a poly". A sole-obstacle count is an UPPER bound: each program usually hides a
-	second seam (n30's and iteration 718's measurements both ended that way).
+	Frontier. The sole-obstacle survey lives in `/tmp/opencode/exp/n29/name_survey.sh`
+	-> `logs/sole.tsv` (2,153 programs) -- re-run it if `/tmp` has been cleared.
+	Buckets, largest first: 167 poly/unknown instance variables, **166 the
+	exception-catch mapping (PARKED at n34 -- see BLOCKERS, do not re-measure without
+	first landing the raise-side unblocks)**, 81 lambda/proc, 79 pattern matching, 65
+	immutable-String `<<`, 64 compiler-synthesized helper calls, 63 class-body
+	statements, 60 int64 overflow, 48 keyword-hash-in-positional-position, 39
+	`method`, 38 `proc`, 36 keyword/rest parameters, 36 "a yielding method + a call on
+	a poly". The 359-strong `method 'X' is not in the Crystal subset` bucket splits by
+	name into value-model rungs: 39 `method` (Method objects), 38 `proc`, **31
+	`Rational`**, 22 `class`, 18 `Complex`, 15 `ffi_func`, 10 `define_method`, 8
+	`lambda`, then a tail of 119 distinct names. A sole-obstacle count is an UPPER
+	bound only: n34 measured the 166-program catch bucket and 112 of them do not even
+	BUILD once the refusal is lifted (TRAP #8).
 
 	ASSIGNED (cheapest first):
 
-	(1) the **exception-catch mapping** -- 93 sole-obstacle programs name it. Its
-	refusal is NOT stale: measured this turn (`/tmp/opencode/exp/n29/e1.rb`..`e4.rb`,
-	`experiments/2026-11-21-exception-catch-clause-probe.md`), the gate ACCEPTS a
-	`rescue KeyError` clause (`unsupported=0`) and refuses `rescue NoMethodError`,
-	`rescue TypeError` and `rescue NameError` at their own line, while CRuby answers
-	the clause's own class in every case -- so the raise side's NAME is right and the
-	wall is the CATCH side of a builtin-raise class. The probe also exposed one
-	unrelated emitter seam: `[{"a"=>1}].each { |h| h.fetch("b") }` emits
-	`sp_arr_fetch(h, "b")` for a Hash-typed block parameter (`Hash(String, Int64)`
-	against `Array(T)`) -- a BUILDFAIL, but ZERO corpus build logs at this run carry
-	that error, so it is a bug to note, not a cluster to work. Probe the mapping
-	before designing anything
-	(`src/codegen_crystal.c` 14377-14400, `cr_exception_name` /
-	`cr_exc_declared_class`): hand-patch two or three of the 93 emitted programs
-	(`bin/spinel --target crystal -S test/X.rb > x.cr`) to catch what the clause
-	should catch -- `rescue Exception` plus a run-time name test through
-	`sp_ruby_class_name(ex)`, re-raising anything that is not the clause's class --
-	and ask CRuby whether the patched binary agrees. If two of three agree, the rung
-	is a per-name mapping table (Crystal's own exception classes plus `SpNamedError`
-	plus the program's classes) and the honest next step is an emitter arm; if they
-	agree only where the program's own raise is the source, record which builtin raise
-	answers Crystal's class instead of Ruby's -- that list IS the unblock, and the
-	silent-miss risk (Crystal's `NilAssertionError` where Ruby raises `NoMethodError`,
-	i.e. catching too little) must be named in BLOCKERS, not swallowed. STOP RULE:
-	the first subset run that regresses a baselined PASS is a record-and-move-on;
-	widen a rescue clause never by catching `Exception` alone.
-	(2) if (1) is a wall: the **`rescue` clause of a user exception class whose Ruby
-	parent is a builtin** -- the same mapping table's smaller neighbour, sized by
-	grep over the same logs for "rescue" obstacles -- or, cheapest of all, another
-	measured latent-divergence closure the way n32 and n33 did: a probe program that
-	shows a wrong answer, the smallest gated arm, the manifest (byte-identical is a
-	fine result), and a targeted subset proving no PASS regression. n33's own shape
-	is the template: an arm that renders `.to_s` on a receiver it cannot prove is a
-	String answers Ruby's INSPECT text -- grep the emitter for other `.to_s`-on-poly
-	spellings whose arm has no source proof, and check each with a probe before
-	believing it.
+	(1) **`Kernel#Rational`** -- 31 corpus programs whose ONLY emitter obstacle is
+	`method 'Rational' is not in the Crystal subset` (all REFUSED today), and the
+	value that refusal waits for already exists: the gated `struct SpRational`,
+	`sp_rat_make(n, d)` and Ruby's `(n/d)` inspect rendering landed at iteration 888
+	for Time's Rational readers (`src/codegen_crystal.c` 57935-57958, gate flag
+	`uses_time_rational`). The refusal itself is the generic name-table arm at 43311.
+	Probe CRuby FIRST for the shapes to reproduce: `Rational(2,4)` -> `(1/2)`,
+	`Rational(1,-2)`, `Rational(3)` , `Rational(1,0)`, `Rational(1.5)`,
+	`Rational("1/2")`, `Rational(nil)` -- Ruby reduces, takes the sign on the
+	denominator, raises `ZeroDivisionError` and `TypeError` with its own texts, and
+	prints a whole value as `0`, not `(0/1)`. Then emit the
+	literal and the call form through `sp_rat_make`, widen the gate flag so a program
+	that only builds Ratios from integers gets the prelude exactly once, and add the
+	arms the 31 programs actually call (compare first: most need only `+ - * / == <=>
+	to_f abs to_r hash`) -- widen an `sp_*_any` helper's SpRational arm only where a
+	probe shows a program needs it. A shape whose answer is not byte-identical stays a
+	named refusal. The neighbouring `Complex` bucket (18 sole-obstacle, all REFUSED) is
+	the same shape with a second field and is NOT this turn's item.
+	(2) if (1) dies at its arithmetic surface: the fallback is the n32/n33 template --
+	a probe program that shows a wrong answer, the smallest gated arm, a manifest delta
+	that may legitimately be byte-identical, and a targeted subset proving no PASS
+	regression. One measured candidate: the 39 `for an instance of #{v.class}` arms in
+	the prelude are wrong for the kinds Ruby renders BY VALUE (`nil`/true/false/
+	Integer/Float/Symbol/String answer `for nil`, `for 0`, `for :s`, `for "s"`; Ruby
+	reserves `for an instance of X` for objects and containers), and the correct
+	spelling already exists as `sp_nmethod_recv_name` (`CR_RECV_NAME_DEF`, ~49170).
+	But n34 measured that NO corpus program prints one today -- of the 229 whose CRuby
+	output names a receiver that way, 221 are REFUSED (13 solely by the parked catch
+	mapping), 4 are PASS and none is a DIFF -- so it is latent-correctness work that
+	pays only inside the parked raise-side rung, not a PASS item. Do not sell it as
+	one.
 
-	DEAD, measured so it is not picked again: the `Hash#key?` boxed-dispatch arm
-	(this turn: 1 PASS against 10 REFUSED->EXITDIFF/BUILDFAIL exposures over the
+	DEAD, measured so it is not picked again: the **exception-catch mapping** (n34:
+	16 PASS / 38 DIFF / 112 BUILDFAIL over the 166 sole-obstacle programs; no catch-side
+	spelling separates the 16 from the 38 -- the hand-patched `rescue e` +
+	`raise e unless sp_ruby_class_name(e) == "C"` is behaviourally identical to the
+	class mapping, since a rescue cannot be narrower than the class it names -- and zero
+	corpus DIFFs come from the catch side; unblock order in BLOCKERS) and the
+	**`an instance of <Class>` receiver-name rendering as a PASS item** (the 229/221/13/
+	4/0 numbers above). The `Hash#key?` boxed-dispatch arm
+	(n33: 1 PASS against 10 REFUSED->EXITDIFF/BUILDFAIL exposures over the
 	programs that call `key?` on a poly receiver -- the exposures are the parked
 	boxed-container/union-member model, not the arm). The `proc` bucket: all 38
 	sole-obstacle `proc` programs stay refused after `proc`->`lambda` rewriting,
@@ -4821,3 +4854,15 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	only needed for the rows in the delta. And a build that succeeds with
 	`unsupported=0` proves nothing about the answer: this divergence had no error, no
 	DIFF and no BUILDFAIL, and was found by reading the arm's `.to_s`, not by a gate.
+
+	TRAP #8, from n34: a sole-obstacle bucket is not a work queue. The histogram counts
+	only the emitter's `spinel-crystal-why:` reasons, so a "sole obstacle" program can
+	still fail to BUILD once that reason is lifted -- 112 of the 166 exception-catch
+	programs died on unrelated Crystal type errors. A bucket's size bounds nothing until
+	its members are emitted, built and compared against CRuby; n34's harness
+	(`/tmp/opencode/exp/n34/scan_one.sh` + `run_one.sh`, set in `set/`) is the shape
+	that measures it honestly. Two smaller facts from the same probe: the refusal probe
+	must NOT merge stderr into the emitted file (see TRAP #1), and a
+	`while read p; do ... done < <(grep -rl ... --include='*.expected')` loop feeds
+	`.expected` paths to the compiler -- strip the suffix, or every verdict is blank
+	(n34 produced one bogus "186 other" histogram that way).
