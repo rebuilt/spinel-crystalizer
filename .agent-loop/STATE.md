@@ -2,7 +2,32 @@
 
 claim: pass=2181 diff=34 exitdiff=2 buildfail=93 refused=6849 measured=20261121-141553
 
-Last updated: 2026-11-21 (**adoption of corpus run 20261121-141553 -- baseline
+Last updated: 2026-11-21 (**phase n33 -- the mutable-`dup` arm proves its poly
+parameter's sources; 0 PASS, one latent divergence closed**): the `dup`/`clone`
+arm bound `SpStr.new((recv).to_s)` for ANY receiver the analyzer leaves POLY,
+asking only that it be a parameter. `def store(src); copy = src.dup;
+copy[0] = "v"; copy; end` called with `[]` and `["a", "b"]` therefore built with
+`unsupported=0` and answered `"v]"` / `"v\"a\", \"b\"]"` where CRuby answers
+`["v"]` / `["v", "b"]` -- Ruby's `Array#dup` is an Array, and the arm had rendered
+the array's `to_s` into a String buffer. Deleting the disjunct is not the fix
+(measured: `test_issue_3172`, a baselined PASS whose poly parameter really does
+receive only Strings, goes PASS->BUILDFAIL, because Crystal's `String#dup` is
+immutable and cannot take `c[i] = "z"`). `cr_param_nonstring_source` now walks the
+call nodes -- the same callee resolution `cr_spstr_param_prune` uses -- and answers
+"counter-example" for an omitted argument (the slot takes nil) or a definite
+non-String kind, following a forwarded parameter into its own method's call sites
+with a depth cap that also answers a cycle. Manifest delta: exactly one row,
+`test_dup_untyped_index_write_shape` stops being emitted (BUILDFAIL -> REFUSED with
+the pre-existing "a call on a polymorphic parameter" reason); `test_issue_3172`'s
+hash is byte-identical, so its PASS is untouched and, because the delta verdict
+keys on the emitted `.cr`, no other verdict can move. Two ledger cases added
+(`dup_poly_param_all_string_sources` AGREE; the array-source shape REFUSE):
+**agree=130 refuse=17 diverge=0, gate green**, inventory clean at 34 rows. HEAD
+reads **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,850**; the
+`claim:` line still carries the measured `20261121-141553` ledger, which
+`crystal_status.sh --check` validates clean.
+
+Earlier (2026-11-21, **adoption of corpus run 20261121-141553 -- baseline
 re-baselined to 2,181 PASS, 0 regressions**): an adoption turn, no emitter change.
 `test/crystal_corpus_baseline.txt` is re-baselined IN PLACE from the loop-owned run
 `20261121-141553` (`kind=delta`, head `9fcd290a8`, clean tree, 9,159 programs,
@@ -4650,102 +4675,101 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 ## NEXT
-	Status: RUNNING — the ledger is CURRENT. `20261121-141553` (DELTA, head
-	`9fcd290a8`, 9,159 programs) is the ADOPTED baseline:
+	Status: RUNNING -- the ledger is CURRENT. The adopted baseline is still the
+	DELTA run `20261121-141553` (head `9fcd290a8`, 9,159 programs):
 	`test/crystal_corpus_baseline.txt` reads **PASS 2,181 / DIFF 34 / EXITDIFF 2 /
-	BUILDFAIL 93 / REFUSED 6,849** and **HEAD equals it** — n32 changed no emitted
-	byte, so no count is pending. The gate corroborates the refused side
-	independently: its emission manifest reads 9,159 programs, **2,310 emitted,
-	6,849 refused**, and 2,310 = 2,181 + 34 + 2 + 93 exactly. The delta cache is
-	FRESH for every emitted program at this HEAD (`partition.tsv`: 2,312
-	`run`/`emit-changed` rows re-measured — all PASS/BUILDFAIL/DIFF/EXITDIFF rows
-	come from that side — against 6,847 `reuse`/`unchanged`, every one REFUSED), so
-	the driver's next run may be a DELTA; the FULL backstop is due by 2026-11-28
-	(last full `20261121-030624`). Inventory clean at 34 rows (28 structural, 6
-	environmental, **0 fixable**), `crystal_status.sh --check` current at the
-	`measured=20261121-141553` stamp, `.agent-loop/ADOPT` removed.
+	BUILDFAIL 93 / REFUSED 6,849**. n33 landed after it and moves ONE program, so
+	HEAD reads **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,850**
+	and the driver's next run may be a DELTA: the emission manifest is byte-identical
+	for the other 2,309 emitted programs (`crystal_emission_manifest.sh generate`
+	runs 2,309 emitted / 6,850 refused at this HEAD, and 2,309 = 2,181 + 34 + 2 + 92
+	exactly), so only `test_dup_untyped_index_write_shape` needs re-measuring. The
+	FULL backstop is due by 2026-11-28 (last full `20261121-030624`). Inventory
+	clean at 34 rows (28 structural, 6 environmental, **0 fixable**);
+	`crystal_status.sh --check` PASSes at the `measured=20261121-141553` stamp.
 
-	Fresh BUILDFAIL survey over the ADOPTED run (`bash
-	scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261121-141553`): 93
-	programs, **89 singletons**, and only two clusters of 2 — `/tmp/opencode/exp/n28/triage.tsv`
-	(104 rows at n28 HEAD) is now stale, re-derive from the run dir if needed. The
-	refusal frontier is `scripts/crystal_obstacle_survey.sh` (the 2026-11-21
-	histogram over 2,372 refused-with-a-named-obstacle programs: 525 "method 'X' is
-	not in the Crystal subset", 186 exception-catch mapping, 167 poly/unknown ivars,
-	81 lambda/proc, 79 pattern matching, 65 immutable-String `<<`, 63 class-body
-	statements, 60 int64 overflow, 48 keyword-hash-in-positional-position).
+	Frontier, re-derived this turn (`.agent-loop/corpus/20261121-141553` plus the
+	per-program first-obstacle logs, method names preserved -- the survey script and
+	its `sole.tsv` shape are in `/tmp/opencode/exp/n29/name_survey.sh` if it needs
+	re-running): 2,153 SOLE-obstacle programs. Largest first obstacles: 167 poly
+	/unknown instance variables, **93 `rescue NoMethodError` + 45 `TypeError` + 20
+	`NameError` (the exception-catch mapping, ~186 in total)**, 81 lambda/proc, 79
+	pattern matching, 65 immutable-String `<<`, 64 compiler-synthesized helper calls,
+	63 class-body statements, 60 int64 overflow, 48 keyword-hash-in-positional-position,
+	39 `method`, 38 `proc`, 36 keyword/rest parameters, 36 "yielding method + a call
+	on a poly". A sole-obstacle count is an UPPER bound: each program usually hides a
+	second seam (n30's and iteration 718's measurements both ended that way).
 
 	ASSIGNED (cheapest first):
 
-	(1) the only BUILDFAIL clusters left are two PAIRS; triage both with the
-	cheapest discriminating probe (hand-patch the emitted `.cr` — `bin/spinel
-	--target crystal -S prog.rb > x.cr` — edit, `crystal build --release`, diff
-	against CRuby) and land only what the probe proves:
-	  (a) `undefined method '[]' for Int64` — `test_dup_untyped_index_write_shape`
-	      fails at `build((node[0_i64]).not_nil!, n - 1_i64)`: an index read the
-	      emitter asserts non-nil and then indexes a second time, on a receiver the
-	      analyzer typed by its FIRST element. Ask the probe whether a nil-tolerant
-	      inner read (or the `sp_masgn_at`-style destructure) is enough; if the next
-	      error is another seam, record and move on.
-	  (b) `Pointer(…)#copy_from` — `test_array_concat_boxed_into_nilable_number`
-	      fails at `(@buffer + index).copy_from(other.to_unsafe, other.size)`: the
-	      PARKED nil-extension element model (a growable element slot is `T?`, so the
-	      pointer types disagree). n900 and n973 both measured this wall — do not
-	      re-pick it without the element model, so (a) is the real candidate.
-	(2) the emitted-union MEMBER LIST, in its third slice -- but only as an
-	ANALYZER hop, not another emitter arm. n31 closed the members that are literal
-	elements; n32 closed the safe-nav variant (`&.` answers nil). Both measured the
-	remaining survivors as unreachable from the node graph alone:
-	`test_safe_nav_push_nil_array` (`n = mk(false, arr)`, `n&.push(4)` -- the
-	receiver is a user-method answer and a `sp_masgn_at` pair read, so
-	`cr_store_box_lit` finds no literal; BLOCKERS.md line 82) and
-	`test_poly_str_hash_keys_boxed` (`ks = h.keys` then `ks << "zz"`, the
-	builtin-call answer with no static element type; n29 hand-patched it and
-	disproved the store-only fix — `sp_boxed_arr(h.keys)` does not compile over the
-	union). `test_array_push_value_poly_elem` is outside the rung by design: the
-	typed container the pushed value escapes into is not a literal, so no member
-	list exists for it. `poly_array_push_with_user_push` also stands down because a
-	program-defined `push` owns the name (`cr_any_method_named`), and `x << {}[3]`
-	on a PARAMETER is the parked parameter-widening wall. STOP RULE unchanged: the
-	first subset run that regresses a baselined PASS is a record-and-move-on --
-	three member-dispatch spellings are already on record (n511/n512/n670).
-	(3) if neither yields, land a measured latent-divergence closure the way n32
-	did -- a probe program that shows the wrong behaviour, the smallest gated
-	emitter arm, the manifest (byte-identical is a fine result), and a targeted
-	subset that proves no PASS regression -- rather than a placeholder or a
-	countless "fix".
+	(1) the **exception-catch mapping**, whose refusal may now be STALE in its
+	largest class -- 93 sole-obstacle programs name it, and the refusal's own reason
+	says the emitter "builds that class at its own raise sites" but cannot map a
+	builtin's raise. Since then iteration 519 landed the gated `SpNamedError` (a
+	mapped builtin raise carries Ruby's name), 793 the raise-class-value chain, and
+	908 the binop kind dispatch, so the raise side may already answer Ruby's class
+	everywhere these programs look. Probe it before designing anything
+	(`src/codegen_crystal.c` 14377-14400, `cr_exception_name` /
+	`cr_exc_declared_class`): hand-patch two or three of the 93 emitted programs
+	(`bin/spinel --target crystal -S test/X.rb > x.cr`) to catch what the clause
+	should catch -- `rescue Exception` plus a run-time name test through
+	`sp_ruby_class_name(ex)`, re-raising anything that is not the clause's class --
+	and ask CRuby whether the patched binary agrees. If two of three agree, the rung
+	is a per-name mapping table (Crystal's own exception classes plus `SpNamedError`
+	plus the program's classes) and the honest next step is an emitter arm; if they
+	agree only where the program's own raise is the source, record which builtin raise
+	answers Crystal's class instead of Ruby's -- that list IS the unblock, and the
+	silent-miss risk (Crystal's `NilAssertionError` where Ruby raises `NoMethodError`,
+	i.e. catching too little) must be named in BLOCKERS, not swallowed. STOP RULE:
+	the first subset run that regresses a baselined PASS is a record-and-move-on;
+	widen a rescue clause never by catching `Exception` alone.
+	(2) if (1) is a wall: the **`rescue` clause of a user exception class whose Ruby
+	parent is a builtin** -- the same mapping table's smaller neighbour, sized by
+	grep over the same logs for "rescue" obstacles -- or, cheapest of all, another
+	measured latent-divergence closure the way n32 and n33 did: a probe program that
+	shows a wrong answer, the smallest gated arm, the manifest (byte-identical is a
+	fine result), and a targeted subset proving no PASS regression. n33's own shape
+	is the template: an arm that renders `.to_s` on a receiver it cannot prove is a
+	String answers Ruby's INSPECT text -- grep the emitter for other `.to_s`-on-poly
+	spellings whose arm has no source proof, and check each with a probe before
+	believing it.
 
-	DEAD, measured so it is not picked again: the `&.` arm of the member-store rung
-	(n32: landed, manifest unchanged, 0 PASS -- its parked members are the analyzer
-	hop above, do not re-pick it for corpus gain). Gating `sp_ruby_class_name` --
-	every emitted program references it, so the prize is 0 PASS.
-	`"abc".count(<union>)`: `sp_count0`/`sp_len_any` already answer it, no program
-	fires. `scrub!`'s BLOCK form: no corpus program asks for it (n27), and the
-	frozen variants need no fallback arm because `cr_recv_is_frozen_string` proves
-	a non-nilable receiver. The `Pointer#copy_from`/`concat`-into-nilable-number
-	cluster is the parked nil-extension element model (n900, n973, and the survey
-	again at this adoption). The `String#+` seam is CLOSED (n26),
-	`chomp!`/`scrub!` CLOSED (n27), generated attr-writer slot widening CLOSED
-	(n28), the `sp_store_any` CONTAINER-STORE cluster CLOSED (n29 -- the four
-	survivors are union operands), the yielded-mutable-String store pair CLOSED
-	(n30), the LITERAL-source member store CLOSED (n31:
-	`push_widens_through_boxed_and_sequence` is PASS, and marking is what the
-	emitter must not re-ask), its SAFE-NAV variant CLOSED (n32). Widening a
-	builtin-call answer (`ks = h.keys` + a foreign push) fires on EVERY program
-	that binds such a local and pushes -- no static element type to compare
-	against, so it cannot be gated; the member list is the only sound form.
+	DEAD, measured so it is not picked again: the `Hash#key?` boxed-dispatch arm
+	(this turn: 1 PASS against 10 REFUSED->EXITDIFF/BUILDFAIL exposures over the
+	programs that call `key?` on a poly receiver -- the exposures are the parked
+	boxed-container/union-member model, not the arm). The `proc` bucket: all 38
+	sole-obstacle `proc` programs stay refused after `proc`->`lambda` rewriting,
+	because `cr_proc_lit_block` refuses any body containing
+	`return/break/next/yield/super/redo/retry` -- the `next` arm alone is worth a
+	probe (a lambda's `next` IS Crystal's block `next`), but `return` and `break`
+	need the enclosing-frame model. 7 of the 11 `key?` programs crash with Crystal's
+	`Index out of bounds` on `ints[i]` -- the parked nil-extension array read. The
+	`&.` arm of the member-store rung (n32), gating `sp_ruby_class_name` (0 PASS),
+	`"abc".count(<union>)`, `scrub!`'s block form, `Pointer#copy_from` /
+	`concat`-into-nilable-number (the nil-extension element model: n900, n973, and
+	n33's cluster member `test_array_concat_boxed_into_nilable_number`), the
+	`[]`-on-`Int64` pair (n33 turned its remaining member into a named refusal; the
+	recursion re-instantiates an unannotated parameter -- BLOCKERS line 59), the
+	`String#+` seam CLOSED (n26), `chomp!`/`scrub!` CLOSED (n27), the attr-writer
+	slot CLOSED (n28), the `sp_store_any` CONTAINER-STORE cluster CLOSED (n29), the
+	yielded-mutable-String pair CLOSED (n30), the LITERAL-source member store CLOSED
+	(n31), its SAFE-NAV variant CLOSED (n32), and now the mutable-`dup` poly
+	parameter CLOSED (n33: proved, not widened -- widening a poly parameter is what
+	made 1,953-iteration `struct_member_array_literal_element` honest).
 
 	TRAP for emitting a program by hand: `bin/spinel --target crystal -o x.cr prog.rb`
 	writes an ELF executable (it compiles C and links). Use
-	`bin/spinel --target crystal -S prog.rb > x.cr`.
+	`bin/spinel --target crystal -S prog.rb > x.cr`, and do NOT merge stderr into it:
+	the `[spinel-crystal] classes=...` diagnostic lands on line 1 and Crystal then
+	fails with `unexpected token: "classes"`.
 
 	TRAP #2, from n29: a pre-scan that walks the whole node table per candidate callee
 	is O(nodes^2) and the corpus has multi-thousand-node programs -- keep the candidate
 	set small (resolve the callee first, then walk) and time a
-	`crystal_emission_manifest.sh generate`. `cr_arr_elem_token`/`cr_scalar_elem_token`
-	answer NULL for an Array/Hash ELEMENT, so a store-evidence test built on them
-	silently skips the nested `[]`/`{}` values that are this family's whole subject;
-	`cr_store_elem_token` adds those two tokens -- reuse it rather than the scalar pair.
+	`crystal_emission_manifest.sh generate`. n33's new scan walks the node table once
+	per POLY `dup` receiver, of which the corpus has two; if a future arm reuses it,
+	cache the answer per (scope, parameter index) or the manifest generation is the
+	place it shows up.
 
 	TRAP #3, from n28: widening an ivar SLOT does not widen a writer's PARAMETER
 	annotation. A generated writer over an ivar the analyzer left un-typed emits
@@ -4784,3 +4808,11 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 	its ARGUMENTS are not evaluated either: emit them inside the block, and read
 	the receiver with `g->nil_ok` set, or a nilable receiver read gets a `.not_nil!`
 	that raises before the `try`.
+
+	TRAP #7, from n33: a program whose emission hash is unchanged cannot change
+	verdict -- that is the delta corpus's own cache key (emitted `.cr` hash + test
+	source + toolchain fingerprint), so "the manifest delta is exactly these rows" IS
+	the no-regression proof for the other 9,157 programs, and a targeted subset run is
+	only needed for the rows in the delta. And a build that succeeds with
+	`unsupported=0` proves nothing about the answer: this divergence had no error, no
+	DIFF and no BUILDFAIL, and was found by reading the arm's `.to_s`, not by a gate.

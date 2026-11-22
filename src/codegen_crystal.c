@@ -13386,6 +13386,67 @@ static int cr_recv_is_poly_param(CrGen *g, int recv) {
   return 0;
 }
 
+/* Can some call site hand `sc`'s parameter at index `pi` a value the emitter
+   KNOWS is not a String? The `dup`-into-mutable-buffer arm takes a POLY
+   parameter only when no such source exists: Crystal specializes the method per
+   call site, so `SpStr.new((param).to_s)` is the right copy exactly when every
+   value that can reach the slot is a String. A parameter FORWARDED from another
+   method is followed into that method's own call sites; an omitted argument
+   (the slot takes its default, nil) and every definite non-String kind -- a
+   literal Array or Hash, an Integer, an object -- are each a counter-example.
+   `def store(src); copy = src.dup; copy[0] = "v"; copy; end` called with `[]`
+   and `["a", "b"]` took the arm unchecked and printed the ARRAY's inspect text
+   (`"v]"` and `"v\"a\", \"b\"]"`). The depth cap answers a cycle: an endless
+   recursion is impossible, and a path that stops is read as "no proof". */
+static int cr_param_nonstring_source(CrGen *g, Scope *sc, int pi, int depth) {
+  if (!sc || pi < 0 || pi >= sc->nparams || !sc->pnames || !sc->pnames[pi])
+    return 0;
+  if (depth > 4) return 0;
+  const char *pn = sc->pnames[pi];
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!callee) callee = cr_constructor_scope(g, nm, recv);
+    if (callee != sc) continue;
+    if (pi >= argc) return 1;
+    int a = argv[pi];
+    TyKind at = comp_ntype(g->c, a);
+    if (at == TY_STRING || at == TY_STRBUF || at == TY_VOID) continue;
+    if (at == TY_UNKNOWN || at == TY_POLY || cr_is_poly(at)) {
+      /* The value comes from another method's parameter: ask that method. */
+      if (nt_kind(g->nt, a) != NK_LocalVariableReadNode) continue;
+      const char *an = nt_str(g->nt, a, "name");
+      Scope *asc = comp_scope_of(g->c, a);
+      if (!an || !asc || asc == sc) continue;
+      for (int api = 0; api < asc->nparams; api++)
+        if (asc->pnames && asc->pnames[api] && sp_streq(asc->pnames[api], an) &&
+            cr_param_nonstring_source(g, asc, api, depth + 1))
+          return 1;
+      continue;
+    }
+    return 1;
+  }
+  return 0;
+}
+
+/* The `dup` arm's answer for a receiver the analyzer leaves POLY: a parameter
+   whose every reachable source is String-ish. */
+static int cr_poly_param_string_sources(CrGen *g, int recv) {
+  if (!cr_recv_is_poly_param(g, recv)) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!rn || !sc) return 0;
+  for (int i = 0; i < sc->nparams; i++)
+    if (sc->pnames[i] && sp_streq(sc->pnames[i], rn))
+      return !cr_param_nonstring_source(g, sc, i, 0);
+  return 0;
+}
+
 /* A HAND-WRITTEN getter (`def items; @items; end`) whose ivar declaration is
    nilable answers `T?` exactly like a generated attr_reader, so a call on its
    result must assert at the use site (Ruby raises NoMethodError on a nil
@@ -44834,11 +44895,20 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
              /* A receiver the analyzer leaves poly is accepted only for the
                 `||` DEFAULT shape (`(v || TEXT)`): Crystal's `||` drops the Nil
                 arm, so when one side is a String the emitted value IS a String.
-                A poly value of any other shape has no such guarantee (a poly
-                array reaching SpStr.new does not compile). */
+                Any other poly shape needs a PROOF about where its values come
+                from: a POLY PARAMETER whose every reachable source is a String
+                is specialized per call site to a String, and only then is
+                `(src).to_s` Ruby's copy. Unchecked, `def store(src)` beside a
+                `["a", "b"]` call site bound the buffer for the Array sites too
+                and printed the array's inspect text. A poly parameter the SpStr
+                marking DID accept reads as a mutable String (cr_scan_is_spstr
+                answers the
+                `String | SpStr` parameter), so it is excluded below and no
+                accepted case is lost by leaving the parameter out here. */
              (cr_dup_or_stringish(g, dr)) ||
              cr_value_emitted_string(g, dr) ||
-             (comp_ntype(g->c, dr) == TY_POLY && cr_recv_is_poly_param(g, dr))) &&
+             (comp_ntype(g->c, dr) == TY_POLY &&
+              cr_poly_param_string_sources(g, dr))) &&
             !cr_value_is_spstr(g, dr) &&
             cr_local_mutated_string(g, comp_scope_of(g->c, id), name)) {
           cr_indent(b, indent);

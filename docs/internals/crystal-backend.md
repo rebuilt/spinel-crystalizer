@@ -26774,3 +26774,54 @@ BUILDFAIL frontier is now a long tail, and the PASS frontier is the refusal
 histogram (`crystal_obstacle_survey.sh`: 525 "method not in the Crystal subset",
 186 exception-catch mapping, 167 poly/unknown ivars, 81 lambda/proc, 79 pattern
 matching).
+
+## Phase n33 (2026-11-21): the mutable-`dup` arm proves its poly parameter's sources (0 PASS, latent divergence closed)
+
+The `dup`/`clone` arm exists because Ruby's `String#dup` is a MUTABLE copy and
+Crystal's is not: when the local is later mutated, the binding takes the shared
+buffer. Its POLY disjunct asked only whether the receiver was a *parameter*
+(`cr_recv_is_poly_param`), which says nothing about the values:
+`def store(src); copy = src.dup; copy[0] = "v"; copy; end` called with `[]` and
+`["a", "b"]` bound `SpStr.new((src).to_s)` for the Array sites too, built with
+`unsupported=0`, and answered `"v]"` and `"v\"a\", \"b\"]"` where CRuby answers
+`["v"]` and `["v", "b"]` — Ruby's `Array#dup` answers an Array, and the arm had
+rendered the array's `to_s` into a String. Nothing in the corpus signals it: no
+program has that shape, so no BUILDFAIL, no DIFF, only a silent wrong answer.
+
+Deleting the disjunct is not the fix — measured. `test_issue_3172` (a baselined
+PASS) binds `c = word.dup` on a parameter the analyzer leaves POLY whose call
+sites really are Strings, and without the buffer Crystal's immutable
+`String#dup` cannot take `c[i] = "z"` (`undefined method '[]=' for String`):
+PASS→BUILDFAIL. The arm is needed for exactly the sources it cannot see.
+
+The arm now takes a poly parameter only when no value that can reach it is a
+value the emitter KNOWS is not a String. `cr_param_nonstring_source` walks the
+call nodes, resolves each callee scope through `cr_callee_scope`/
+`cr_constructor_scope` — the same resolution `cr_spstr_param_prune` already uses
+to reject a `String | SpStr` annotation a call site contradicts — and answers
+"counter-example" for an omitted argument (the slot takes its default, nil) or a
+definite non-String kind: a literal Array or Hash, an Integer, an object. A
+poly/unknown argument that reads ANOTHER method's parameter is followed into that
+method's own call sites, with a depth cap of 4 that also answers a cycle: a path
+that stops is read as "no proof", so the recursion is finite and stays
+conservative in the accepted direction. A poly parameter the SpStr marking DID
+accept never reaches here at all — it reads as a mutable String and is excluded by
+`cr_value_is_spstr` — so the proof costs no accepted case.
+
+Probe: the array-source program now refuses with the pre-existing named reason,
+*a call on a polymorphic parameter (Crystal specializes the parameter per call
+site, so the boxed dispatch seam cannot take it)*; the forwarded-String program
+(`f("hot".dup)`, and `g([start].last)` which the analyzer lowers to `g(start)` on
+a method nothing calls) keeps its buffer.
+
+PASS count: unchanged at **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 92 /
+REFUSED 6,850 expected**. The manifest delta is exactly one row —
+`test_dup_untyped_index_write_shape` stops being emitted, BUILDFAIL→REFUSED, an
+honest refusal at the seam its own header comment describes (#3952) — and
+`test_issue_3172`'s row is byte-identical (`bd428934…`), so its PASS is untouched;
+because the delta verdict keys on the emitted `.cr` hash, the unchanged manifest
+proves no other program's verdict can move. The two-program corpus run reads
+REFUSED and PASS. Two ledger cases guard it: `dup_poly_param_all_string_sources`
+(AGREE, byte-identical: `"zot"`, `"zce"`) and a REFUSE for the array-source shape,
+so the lie cannot return silently — agree=130 refuse=17 diverge=0, gate green,
+inventory clean at 34 rows (0 fixable).

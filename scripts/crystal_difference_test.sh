@@ -1616,6 +1616,30 @@ s = +"ab"
 s["a"] = "Z"
 p s'
 
+# `dup` into a MUTABLE copy, on a receiver the analyzer leaves polymorphic. When
+# every value that can reach the parameter is a String, the emitted method is
+# specialized to a String and the copy is the mutable buffer, so the store is
+# visible through the copy (CRuby's String#dup answer).
+expect_agree "dup_poly_param_all_string_sources" 'def f(word)
+  c = word.dup
+  c[0] = "z"
+  c
+end
+def wrap(s) = f(s)
+p f("hot")
+p wrap("ice")'
+
+# And when a call site hands the same parameter an Array, `.to_s` would render
+# the array and print its inspect text out of the copy (`"v]"`): that shape is
+# refused by name instead of answering a String the program never had.
+expect_refuse "a call on a polymorphic parameter" 'def store(src)
+  copy = src.dup
+  copy[0] = "v"
+  copy
+end
+p store([])
+p store(["a", "b"])'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi
