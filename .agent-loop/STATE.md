@@ -2,27 +2,44 @@
 
 claim: pass=2181 diff=34 exitdiff=2 buildfail=93 refused=6849 measured=20261121-141553
 
-Last updated: 2026-11-22 (**phase n36 -- the Rational value model: 7
-REFUSED→PASS, 1 REFUSED→DIFF, 12 exposures, 0 PASS lost**). Item 1 of the
-handoff, implemented as the census sized it: `TY_RATIONAL` maps to a CONCRETE
-`SpRational` value, the struct grew to Ruby's full surface (Int128 `build` with
-sign normalisation, gcd reduction, `divided by 0` and a RangeError past the Int64
-slot; the exact Float pair; the strict String parse; the coercions; the readers;
-the Mixed-number operators with Ruby's coerce/comparison errors), and both seams
-land (`Kernel#Rational(...)` through `sp_rat_v2` and `NK_RationalNode` through
-`sp_rat_make`) with `cr_rational_operator` letting a Rational receiver's own
-surface through the allowlist. Manifest delta exactly 24 programs, all re-run:
-**7 REFUSED→PASS** (`int_case_eq_rational`, `issue_2918`, `issue_3186`,
-`nil_to_r_rational`, `rational_ctor_exact`, `rational_reduce_wide_and_min`,
-`typed_array_include_rational_reopen_float`), **1 REFUSED→DIFF**
-(`issue_3308_mixed_fold_seed`; its inventory row is OWED at the next adoption --
-family `coercion`, structural: the fold's Integer accumulator reaches
-`sp_mul_any`, which has no Rational arm), 12 REFUSED→BUILDFAIL exposures at each
-program's next seam, 4 held PASS, 0 PASS lost. Manifest 2,329 emitted / 6,830
-refused. HEAD expects **PASS 2,188 / DIFF 35 / EXITDIFF 2 / BUILDFAIL 104 /
-REFUSED 6,830**. See `experiments/2026-11-22-rational-value-model.md`.
+Last updated: 2026-11-22 (**phase n37 -- Ruby's Mixed-number rule reaches the
+fold dispatch: 1 DIFF→PASS, 0 PASS lost**). Item 1 of the handoff was "measure
+how many of n36's 12 exposures reach a fold before taking the fold arm" -- they
+do not: emitted at HEAD and put through `crystal build --no-codegen`, each of the
+twelve names its own different first error (that table is the new frontier list
+in `.agent-loop/experiments/2026-11-22-rational-fold-dispatch.md`). What the fold
+arm does fix is n36's one REFUSED→DIFF: `coeffs.inject(0)` types the accumulator
+`Int64`, so the emitted `sp_add_any((sp_mul_any(acc, x)), c)` selects
+`sp_mul_any`'s catch-all for the `x = SpRational` instantiation and dies with
+Ruby's own message. `sp_add_any`, `sp_sub_any` and `sp_mul_any` gain the
+`SpRational` overload set -- `(SpRational, SpRational)`, `(SpRational, Int)`,
+`(Int, SpRational)`, `(SpRational, Float)`, `(Float, SpRational)` -- each
+delegating to the value's own Mixed-number operators, and the block is asked for
+under `uses_rational` BESIDE the program's fold flag, so a program that folds but
+never mentions a Rational re-emits byte-identically. Manifest delta exactly 5
+programs (the target + four re-emitted exposures that stay BUILDFAIL at their own
+seam); a 5-program corpus run is **1 PASS / 4 BUILDFAIL**,
+`test_issue_3308_mixed_fold_seed` **DIFF→PASS** byte-identical to CRuby, 0 PASS
+lost, 0 new DIFF -- and the inventory row n36 owed is therefore NOT owed, the
+inventory stays at 34 rows. Manifest 2,329 emitted / 6,830 refused; HEAD expects
+**PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830**. Gate green
+(agree=130 refuse=17 diverge=0), `crystal_status.sh --check` PASSes at the
+`measured=20261121-141553` stamp.
 
-Previous entry: 2026-11-21 (**probe n34 -- the exception-catch mapping measured at
+Previous entry: 2026-11-22 (**phase n36 -- the Rational value model: 7
+REFUSED→PASS, 1 REFUSED→DIFF, 12 exposures, 0 PASS lost**). `TY_RATIONAL` maps to
+a CONCRETE `SpRational` value, the struct grew to Ruby's full surface (Int128
+`build` with sign normalisation, gcd reduction, `divided by 0` and a RangeError
+past the Int64 slot; the exact Float pair; the strict String parse; the
+coercions; the readers; the Mixed-number operators with Ruby's coerce/comparison
+errors), and both seams land (`Kernel#Rational(...)` through `sp_rat_v2` and
+`NK_RationalNode` through `sp_rat_make`) with `cr_rational_operator` letting a
+Rational receiver's own surface through the allowlist. Manifest delta 24
+programs: 7 REFUSED→PASS, 1 REFUSED→DIFF (now closed at n37), 12
+REFUSED→BUILDFAIL exposures, 4 held PASS, 0 PASS lost. See
+`experiments/2026-11-22-rational-value-model.md`.
+
+Earlier: 2026-11-21 (**probe n34 -- the exception-catch mapping measured at
 HEAD and PARKED; no source change**): the 166 corpus programs whose only emitter
 obstacle is `the exception class 'X' has no Crystal equivalent to catch` were
 emitted with the refusal switched off and run against CRuby: **16 PASS / 38 DIFF /
@@ -4722,92 +4739,71 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 ## NEXT
-  Status: RUNNING -- n36 landed an EMITTER change (the Rational value model, 7
-  REFUSED→PASS), so the adopted baseline is still the DELTA run
-  `20261121-141553` (head `9fcd290a8`, 9,159 programs) and now LAGS HEAD by 21
-  programs: `test/crystal_corpus_baseline.txt` reads **PASS 2,181 / DIFF 34 /
-  EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,849**, while HEAD expects **PASS 2,188 /
-  DIFF 35 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830** (`crystal_emission_
-  manifest.sh generate` at this HEAD: 2,329 emitted / 6,830 refused, and 2,329 =
-  2,188 + 35 + 2 + 104 exactly). The driver's next run may be a DELTA: the 24
-  changed programs are the only ones whose cache key moved, and the manifest
-  delta IS the no-regression proof for everything outside them (0 PASS lost, 4
-  held PASS on the four re-emitted programs). **One inventory row is OWED at that
-  adoption**: `test_issue_3308_mixed_fold_seed` (family `coercion`, structural --
-  the fold's Integer accumulator reaches `sp_mul_any`, which has no Rational arm;
-  the boxed/poly numeric dispatch this slice skips). The FULL backstop is due by
-  2026-11-28 (last full `20261121-030624`). Inventory still reads 34 rows until
-  that adoption (28 structural, 6 environmental, **0 fixable**);
-  `crystal_status.sh --check` PASSes at the `measured=20261121-141553` stamp;
-  gate green at n36 (agree=130 refuse=17 diverge=0).
+  Status: RUNNING -- n37 landed an EMITTER change (Ruby's Mixed-number rule
+  inside the fold dispatch: `sp_add_any`/`sp_sub_any`/`sp_mul_any` gain the
+  `SpRational` overload set -- **1 DIFF→PASS, 0 PASS lost**), asked under
+  `uses_rational` BESIDE the existing fold flag, so the manifest delta is
+  exactly 5 programs (`issue_3308_mixed_fold_seed` + the four exposures that set
+  both flags: `int_step_rational`, `issue_2934`, `poly_rational_arithmetic`,
+  `rational_step`). The adopted baseline is still the DELTA run
+  `20261121-141553` (head `9fcd290a8`, 9,159 programs) and LAGS HEAD: it reads
+  **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,849** while HEAD
+  expects **PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830**
+  (`crystal_emission_manifest.sh generate` at this HEAD: 2,329 emitted / 6,830
+  refused, and 2,329 = 2,189 + 34 + 2 + 104 exactly). The programs whose cache
+  key moved since that run are n36's 24 -- n37's 5 all sit inside them -- so the
+  driver's next run may be a DELTA, and the manifest delta IS the no-regression
+  proof for everything outside it. **NO inventory row is owed any more**: the row
+  n36 owed was `test_issue_3308_mixed_fold_seed` and n37 made it PASS, so the
+  inventory stays at 34 rows (28 structural, 6 environmental, **0 fixable**) and
+  the adoption should read **PASS 2,189 / DIFF 34**. The FULL backstop is due by
+  2026-11-28 (last full `20261121-030624`); `crystal_status.sh --check` PASSes at
+  the `measured=20261121-141553` stamp; gate green at n37 (agree=130 refuse=17
+  diverge=0). See `experiments/2026-11-22-rational-fold-dispatch.md`.
 
-  Item 1 progress (the Rational rung): the VALUE and BOTH SEAMS landed at n36 --
-  see the header and `experiments/2026-11-22-rational-value-model.md`. Of the 44
-  sole-obstacle programs the census named, 7 are now PASS, 1 is the owed DIFF,
-  and 12 advanced to their next (unrelated) seam. What is LEFT of the bucket is
-  the census's own skip list, in this order of measured cost:
-    - **`sp_mul_any` / `sp_add_any` with a Rational operand** (the owed DIFF's
-        fix, and the fold shape generally): the boxed/poly numeric helpers have
-        no Rational arm. Measure how many of the 12 exposures reach a fold
-        (`inject`/`sum`) before taking it.
-    - `divmod`/`modulo`/`remainder` on a Rational receiver (a `SpRational` arm
-        each, Ruby's floor-division signs).
-    - `rationalize(eps)` and `Time.at(…, Rational)` (the two "merely wears the
-        word" members of the census).
-    - a Rational `#<=>` inside a sort/min/max block (the comparator seam).
-  Do NOT re-do the value or the seams; they are landed and measured.
-
-  Pre-n36 status (kept for the record): the ledger was CURRENT and no emitter
-  change had landed at n35 -- `src/codegen_crystal.c` was byte-identical to
-  `d00dc9560`, the adopted baseline was the DELTA run `20261121-141553`, and HEAD
-  then read **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,850**.
-
-  Item 1 -- **the Rational rung: one value, TWO emission seams.** n35 measured the
-  bucket straight from the sources (`.agent-loop/experiments/
-  2026-11-21-rational-obstacle-census.md`): of 235 `test/*.rb` mentioning
-  `Rational`/`.to_r`/`rationalize`, 114 refuse on a Rational-named obstacle and
-  **44 refuse only on Rational-named obstacles** -- 32 on
-  `method 'Rational' is not in the Crystal subset`, 5 on that plus
-  `a Rational literal`, 5 on `a Rational literal` alone, and 2 on separate
-  obstacles that merely wear the word (`test/issue_3224` wants `rationalize`,
-  `test/time_at_zone_argument` wants `Time.at` with a Rational). The four pieces:
-    (a) the value. `Time#to_r`/`#subsec` already emit a gated `SpRational`
-        (`uses_time_rational`, `src/codegen_crystal.c:57934`): num/den Int64,
-        `to_s` `n/d`, `inspect` `(n/d)`, and `sp_rat_make(n, d)` reducing by
-        `n.abs.gcd(d)` -- but NO sign normalisation (`sp_rat_make(1, -2)` answers
-        `1/-2`, Ruby's `Rational(1,-2)` is `(-1/2)`), no zero-denominator check,
-        and no operators. Grow it under `uses_rational` with the constructor
-        (`Rational(n[, d])`: normalise the sign, `Rational(0,5)` -> `(0/1)`, whole
-        values keep `/1`, a zero denominator raises Ruby's `divided by 0`), the
-        exact Float->Rational (`Rational(0.1)` is
-        `(3602879701896397/36028797018963968)`), the strict String parse
-        (`Rational("  -5/2 ")`, `Rational("2.5")`; a bad string is
-        `ArgumentError: invalid value for convert(): "x"`), the readers
-        (`to_s` `1/2`, `inspect` `(1/2)`, `numerator denominator to_r to_f to_i
-        to_int truncate floor ceil round abs abs2 zero?`) and the operators with
-        Ruby's Mixed-number rules. `sp_conv_bad`/`sp_conv_name` already render
-        Ruby's convert message; the conversion `TypeError` must carry its own
-        message at the raise site (n32) -- `raise TypeError, "..."` does emit its
-        `class TypeError`, so no new class gate is needed.
-    (b) seam 1: the `Kernel#Rational(...)` call arm (37 programs), in the style of
-        the Kernel#Integer/#Float arm. An argument kind the value cannot carry
-        (nil, Symbol, Bool, container, object, poly) is refused BY NAME -- never a
-        placeholder that fails later in `crystal build`.
-    (c) seam 2: `NK_RationalNode` (10 programs). `cr_kind_why` names it at
-        `src/codegen_crystal.c:17435`; Prism carries the exact num/den, so it
-        emits the constructor directly. Both seams are needed: `x = 1r` keeps the
-        node, `Rational(3)` and the analyzer's lowering of a float-sourced literal
-        are calls.
-    (d) the method allowlist at `src/codegen_crystal.c:43314` must let a Rational
-        receiver reach (a)'s surface through a `cr_rational_operator` clause, in
-        the style of the `sample`/`cr_spstr_mutator` exceptions, or every program
-        that prints one dies there.
-  44 is the ceiling, not the expectation: `promote_*`, `boxed_*`, `poly_*` and the
-  `*_reopen*` members sit on another rung too. REFUSED -> BUILDFAIL at the next
-  seam is an allowed outcome; a new DIFF needs an inventory row in the same commit
-  (`test_rational_eq_poly_operand` is the known candidate). Skip in this slice:
-  `rationalize`, `Time.at(…, Rational)`, `divmod`/`modulo`/`remainder`, `hash`
-  precision, boxed/poly dispatch, a Rational `#<=>` inside a sort block.
+  Item 1 -- **the Rational rung, third slice: the three ONE-LINE seams n37's
+  first-error table names.** That experiment note carries the full table of the
+  twelve n36 exposures (how to reproduce it: emit with
+  `bin/spinel --target crystal -S t.rb > t.cr`, then
+  `crystal build --no-codegen t.cr` -- semantic analysis only, the same first
+  error, ~5x faster than a real build). Take them in this order:
+    (a) `Char#ascii_digit?` DOES NOT EXIST in this Crystal (n37 probed:
+        `Char#digit?` neither; `Char#ascii_number?` answers `true` for `"7"[0]`).
+        n36's Rational String-parse helper calls it at FOUR sites --
+        `src/codegen_crystal.c:58600`, `:58609`, `:58623`, `:58642` -- so EVERY
+        program that parses a Rational out of a String is a build error today
+        (`test_kernel_rational_string_zerodenom` is one; more hide behind it).
+        The helper lives in the `uses_rational` block, so every Rational program
+        re-emits: re-run the whole `*rational*`/`*to_r*` family as a subset
+        (the census recipe is in
+        `experiments/2026-11-21-rational-obstacle-census.md`, ~1 minute) and
+        keep every baselined PASS.
+    (b) `undefined method 'zero' for SpRational.class` -- Crystal's
+        `Enumerable#sum` seeds itself with `T.zero`
+        (`enumerable.cr:1802`), so an `Array(SpRational)#sum` needs
+        `SpRational.self.zero`. TWO programs name it as their first error
+        (`test_issue_3159`, `test_rational_to_i_from_sum`). MEASURE FIRST what
+        Ruby answers for an EMPTY receiver: `[].sum` is the Integer `0` while
+        Crystal's `Array(T)#sum` answers `T.zero`, so a `(0/1)` seed DIFFs on an
+        empty sum -- emit `self.zero` only once no corpus program reaches that
+        shape, else pair it with the Ruby-faithful `sum` the note names.
+    (c) `undefined constant Rational` -- `test_typed_array_include_reopened_eq`
+        emits the bare Ruby class name where the emitted type is `SpRational`.
+        Find WHICH node asks (an `include?` argument? an `is_a?`/class-value
+        fold?) before widening the name table: `cr_core_class_name` and the
+        `SpClassName` shim know the container names, not `Rational`.
+  Then the bigger Rational seams, in the table's order: `Int64#+`/`#/` beside an
+  SpRational operand at a NATIVE operator site (`int_step_rational`,
+  `poly_rational_arithmetic` -- the emitter picks Crystal's native operator for
+  two numeric analyzer kinds and `SpRational`'s operators are receiver-side, so
+  the non-commutative ones need a helper with Ruby's Mixed coercion); the
+  `(Int64 | SpRational)` union method dispatch (`issue_2934` -- the parked
+  emitted-union-member gap); `sp_box` with an SpRational (`coerce_factory_and_explicit_call`
+  -- the parked boxed-container model, do NOT grow `SpValue.raw` as a side
+  project); `clamp` (`issue_3233`) and `step` (`rational_step`) on the value;
+  `can't use Int in unions yet` in a type annotation (`rational_div_family`);
+  and n36's skip list -- `divmod`/`modulo`/`remainder`, `rationalize(eps)`,
+  `Time.at(…, Rational)`, a Rational `<=>` inside a sort block.
 
   Item 2 (only when item 1 dies at its arithmetic surface, and NOT sellable as a
   PASS item) -- the receiver-name arms: `sp_ljust_s`/`sp_rjust_s`/`sp_center_s`/

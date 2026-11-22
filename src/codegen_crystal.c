@@ -50753,6 +50753,26 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise TypeError.new(\"#{sp_coerce_name(y)} can't be coerced into #{sp_coerce_name(x)}\")\n"
     "  end\n"
     "end\n\n");
+  /* Ruby's Mixed-number rule inside the same dispatch: a Rational plus an
+     Integer is a Rational, and either operand with a Float is Ruby's Float.
+     Asked beside the fold flag, so a program that folds but never mentions a
+     Rational re-emits byte-identically. */
+  if (g.uses_add_any && g.uses_rational) buf_puts(&b,
+    "def sp_add_any(x : SpRational, y : SpRational) : SpRational\n"
+    "  x + y\n"
+    "end\n"
+    "def sp_add_any(x : SpRational, y : Int) : SpRational\n"
+    "  x + y.to_i64\n"
+    "end\n"
+    "def sp_add_any(x : Int, y : SpRational) : SpRational\n"
+    "  y + x.to_i64\n"
+    "end\n"
+    "def sp_add_any(x : SpRational, y : Float) : Float64\n"
+    "  x + y\n"
+    "end\n"
+    "def sp_add_any(x : Float, y : SpRational) : Float64\n"
+    "  x + y.to_f\n"
+    "end\n\n");
 
   /* `-` on a poly/union receiver: Crystal's numeric subtraction is fine, but a
      union (`Int64 | Symbol | Nil`) has no operator at all, and Ruby's answer
@@ -50776,6 +50796,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_sub_any(x, y)\n"
     "  sp_binop_bad(\"-\", x, y)\n"
+    "end\n\n");
+  if (g.uses_sub_any && g.uses_rational) buf_puts(&b,
+    "def sp_sub_any(x : SpRational, y : SpRational) : SpRational\n"
+    "  x - y\n"
+    "end\n"
+    "def sp_sub_any(x : SpRational, y : Int) : SpRational\n"
+    "  x - y.to_i64\n"
+    "end\n"
+    "def sp_sub_any(x : Int, y : SpRational) : SpRational\n"
+    "  -(y - x.to_i64)\n"
+    "end\n"
+    "def sp_sub_any(x : SpRational, y : Float) : Float64\n"
+    "  x - y\n"
+    "end\n"
+    "def sp_sub_any(x : Float, y : SpRational) : Float64\n"
+    "  x - y.to_f\n"
     "end\n\n");
 
   /* `<`/`>`/`<=`/`>=` on a poly/union value: Crystal cannot resolve an ordered
@@ -53678,6 +53714,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_mul_any(x, y)\n"
     "  raise NoMethodError.new(\"undefined method '*' for #{sp_nmethod_recv_name(x)}\")\n"
+    "end\n\n");
+  if (g.uses_mul_any && g.uses_rational) buf_puts(&b,
+    "def sp_mul_any(x : SpRational, y : SpRational) : SpRational\n"
+    "  x * y\n"
+    "end\n"
+    "def sp_mul_any(x : SpRational, y : Int) : SpRational\n"
+    "  x * y.to_i64\n"
+    "end\n"
+    "def sp_mul_any(x : Int, y : SpRational) : SpRational\n"
+    "  y * x.to_i64\n"
+    "end\n"
+    "def sp_mul_any(x : SpRational, y : Float) : Float64\n"
+    "  x * y\n"
+    "end\n"
+    "def sp_mul_any(x : Float, y : SpRational) : Float64\n"
+    "  x * y.to_f\n"
     "end\n\n");
 
   /* `times` with a block on a poly/union receiver: Integer#times drives the

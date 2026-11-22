@@ -26936,3 +26936,32 @@ REFUSED→BUILDFAIL exposures at each program's next seam, 4 held PASS, 0 PASS
 lost. HEAD expects **PASS 2,188 / DIFF 35 / EXITDIFF 2 / BUILDFAIL 104 /
 REFUSED 6,830** (manifest 2,329 emitted). See
 `experiments/2026-11-22-rational-value-model.md`.
+
+## Phase n37 (2026-11-22): Ruby's Mixed-number rule reaches the fold dispatch (+1 PASS)
+
+The n36 bucket's first remaining item was the boxed/poly numeric dispatch, with
+the instruction to measure first whether n36's twelve exposures reach a fold.
+They do not: emitted at HEAD and put through `crystal build --no-codegen`, each
+of the twelve names its own different first error (`sp_box` has no `SpRational`
+overload; `Int64#+`/`#/` take no `SpRational`; Crystal's `Enumerable#sum` seeds
+with `T.zero`; `clamp`/`step` are missing; `undefined constant Rational`; a
+`Char#ascii_digit?` typo in n36's own String-parse helper). That table is the
+frontier list `.agent-loop/experiments/2026-11-22-rational-fold-dispatch.md`
+carries. What the fold arm does fix is n36's one REFUSED→DIFF:
+`coeffs.inject(0)` types the accumulator `Int64`, so the emitted
+`sp_add_any((sp_mul_any(acc, x)), c)` selects `sp_mul_any`'s catch-all for the
+`x = SpRational` instantiation and dies with Ruby's own message.
+
+`sp_add_any`, `sp_sub_any` and `sp_mul_any` gain the `SpRational` overload set —
+`(SpRational, SpRational)`, `(SpRational, Int)`, `(Int, SpRational)`,
+`(SpRational, Float)`, `(Float, SpRational)` — each delegating to the value's
+own Mixed-number operators, so a Rational with an Integer answers a Rational and
+either operand with a Float answers Ruby's Float. The block is asked for under
+the program's own `uses_rational` flag beside the existing fold flag, so a
+program that folds but never mentions a Rational re-emits byte-identically: the
+manifest delta is exactly 5 programs — the target plus four re-emitted
+exposures that stay BUILDFAIL at their own seam. `test_issue_3308_mixed_fold_seed`
+is **DIFF→PASS**, byte-identical to CRuby, 0 PASS lost, 0 new DIFF, and the
+inventory row n36 owed is no longer owed. HEAD expects **PASS 2,189 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830** (manifest 2,329 emitted); gate
+green, agree=130 refuse=17 diverge=0.
