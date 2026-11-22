@@ -1031,6 +1031,10 @@ typedef struct {
                            rendering helpers are appended only then. */
   int uses_time_rational; /* Time#to_r/#subsec was emitted; the small Rational
                            value and its helpers are appended only then. */
+  int uses_rational;      /* a Ruby Rational VALUE was emitted (Kernel#Rational,
+                           a Rational literal, #to_r): SpRational's full Ruby
+                           surface (arithmetic, rounding, comparisons) is
+                           appended only then. */
   int uses_index_enum;  /* a blockless Array#index/#rindex/#find_index was
                            emitted; the small Enumerator wrapper is appended. */
   int uses_time_cmp;    /* a Time comparison with a non-Time operand was
@@ -1935,6 +1939,11 @@ static int cr_map_type(CrGen *g, TyKind t, Buf *b) {
     case TY_STR_STR_HASH:   buf_puts(b, "Hash(String, String)"); return 1;
     case TY_INT_INT_HASH:   buf_puts(b, "Hash(Int64, Int64)"); return 1;
     case TY_INT_STR_HASH:   buf_puts(b, "Hash(Int64, String)"); return 1;
+    /* Ruby's Rational is the emitted SpRational value: mapping it CONCRETE
+       lets a Rational-typed slot, parameter and return type carry it, and
+       makes an unknown name on a Rational receiver a named refusal (the
+       allowlist asks which names the value answers -- cr_rational_operator). */
+    case TY_RATIONAL:       buf_puts(b, "SpRational"); return 1;
     /* A symbol/string-keyed hash with poly values is the common `{a: 1}` /
        `{"x" => 1}` shape: the C backend boxes those values, but Crystal can
        type them concretely from the literal, and treating them as
@@ -17611,6 +17620,23 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       if (c && c[0]) buf_puts(b, c); else buf_puts(b, "0.0");
       return;
     }
+    case NK_RationalNode: {
+      /* Ruby's rational literal (`2/3r`, `1r`): the parser gives the exact
+         num/den text and the analyzer types the node TY_RATIONAL, so the value
+         is the gated SpRational pair. A part the parser flagged `rat_big` is
+         past Int64, which the slot cannot hold: named refusal. */
+      const char *rn = nt_str(g->nt, id, "rat_num");
+      const char *rd = nt_str(g->nt, id, "rat_den");
+      if (nt_int(g->nt, id, "rat_big", 0) != 0) {
+        cr_mark_unsupported(g, id, "a Rational literal with a part past Int64");
+        buf_puts(b, "nil");
+        return;
+      }
+      g->uses_rational = 1;
+      buf_printf(b, "sp_rat_make(%s, %s)", rn && rn[0] ? rn : "0",
+                 rd && rd[0] ? rd : "1");
+      return;
+    }
     case NK_StringNode: {
       const char *s = nt_str(g->nt, id, "content");
       buf_puts(b, "\"");
@@ -21720,9 +21746,159 @@ static void cr_emit_ary_set_fold(CrGen *g, int recv, const char *hlp, int any,
   free(acc.p);
 }
 
+/* The names a SpRational answers itself -- the emitted value defines each one
+   (the arithmetic and comparison names also carry a fall-back overload that
+   answers Ruby's coerce TypeError or comparison ArgumentError). An unknown name
+   on a Rational receiver stays a named refusal, so `**`, `coerce`,
+   `rationalize(eps)` and `pred` are gaps the compiler names, not build errors. */
+static int cr_rational_operator(const char *name) {
+  static const char *const RS[] = {
+    "to_r", "numerator", "denominator", "to_f", "to_i", "to_int", "truncate",
+    "floor", "ceil", "round", "abs", "abs2", "zero?", "-@", "+@", "+", "-", "*",
+    "/", "quo", "fdiv", "div", "==", "===", "!=", "<=>", "<", "<=", ">", ">=",
+    "hash", "eql?", NULL };
+  if (!name) return 0;
+  for (int i = 0; RS[i]; i++)
+    if (sp_streq(RS[i], name)) return 1;
+  return 0;
+}
+
+/* Whether a Rational receiver's operator answers this argument: any kind the
+   value overloads (the fall-back answers Ruby's own error text), except a
+   Bignum, which Ruby computes exactly, and a user object for the operators that
+   would coerce or compare through it (the equality names answer false/nil). */
+static int cr_rat_arg_ok(CrGen *g, const char *name, int arg) {
+  TyKind at;
+  (void)name;
+  at = comp_ntype(g->c, arg);
+  /* A value the emission cannot name exactly -- a Bignum (its value may not fit
+     the Int64 pair), a user object (Ruby coerces it with to_r), a Time, or a
+     kind the analyzer collapsed to poly -- is refused by name rather than
+     reaching a catch-all overload. */
+  if (at == TY_BIGINT || at == TY_TIME || at == TY_POLY || at == TY_UNKNOWN ||
+      ty_is_object(at))
+    return 0;
+  return 1;
+}
+
+/* The symbolic operators the emitter can lift an IMMEDIATE receiver into, by
+   converting that side rather than the rational (which keeps Ruby's operand
+   order for `-`, `/` and the comparisons). */
+static int cr_rat_binop(const char *name) {
+  static const char *const OPS[] = {
+    "+", "-", "*", "/", "==", "===", "!=", "<=>", "<", "<=", ">", ">=", NULL };
+  if (!name) return 0;
+  for (int i = 0; OPS[i]; i++)
+    if (sp_streq(OPS[i], name)) return 1;
+  return 0;
+}
+
+/* Whether a Float literal's EXACT binary value has terms the Int64 pair can
+   hold. Math.frexp gives the significand and the unbiased exponent E and the
+   exact pair is (significand * 2^53) / 2^(53 - E), so the scale is the shift
+   E - 53; the emitted ceiling is |shift| <= 64. `1e-30.to_r` (shift -101) and
+   `1e300.to_r` (shift 940) need Bignum terms, so they are refused by name
+   instead of raising at run time. A float the analyzer typed but did not fold
+   to a literal keeps the run-time guard in sp_rat_f. */
+static int cr_rat_float_node_fits(CrGen *g, int nd) {
+  const char *c;
+  union { double d; unsigned long long u; } bits;
+  int biased, sh;
+  if (nd < 0 || comp_ntype(g->c, nd) != TY_FLOAT) return 1;
+  if (nt_kind(g->nt, nd) != NK_FloatNode) return 1;
+  c = nt_content(g->nt, nd);
+  if (!c || !*c) return 1;
+  bits.d = strtod(c, NULL);
+  if (bits.d == 0) return 1;
+  biased = (int)((bits.u >> 52) & 0x7ff);
+  if (biased == 0x7ff) return 0;             /* Infinity / NaN: FloatDomainError */
+  if (biased == 0) biased = 1;               /* subnormal: the lower bound */
+  sh = (biased - 1023) - 53;
+  return sh <= 64 && sh >= -64;
+}
+
+/* Whether a format argument IS a Rational, or an Array literal holding one
+   (`"%.2f %s" % [1r/3, "x"]`): the argument form Ruby's format takes. */
+static int cr_fmt_arg_rational(CrGen *g, int arg) {
+  if (arg < 0) return 0;
+  if (comp_ntype(g->c, arg) == TY_RATIONAL) return 1;
+  if (nt_kind(g->nt, arg) == NK_ArrayNode) {
+    int n = 0;
+    const int *els = nt_arr(g->nt, arg, "elements", &n);
+    for (int i = 0; i < n; i++)
+      if (comp_ntype(g->c, els[i]) == TY_RATIONAL) return 1;
+  }
+  return 0;
+}
+
+/* Whether `Rational(a, b)`'s arguments are kinds the value coerces. A Bignum
+   part (whose exact value does not fit the Int64 slot), a user object (whose
+   to_int/to_r Ruby would call) or a value the analyzer did not pin is not. */
+static int cr_rat_static_ok(CrGen *g, int a0, int a1) {
+  TyKind t = comp_ntype(g->c, a0);
+  if (t == TY_BIGINT || t == TY_POLY || t == TY_UNKNOWN || ty_is_object(t))
+    return 0;
+  if (!cr_rat_float_node_fits(g, a0) || !cr_rat_float_node_fits(g, a1))
+    return 0;
+  if (a1 < 0) return 1;
+  TyKind u = comp_ntype(g->c, a1);
+  if (u == TY_BIGINT || u == TY_POLY || u == TY_UNKNOWN || u == TY_TIME ||
+      ty_is_object(u))
+    return 0;
+  return 1;
+}
+
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* A rational on the RIGHT of an immediate: Crystal has no coercion protocol,
+     so the left side is lifted into the SpRational value (`1 - r` keeps Ruby's
+     operand order) and a Float left side takes the Float answer Ruby answers.
+     A Bignum left side needs the Bignum rational the slot cannot hold: named. */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      comp_ntype(g->c, argv[0]) == TY_RATIONAL && cr_rat_binop(name)) {
+    TyKind rt = comp_ntype(g->c, recv);
+    const char *on = strcmp(name, "===") == 0 ? "==" : name;
+    g->uses_rational = 1;
+    if (rt == TY_INT) {
+      buf_puts(b, "(sp_rat_i(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ") ");
+      buf_puts(b, on);
+      buf_puts(b, " ");
+      cr_emit_operand(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (rt == TY_FLOAT) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, " ");
+      buf_puts(b, on);
+      buf_puts(b, " (");
+      cr_emit_operand(g, argv[0], b);
+      buf_puts(b, ").to_f)");
+      return 1;
+    }
+    if (rt == TY_BIGINT) {
+      cr_mark_unsupported(g, id, "arithmetic between a Bignum and a Rational "
+                                "(the exact value does not fit the emitted "
+                                "Int64 slot)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    if (rt != TY_RATIONAL) {
+      /* Ruby coerces the left side with `coerce` (or converts the Rational with
+         `to_r`); Crystal has no coercion protocol, so only the immediate kinds
+         the arms above lift are translated. */
+      cr_mark_unsupported(g, id, "arithmetic with a Rational receiver-side "
+                                "operand that is not an Integer or a Float "
+                                "(the emitted Rational is a value with no "
+                                "coercion protocol)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
   /* A `<=>` on a NILABLE receiver with a user-class operand: Ruby answers nil
      for the nil arm and, for the non-nil arm, the receiver class's own `<=>` if
      it has one and otherwise the OPERAND's (rb_invcmp, negated -- nil when that
@@ -22193,6 +22369,17 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
        character Ruby uses; an empty String raises in both (an ArgumentError
        in Ruby, an index error in Crystal, and stdout empty either way).
        Multi-argument forms keep their measured shapes. */
+    if (sp_streq(name, "%") && argc == 1 && block < 0 && recv >= 0 &&
+        nt_kind(g->nt, recv) == NK_StringNode && cr_fmt_arg_rational(g, argv[0])) {
+      /* Ruby converts a Rational per directive (%.2f coerces it to a Float,
+         %d truncates, %s writes `1/3`); Crystal's sprintf raises
+         "Expected a float, not (1/3)". Named rather than guessed. */
+      cr_mark_unsupported(g, id, "a Rational argument to a format directive "
+                                 "(Ruby converts it per directive; Crystal's "
+                                 "sprintf takes a Float)");
+      buf_puts(b, "nil");
+      return 1;
+    }
     if (sp_streq(name, "%") && nt_kind(g->nt, recv) == NK_StringNode &&
         argc == 1 && comp_ntype(g->c, argv[0]) == TY_STRING &&
         cr_fmt_c_index(nt_str(g->nt, recv, "content")) == 1) {
@@ -30569,6 +30756,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
   if (cr_range_count_arg_raise(g, name, recv, argc, argv, b)) return 1;
+  /* A Rational reaching an operator the emitted value has no arm for: the
+     SpRational is a plain struct with no `coerce`, so a `fdiv`, `remainder`,
+     `Matrix`-style multi-argument call or any other message Ruby would answer
+     is refused by name instead of failing inside Crystal's Number. */
+  if (recv >= 0 && comp_ntype(g->c, recv) == TY_RATIONAL &&
+      name && cr_is_binop(name) && argc == 1 &&
+      comp_ntype(g->c, argv[0]) != TY_RATIONAL) {
+    cr_mark_unsupported(g, id, "an arithmetic operator between a Rational and a "
+                              "value the emitted Rational has no arm for "
+                              "(the emitted Rational is a value with no "
+                              "coercion protocol)");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (recv >= 0 && comp_ntype(g->c, recv) == TY_RATIONAL &&
+      name && cr_rat_binop(name) && argc != 1) {
+    cr_mark_unsupported(g, id, "a multi-argument call on a Rational (the "
+                              "emitted Rational implements the two-operand "
+                              "operators only)");
+    buf_puts(b, "nil");
+    return 1;
+  }
   /* A String transform READ on a receiver the emitter spells as a scalar|String
      union (`x = ARGV.size > 0 ? 1 : s` over a mutable String): the union has no
      single Crystal String method, so each form dispatches on the run-time kind
@@ -37092,7 +37301,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       tfn = sp_streq(name, "+") ? "sp_time_add_time" : "sp_time_diff";
     else if (tat == TY_INT || tat == TY_FLOAT || tat == TY_BIGINT)
       tfn = sp_streq(name, "+") ? "sp_time_add_num" : "sp_time_sub_num";
-    else if (tat != TY_POLY && tat != TY_UNKNOWN)
+    else if (tat == TY_RATIONAL) {
+      /* Ruby adds a Rational number of seconds and keeps the exact fraction
+         (`subsec` answers one back); the emitted Time arithmetic takes an Int64
+         or a Float64 only, so this call keeps its named refusal. */
+    } else if (tat != TY_POLY && tat != TY_UNKNOWN)
       tfn = "sp_time_arith_bad";
     if (tfn) {
       g->uses_time_arith = 1;
@@ -37140,6 +37353,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       nt_kind(g->nt, recv) == NK_ConstantReadNode &&
       sp_streq(nt_str(g->nt, recv, "name"), "Time") &&
       (sp_streq(name, "utc") || sp_streq(name, "local") || sp_streq(name, "new"))) {
+    for (int i = 0; i < argc; i++) {
+      if (comp_ntype(g->c, argv[i]) != TY_RATIONAL) continue;
+      /* Ruby's Time fields take a Rational seconds value and `subsec` answers
+         it back exactly; the emitted constructor takes a whole-number or a
+         Float field, so the call keeps a named refusal. */
+      cr_mark_unsupported(g, id, "a Time field given as a Rational (the emitted "
+                                 "Time keeps a whole-number or Float field)");
+      buf_puts(b, "nil");
+      return 1;
+    }
     g->uses_time_ctor = 1;
     buf_printf(b, "sp_time_%s(", sp_streq(name, "utc") ? "utc" : "local");
     for (int i = 0; i < argc; i++) {
@@ -42986,6 +43209,18 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       buf_puts(b, sp_streq(name, "to_i") ? "0_i64" : "0.0");
       return;
     }
+    /* Integer#to_r and Float#to_r answer Ruby's exact rational -- the integer
+       as n/1, the float as its exact binary value. Crystal has neither. */
+    if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
+        sp_streq(name, "to_r") &&
+        (comp_ntype(g->c, recv) == TY_INT || comp_ntype(g->c, recv) == TY_FLOAT) &&
+        cr_rat_float_node_fits(g, recv)) {
+      g->uses_rational = 1;
+      buf_puts(b, comp_ntype(g->c, recv) == TY_FLOAT ? "sp_rat_f(" : "sp_rat_i(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return;
+    }
     /* Ruby's NilClass#rationalize and #to_r answer Rational(0, 1); Crystal's
        Nil has neither. The result is the gated SpRational value (its inspect
        is Ruby's `(0/1)`), built the same way Time#to_r is. */
@@ -43028,6 +43263,40 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       cr_mark_unsupported(g, id,
         "Array#pack / String#unpack1: only a literal format whose directives the "
         "backend implements is translated (pack 'C' 'n' 'U' 'm0', unpack 'C')");
+      buf_puts(b, "nil");
+      return;
+    }
+    /* Kernel#Rational(n, d = 1): Ruby's exact rational constructor. The
+       analyzer types it TY_RATIONAL; the value carries num/den as Int64, keeps
+       the fraction reduced with a positive denominator, and renders Ruby's
+       `(1/2)`. Both arguments go through one runtime helper that reproduces
+       Ruby's coercion (Integer, a Float's EXACT binary value, the String
+       grammar, Symbol, Rational, Time) with Ruby's TypeError, ZeroDivisionError
+       and FloatDomainError texts. A Bignum part, a user object (whose
+       to_int/to_r Ruby would call) or an unpinned value is refused BY NAME. */
+    if (block < 0 && !user_meth && argc >= 1 && argc <= 2 &&
+        sp_streq(name, "Rational") &&
+        (bare || (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+                  sp_streq(nt_str(g->nt, recv, "name"), "Kernel")))) {
+      int rat_kw = 0;
+      int rat_an = nt_ref(g->nt, id, "arguments");
+      if (rat_an >= 0) {
+        int kn = 0;
+        nt_arr(g->nt, rat_an, "keywords", &kn);
+        rat_kw = kn > 0;
+      }
+      if (!rat_kw && cr_rat_static_ok(g, argv[0], argc > 1 ? argv[1] : -1)) {
+        g->uses_rational = 1;
+        buf_puts(b, "sp_rat_v2(");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", ");
+        if (argc > 1) cr_emit_expr(g, argv[1], b); else buf_puts(b, "nil");
+        buf_puts(b, ")");
+        return;
+      }
+      cr_mark_unsupported(g, id,
+        "Kernel#Rational with an argument the rational value cannot coerce "
+        "(a Bignum, a user object, or a value the analyzer did not pin)");
       buf_puts(b, "nil");
       return;
     }
@@ -43306,6 +43575,16 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         Buf probe; memset(&probe, 0, sizeof probe);
         concrete = cr_map_type(g, rt, &probe); free(probe.p);
       }
+      /* A Rational receiver is CONCRETE (the SpRational value), so the
+         allowlist decides which names it answers: the value defines each of
+         cr_rational_operator's, including a fall-back overload that gives
+         Ruby's TypeError/ArgumentError for a foreign operand. A Bignum
+         argument (exact value beyond the slot) and a user object beside an
+         operator that would coerce it are still refused. */
+      if (rt == TY_RATIONAL && block < 0 && cr_rational_operator(name) &&
+          (argc == 0 ||
+           (argc == 1 && cr_rat_arg_ok(g, name, argv[0]))))
+        concrete = 0;
       if (bare || concrete) {
         char why[128];
         snprintf(why, sizeof why, "method '%s' is not in the Crystal subset", name);
@@ -54490,7 +54769,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
      0x/0b/0o prefixes, so the runtime reproduces CRuby's answers and
      messages. Appended only when one of them was emitted. */
   if (g.uses_int_conv || g.uses_float_conv || g.uses_to_i_base ||
-      g.uses_to_f_any || g.uses_to_i_any || g.uses_str_chr_of) {
+      g.uses_to_f_any || g.uses_to_i_any || g.uses_str_chr_of ||
+      g.uses_rational || g.uses_time_rational) {
     cr_prelude_conv_name_def(&g, &b);
     buf_puts(&b,
     "class TypeError < Exception\n"
@@ -57931,24 +58211,271 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n\n");
 
-  if (g.uses_time_rational) buf_puts(&b,
-    "struct SpRational\n"
-    "  getter num : Int64\n"
-    "  getter den : Int64\n"
-    "  def initialize(@num : Int64, @den : Int64)\n"
-    "  end\n"
-    "  def to_s(io : IO) : Nil\n"
-    "    io << @num << '/' << @den\n"
-    "  end\n"
-    "  def inspect(io : IO) : Nil\n"
-    "    io << '(' << @num << '/' << @den << ')'\n"
-    "  end\n"
-    "end\n"
-    "def sp_rat_make(n : Int64, d : Int64) : SpRational\n"
-    "  g = n.abs.gcd(d)\n"
-    "  g = 1_i64 if g == 0\n"
-    "  SpRational.new(n // g, d // g)\n"
-    "end\n"
+  /* Ruby's Rational value. The analyzer types it TY_RATIONAL and the emitter
+     spells it as this Int64 num/den pair, kept reduced with a positive
+     denominator exactly as Ruby's Rational does, so the rendering is Ruby's
+     `1/2` / `(1/2)` and every answer the value gives is the exact rational Ruby
+     gives. `uses_time_rational` (Time#to_r / #subsec) needs only the value and
+     its reducer; `uses_rational` adds Ruby's Rational surface -- the
+     conversions, the three rounding modes, the arithmetic (Int128 intermediates
+     keep a product or quotient of two fractions exact), the comparisons. A
+     value that does not fit the Int64 slot raises RangeError rather than wrap;
+     Ruby answers a Bignum rational there, which the slot cannot hold. */
+  if (g.uses_time_rational || g.uses_rational) {
+    buf_puts(&b,
+      "struct SpRational\n"
+      "  getter num : Int64\n"
+      "  getter den : Int64\n"
+      "  def initialize(@num : Int64, @den : Int64)\n"
+      "  end\n"
+      /* Ruby's normalisation: the sign lands on the numerator, the fraction is
+         reduced by the gcd, and a zero denominator raises. */
+      "  def self.build(n : Int128, d : Int128) : SpRational\n"
+      "    raise DivisionByZeroError.new(\"divided by 0\") if d == 0\n"
+      "    if d < 0\n"
+      "      n = -n\n"
+      "      d = -d\n"
+      "    end\n"
+      "    gg = n.abs.gcd(d)\n"
+      "    gg = 1_i128 if gg == 0\n"
+      "    na = n // gg\n"
+      "    nd = d // gg\n"
+      "    if na > Int64::MAX || na < Int64::MIN || nd > Int64::MAX\n"
+      "      raise RangeError.new(\"rational value does not fit the emitted Int64 slot\")\n"
+      "    end\n"
+      "    SpRational.new(na.to_i64, nd.to_i64)\n"
+      "  end\n"
+      "  def self.pow10(n : Int) : Int64\n"
+      "    p = 1_i64\n"
+      "    n.times { p *= 10 }\n"
+      "    p\n"
+      "  end\n"
+      "  def to_s(io : IO) : Nil\n"
+      "    io << @num << '/' << @den\n"
+      "  end\n"
+      "  def inspect(io : IO) : Nil\n"
+      "    io << '(' << @num << '/' << @den << ')'\n"
+      "  end\n");
+    if (g.uses_rational) buf_puts(&b,
+      "  def to_r : SpRational\n"
+      "    self\n"
+      "  end\n"
+      "  def numerator : Int64\n"
+      "    @num\n"
+      "  end\n"
+      "  def denominator : Int64\n"
+      "    @den\n"
+      "  end\n"
+      "  def to_f : Float64\n"
+      "    @num.to_f64 / @den.to_f64\n"
+      "  end\n"
+      "  def to_i : Int64\n"
+      "    q = @num.abs // @den\n"
+      "    @num < 0 ? -q : q\n"
+      "  end\n"
+      "  def to_int : Int64\n"
+      "    to_i\n"
+      "  end\n"
+      /* Ruby rounds a Rational away from zero at .5 (5/2 -> 3, -5/2 -> -3),
+         which is neither of Float's rounding modes. */
+      "  def self.round_i(n : Int128, d : Int128) : Int64\n"
+      "    s = 1_i128\n"
+      "    if n < 0\n"
+      "      s = -1_i128\n"
+      "      n = -n\n"
+      "    end\n"
+      "    ((2 * n + d) // (2 * d)) * s\n"
+      "  end\n"
+      "  def truncate(nd = 0) : Int64 | SpRational\n"
+      "    return to_i if nd == 0\n"
+      "    raise ArgumentError.new(\"negative argument\") if nd < 0\n"
+      "    s = SpRational.pow10(nd)\n"
+      "    SpRational.build(SpRational.build(@num.to_i128 * s, @den).to_i, s)\n"
+      "  end\n"
+      "  def floor : Int64\n"
+      "    @num // @den\n"
+      "  end\n"
+      "  def floor(nd : Int) : SpRational\n"
+      "    raise ArgumentError.new(\"negative argument\") if nd < 0\n"
+      "    s = SpRational.pow10(nd)\n"
+      "    SpRational.build(SpRational.build(@num.to_i128 * s, @den).floor, s)\n"
+      "  end\n"
+      "  def ceil : Int64\n"
+      "    q = @num // @den\n"
+      "    q += 1 if @num % @den != 0\n"
+      "    q\n"
+      "  end\n"
+      "  def ceil(nd : Int) : SpRational\n"
+      "    raise ArgumentError.new(\"negative argument\") if nd < 0\n"
+      "    s = SpRational.pow10(nd)\n"
+      "    SpRational.build(SpRational.build(@num.to_i128 * s, @den).ceil, s)\n"
+      "  end\n"
+      "  def round(nd = 0) : Int64 | SpRational\n"
+      "    return SpRational.round_i(@num, @den) if nd == 0\n"
+      "    if nd < 0\n"
+      "      s = SpRational.pow10(-nd)\n"
+      "      return SpRational.round_i(@num, @den.to_i128 * s) * s\n"
+      "    end\n"
+      "    s = SpRational.pow10(nd)\n"
+      "    SpRational.build(SpRational.round_i(@num.to_i128 * s, @den), s)\n"
+      "  end\n"
+      "  def abs : SpRational\n"
+      "    @num < 0 ? SpRational.new(-@num, @den) : self\n"
+      "  end\n"
+      "  def abs2 : Int64 | SpRational\n"
+      "    q = SpRational.build(@num.to_i128 * @num, @den.to_i128 * @den)\n"
+      "    q.den == 1 ? q.num : q\n"
+      "  end\n"
+      "  def zero? : Bool\n"
+      "    @num == 0\n"
+      "  end\n"
+      "  def - : SpRational\n"
+      "    SpRational.new(-@num, @den)\n"
+      "  end\n"
+      "  def + : SpRational\n"
+      "    self\n"
+      "  end\n"
+      "  def +(o : SpRational) : SpRational\n"
+      "    SpRational.build(@num.to_i128 * o.den + o.num.to_i128 * @den, @den.to_i128 * o.den)\n"
+      "  end\n"
+      "  def +(o : Int) : SpRational\n"
+      "    SpRational.build(@num + o.to_i128 * @den, @den)\n"
+      "  end\n"
+      "  def +(o : Float) : Float64\n"
+      "    to_f + o\n"
+      "  end\n"
+      "  def -(o : SpRational) : SpRational\n"
+      "    SpRational.build(@num.to_i128 * o.den - o.num.to_i128 * @den, @den.to_i128 * o.den)\n"
+      "  end\n"
+      "  def -(o : Int) : SpRational\n"
+      "    SpRational.build(@num - o.to_i128 * @den, @den)\n"
+      "  end\n"
+      "  def -(o : Float) : Float64\n"
+      "    to_f - o\n"
+      "  end\n"
+      "  def *(o : SpRational) : SpRational\n"
+      "    SpRational.build(@num.to_i128 * o.num, @den.to_i128 * o.den)\n"
+      "  end\n"
+      "  def *(o : Int) : SpRational\n"
+      "    SpRational.build(@num.to_i128 * o, @den)\n"
+      "  end\n"
+      "  def *(o : Float) : Float64\n"
+      "    to_f * o\n"
+      "  end\n"
+      "  def /(o : SpRational) : SpRational\n"
+      "    raise DivisionByZeroError.new(\"divided by 0\") if o.num == 0\n"
+      "    SpRational.build(@num.to_i128 * o.den, @den.to_i128 * o.num)\n"
+      "  end\n"
+      "  def /(o : Int) : SpRational\n"
+      "    raise DivisionByZeroError.new(\"divided by 0\") if o == 0\n"
+      "    SpRational.build(@num, @den.to_i128 * o)\n"
+      "  end\n"
+      "  def /(o : Float) : Float64\n"
+      "    to_f / o\n"
+      "  end\n"
+      "  def quo(o : SpRational | Int) : SpRational\n"
+      "    self / o\n"
+      "  end\n"
+      "  def fdiv(o) : Float64\n"
+      "    to_f / o.to_f\n"
+      "  end\n"
+      "  def div(o : SpRational | Int) : Int64\n"
+      "    (self / o).floor\n"
+      "  end\n"
+      "  def ==(o : SpRational) : Bool\n"
+      "    @num == o.num && @den == o.den\n"
+      "  end\n"
+      "  def ==(o : Int) : Bool\n"
+      "    @den == 1 && @num == o\n"
+      "  end\n"
+      "  def ==(o : Float) : Bool\n"
+      "    to_f == o\n"
+      "  end\n"
+      "  def <=>(o : SpRational) : Int32?\n"
+      "    (@num.to_i128 * o.den) <=> (o.num.to_i128 * @den)\n"
+      "  end\n"
+      "  def <=>(o : Int) : Int32?\n"
+      "    @num.to_i128 <=> (o.to_i128 * @den)\n"
+      "  end\n"
+      "  def <=>(o : Float) : Int32?\n"
+      "    to_f <=> o\n"
+      "  end\n"
+      "  def <(o : SpRational) : Bool\n"
+      "    @num.to_i128 * o.den < o.num.to_i128 * @den\n"
+      "  end\n"
+      "  def <(o : Int) : Bool\n"
+      "    @num.to_i128 < o.to_i128 * @den\n"
+      "  end\n"
+      "  def <(o : Float) : Bool\n"
+      "    to_f < o\n"
+      "  end\n"
+      "  def <=(o : SpRational) : Bool\n"
+      "    @num.to_i128 * o.den <= o.num.to_i128 * @den\n"
+      "  end\n"
+      "  def <=(o : Int) : Bool\n"
+      "    @num.to_i128 <= o.to_i128 * @den\n"
+      "  end\n"
+      "  def <=(o : Float) : Bool\n"
+      "    to_f <= o\n"
+      "  end\n"
+      "  def >(o : SpRational) : Bool\n"
+      "    @num.to_i128 * o.den > o.num.to_i128 * @den\n"
+      "  end\n"
+      "  def >(o : Int) : Bool\n"
+      "    @num.to_i128 > o.to_i128 * @den\n"
+      "  end\n"
+      "  def >(o : Float) : Bool\n"
+      "    to_f > o\n"
+      "  end\n"
+      "  def >=(o : SpRational) : Bool\n"
+      "    @num.to_i128 * o.den >= o.num.to_i128 * @den\n"
+      "  end\n"
+      "  def >=(o : Int) : Bool\n"
+      "    @num.to_i128 >= o.to_i128 * @den\n"
+      "  end\n"
+      "  def >=(o : Float) : Bool\n"
+      "    to_f >= o\n"
+      "  end\n"
+      /* Ruby's fall-back for a foreign operand, per operator: the equality
+         names answer false/nil, arithmetic raises the coerce TypeError and an
+         ordered compare raises the comparison ArgumentError. */
+      "  def ==(o) : Bool\n"
+      "    false\n"
+      "  end\n"
+      "  def <=>(o) : Int32?\n"
+      "    nil\n"
+      "  end\n"
+      "  def +(o) : SpRational\n"
+      "    raise TypeError.new(\"#{sp_rat_cls(o)} can't be coerced into Rational\")\n"
+      "  end\n"
+      "  def -(o) : SpRational\n"
+      "    raise TypeError.new(\"#{sp_rat_cls(o)} can't be coerced into Rational\")\n"
+      "  end\n"
+      "  def *(o) : SpRational\n"
+      "    raise TypeError.new(\"#{sp_rat_cls(o)} can't be coerced into Rational\")\n"
+      "  end\n"
+      "  def /(o) : SpRational\n"
+      "    raise TypeError.new(\"#{sp_rat_cls(o)} can't be coerced into Rational\")\n"
+      "  end\n"
+      "  def <(o) : Bool\n"
+      "    raise ArgumentError.new(\"comparison of Rational with #{sp_rat_cls(o)} failed\")\n"
+      "  end\n"
+      "  def <=(o) : Bool\n"
+      "    raise ArgumentError.new(\"comparison of Rational with #{sp_rat_cls(o)} failed\")\n"
+      "  end\n"
+      "  def >(o) : Bool\n"
+      "    raise ArgumentError.new(\"comparison of Rational with #{sp_rat_cls(o)} failed\")\n"
+      "  end\n"
+      "  def >=(o) : Bool\n"
+      "    raise ArgumentError.new(\"comparison of Rational with #{sp_rat_cls(o)} failed\")\n"
+      "  end\n");
+    buf_puts(&b, "end\n"
+      /* Ruby's Rational(n, d): reduce and normalise through the value's own
+         constructor. Time#to_r and NilClass#to_r are built here too. */
+      "def sp_rat_make(n : Int64, d : Int64) : SpRational\n"
+      "  SpRational.build(n.to_i128, d.to_i128)\n"
+      "end\n");
+    if (g.uses_time_rational) buf_puts(&b,
     "def sp_time_to_r(t : Time) : SpRational\n"
     "  sp_rat_make(t.to_unix.to_i64 * 1000000000_i64 + t.nanosecond.to_i64, 1000000000_i64)\n"
     "end\n"
@@ -57957,6 +58484,197 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return 0_i64 if ns == 0\n"
     "  sp_rat_make(ns, 1000000000_i64)\n"
     "end\n\n");
+
+    /* Kernel#Rational's argument coercion, Ruby's exact answers. */
+    if (g.uses_rational) buf_puts(&b,
+      /* Ruby's class name for the conversion TypeError text (Crystal's own
+         names -- Int64, Array(Int64) -- are not Ruby's). */
+      "def sp_rat_cls(v) : String\n"
+      "  return \"nil\" if v.nil?\n"
+      "  return v.to_s if v.is_a?(Bool)\n"
+      "  n = v.class.name\n"
+      "  b = n.index('(')\n"
+      "  n = n[0, b] if b\n"
+      "  return \"Array\" if n.starts_with?(\"Array\")\n"
+      "  return \"Hash\" if n.starts_with?(\"Hash\")\n"
+      "  return \"Range\" if n.starts_with?(\"Range\")\n"
+      "  return \"Regexp\" if n == \"Regex\"\n"
+      "  return \"Float\" if n == \"Float64\"\n"
+      "  return \"Integer\" if n == \"Int64\" || n == \"Int32\"\n"
+      "  n\n"
+      "end\n"
+      /* Ruby reads a Float as its EXACT binary value: 0.1 is
+         3602879701896397/36028797018963968, not 1/10. frexp gives the
+         significand and exponent; scaling by 2**53 lands on an integer. */
+      "def sp_rat_f(v : Float) : SpRational\n"
+      "  raise FloatDomainError.new(\"NaN\") if v.nan?\n"
+      "  raise FloatDomainError.new(\"Infinity\") if v.infinite? == 1\n"
+      "  raise FloatDomainError.new(\"-Infinity\") if v.infinite? == -1\n"
+      "  return SpRational.build(0, 1) if v == 0\n"
+      "  fr = Math.frexp(v)\n"
+      "  sh = fr[1].to_i64 - 53\n"
+      "  if sh > 64 || sh < -64\n"
+      "    raise RangeError.new(\"float magnitude does not fit the emitted Rational slot\")\n"
+      "  end\n"
+      "  i = (fr[0] * 9007199254740992.0).to_i64\n"
+      "  if sh >= 0\n"
+      "    SpRational.build(i.to_i128 << sh, 1_i128)\n"
+      "  else\n"
+      "    SpRational.build(i.to_i128, 1_i128 << -sh)\n"
+      "  end\n"
+      "end\n"
+      "def sp_rat_i(n : Int) : SpRational\n"
+      "  SpRational.build(n.to_i128, 1_i128)\n"
+      "end\n"
+      "def sp_rat_digits(s : String) : Int128\n"
+      "  v = 0_i128\n"
+      "  s.each_char { |ch| v = v * 10 + (ch.ord - '0'.ord) }\n"
+      "  v\n"
+      "end\n"
+      /* Ruby's Kernel#Rational(String): an optional sign, `n/d`, or a decimal
+         with an optional exponent, underscores between digits allowed and
+         surrounding whitespace trimmed. Anything else is the convert()
+         ArgumentError; a denominator may not carry a sign. */
+      "def sp_rat_s(str : String) : SpRational\n"
+      "  bad = ArgumentError.new(\"invalid value for convert(): #{str.inspect}\")\n"
+      "  t = str.strip\n"
+      "  i = 0\n"
+      "  sign = 1_i128\n"
+      "  if i < t.size && (t[i] == '+' || t[i] == '-')\n"
+      "    sign = -1_i128 if t[i] == '-'\n"
+      "    i += 1\n"
+      "  end\n"
+      "  ip = \"\"\n"
+      "  while i < t.size && (t[i].ascii_digit? || t[i] == '_')\n"
+      "    ip += t[i] if t[i] != '_'\n"
+      "    i += 1\n"
+      "  end\n"
+      "  fp = \"\"\n"
+      "  dot = false\n"
+      "  if i < t.size && t[i] == '.'\n"
+      "    dot = true\n"
+      "    i += 1\n"
+      "    while i < t.size && (t[i].ascii_digit? || t[i] == '_')\n"
+      "      fp += t[i] if t[i] != '_'\n"
+      "      i += 1\n"
+      "    end\n"
+      "  end\n"
+      "  return SpRational.build(0, 1) if ip.empty? && fp.empty? && dot\n"
+      "  raise bad if ip.empty? && fp.empty?\n"
+      "  if ip.size + fp.size > 30\n"
+      "    raise RangeError.new(\"rational value does not fit the emitted Int64 slot\")\n"
+      "  end\n"
+      "  num = sp_rat_digits(ip + fp)\n"
+      "  if i < t.size && t[i] == '/'\n"
+      "    i += 1\n"
+      "    dp = \"\"\n"
+      "    while i < t.size && (t[i].ascii_digit? || t[i] == '_')\n"
+      "      dp += t[i] if t[i] != '_'\n"
+      "      i += 1\n"
+      "    end\n"
+      "    raise bad if dp.empty? || i != t.size || dp.size > 30\n"
+      "    den = sp_rat_digits(dp)\n"
+      "    fp.size.times { den *= 10 }\n"
+      "    return SpRational.build(sign * num, den)\n"
+      "  end\n"
+      "  k = -fp.size\n"
+      "  if i < t.size && (t[i] == 'e' || t[i] == 'E')\n"
+      "    save = i\n"
+      "    i += 1\n"
+      "    es = 1\n"
+      "    if i < t.size && (t[i] == '+' || t[i] == '-')\n"
+      "      es = -1 if t[i] == '-'\n"
+      "      i += 1\n"
+      "    end\n"
+      "    ep = \"\"\n"
+      "    while i < t.size && t[i].ascii_digit?\n"
+      "      ep += t[i]\n"
+      "      i += 1\n"
+      "    end\n"
+      "    if ep.empty?\n"
+      "      i = save\n"
+      "    else\n"
+      "      k += es * ep.to_i64\n"
+      "    end\n"
+      "  end\n"
+      "  raise bad if i != t.size\n"
+      "  if k > 30 || k < -30\n"
+      "    raise RangeError.new(\"rational value does not fit the emitted Int64 slot\")\n"
+      "  end\n"
+      "  den = 1_i128\n"
+      "  while k > 0\n"
+      "    num *= 10\n"
+      "    k -= 1\n"
+      "  end\n"
+      "  while k < 0\n"
+      "    den *= 10\n"
+      "    k += 1\n"
+      "  end\n"
+      "  SpRational.build(sign * num, den)\n"
+      "end\n"
+      /* Ruby's coercion: Integer, Float, String, Symbol, Rational and Time (the
+         last only as the first argument) become rationals; anything else raises
+         TypeError with Ruby's text. A Bignum or a user object's to_int/to_r is
+         refused at compile time (cr_rat_static_ok). */
+      "def sp_rat_one(v, t_ok : Bool) : SpRational\n"
+      "  case v\n"
+      "  when Int then SpRational.build(v.to_i128, 1_i128)\n"
+      "  when Float then sp_rat_f(v)\n"
+      "  when String then sp_rat_s(v)\n"
+      "  when Symbol then sp_rat_s(v.to_s)\n"
+      "  when SpRational then v\n"
+      "  when Time\n"
+      "    raise TypeError.new(\"can't convert Time into Rational\") unless t_ok\n"
+      "    sp_time_to_r(v)\n"
+      "  when Nil then raise TypeError.new(\"can't convert nil into Rational\")\n"
+      "  when Bool then raise TypeError.new(\"can't convert #{v} into Rational\")\n"
+      "  else raise TypeError.new(\"can't convert #{sp_rat_cls(v)} into Rational\")\n"
+      "  end\n"
+      "end\n"
+      "def sp_rat_v2(a, b) : SpRational\n"
+      "  x = sp_rat_one(a, true)\n"
+      "  return x if b.nil?\n"
+      "  x / sp_rat_one(b, false)\n"
+      "end\n"
+      /* Ruby's Rational comparison against an unrelated kind is nil, and
+         `Rational <=> nil` is nil too. The cross-kind compares use the value's
+         own Int64 pair against the other side's (Float cross-multiplied, the
+         String/Symbol grammar converted), so no coercion protocol is needed. */
+      "def sp_rat_cmp(a, b) : Int32?\n"
+      "  x = sp_rat_one(a, true)\n"
+      "  return nil if b.nil?\n"
+      "  case b\n"
+      "  when Int then x <=> b\n"
+      "  when Float\n"
+      "    xl = x.to_f\n"
+      "    xl < b ? -1 : xl > b ? 1 : 0\n"
+      "  when Float32\n"
+      "    xl = x.to_f\n"
+      "    xl < b ? -1 : xl > b ? 1 : 0\n"
+      "  when SpRational then x <=> b\n"
+      "  when String, Symbol\n"
+      "    x <=> sp_rat_s(b.to_s)\n"
+      "  else nil\n"
+      "  end\n"
+      "end\n"
+      "def sp_rat_eq(a, b) : Bool\n"
+      "  c = sp_rat_cmp(a, b)\n"
+      "  c.nil? ? false : c == 0\n"
+      "end\n"
+      "def sp_rat_op(a, b, op : String)\n"
+      "  case op\n"
+      "  when \"<=>\" then sp_rat_cmp(a, b)\n"
+      "  when \"==\" then sp_rat_eq(a, b)\n"
+      "  when \"!=\" then !sp_rat_eq(a, b)\n"
+      "  when \"===\" then sp_rat_eq(a, b)\n"
+      "  else\n"
+      "    c = sp_rat_cmp(a, b)\n"
+      "    return nil if c.nil?\n"
+      "    op == \"<\" ? c == -1 : op == \"<=\" ? c <= 0 :\n"
+      "    op == \">\" ? c == 1 : c >= 0\n"
+      "  end\n"
+      "end\n\n");
+  }
 
   cr_prelude_puts_recv_name(&g, &b, g.uses_time_surface,
     "def sp_time_round(t : Time, n : Int, mode : Int) : Time\n"

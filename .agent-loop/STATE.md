@@ -2,7 +2,27 @@
 
 claim: pass=2181 diff=34 exitdiff=2 buildfail=93 refused=6849 measured=20261121-141553
 
-Last updated: 2026-11-21 (**probe n34 -- the exception-catch mapping measured at
+Last updated: 2026-11-22 (**phase n36 -- the Rational value model: 7
+REFUSED→PASS, 1 REFUSED→DIFF, 12 exposures, 0 PASS lost**). Item 1 of the
+handoff, implemented as the census sized it: `TY_RATIONAL` maps to a CONCRETE
+`SpRational` value, the struct grew to Ruby's full surface (Int128 `build` with
+sign normalisation, gcd reduction, `divided by 0` and a RangeError past the Int64
+slot; the exact Float pair; the strict String parse; the coercions; the readers;
+the Mixed-number operators with Ruby's coerce/comparison errors), and both seams
+land (`Kernel#Rational(...)` through `sp_rat_v2` and `NK_RationalNode` through
+`sp_rat_make`) with `cr_rational_operator` letting a Rational receiver's own
+surface through the allowlist. Manifest delta exactly 24 programs, all re-run:
+**7 REFUSED→PASS** (`int_case_eq_rational`, `issue_2918`, `issue_3186`,
+`nil_to_r_rational`, `rational_ctor_exact`, `rational_reduce_wide_and_min`,
+`typed_array_include_rational_reopen_float`), **1 REFUSED→DIFF**
+(`issue_3308_mixed_fold_seed`; its inventory row is OWED at the next adoption --
+family `coercion`, structural: the fold's Integer accumulator reaches
+`sp_mul_any`, which has no Rational arm), 12 REFUSED→BUILDFAIL exposures at each
+program's next seam, 4 held PASS, 0 PASS lost. Manifest 2,329 emitted / 6,830
+refused. HEAD expects **PASS 2,188 / DIFF 35 / EXITDIFF 2 / BUILDFAIL 104 /
+REFUSED 6,830**. See `experiments/2026-11-22-rational-value-model.md`.
+
+Previous entry: 2026-11-21 (**probe n34 -- the exception-catch mapping measured at
 HEAD and PARKED; no source change**): the 166 corpus programs whose only emitter
 obstacle is `the exception class 'X' has no Crystal equivalent to catch` were
 emitted with the refusal switched off and run against CRuby: **16 PASS / 38 DIFF /
@@ -4702,20 +4722,45 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 ## NEXT
-  Status: RUNNING -- the ledger is CURRENT and no emitter change landed at n35.
-  `src/codegen_crystal.c` is byte-identical to `d00dc9560` (n35 is a measurement
-  turn), so the adopted baseline is still the DELTA run `20261121-141553` (head
-  `9fcd290a8`, 9,159 programs): `test/crystal_corpus_baseline.txt` reads
-  **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,849**. n33 landed
-  after it and moves ONE program, so HEAD reads **PASS 2,181 / DIFF 34 / EXITDIFF 2
-  / BUILDFAIL 92 / REFUSED 6,850** (`crystal_emission_manifest.sh generate` at this
-  HEAD: 2,309 emitted / 6,850 refused, and 2,309 = 2,181 + 34 + 2 + 92 exactly), so
-  the driver's next run may be a DELTA that re-measures only
-  `test_dup_untyped_index_write_shape`. The FULL backstop is due by 2026-11-28
-  (last full `20261121-030624`). Inventory clean at 34 rows (28 structural,
-  6 environmental, **0 fixable**); `crystal_status.sh --check` PASSes at the
-  `measured=20261121-141553` stamp; gate green at n34 (agree=130 refuse=17
-  diverge=0).
+  Status: RUNNING -- n36 landed an EMITTER change (the Rational value model, 7
+  REFUSED→PASS), so the adopted baseline is still the DELTA run
+  `20261121-141553` (head `9fcd290a8`, 9,159 programs) and now LAGS HEAD by 21
+  programs: `test/crystal_corpus_baseline.txt` reads **PASS 2,181 / DIFF 34 /
+  EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,849**, while HEAD expects **PASS 2,188 /
+  DIFF 35 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830** (`crystal_emission_
+  manifest.sh generate` at this HEAD: 2,329 emitted / 6,830 refused, and 2,329 =
+  2,188 + 35 + 2 + 104 exactly). The driver's next run may be a DELTA: the 24
+  changed programs are the only ones whose cache key moved, and the manifest
+  delta IS the no-regression proof for everything outside them (0 PASS lost, 4
+  held PASS on the four re-emitted programs). **One inventory row is OWED at that
+  adoption**: `test_issue_3308_mixed_fold_seed` (family `coercion`, structural --
+  the fold's Integer accumulator reaches `sp_mul_any`, which has no Rational arm;
+  the boxed/poly numeric dispatch this slice skips). The FULL backstop is due by
+  2026-11-28 (last full `20261121-030624`). Inventory still reads 34 rows until
+  that adoption (28 structural, 6 environmental, **0 fixable**);
+  `crystal_status.sh --check` PASSes at the `measured=20261121-141553` stamp;
+  gate green at n36 (agree=130 refuse=17 diverge=0).
+
+  Item 1 progress (the Rational rung): the VALUE and BOTH SEAMS landed at n36 --
+  see the header and `experiments/2026-11-22-rational-value-model.md`. Of the 44
+  sole-obstacle programs the census named, 7 are now PASS, 1 is the owed DIFF,
+  and 12 advanced to their next (unrelated) seam. What is LEFT of the bucket is
+  the census's own skip list, in this order of measured cost:
+    - **`sp_mul_any` / `sp_add_any` with a Rational operand** (the owed DIFF's
+        fix, and the fold shape generally): the boxed/poly numeric helpers have
+        no Rational arm. Measure how many of the 12 exposures reach a fold
+        (`inject`/`sum`) before taking it.
+    - `divmod`/`modulo`/`remainder` on a Rational receiver (a `SpRational` arm
+        each, Ruby's floor-division signs).
+    - `rationalize(eps)` and `Time.at(…, Rational)` (the two "merely wears the
+        word" members of the census).
+    - a Rational `#<=>` inside a sort/min/max block (the comparator seam).
+  Do NOT re-do the value or the seams; they are landed and measured.
+
+  Pre-n36 status (kept for the record): the ledger was CURRENT and no emitter
+  change had landed at n35 -- `src/codegen_crystal.c` was byte-identical to
+  `d00dc9560`, the adopted baseline was the DELTA run `20261121-141553`, and HEAD
+  then read **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,850**.
 
   Item 1 -- **the Rational rung: one value, TWO emission seams.** n35 measured the
   bucket straight from the sources (`.agent-loop/experiments/

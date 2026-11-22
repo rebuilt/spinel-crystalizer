@@ -26909,3 +26909,30 @@ raise site — real work, but not the blocker the framing claimed.
 unchanged at **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED
 6,850**; `crystal_status.sh --check` PASSes at the `measured=20261121-141553`
 stamp. Details: `.agent-loop/experiments/2026-11-21-rational-obstacle-census.md`.
+
+Phase n36 lands the Rational value model the n35 census sized. `TY_RATIONAL`
+now maps to a CONCRETE `SpRational` value (not a boxed `SpValue`), so a
+Rational-typed slot, parameter and return carry it and an unknown name on a
+Rational receiver stays a named refusal. The gated struct grew from the Time
+helper into Ruby's surface: `self.build(n : Int128, d : Int128)` normalises the
+sign, reduces by the gcd, raises `divided by 0`, and refuses (RangeError) a
+reduced term past the Int64 slot — the Int128 intermediate is what keeps a cross
+product past 2**64 exact; plus the exact Float pair (frexp), the strict String
+parse, the Integer/Symbol/nil coercions with Ruby's own TypeError text, the
+readers (`to_s`/`inspect`/`numerator`/`denominator`/`to_r`/`to_f`/`to_i`/
+`to_int`/`truncate`/`floor`/`ceil`/`round`/`abs`/`abs2`/`zero?`) and the
+Mixed-number operators with Ruby's coerce/comparison errors. Both emission
+seams land: the `Kernel#Rational(...)` call arm (`sp_rat_v2`, refusing a Bignum
+part, a user object, a poly value or a Float literal whose exact pair needs a
+shift past 64) and `NK_RationalNode` (`2/3r`, `1r` → `sp_rat_make`), with
+`cr_rational_operator` letting the receiver's surface through the allowlist.
+The manifest delta is exactly 24 programs, all re-run: **7 REFUSED→PASS**
+(`int_case_eq_rational`, `issue_2918`, `issue_3186`, `nil_to_r_rational`,
+`rational_ctor_exact`, `rational_reduce_wide_and_min`,
+`typed_array_include_rational_reopen_float`), 1 REFUSED→DIFF
+(`issue_3308_mixed_fold_seed` — row OWED at the next adoption: the fold's
+Integer accumulator reaches `sp_mul_any`, which has no Rational arm), 12
+REFUSED→BUILDFAIL exposures at each program's next seam, 4 held PASS, 0 PASS
+lost. HEAD expects **PASS 2,188 / DIFF 35 / EXITDIFF 2 / BUILDFAIL 104 /
+REFUSED 6,830** (manifest 2,329 emitted). See
+`experiments/2026-11-22-rational-value-model.md`.
