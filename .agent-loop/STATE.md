@@ -4702,13 +4702,18 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 	ASSIGNED (cheapest first):
 
-	(1) the **exception-catch mapping**, whose refusal may now be STALE in its
-	largest class -- 93 sole-obstacle programs name it, and the refusal's own reason
-	says the emitter "builds that class at its own raise sites" but cannot map a
-	builtin's raise. Since then iteration 519 landed the gated `SpNamedError` (a
-	mapped builtin raise carries Ruby's name), 793 the raise-class-value chain, and
-	908 the binop kind dispatch, so the raise side may already answer Ruby's class
-	everywhere these programs look. Probe it before designing anything
+	(1) the **exception-catch mapping** -- 93 sole-obstacle programs name it. Its
+	refusal is NOT stale: measured this turn (`/tmp/opencode/exp/n29/e1.rb`..`e4.rb`,
+	`experiments/2026-11-21-exception-catch-clause-probe.md`), the gate ACCEPTS a
+	`rescue KeyError` clause (`unsupported=0`) and refuses `rescue NoMethodError`,
+	`rescue TypeError` and `rescue NameError` at their own line, while CRuby answers
+	the clause's own class in every case -- so the raise side's NAME is right and the
+	wall is the CATCH side of a builtin-raise class. The probe also exposed one
+	unrelated emitter seam: `[{"a"=>1}].each { |h| h.fetch("b") }` emits
+	`sp_arr_fetch(h, "b")` for a Hash-typed block parameter (`Hash(String, Int64)`
+	against `Array(T)`) -- a BUILDFAIL, but ZERO corpus build logs at this run carry
+	that error, so it is a bug to note, not a cluster to work. Probe the mapping
+	before designing anything
 	(`src/codegen_crystal.c` 14377-14400, `cr_exception_name` /
 	`cr_exc_declared_class`): hand-patch two or three of the 93 emitted programs
 	(`bin/spinel --target crystal -S test/X.rb > x.cr`) to catch what the clause
