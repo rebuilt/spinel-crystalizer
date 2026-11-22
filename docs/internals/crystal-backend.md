@@ -27011,3 +27011,46 @@ names (`Char#ascii_number?` in n36's String-parse helper, `SpRational.self.zero`
 Crystal's `Enumerable#sum` seed, the bare `Rational` class name), and behind them the
 native-operator, emitted-union-dispatch and boxed-value rungs `.agent-loop/STATE.md`'s
 `## NEXT` names.
+
+## Phase n38 (2026-11-22): the Rational rung's three one-line seams (+4 PASS)
+
+n37's first-error table names three of the twelve n36 exposures as single-line
+defects, each measured at HEAD before being touched. `Char#ascii_digit?` is not
+a method in this Crystal (`Char#digit?` is not either), and n36's `sp_rat_s`
+String-parse helper calls it at four sites, so EVERY program that parses a
+Rational out of a String was a build error; `Char#ascii_number?` is the
+ASCII-digit predicate Ruby's parse wants (probed false for a non-ASCII digit).
+`Enumerable#sum` seeds itself through `additive_identity(Reflect(T))`, which
+falls back to `T.zero`, so an `Array(SpRational)#sum` needed
+`SpRational.self.zero` to exist at all; measured first, as the handoff required,
+that Ruby's `[].sum` is the Integer `0` where Crystal's is `T.zero` — every
+`sum` receiver in the corpus's Rational family is a non-empty literal, so the
+`(0/1)` seed never surfaces and the empty receiver stays a recorded latent gap
+(no program that builds today calls `Array(SpRational)#sum`; both were BUILDFAIL
+for exactly that reason, so no baselined PASS can move). The `undefined constant
+Rational` is the `is_a?`/`kind_of?`/`instance_of?` fold emitting a builtin
+constant "as-is": the node that asks is `def ==(o) = o.is_a?(Rational) ? false :
+super`, not an `include?` argument, and the emitted type for Ruby's Rational IS
+`SpRational` — a reopened `class Rational` is emitted INTO `struct SpRational` —
+so the fold spells `SpRational` and asks for the struct under `uses_rational`,
+the shape the `Regexp`→`Regex` arm beside it already uses.
+
+The second seam ships paired with a third: with `self.zero` alone
+`rational_to_i_from_sum` builds and then CRASHES, because `r = [R(7,2)].sum()`
+is poly and `r.to_i` reaches the generic `sp_to_i_any`'s raise — a worse answer
+than the build error it replaces. `sp_to_i_any(x : SpRational)` and
+`sp_to_f_any(x : SpRational)` therefore land as gated overloads in exactly the
+form `uses_to_i_time`/`uses_to_f_time` already use for `Time`, gated on
+`uses_to_i_any && uses_rational` / `uses_to_f_any && uses_rational` so every
+other program's helper text is untouched.
+
+The manifest delta is exactly **20 programs**, every one a `uses_rational`
+program (the `self.zero` reader lives in that block), 12 BUILDFAIL + 8 PASS at
+the adopted baseline. A 20-program run of just that delta: **4 BUILDFAIL→PASS**
+(`issue_3159`, `kernel_rational_string_zerodenom`, `rational_to_i_from_sum`,
+`typed_array_include_reopened_eq`), the 8 baselined PASSes held, no new DIFF, no
+refusal moved. The remaining eight re-emitted and name the SAME first error
+under `crystal build --no-codegen` as in n37's table. HEAD expects **PASS 2,193
+/ DIFF 34 / EXITDIFF 2 / BUILDFAIL 100 / REFUSED 6,830** (manifest 2,329
+emitted, unchanged). No DIFF moves, so the inventory is clean at its 34 rows.
+See `experiments/2026-11-22-rational-one-line-seams.md`.

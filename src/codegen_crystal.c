@@ -37806,6 +37806,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         buf_puts(b, ".is_a?(Regex))");
         return 1;
       }
+      /* Ruby's Rational IS the emitted SpRational struct -- a reopened
+         `class Rational` is emitted INTO it -- and the constant name the test
+         reads is the Ruby one, so `is_a?(Rational)` asked for a constant no
+         emitted program declares. The struct is emitted for the test itself. */
+      if (cn && sp_streq(cn, "Rational")) {
+        g->uses_rational = 1;
+        buf_puts(b, "(");
+        cr_emit_recv_nilok(g, recv, b);
+        buf_puts(b, ".is_a?(SpRational))");
+        return 1;
+      }
       int ci = cn ? comp_class_index(g->c, cn) : -1;
       if (ci >= 0 && comp_class_is_module(g->c, &g->c->classes[ci])) bad = 1;
       const char *why = (ci < 0 && cn) ? cr_missing_const(NULL, cn) : NULL;
@@ -51623,6 +51634,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_to_f_any(x : Time) : Float64\n"
     "  ((x.to_unix.to_i128 * 1_000_000_000_i128) + x.nanosecond.to_i128).to_f64 / 1_000_000_000.0\n"
     "end\n");
+  /* The same overload shape for a poly receiver that is a rational: an
+     unseeded `sum` or `inject` answers a value the analyzer types poly, so its
+     to_i/to_f reach the generic arm above, which names the method instead.
+     Gated on the Rational family so every other program's helper is unchanged. */
+  if (g.uses_to_i_any && g.uses_rational) buf_puts(&b,
+    "def sp_to_i_any(x : SpRational) : Int64\n"
+    "  x.to_i\n"
+    "end\n");
+  if (g.uses_to_f_any && g.uses_rational) buf_puts(&b,
+    "def sp_to_f_any(x : SpRational) : Float64\n"
+    "  x.to_f\n"
+    "end\n");
 
   /* step on a poly/union receiver. Appended only when used. */
   if (g.uses_hash_reader_guard && !g.uses_add_any && !g.uses_str_plus)
@@ -58309,6 +58332,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "    io << '(' << @num << '/' << @den << ')'\n"
       "  end\n");
     if (g.uses_rational) buf_puts(&b,
+      /* Crystal's Enumerable#sum seeds itself with `T.zero` (enumerable.cr
+         routes an unseeded sum through additive_identity), so an Array of
+         rationals needs the class reader to exist at all. Ruby seeds with the
+         Integer 0, which answers the same value for every non-empty receiver;
+         an EMPTY one is the recorded gap (Ruby 0, this (0/1)). */
+      "  def self.zero : SpRational\n"
+      "    SpRational.build(0, 1)\n"
+      "  end\n"
       "  def to_r : SpRational\n"
       "    self\n"
       "  end\n"
@@ -58597,7 +58628,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "    i += 1\n"
       "  end\n"
       "  ip = \"\"\n"
-      "  while i < t.size && (t[i].ascii_digit? || t[i] == '_')\n"
+      "  while i < t.size && (t[i].ascii_number? || t[i] == '_')\n"
       "    ip += t[i] if t[i] != '_'\n"
       "    i += 1\n"
       "  end\n"
@@ -58606,7 +58637,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  if i < t.size && t[i] == '.'\n"
       "    dot = true\n"
       "    i += 1\n"
-      "    while i < t.size && (t[i].ascii_digit? || t[i] == '_')\n"
+      "    while i < t.size && (t[i].ascii_number? || t[i] == '_')\n"
       "      fp += t[i] if t[i] != '_'\n"
       "      i += 1\n"
       "    end\n"
@@ -58620,7 +58651,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  if i < t.size && t[i] == '/'\n"
       "    i += 1\n"
       "    dp = \"\"\n"
-      "    while i < t.size && (t[i].ascii_digit? || t[i] == '_')\n"
+      "    while i < t.size && (t[i].ascii_number? || t[i] == '_')\n"
       "      dp += t[i] if t[i] != '_'\n"
       "      i += 1\n"
       "    end\n"
@@ -58639,7 +58670,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "      i += 1\n"
       "    end\n"
       "    ep = \"\"\n"
-      "    while i < t.size && t[i].ascii_digit?\n"
+      "    while i < t.size && t[i].ascii_number?\n"
       "      ep += t[i]\n"
       "      i += 1\n"
       "    end\n"

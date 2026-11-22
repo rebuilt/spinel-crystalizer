@@ -4757,84 +4757,72 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 ## NEXT
-  Status: RUNNING -- the ADOPTION landed: `test/crystal_corpus_baseline.txt` now
-  names the DELTA run `20261122-142215` (head `d2c78759d`, `dirty=0`, 9,159
-  programs, Crystal 1.19.1, ruby 4.0.9) at **PASS 2,189 / DIFF 34 / EXITDIFF 2 /
-  BUILDFAIL 104 / REFUSED 6,830**, 0 regressions, 21 rewritten status rows, and
-  `.agent-loop/ADOPT` is gone. **HEAD equals the adopted run**: no emitter change
-  is pending, the manifest is untouched (2,329 emitted = 2,189 + 34 + 2 + 104),
-  the inventory is clean at 34 rows (28 structural, 6 environmental, 0 fixable,
-  **no row owed**), and `crystal_status.sh --check` reads this adoption's
-  `measured=20261122-142215` stamp. The FULL backstop is due by 2026-11-28 (last
-  full `20261121-030624`); the driver may keep running DELTAs until then. Gate
-  green at this HEAD (agree=130 refuse=17 diverge=0).
+  Status: RUNNING -- phase n38 landed (the Rational rung's one-line seams: the
+  `Char#ascii_number?` fix, `SpRational.self.zero`, the `is_a?(Rational)` fold,
+  plus the paired `sp_to_i_any`/`sp_to_f_any` SpRational overloads): **4
+  BUILDFAIL→PASS**, manifest delta exactly the 20 `uses_rational` programs, all
+  20 re-run, 8 baselined PASSes held, no new DIFF, no refusal moved. The ledger is
+  NOT re-baselined (no corpus run this turn), so the claim line still names the
+  adopted delta `20261122-142215` at **PASS 2,189 / DIFF 34 / EXITDIFF 2 /
+  BUILDFAIL 104 / REFUSED 6,830**; **the next run measures HEAD at PASS 2,193 /
+  DIFF 34 / EXITDIFF 2 / BUILDFAIL 100 / REFUSED 6,830** (manifest 2,329 emitted).
+  The inventory stays clean at 34 rows (28 structural, 6 environmental, 0 fixable,
+  **no row owed**) and `crystal_status.sh --check` passes. The FULL backstop is
+  due by 2026-11-28 (last full `20261121-030624`, 36h old at this commit). Gate
+  green at this HEAD: agree=130 refuse=17 diverge=0, reject/manifest/inventory ok.
 
-  Item 1 -- **the Rational rung, third slice: the three ONE-LINE seams n37's
-  first-error table names.** That experiment note carries the full table of the
-  twelve n36 exposures (how to reproduce it: emit with
-  `bin/spinel --target crystal -S t.rb > t.cr`, then
-  `crystal build --no-codegen t.cr` -- semantic analysis only, the same first
-  error, ~5x faster than a real build). Take them in this order:
-    (a) `Char#ascii_digit?` DOES NOT EXIST in this Crystal (n37 probed:
-        `Char#digit?` neither; `Char#ascii_number?` answers `true` for `"7"[0]`).
-        n36's Rational String-parse helper calls it at FOUR sites --
-        `src/codegen_crystal.c:58600`, `:58609`, `:58623`, `:58642` -- so EVERY
-        program that parses a Rational out of a String is a build error today
-        (`test_kernel_rational_string_zerodenom` is one; more hide behind it).
-        The helper lives in the `uses_rational` block, so every Rational program
-        re-emits: re-run the whole `*rational*`/`*to_r*` family as a subset
-        (the census recipe is in
-        `experiments/2026-11-21-rational-obstacle-census.md`, ~1 minute) and
-        keep every baselined PASS.
-    (b) `undefined method 'zero' for SpRational.class` -- Crystal's
-        `Enumerable#sum` seeds itself with `T.zero`
-        (`enumerable.cr:1802`), so an `Array(SpRational)#sum` needs
-        `SpRational.self.zero`. TWO programs name it as their first error
-        (`test_issue_3159`, `test_rational_to_i_from_sum`). MEASURE FIRST what
-        Ruby answers for an EMPTY receiver: `[].sum` is the Integer `0` while
-        Crystal's `Array(T)#sum` answers `T.zero`, so a `(0/1)` seed DIFFs on an
-        empty sum -- emit `self.zero` only once no corpus program reaches that
-        shape, else pair it with the Ruby-faithful `sum` the note names.
-    (c) `undefined constant Rational` -- `test_typed_array_include_reopened_eq`
-        emits the bare Ruby class name where the emitted type is `SpRational`.
-        Find WHICH node asks (an `include?` argument? an `is_a?`/class-value
-        fold?) before widening the name table: `cr_core_class_name` and the
-        `SpClassName` shim know the container names, not `Rational`.
-  Then the bigger Rational seams, in the table's order: `Int64#+`/`#/` beside an
-  SpRational operand at a NATIVE operator site (`int_step_rational`,
-  `poly_rational_arithmetic` -- the emitter picks Crystal's native operator for
-  two numeric analyzer kinds and `SpRational`'s operators are receiver-side, so
-  the non-commutative ones need a helper with Ruby's Mixed coercion); the
-  `(Int64 | SpRational)` union method dispatch (`issue_2934` -- the parked
-  emitted-union-member gap); `sp_box` with an SpRational (`coerce_factory_and_explicit_call`
-  -- the parked boxed-container model, do NOT grow `SpValue.raw` as a side
-  project); `clamp` (`issue_3233`) and `step` (`rational_step`) on the value;
-  `can't use Int in unions yet` in a type annotation (`rational_div_family`);
-  and n36's skip list -- `divmod`/`modulo`/`remainder`, `rationalize(eps)`,
-  `Time.at(…, Rational)`, a Rational `<=>` inside a sort block.
+  Item 1 -- **the Rational rung's operator-operand seam: a native arithmetic
+  operator whose NON-receiver operand is an SpRational.** Two programs name it as
+  their first error (n37's table, re-verified at this HEAD):
+  `test_int_step_rational` (`expected argument #1 to 'Int64#+' … not SpRational`)
+  and `test_poly_rational_arithmetic` (`… 'Int64#/' … not SpRational`). The
+  emitter picks Crystal's NATIVE operator when both analyzer kinds are numeric,
+  and `SpRational`'s operators are receiver-side, so `r + 1` compiles and
+  `1 + r` does not -- the non-commutative ones (`-`, `/`) additionally need
+  Ruby's Mixed coercion (a Rational with a Float answers a Float; a Rational with
+  anything else raises TypeError with Ruby's text). Probe in this order, cheap
+  first: (i) `ruby -e` the surface you intend to emit (`1 + Rational(2,3)`,
+  `1 - r`, `1.0 - r`, `1 / r`, `1 % r`, and the reverse order) so the answer
+  AND the error class/text come from the oracle; (ii) hand-patch the two emitted
+  `.cr` files with the smallest helper that reproduces it and RUN them
+  byte-identical before touching C; (iii) only then add the emitter arm, gated on
+  an SpRational operand so no other program's operator text changes (n38's
+  `&& uses_rational` gate is the model for keeping the delta in the family).
+  Expect +2 PASS. Do NOT grow `SpValue.raw` while you are there.
 
-  Item 2 (only when item 1 dies at its arithmetic surface, and NOT sellable as a
-  PASS item) -- the receiver-name arms: `sp_ljust_s`/`sp_rjust_s`/`sp_center_s`/
-  `sp_mut_prepend` spell `"for an instance of #{sp_ruby_class_name(s)}"`, so a nil
-  receiver prints `an instance of NilClass` where Ruby prints `nil`, and
-  `sp_box_undefined` prints Crystal's `typeof(v)`. n34's correction: over the 229
-  corpus programs whose CRuby output contains `an instance of`, only 4 build at
-  HEAD, so this is latent-fidelity work inside the parked catch rung, worth 0 PASS.
+  Item 2 (only if item 1's coercion surface turns out to need the parked class-value
+  / Mixed machinery) -- the two single-method value rungs n37's table also names:
+  `SpRational#clamp` (`test_issue_3233`, `undefined method 'clamp' for
+  SpRational` -- Ruby's `Comparable#clamp` over `<=>`, both bounds coerced) and
+  `Rational#step` (`test_rational_step`). Read each `.expected` and `ruby` the
+  call first: Ruby removed `Rational#step` long ago, so the emitted answer may be
+  a NoMethodError the analyzer does not expect, and a rung that cannot answer
+  byte-identically stays a named refusal.
+
+  Item 3 (cheap probe, may be corpus-dead) -- `can't use Int in unions yet, use a
+  more specific type` in an emitted type annotation (`test_rational_div_family`):
+  some emitted annotation spells Crystal's bare `Int` alias inside a union; find
+  the emitter site that writes it, and check whether spelling `Int64` there is
+  corpus-neutral before claiming the program's PASS.
 
   Do NOT pick: the exception-catch mapping (n34 measured the lifted refusal at
-  16 PASS / 38 DIFF / 112 BUILDFAIL and parked it in BLOCKERS with its unblock);
-  the neighbouring Complex bucket (a different value model); `Hash#flatten(-1)`,
-  `Hash#update` with a block, `method(:m)` values, and the parked nil-extension /
-  boxed-container / class-value rungs named in BLOCKERS.md.
+  16 PASS / 38 DIFF / 112 BUILDFAIL, parked in BLOCKERS with its unblock); the
+  neighbouring Complex bucket (a different value model, `nilclass_bool_ops_conversions`);
+  the parked boxed-container model (`sp_box` with an SpRational --
+  `test_coerce_factory_and_explicit_call`) and the parked emitted-union-member gap
+  (`test_issue_2934`, `numerator` on `(Int64 | SpRational)`);
+  `Hash#flatten(-1)`, `Hash#update` with a block, `method(:m)` values, and the
+  parked nil-extension / class-value rungs named in BLOCKERS.md.
 
-  Environment caveats for this turn's tooling: the loop's scratch dirs
-  (`/tmp/opencode/crystal-corpus/*`, `/tmp/opencode/exp/*`) get cleaned, so
-  `logs/sole.tsv` and the n34 harness may be gone -- the census recipe is written
-  into the experiment note and re-runs in about a minute. Commit early: on
-  2026-11-21 a working tree was restored to HEAD mid-turn twice, and an
-  uncommitted emitter change plus its measurement is the worst thing to lose.
-  Emit with `bin/spinel --target crystal -S prog.rb > out.cr` (never `-o`, never
-  merge stderr -- n34 TRAP #1). A subset run is
-  `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/subset 4`; the manifest
-  delta *is* the no-regression proof for everything outside it, because the delta
+  Environment caveats for this turn's tooling: emit with
+  `bin/spinel --target crystal -S prog.rb > out.cr` (never `-o`, never merge
+  stderr), and `crystal build --no-codegen out.cr` names the same FIRST error ~5x
+  faster than `--release`. `scripts/crystal_corpus.sh` takes repo-relative FILE
+  PATHS (`test/foo.rb`) -- passing manifest/baseline KEYS silently reports bogus
+  REFUSED rows. A BUILDFAIL that becomes a RUNTIME CRASH is a DIFF step, so always
+  RUN the hand-patched program (n38 found exactly that: `self.zero` alone built
+  and then crashed in `sp_to_i_any`). A subset run
+  (`bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/subset 4`) plus the
+  manifest delta is the no-regression proof outside the delta, because the delta
   cache key is the emitted `.cr` hash + test source + toolchain fingerprint.
+  Scratch dirs under `/tmp/opencode` get cleaned between turns; commit early.
