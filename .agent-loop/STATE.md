@@ -4702,167 +4702,90 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 ## NEXT
-	Status: RUNNING -- the ledger is CURRENT and no emitter change landed at n34.
-	`src/codegen_crystal.c` is byte-identical to `5bde68d54`, so the adopted baseline
-	is still the DELTA run `20261121-141553` (head `9fcd290a8`, 9,159 programs):
-	`test/crystal_corpus_baseline.txt` reads **PASS 2,181 / DIFF 34 / EXITDIFF 2 /
-	BUILDFAIL 93 / REFUSED 6,849**. n33 landed after it and moves ONE program, so
-	HEAD reads **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,850**
-	(`crystal_emission_manifest.sh generate` at this HEAD: 2,309 emitted / 6,850
-	refused, and 2,309 = 2,181 + 34 + 2 + 92 exactly), so the driver's next run may
-	be a DELTA that re-measures only `test_dup_untyped_index_write_shape`. The FULL
-	backstop is due by 2026-11-28 (last full `20261121-030624`). Inventory clean at
-	34 rows (28 structural, 6 environmental, **0 fixable**);
-	`crystal_status.sh --check` PASSes at the `measured=20261121-141553` stamp; gate
-	green at n34 (agree=130 refuse=17 diverge=0).
+  Status: RUNNING -- the ledger is CURRENT and no emitter change landed at n35.
+  `src/codegen_crystal.c` is byte-identical to `d00dc9560` (n35 is a measurement
+  turn), so the adopted baseline is still the DELTA run `20261121-141553` (head
+  `9fcd290a8`, 9,159 programs): `test/crystal_corpus_baseline.txt` reads
+  **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,849**. n33 landed
+  after it and moves ONE program, so HEAD reads **PASS 2,181 / DIFF 34 / EXITDIFF 2
+  / BUILDFAIL 92 / REFUSED 6,850** (`crystal_emission_manifest.sh generate` at this
+  HEAD: 2,309 emitted / 6,850 refused, and 2,309 = 2,181 + 34 + 2 + 92 exactly), so
+  the driver's next run may be a DELTA that re-measures only
+  `test_dup_untyped_index_write_shape`. The FULL backstop is due by 2026-11-28
+  (last full `20261121-030624`). Inventory clean at 34 rows (28 structural,
+  6 environmental, **0 fixable**); `crystal_status.sh --check` PASSes at the
+  `measured=20261121-141553` stamp; gate green at n34 (agree=130 refuse=17
+  diverge=0).
 
-	Frontier. The sole-obstacle survey lives in `/tmp/opencode/exp/n29/name_survey.sh`
-	-> `logs/sole.tsv` (2,153 programs) -- re-run it if `/tmp` has been cleared.
-	Buckets, largest first: 167 poly/unknown instance variables, **166 the
-	exception-catch mapping (PARKED at n34 -- see BLOCKERS, do not re-measure without
-	first landing the raise-side unblocks)**, 81 lambda/proc, 79 pattern matching, 65
-	immutable-String `<<`, 64 compiler-synthesized helper calls, 63 class-body
-	statements, 60 int64 overflow, 48 keyword-hash-in-positional-position, 39
-	`method`, 38 `proc`, 36 keyword/rest parameters, 36 "a yielding method + a call on
-	a poly". The 359-strong `method 'X' is not in the Crystal subset` bucket splits by
-	name into value-model rungs: 39 `method` (Method objects), 38 `proc`, **31
-	`Rational`**, 22 `class`, 18 `Complex`, 15 `ffi_func`, 10 `define_method`, 8
-	`lambda`, then a tail of 119 distinct names. A sole-obstacle count is an UPPER
-	bound only: n34 measured the 166-program catch bucket and 112 of them do not even
-	BUILD once the refusal is lifted (TRAP #8).
+  Item 1 -- **the Rational rung: one value, TWO emission seams.** n35 measured the
+  bucket straight from the sources (`.agent-loop/experiments/
+  2026-11-21-rational-obstacle-census.md`): of 235 `test/*.rb` mentioning
+  `Rational`/`.to_r`/`rationalize`, 114 refuse on a Rational-named obstacle and
+  **44 refuse only on Rational-named obstacles** -- 32 on
+  `method 'Rational' is not in the Crystal subset`, 5 on that plus
+  `a Rational literal`, 5 on `a Rational literal` alone, and 2 on separate
+  obstacles that merely wear the word (`test/issue_3224` wants `rationalize`,
+  `test/time_at_zone_argument` wants `Time.at` with a Rational). The four pieces:
+    (a) the value. `Time#to_r`/`#subsec` already emit a gated `SpRational`
+        (`uses_time_rational`, `src/codegen_crystal.c:57934`): num/den Int64,
+        `to_s` `n/d`, `inspect` `(n/d)`, and `sp_rat_make(n, d)` reducing by
+        `n.abs.gcd(d)` -- but NO sign normalisation (`sp_rat_make(1, -2)` answers
+        `1/-2`, Ruby's `Rational(1,-2)` is `(-1/2)`), no zero-denominator check,
+        and no operators. Grow it under `uses_rational` with the constructor
+        (`Rational(n[, d])`: normalise the sign, `Rational(0,5)` -> `(0/1)`, whole
+        values keep `/1`, a zero denominator raises Ruby's `divided by 0`), the
+        exact Float->Rational (`Rational(0.1)` is
+        `(3602879701896397/36028797018963968)`), the strict String parse
+        (`Rational("  -5/2 ")`, `Rational("2.5")`; a bad string is
+        `ArgumentError: invalid value for convert(): "x"`), the readers
+        (`to_s` `1/2`, `inspect` `(1/2)`, `numerator denominator to_r to_f to_i
+        to_int truncate floor ceil round abs abs2 zero?`) and the operators with
+        Ruby's Mixed-number rules. `sp_conv_bad`/`sp_conv_name` already render
+        Ruby's convert message; the conversion `TypeError` must carry its own
+        message at the raise site (n32) -- `raise TypeError, "..."` does emit its
+        `class TypeError`, so no new class gate is needed.
+    (b) seam 1: the `Kernel#Rational(...)` call arm (37 programs), in the style of
+        the Kernel#Integer/#Float arm. An argument kind the value cannot carry
+        (nil, Symbol, Bool, container, object, poly) is refused BY NAME -- never a
+        placeholder that fails later in `crystal build`.
+    (c) seam 2: `NK_RationalNode` (10 programs). `cr_kind_why` names it at
+        `src/codegen_crystal.c:17435`; Prism carries the exact num/den, so it
+        emits the constructor directly. Both seams are needed: `x = 1r` keeps the
+        node, `Rational(3)` and the analyzer's lowering of a float-sourced literal
+        are calls.
+    (d) the method allowlist at `src/codegen_crystal.c:43314` must let a Rational
+        receiver reach (a)'s surface through a `cr_rational_operator` clause, in
+        the style of the `sample`/`cr_spstr_mutator` exceptions, or every program
+        that prints one dies there.
+  44 is the ceiling, not the expectation: `promote_*`, `boxed_*`, `poly_*` and the
+  `*_reopen*` members sit on another rung too. REFUSED -> BUILDFAIL at the next
+  seam is an allowed outcome; a new DIFF needs an inventory row in the same commit
+  (`test_rational_eq_poly_operand` is the known candidate). Skip in this slice:
+  `rationalize`, `Time.at(…, Rational)`, `divmod`/`modulo`/`remainder`, `hash`
+  precision, boxed/poly dispatch, a Rational `#<=>` inside a sort block.
 
-	ASSIGNED (cheapest first):
+  Item 2 (only when item 1 dies at its arithmetic surface, and NOT sellable as a
+  PASS item) -- the receiver-name arms: `sp_ljust_s`/`sp_rjust_s`/`sp_center_s`/
+  `sp_mut_prepend` spell `"for an instance of #{sp_ruby_class_name(s)}"`, so a nil
+  receiver prints `an instance of NilClass` where Ruby prints `nil`, and
+  `sp_box_undefined` prints Crystal's `typeof(v)`. n34's correction: over the 229
+  corpus programs whose CRuby output contains `an instance of`, only 4 build at
+  HEAD, so this is latent-fidelity work inside the parked catch rung, worth 0 PASS.
 
-	(1) **`Kernel#Rational`** -- 31 corpus programs whose ONLY emitter obstacle is
-	`method 'Rational' is not in the Crystal subset` (all REFUSED today), and the
-	value that refusal waits for already exists: the gated `struct SpRational`,
-	`sp_rat_make(n, d)` and Ruby's `(n/d)` inspect rendering landed at iteration 888
-	for Time's Rational readers (`src/codegen_crystal.c` 57935-57958, gate flag
-	`uses_time_rational`). The refusal itself is the generic name-table arm at 43311.
-	Probe CRuby FIRST for the shapes to reproduce: `Rational(2,4)` -> `(1/2)`,
-	`Rational(1,-2)`, `Rational(3)` , `Rational(1,0)`, `Rational(1.5)`,
-	`Rational("1/2")`, `Rational(nil)` -- Ruby reduces, takes the sign on the
-	denominator, raises `ZeroDivisionError` and `TypeError` with its own texts, and
-	prints a whole value as `0`, not `(0/1)`. Then emit the
-	literal and the call form through `sp_rat_make`, widen the gate flag so a program
-	that only builds Ratios from integers gets the prelude exactly once, and add the
-	arms the 31 programs actually call (compare first: most need only `+ - * / == <=>
-	to_f abs to_r hash`) -- widen an `sp_*_any` helper's SpRational arm only where a
-	probe shows a program needs it. A shape whose answer is not byte-identical stays a
-	named refusal. The neighbouring `Complex` bucket (18 sole-obstacle, all REFUSED) is
-	the same shape with a second field and is NOT this turn's item.
-	(2) if (1) dies at its arithmetic surface: the fallback is the n32/n33 template --
-	a probe program that shows a wrong answer, the smallest gated arm, a manifest delta
-	that may legitimately be byte-identical, and a targeted subset proving no PASS
-	regression. One measured candidate: the 39 `for an instance of #{v.class}` arms in
-	the prelude are wrong for the kinds Ruby renders BY VALUE (`nil`/true/false/
-	Integer/Float/Symbol/String answer `for nil`, `for 0`, `for :s`, `for "s"`; Ruby
-	reserves `for an instance of X` for objects and containers), and the correct
-	spelling already exists as `sp_nmethod_recv_name` (`CR_RECV_NAME_DEF`, ~49170).
-	But n34 measured that NO corpus program prints one today -- of the 229 whose CRuby
-	output names a receiver that way, 221 are REFUSED (13 solely by the parked catch
-	mapping), 4 are PASS and none is a DIFF -- so it is latent-correctness work that
-	pays only inside the parked raise-side rung, not a PASS item. Do not sell it as
-	one.
+  Do NOT pick: the exception-catch mapping (n34 measured the lifted refusal at
+  16 PASS / 38 DIFF / 112 BUILDFAIL and parked it in BLOCKERS with its unblock);
+  the neighbouring Complex bucket (a different value model); `Hash#flatten(-1)`,
+  `Hash#update` with a block, `method(:m)` values, and the parked nil-extension /
+  boxed-container / class-value rungs named in BLOCKERS.md.
 
-	DEAD, measured so it is not picked again: the **exception-catch mapping** (n34:
-	16 PASS / 38 DIFF / 112 BUILDFAIL over the 166 sole-obstacle programs; no catch-side
-	spelling separates the 16 from the 38 -- the hand-patched `rescue e` +
-	`raise e unless sp_ruby_class_name(e) == "C"` is behaviourally identical to the
-	class mapping, since a rescue cannot be narrower than the class it names -- and zero
-	corpus DIFFs come from the catch side; unblock order in BLOCKERS) and the
-	**`an instance of <Class>` receiver-name rendering as a PASS item** (the 229/221/13/
-	4/0 numbers above). The `Hash#key?` boxed-dispatch arm
-	(n33: 1 PASS against 10 REFUSED->EXITDIFF/BUILDFAIL exposures over the
-	programs that call `key?` on a poly receiver -- the exposures are the parked
-	boxed-container/union-member model, not the arm). The `proc` bucket: all 38
-	sole-obstacle `proc` programs stay refused after `proc`->`lambda` rewriting,
-	because `cr_proc_lit_block` refuses any body containing
-	`return/break/next/yield/super/redo/retry` -- the `next` arm alone is worth a
-	probe (a lambda's `next` IS Crystal's block `next`), but `return` and `break`
-	need the enclosing-frame model. 7 of the 11 `key?` programs crash with Crystal's
-	`Index out of bounds` on `ints[i]` -- the parked nil-extension array read. The
-	`&.` arm of the member-store rung (n32), gating `sp_ruby_class_name` (0 PASS),
-	`"abc".count(<union>)`, `scrub!`'s block form, `Pointer#copy_from` /
-	`concat`-into-nilable-number (the nil-extension element model: n900, n973, and
-	n33's cluster member `test_array_concat_boxed_into_nilable_number`), the
-	`[]`-on-`Int64` pair (n33 turned its remaining member into a named refusal; the
-	recursion re-instantiates an unannotated parameter -- BLOCKERS line 59), the
-	`String#+` seam CLOSED (n26), `chomp!`/`scrub!` CLOSED (n27), the attr-writer
-	slot CLOSED (n28), the `sp_store_any` CONTAINER-STORE cluster CLOSED (n29), the
-	yielded-mutable-String pair CLOSED (n30), the LITERAL-source member store CLOSED
-	(n31), its SAFE-NAV variant CLOSED (n32), and now the mutable-`dup` poly
-	parameter CLOSED (n33: proved, not widened -- widening a poly parameter is what
-	made 1,953-iteration `struct_member_array_literal_element` honest).
-
-	TRAP for emitting a program by hand: `bin/spinel --target crystal -o x.cr prog.rb`
-	writes an ELF executable (it compiles C and links). Use
-	`bin/spinel --target crystal -S prog.rb > x.cr`, and do NOT merge stderr into it:
-	the `[spinel-crystal] classes=...` diagnostic lands on line 1 and Crystal then
-	fails with `unexpected token: "classes"`.
-
-	TRAP #2, from n29: a pre-scan that walks the whole node table per candidate callee
-	is O(nodes^2) and the corpus has multi-thousand-node programs -- keep the candidate
-	set small (resolve the callee first, then walk) and time a
-	`crystal_emission_manifest.sh generate`. n33's new scan walks the node table once
-	per POLY `dup` receiver, of which the corpus has two; if a future arm reuses it,
-	cache the answer per (scope, parameter index) or the manifest generation is the
-	place it shows up.
-
-	TRAP #3, from n28: widening an ivar SLOT does not widen a writer's PARAMETER
-	annotation. A generated writer over an ivar the analyzer left un-typed emits
-	`def a=(v)` bare and Crystal infers from the slot; a user-written setter, a
-	generated writer whose ivar the analyzer DID type, and every `initialize` carry the
-	analyzer's type, and those are n24's crash wall (half-open ivar -> SIGSEGV in
-	`cr_emit_initialize`).
-
-	TRAP #4, from n30: a kind/family test used to widen a container must answer
-	"incomparable" (0) for TY_POLY, TY_UNKNOWN and a user object -- answering a family
-	there boxes the container and then MISANSWERS (n30's first version turned
-	`hash_poly_value_local` REFUSED->DIFF). Read a Prism operator's arguments with
-	`call_args` (field `arguments`), never `nt_arr(..., "args")` (which answers 0 for a
-	CallNode), and remember a `yield`/`super` nests its expression(s) under an
-	`ArgumentsNode`. The boxed `Hash(SpValue, SpValue)` carrier answers stores, appends
-	through `sp_shovel_boxed` and rendering -- NOTHING that dispatches on the element
-	(`is_a?`, `length`, `+`), so any rule that widens into it needs a read-side gate.
-
-	TRAP #5, from n31: a container-widening scan must not re-ask its own question at
-	emission. `cr_store_box_foreign` answers "already widened" once the literal is
-	marked, so the emit path takes the registered call id plus the shape (`need_widens`
-	= 0) or the previous arm re-emits the call the rung was meant to replace -- and that
-	failure is silent, it just looks like the arm never fired. Two smaller facts from
-	the same step: a gated helper that raises a RUBY exception class must add its flag
-	to the prelude's `NoMethodError`/`NameError` declaration gate (the two
-	`sp_nomethod_union` users were dead of `undefined constant NoMethodError`), and an
-	emission-manifest row key is `test_<basename>`, so a subset list from a manifest
-	delta is `test/${key#test_}.rb` -- the raw key yields 12 bogus REFUSEDs.
-
-	TRAP #6, from n32: a SAFE-NAV call is not a nil test you can wrap in a `begin`
-	rescue -- `(a).try { |t| ... }` is Crystal's `&.` (the block is typed on the
-	NON-nil member, so a `case t` narrows as usual) and `Nil` defines `try` but no
-	`push`. Ruby's stores answer the RECEIVER, so the block body must be
-	`t.tap { |__spsb| ... }` -- returning the `case` directly makes the expression
-	`Nil` and a later `p a` prints a missing argument. And `&.` skips the call, so
-	its ARGUMENTS are not evaluated either: emit them inside the block, and read
-	the receiver with `g->nil_ok` set, or a nilable receiver read gets a `.not_nil!`
-	that raises before the `try`.
-
-	TRAP #7, from n33: a program whose emission hash is unchanged cannot change
-	verdict -- that is the delta corpus's own cache key (emitted `.cr` hash + test
-	source + toolchain fingerprint), so "the manifest delta is exactly these rows" IS
-	the no-regression proof for the other 9,157 programs, and a targeted subset run is
-	only needed for the rows in the delta. And a build that succeeds with
-	`unsupported=0` proves nothing about the answer: this divergence had no error, no
-	DIFF and no BUILDFAIL, and was found by reading the arm's `.to_s`, not by a gate.
-
-	TRAP #8, from n34: a sole-obstacle bucket is not a work queue. The histogram counts
-	only the emitter's `spinel-crystal-why:` reasons, so a "sole obstacle" program can
-	still fail to BUILD once that reason is lifted -- 112 of the 166 exception-catch
-	programs died on unrelated Crystal type errors. A bucket's size bounds nothing until
-	its members are emitted, built and compared against CRuby; n34's harness
-	(`/tmp/opencode/exp/n34/scan_one.sh` + `run_one.sh`, set in `set/`) is the shape
-	that measures it honestly. Two smaller facts from the same probe: the refusal probe
-	must NOT merge stderr into the emitted file (see TRAP #1), and a
-	`while read p; do ... done < <(grep -rl ... --include='*.expected')` loop feeds
-	`.expected` paths to the compiler -- strip the suffix, or every verdict is blank
-	(n34 produced one bogus "186 other" histogram that way).
+  Environment caveats for this turn's tooling: the loop's scratch dirs
+  (`/tmp/opencode/crystal-corpus/*`, `/tmp/opencode/exp/*`) get cleaned, so
+  `logs/sole.tsv` and the n34 harness may be gone -- the census recipe is written
+  into the experiment note and re-runs in about a minute. Commit early: on
+  2026-11-21 a working tree was restored to HEAD mid-turn twice, and an
+  uncommitted emitter change plus its measurement is the worst thing to lose.
+  Emit with `bin/spinel --target crystal -S prog.rb > out.cr` (never `-o`, never
+  merge stderr -- n34 TRAP #1). A subset run is
+  `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/subset 4`; the manifest
+  delta *is* the no-regression proof for everything outside it, because the delta
+  cache key is the emitted `.cr` hash + test source + toolchain fingerprint.

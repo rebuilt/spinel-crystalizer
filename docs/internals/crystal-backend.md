@@ -26869,3 +26869,43 @@ parked rung. `## NEXT` item 1 is instead `Kernel#Rational`: 31 programs refuse o
 `method 'Rational' is not in the Crystal subset` and nothing else, and the value they
 need (`struct SpRational`, `sp_rat_make(n, d)`, Ruby's `(n/d)` inspect) already exists
 from iteration 888.
+
+## Probe n35 (2026-11-21): the Rational obstacle census (no source change)
+
+That `Kernel#Rational` framing was measured rather than believed, and both halves
+of it are wrong in a way that changes the work. Counting straight from the test
+sources with the current binary — every `test/*.rb` that mentions
+`Rational`/`.to_r`/`rationalize` (235), emitted with `SPINEL_CRYSTAL_WHYS=1`,
+keeping the programs whose whole obstacle set mentions Rational (44) — the bucket
+is **two named obstacles, not one**:
+
+| sole obstacle set | n |
+| --- | --- |
+| `method 'Rational' is not in the Crystal subset` | 32 |
+| `a Rational literal` + `method 'Rational' …` | 5 |
+| `a Rational literal` | 5 |
+| `Time.at … (a keyword/in: offset, a Rational, or a non-literal unit)` | 1 |
+| `method 'rationalize' is not in the Crystal subset` | 1 |
+
+`a Rational literal` is `cr_kind_why`'s name for `NK_RationalNode`
+(`src/codegen_crystal.c:17422`, case at 17435) and is reached by a *different*
+path from the method name: an integer-sourced literal (`x = 1r`) keeps the node
+and dies in the walkers, while `Rational(3)` — written as a call, or produced by
+the analyzer's lowering of a float-sourced literal — dies in the method allowlist
+at `src/codegen_crystal.c:43314`. So the rung is one value with **two** emission
+seams (the call arm and the literal arm) plus a `cr_rational_operator`-style
+exception clause in the allowlist so a Rational receiver can reach its own
+surface, in the style of the `sample`/`cr_spstr_mutator` clauses; the two
+`Time.at`/`rationalize` members are separate obstacles wearing the same word.
+
+The probe also corrects the claim that the CRuby conversion `TypeError` text is a
+prerequisite: `raise TypeError, "x"` at HEAD already emits its own
+`class TypeError`, and iterations 495/519 render Ruby's names and texts. What is
+missing is a `TypeError` *value* whose message is Ruby's conversion text (n32's
+finding), so a conversion error still has to be spelled with its message at the
+raise site — real work, but not the blocker the framing claimed.
+
+`## NEXT` now carries the two-seam decomposition with the members named. Counts
+unchanged at **PASS 2,181 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED
+6,850**; `crystal_status.sh --check` PASSes at the `measured=20261121-141553`
+stamp. Details: `.agent-loop/experiments/2026-11-21-rational-obstacle-census.md`.
