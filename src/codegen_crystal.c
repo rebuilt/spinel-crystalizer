@@ -26328,6 +26328,48 @@ static int cr_subtree_reads_local_sc(CrGen *g, int id, const char *nm, const Sco
   return 0;
 }
 
+/* Does the array itself flow out of this value expression? `x = a[2]` binds the
+   ELEMENT, not the array, so a store through `x` cannot change `a`'s length, and
+   so does any call whose answer is a fresh object (an element, a slice, a
+   mapped array). Every other position is an alias: the whole value (`b = a`), a
+   call that answers its receiver (`b = a.each_slice(2) { }`), an argument, or a
+   read nested in a block, which may mutate the array itself. Depth-bounded like
+   the subtree walk it replaces: an unproven-deep shape answers "yes". */
+static int cr_local_array_aliased(CrGen *g, int id, const char *nm, const Scope *sc,
+                                  int depth) {
+  static const char *const fresh[] = {
+    "[]", "slice", "at", "first", "last", "values_at", "take", "drop",
+    "map", "collect", "flat_map", "zip", "flatten", "compact", "uniq",
+    "sort", "reverse", "select", "filter", "reject", NULL };
+  if (id < 0) return 0;
+  if (depth > 16) return 1;
+  if (cr_read_of_local_sc(g, id, nm, sc)) return 1;
+  int skip = -1;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *cn = nt_str(g->nt, id, "name");
+    int r = nt_ref(g->nt, id, "receiver");
+    if (cn && cr_read_of_local_sc(g, r, nm, sc)) {
+      int fresh_answer = 0;
+      for (int i = 0; fresh[i]; i++)
+        if (sp_streq(cn, fresh[i])) { fresh_answer = 1; break; }
+      if (!fresh_answer) return 1;
+      skip = r; /* the receiver position answers a fresh object */
+    }
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++) {
+    int ch = nt_ref_at(g->nt, id, i);
+    if (ch == skip) continue;
+    if (cr_local_array_aliased(g, ch, nm, sc, depth + 1)) return 1;
+  }
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0;
+    const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (a[j] != skip && cr_local_array_aliased(g, a[j], nm, sc, depth + 1)) return 1;
+  }
+  return 0;
+}
+
 /* The array a local holds reaching anything but a read of it. Ruby mutates an
    Array through EVERY name that holds it, and the single-write trace sees this
    local's own writes only, so an escape means the length is not static. A read
@@ -26371,7 +26413,7 @@ static int cr_local_array_escapes(CrGen *g, const char *nm, const Scope *sc) {
     if (nt_kind(g->nt, id) != NK_LocalVariableWriteNode) continue;
     const char *wn = nt_str(g->nt, id, "name");
     if (!wn || sp_streq(wn, nm)) continue;
-    if (cr_subtree_reads_local_sc(g, nt_ref(g->nt, id, "value"), nm, sc, 0)) return 1;
+    if (cr_local_array_aliased(g, nt_ref(g->nt, id, "value"), nm, sc, 0)) return 1;
   }
   return 0;
 }
@@ -26396,10 +26438,49 @@ static int cr_static_array_len(CrGen *g, int recv, int *out_len) {
   }
   int n = 0;
   const int *els = nt_arr(g->nt, arr, "elements", &n);
-  for (int i = 0; i < n; i++)
-    if (nt_kind(g->nt, els[i]) == NK_SplatNode || !cr_fresh_pure(g, els[i])) return 0;
+  /* An INLINE literal is being replaced by the fold, so its elements must not be
+     doing anything: dropping `[foo, bar][5]` would drop two calls. A local bound
+     to a literal keeps that construction where the assignment put it -- the fold
+     replaces only the READ -- so the elements may be calls. */
+  int from_local = nt_kind(g->nt, recv) == NK_LocalVariableReadNode;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
+    if (!from_local && !cr_fresh_pure(g, els[i])) return 0;
+  }
   *out_len = n;
   return 1;
+}
+
+/* Ruby's VALUE for this node is nil: a literal nil, or a local whose ONLY write
+   is an out-of-range read of an array literal (the fold at the `[]` read gives
+   Ruby's nil there). A conversion error needs this PROOF rather than a run-time
+   nil test, because Crystal's own form does not compile with a Nil argument at
+   all; the write's own use-site guards (a definite parameter, a store through
+   the value) are not this question -- the assignment put nil in the slot
+   wherever it ran. Depth-bounded like every other walk here. */
+static int cr_arg_is_nil_value(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 3) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_NilNode) return 1;
+  if (k == NK_ParenthesesNode)
+    return cr_arg_is_nil_value(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k != NK_LocalVariableReadNode) return 0;
+  int wv = cr_local_single_write_value(g, id);
+  if (wv < 0) return 0;
+  if (nt_kind(g->nt, wv) == NK_NilNode) return 1;
+  if (nt_kind(g->nt, wv) != NK_CallNode) return 0;
+  const char *wn = nt_str(g->nt, wv, "name");
+  if (!wn || !sp_streq(wn, "[]")) return 0;
+  int wrecv = nt_ref(g->nt, wv, "receiver");
+  int wargc = 0;
+  const int *wargv = call_args(g->nt, wv, &wargc);
+  if (wrecv < 0 || wargc != 1 || nt_kind(g->nt, wargv[0]) != NK_IntegerNode)
+    return 0;
+  int wlen = 0;
+  if (!cr_static_array_len(g, wrecv, &wlen)) return 0;
+  long long wix = nt_int(g->nt, wargv[0], "value", 0);
+  if (wix < 0) wix += wlen;
+  return wix < 0 || wix >= wlen;
 }
 
 /* The fold's one restriction: an argument at a parameter the emitter spells
@@ -26743,6 +26824,26 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        that returns the table entry can answer nil as Ruby does. An unbounded
        dynamic index keeps the concrete read: widening every table lookup would
        break arithmetic on in-range reads. */
+    /* The same out-of-range fold where the analyzer gave the receiver NO kind
+       (the call-plan path renders these reads with no static type, so the block
+       below is skipped and the read keeps its raising spelling): the
+       local-literal proof is itself the proof that this is an Array, so Ruby's
+       nil answer needs no kind, and a fold changes no type. Same guards as the
+       typed fold, including the store-through and definite-parameter ones. */
+    if (block < 0 && argc == 1 && !ty_is_array(rt) &&
+        nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+        !cr_fold_nil_at_definite_param(g, id) &&
+        !cr_index_read_stored_through(g, id)) {
+      int flen = 0;
+      if (cr_static_array_len(g, recv, &flen)) {
+        long long fv = nt_int(g->nt, argv[0], "value", 0);
+        long long fix = fv < 0 ? fv + flen : fv;
+        if (fix < 0 || fix >= flen) {
+          buf_puts(b, "nil");
+          return 1;
+        }
+      }
+    }
     if (sp_streq(name, "[]") && argc == 1 && ty_is_array(rt)) {
       int clen = cr_const_array_len(g, recv);
       if (clen >= 0) {
@@ -41738,6 +41839,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   if (recv >= 0 && argc == 1 && sp_streq(name, "===") &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     TyKind et = comp_ntype(g->c, recv);
+    if (et == TY_NIL) {
+      /* Ruby's Object#=== IS == and NilClass defines no ===, so nil's test is
+         equality -- and Crystal's Nil has no === either, so the === spelling
+         would not compile. `nil === nil` is true, `nil === 1` false. */
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, " == ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     if (et == TY_REGEX && g->uses_last_match) {
       /* The program reads a regexp backref, so the test must record it; the
          helper also accepts Ruby's non-String operands (Symbol matches, any
@@ -44383,6 +44495,27 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
      name (`Time.at` -> `Time.unix(..).to_local`). Emitted whole, so it runs
      before the generic receiver/method/argument form below. */
   if (block < 0 && cr_call_remap(g, id, recv, name, b)) return;
+  /* Ruby converts `Array#concat`'s argument with `to_ary` and raises TypeError
+     for anything that is not an Array -- `a.concat(nil)` is "no implicit
+     conversion of nil into Array" -- where Crystal's `concat` has no conversion
+     to fail and does not take Nil at all (its own message is a build error).
+     The frozen check still comes first (probed: a frozen receiver answers
+     FrozenError for a nil argument) and Crystal evaluates the receiver before
+     the argument, so wrapping the argument keeps Ruby's order: receiver,
+     argument, conversion error. Claimed only for an argument this emitter PROVES
+     answers nil, so no program that passes a real Array is re-emitted. */
+  if (block < 0 && recv >= 0 && argc == 1 && sp_streq(name, "concat") &&
+      (ty_is_array(comp_ntype(g->c, recv)) ||
+       ty_is_obj_array(comp_ntype(g->c, recv))) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      cr_arg_is_nil_value(g, argv[0], 0)) {
+    g->uses_nil_arg = 1;
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".concat(sp_nil_arg(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", \"no implicit conversion of nil into Array\"))");
+    return;
+  }
   const char *mname = cr_translate_name(g, id, recv, name);
   /* Ruby's `str.match(re) { |m| ... }` / `re.match(str) { |m| ... }` yields the
      MatchData to the block and answers the BLOCK's value, or nil when the

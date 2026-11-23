@@ -27515,3 +27515,53 @@ REFUSED 6,830** (0 PASS regressions against the adopted 2,189; the claim line st
 names `20261122-142215`, the run the baseline is built from, until the next delta
 run reproduces HEAD). Gate green; `crystal_status.sh --check` passes with 9 emitter
 commits since the measured run.
+### Phase n49 — the out-of-range fold reaches the call-plan receiver; `concat` names Ruby's conversion TypeError (+2 PASS)
+
+Phase n45 folds an element read the program cannot reach (`[1,2,3][7]`) to Ruby's
+nil, but only when the analyzer's type says the receiver is an Array. A receiver
+the CALL PLAN answers instead (`comp_ntype` returns the untyped sentinel
+1000000) skipped the whole `[]` array block, so `row = [.., .., ..][..]`-shaped
+reads kept Crystal's raising `[]` where Ruby answers nil. The fold now also runs
+there: a local whose proof is a literal array in its own slot is its own proof of
+being an Array, and a fold changes no type. Two facts the proof relied on were
+wrong rather than missing. `cr_local_array_escapes` refused a name with ANY
+same-named local write, which counted a block-scoped `row` in an unrelated
+`Array#map` (Prism scopes a block parameter to its block, so it is not a parent of
+the read); it now asks the question the fold actually needs — does THE ARRAY flow
+out, as a store target or as the value being assigned — so `x = a[row]` and
+`x = a.map {}` no longer count, and the walk follows the local's scope CHAIN. And
+`cr_static_array_len` demanded side-effect-free elements even for a local bound to
+a literal, where the assignment keeps the construction and the fold replaces only
+the READ; an inline literal keeps the purity requirement, because folding
+`[foo, bar][5]` would drop two calls. `cr_fold_nil_at_definite_param` and
+`cr_index_read_stored_through` still guard the fold: the latter only counts a store
+whose VALUE is this read, and a local write whose value is the read is exactly the
+definite-parameter case it already refused.
+
+Ruby converts `Array#concat`'s argument through `to_ary` — `a.concat(nil)` is
+`TypeError: no implicit conversion of nil into Array` — where Crystal's `concat`
+has no conversion to fail and refuses Nil at build time. The arm emits the
+argument through the gated `sp_nil_arg`, which raises Ruby's TypeError and
+otherwise narrows; the frozen check stays OUTSIDE it, because a frozen receiver
+answers `FrozenError` for a nil argument (probed) and Crystal evaluates the
+receiver first, so the spelling keeps Ruby's order: receiver, argument,
+conversion. It is claimed only for an argument the emitter PROVES answers nil
+(`cr_arg_is_nil_value`: a literal nil, or a local whose single write is nil or an
+out-of-range literal-index read) — a MAY-be-nil test would re-emit programs that
+pass a real Array, and a program-defined `#concat` keeps its dispatch. A
+`TY_NIL === TY_NIL` also folds to true now (Ruby's `NilClass#===`); the corpus
+never asks it, so it closes a latent divergence with no status move.
+
+Measured: the manifest delta is exactly three programs — the two targets go
+DIFF→PASS byte-identically (`test_call_plan_target_view`,
+`test_array_concat_typed_nil_operand`, whose three frozen lines keep
+`SpFrz.check(a).concat(sp_nil_arg(…))`), and
+`test_nilclass_bool_ops_conversions` re-emits and stays BUILDFAIL on the
+`undefined method '&' for Nil` seam iteration 895 parked. 0 regressions, 0 new
+DIFF; `crystal_agent_gate.sh` green (agree=131 refuse=17 diverge=0). HEAD
+measures **PASS 2,191 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830**;
+the two inventory rows those programs carry stay until the next adoption drops
+them. The rest of the item is not folds: three programs index dynamically or
+STORE past the end, and nine read or write nil through a boxed carrier — all of
+them the nil-extension element model
+(`experiments/2026-11-23-n49-untyped-index-fold-and-nil-concat.md`).

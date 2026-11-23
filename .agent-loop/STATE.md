@@ -2,28 +2,34 @@
 
 claim: pass=2189 diff=34 exitdiff=2 buildfail=104 refused=6830 measured=20261122-142215
 
-Last updated: 2026-11-23 (**phase n48 -- a top-level call that runs before its
-`def` now raises Ruby's `NoMethodError` instead of answering the hoisted method:
-`cr_bare_call_before_def` +1 PASS, 0 regressions, manifest delta exactly 1
-program**). Ruby defines a method when its `def` RUNS, and the emitter hoists
-every method into a table filled before the body, so `foo(1)` above
-`def foo(x); x * 2; end` answered `2` where CRuby raises
-`undefined method 'foo' for main` and exits 1. The claim is narrow by
-construction: a BARE, block-less call in the program's own top-level body (no
-`DefNode`/class/`BlockNode`/`LambdaNode` above it), a name Kernel/Object does not
-answer and `class Object` does not define, no analyzer-synthesized `__*__` helper
-name, no `include`/`prepend` or `eval`/`define_method`/`attr*` anywhere in the
-program (those reach main with no `def` line to order), the EARLIEST top-level
-`def` of that name strictly after the call, and every argument a pure read (Ruby
-evaluates and prints them before it raises). Whole-corpus: exactly ONE program
-reaches it -- `test_top_level_call_before_def_raises` **DIFF->PASS** -- its
-inventory row drops at the next adoption (the committed baseline still says DIFF).
-A `rescue NoMethodError` around such a call is still the parked n44 claim, so no
-ledger case covers the raise. Probes and the two guard-necessity measurements are
-in `experiments/2026-11-23-call-before-def-raise.md`, together with the proof
-finding that a corpus KEY is the path with `/` -> `_`: `$SRC/${key}.rb` misses
-every program in a `test/` SUBDIRECTORY, and a stale `/tmp` binary will happily
-answer for the missing file.
+Last updated: 2026-11-23 (**phase n49 -- the statically out-of-range element read
+now folds on the CALL-PLAN (untyped) receiver too, and `Array#concat` with an
+argument this emitter PROVES nil answers Ruby's `TypeError: no implicit conversion
+of nil into Array`: +2 PASS, 0 regressions, manifest delta exactly 3 programs**).
+A receiver the call plan answers has no static type (`comp_ntype` returns the
+`TY_UNTYPED` sentinel 1000000), so n45's fold skipped it and the read kept
+Crystal's raising `[]` where Ruby answers nil; a local whose only write is an array
+literal is its own proof of being an Array, so the fold runs there under the same
+guards. Two facts the proof needed were wrong, not missing: `cr_local_array_escapes`
+refused a name with ANY same-named local write (it counted a block-scoped `row` in
+an unrelated `Array#map`), so it now asks whether THE ARRAY flows out -- a store
+into the name or the name as the assigned value -- and walks the local's scope
+CHAIN; and `cr_static_array_len` demanded side-effect-free elements even for a local
+bound to a literal, where the assignment keeps the construction and the fold
+replaces only the READ (an inline literal keeps the requirement). `concat`'s
+conversion goes through the gated `sp_nil_arg`, outside the frozen check, because a
+frozen receiver answers FrozenError for a nil argument (probed) and Crystal
+evaluates the receiver first; the arm needs the PROOF of nil
+(`cr_arg_is_nil_value`), not a may-be-nil test, since Crystal's own form does not
+compile when a real Array is possible. `TY_NIL === TY_NIL` folds to true (latent,
+no corpus move). `test_call_plan_target_view` and
+`test_array_concat_typed_nil_operand` go DIFF->PASS byte-identically;
+`test_nilclass_bool_ops_conversions` re-emits and stays BUILDFAIL at the seam
+iteration 895 parked. **HEAD measures PASS 2,203 / DIFF 30 / EXITDIFF 2 / BUILDFAIL
+94 / REFUSED 6,830**; this is the 10th emitter commit since the claim line, so the
+driver's next run measures HEAD. Probes, the two guard measurements and the
+`sp_nil_arg`-vs-`raise`-argument comparison are in
+`experiments/2026-11-23-n49-untyped-index-fold-and-nil-concat.md`.
 
 Previous entry: 2026-11-23 (**phase n46 -- every NoMethodError the emitter raises names
 its receiver the way Ruby does: 37 more raise sites go through `sp_nmethod_recv_name`,
@@ -4894,63 +4900,57 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- phase n48 LANDED (a top-level call that runs before its `def`
-  now raises Ruby's `NoMethodError` for `main`: **+1 PASS**, 0 regressions, manifest
-  delta exactly 1 program -- `test/top_level_call_before_def_raises` DIFF->PASS, the
-  ONLY program in all 9,159 that reaches the arm). **HEAD measures PASS 2,201 /
-  DIFF 32 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830**; the claim line still names the
-  adopted delta `20261122-142215` (PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 /
-  REFUSED 6,830) because no new run has reproduced HEAD yet.
-  `crystal_status.sh --check` counts **9 emitter commits** since that run (limit 10):
-  one more emitter commit fits, and the turn after that must be an adoption. Gate green
-  `agree=131 refuse=17 diverge=0`; manifest 2,329 emitted / 9,159; inventory clean at
-  34 rows (0 fixable, 28 structural, 6 environmental).
+  Status: RUNNING -- phase n49 LANDED. **HEAD measures PASS 2,203 / DIFF 30 /
+  EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830** (14 attributed gains over the adopted
+  delta `20261122-142215` at PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 /
+  REFUSED 6,830; 0 regressions). The claim line still names that adopted run because
+  no run has reproduced HEAD yet; `crystal_status.sh --check` counts **10 emitter
+  commits** since it (limit 10), so if `.agent-loop/ADOPT` names a run, THAT is this
+  turn's one item -- re-baseline from its `results.txt`, move the claim line, remove
+  the marker, and take a feature item only after. Gate green `agree=131 refuse=17
+  diverge=0`; manifest 2,329 emitted / 9,159; inventory 34 rows (0 fixable) of which
+  THREE are now stale (Item 1).
 
-  Item 1 -- **the adoption**, when a run reproduces HEAD. The driver's next delta run at
-  this HEAD should read **PASS 2,201 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED
-  6,830** -- 12 attributed gains over the adopted 2,189, 0 regressions. The adoption
-  re-baselines `test/crystal_corpus_baseline.txt` in place, moves the claim line to the
-  new run, and DROPS the now-PASS `test_top_level_call_before_def_raises` inventory row
-  (33 rows left); that row is deliberately still here because the committed baseline
-  carries its DIFF verdict. The FULL backstop is due by 2026-11-28 (last full
-  `20261121-030624`) and a full run satisfies both obligations.
+  Item 1 -- **the adoption**, when a run reproduces HEAD (the FULL backstop is due by
+  2026-11-28; last full `20261121-030624`, and a full run satisfies both
+  obligations). Re-baseline `test/crystal_corpus_baseline.txt` in place, move the
+  `claim:` line to the new run, and DROP every inventory row whose program the new
+  baseline records as PASS -- certainly `test_top_level_call_before_def_raises`
+  (n48), `test_call_plan_target_view` and `test_array_concat_typed_nil_operand`
+  (n49) -- then confirm `bash scripts/crystal_diff_inventory.sh` is green and its row
+  count equals the new DIFF count (30). If the run's counts differ from HEAD's above,
+  the run wins: restate HEAD from it and say so in the commit.
 
-  Item 2 -- **the nil-extension rung**, one representation change and ~+8 PASS, which is
-  what n45's static fold could NOT reach, measured per program so nobody re-derives it:
-  `array_concat_typed_nil_operand` (the receiver is built by a call, so the length is not
-  static; after the hand-fold the next seam is Ruby's `concat(nil)` TypeError),
-  `hoisted_arg_keeps_nil` (the nil is an argument at `x : Int64` -- the parked
-  nil-tolerant-parameter model), `call_plan_target_view` (its second seam is
-  `p(nil === nil)`: the emitter raises `undefined method '===' for nil` where CRuby prints
-  `true`), `loop_bounded_index_read` / `nested_while_shared_header` /
-  `array_nil_bit_after_shift_and_backtrack` (a DYNAMIC index, or a past-the-end STORE: the
-  nil-extension WRITE, iterations 503/504/513/887), and the nine boxed/ptr-array
-  `nil_elem_read`/`nil_elem_store` programs (the nil-extension ELEMENT model). Landing it
-  also carries `experiments/2026-11-23-boxed-hash-key-p.patch`: the boxed `Hash#key?`
-  refusal is load-bearing TODAY (+1 PASS for 8 REFUSED->DIFF, because those programs' real
-  blocker is this rung) and lands WITH it, never before it.
+  Item 2 -- **the nil-extension WRITE / ELEMENT model**, one representation change and
+  the last coherent rung n45's static fold could not reach. Its members, measured per
+  program so nobody re-derives them: three arrays that must GROW and PAD nils --
+  `loop_bounded_index_read`, `nested_while_shared_header` (the growth store is on a
+  PARAMETER: iteration 607's caller-widening wall),
+  `array_nil_bit_after_shift_and_backtrack` -- and nine that read or write nil
+  through a BOXED carrier
+  (`nil_elem_read` / `nil_elem_store`: `boxed_array_literal_ptr_nil_store`,
+  `boxed_hash_default_proc_nil_value_read`, `dynamic_ptr_array_nil_elem_read`,
+  `dynamic_ptr_array_nil_elem_write`, `hash_elem_append_nil_then_element_reassigned`,
+  `nil_element_array_min_max`, `ptr_array_dynamic_read_nil_element`,
+  `ptr_array_literal_read_nil_element`, `ptr_array_writer_nil_then_integer_read`).
+  Extend the shape iteration 528 built for an ivar/local (`Array(T?)` literal +
+  `sp_arr_gap_store`) and iteration 887 extended to an alias (`gap_aliases`): a
+  boxed carrier whose elements are `SpValue` needs the NIL member in the element
+  type plus a store that pads. Iterations 503/504 measured that Crystal's
+  `Array#[]=` neither appends at index == size nor pads past the end, and that a
+  masgn lowers its index stores into `[]=` call SIBLINGS beside the MultiWriteNode,
+  so an ancestor test does not exclude them (BLOCKERS). HARD RULE from iteration
+  714: land `experiments/2026-11-23-boxed-hash-key-p.patch` (the `SpClassName` guard
+  in `cr_hash_key_kind`) WITH that model, never before -- alone it turns
+  `test_boxed_hash_default_literal_values` PASS->DIFF. `hoisted_arg_keeps_nil` is NOT
+  in scope: it needs the parked nil-tolerant-parameter model (885's trade-off).
 
-  Item 3 -- the two receiver-text residuals phase n46 left, both corpus-unreachable today
-  and each needing its own probe before any code: a CLASS or MODULE receiver renders
-  Ruby's `for class Integer` and `for module Comparable` (a `Metaclass`-typed helper
-  cannot be reached by those values, so this wants a site-level fold at the raise), and
-  `private method 'x' called for ...` prints the receiver's INSPECT -- `42`, `"s"`,
-  `nil`, `Foo:Class`, `#<K:0x...>` -- which is the parked inspect-rendering rung. n46
-  deliberately left that site rendering `an instance of <Class>`, already better than
-  Crystal's own text.
-
-  Item 4 -- the n44 `rescue NoMethodError` / `NameError` CLAIM, which n48's raise is the
-  first real thing for it to catch: measured at 8 PASS for 20 DIFF + 66 exposures, so
-  re-measure `experiments/2026-11-22-rescue-named-error-claim.patch` over the same 114
-  list only to check whether Item 2 changed that ratio; do not land the ratio. The
-  sibling divergences of n48 (a use of a name before its declaration) were surveyed and
-  the source-text scan is MOSTLY false positives -- a use inside a `def` body runs later,
-  and `Float`/`Array`/`Enumerable`/`Date` are builtins -- so measure any candidate at
-  the EMISSION level (`/tmp/exp/n48/fired_scan.py` is the pattern: emit every program,
-  grep the emitted shape, bucket by baseline status).
-
-  Do NOT touch, in any item: the rescue-catch spelling, `&local`/proc values, the
-  boxed-container model, the emitted-union-member model, the step/enumerator VALUE
-  model, `Hash#flatten(-1)`, `Hash#update`'s block, `method(:m)`, Complex,
-  `test_ruby_version_value`. Do not grow `SpValue.raw`; do not add an arm to the
-  UNCONDITIONAL prelude (it re-emits all 2,329 programs).
+  Item 3 -- the frontier's other live buckets, if Item 2 lands and stops early: the
+  n48 list is unchanged -- the `SpValue.raw` "case must be non-exhaustive" build
+  errors, the three `main` singleton-version DIFFs, the hoisted `__spinel_cg_*`
+  method-version cluster. The parked rungs stay parked and must NOT be touched
+  (boxed container model, emitted-union MEMBER list, class-value / virtual dispatch,
+  `Hash#flatten(-1)`, `Hash#update` block, `method(:m)`, Complex,
+  `test_ruby_version_value`, the `&local`/proc value, rescue-catch spelling, the
+  step/enumerator VALUE model); each has a measured blocker in
+  `.agent-loop/BLOCKERS.md`.
