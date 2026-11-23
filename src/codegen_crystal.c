@@ -1557,6 +1557,7 @@ static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_poly_hash(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_gap_array(CrGen *g, Scope *s, const char *name);
+static int cr_emit_gap_literal(CrGen *g, int val, TyKind hint, Buf *b);
 static int cr_array_index_may_miss(CrGen *g, int id);
 static TyKind cr_arg_param_type(CrGen *g, int id);
 static void cr_scan_spstr_params(CrGen *g);
@@ -6791,6 +6792,81 @@ static int cr_callee_param_takes_nil_array(CrGen *g, Scope *cs, int pos) {
   return 1;
 }
 
+/* True when the body of `cs` GROWS the array its parameter `pos` names: an
+   index store whose INDEX is not a literal integer (the emitter cannot prove it
+   sits inside the caller's literal), or whose VALUE is an index read that may
+   answer Ruby's nil. Ruby grows the array and pads the hole with nils, so the
+   parameter's annotation carries the nil arm and the caller's literal `of T?`
+   with it. This is the shape the caller cannot decide on its own: `holes`
+   stores `a[i + k + 4] = [7][i + 5]` past a three-element literal. */
+static int cr_callee_param_gap_store(CrGen *g, Scope *cs, int pos) {
+  if (!cs || !cs->pnames || pos < 0 || pos >= cs->nparams || cs->body < 0)
+    return 0;
+  const char *pn = cr_callee_param_name(g, cs, pos);
+  if (!pn) return 0;
+  const NodeTable *nt = g->nt;
+  for (int x = 0; x < nt->count; x++) {
+    if (nt_kind(nt, x) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, x, "name");
+    if (!nm || !sp_streq(nm, "[]=")) continue;
+    int recv = nt_ref(nt, x, "receiver");
+    if (recv < 0 || nt_kind(nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(nt, recv, "name");
+    if (!rn || !sp_streq(rn, pn) || comp_scope_of(g->c, recv) != cs) continue;
+    if (!cr_node_live(g, g->parent, x)) continue;
+    int argc = 0; const int *argv = call_args(nt, x, &argc);
+    if (!argv || argc != 2) continue;
+    if (nt_kind(nt, argv[0]) != NK_IntegerNode) return 1;
+    if (cr_array_index_may_miss(g, argv[1])) return 1;
+  }
+  return 0;
+}
+
+/* The PARAMETER form of read admissibility. Beyond cr_gap_read_ok it admits a
+   plain INDEX READ of the slot, because the emitter answers it in the form the
+   use needs: nil-tolerantly (`[]?`, Ruby's nil for a hole) or, in a concrete
+   use, with an assertion. Ruby raises NoMethodError on `nil + 1` and Crystal's
+   NilAssertionError ends the program the same way -- empty stdout, exit 1 -- so
+   the assert is the sanctioned answer, never a silent nil. A Range read is a
+   slice, not an element, and keeps today's path. */
+static int cr_gap_param_read_ok(CrGen *g, const int *par, int read) {
+  if (cr_gap_read_ok(g, par, read)) return 1;
+  int p1 = par ? par[read] : -1;
+  if (p1 < 0) return 0;
+  /* The parameter as an element of the array literal the method ANSWERS
+     (`[t, a]`): the widened array is handed on and Ruby's rendering of a hole
+     is the nil the caller prints. A caller that uses that element concretely
+     fails to typecheck -- a build error, never a silent nil. */
+  if (nt_kind(g->nt, p1) == NK_ArrayNode) {
+    int holder = par[p1];
+    if (holder >= 0 && nt_kind(g->nt, holder) == NK_ParenthesesNode)
+      holder = par[holder];
+    return holder >= 0 && cr_body_value(g, holder) == p1;
+  }
+  if (nt_kind(g->nt, p1) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, p1, "receiver") != read) return 0;
+  const char *n1 = nt_str(g->nt, p1, "name");
+  if (!n1 || !sp_streq(n1, "[]")) return 0;
+  int argc = 0; const int *av = call_args(g->nt, p1, &argc);
+  if (!av || argc != 1) return 0;
+  return nt_kind(g->nt, av[0]) != NK_RangeNode;
+}
+
+/* Every read of the parameter tolerates the nil arm the gap store writes (see
+   cr_gap_param_read_ok). */
+static int cr_callee_param_gap_reads_ok(CrGen *g, Scope *cs, int pos) {
+  const char *pn = cr_callee_param_name(g, cs, pos);
+  if (!pn) return 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, x, "name");
+    if (!rn || !sp_streq(rn, pn) || comp_scope_of(g->c, x) != cs) continue;
+    if (!cr_node_live(g, g->parent, x)) continue;
+    if (!cr_gap_param_read_ok(g, g->parent, x)) return 0;
+  }
+  return 1;
+}
+
 /* True when a read handed to a user call reaches a parameter that takes the
    nil-carrying array (see cr_callee_param_takes_nil_array): the array ITSELF is
    the argument, never an element use, so the read tolerates the nil element. */
@@ -7204,7 +7280,25 @@ static void cr_scan_gap_params(CrGen *g) {
       TyKind pt = lv ? lv->type : TY_UNKNOWN;
       if (!ty_is_array(pt)) continue;
       int arg = argv[a];
-      if (nt_kind(nt, arg) == NK_ArrayNode) continue;  /* retyped by the callee */
+      /* An array LITERAL decides nothing about the CALLER, but the callee's own
+         body may still grow the slot: Crystal refines a restricted parameter to
+         the ARGUMENT's type, so `grow([1, 2, 3])` against `a : Array(Int64?)`
+         instantiates `Array(Int64)` and the body's gap store fails to build.
+         Mark the parameter and emit that literal `of T?` with it
+         (cr_arg_is_gap_array_param). A literal never joins the BAD set: nothing
+         about the caller's slot type follows from it. */
+      if (nt_kind(nt, arg) == NK_ArrayNode) {
+        int eln = 0; nt_arr(nt, arg, "elements", &eln);
+        if (eln > 0 &&
+            !cr_param_is_spstr_array(g, cs, cpn) &&
+            cr_callee_param_gap_store(g, cs, a) &&
+            cr_callee_param_gap_reads_ok(g, cs, a)) {
+          char lk[192];
+          cr_pin_scope_key(lk, sizeof lk, cs, cpn);
+          cr_ns_add_key(&g->gap_params, lk, NULL);
+        }
+        continue;
+      }
       if (!ty_is_array(comp_ntype(g->c, arg))) continue;
       char ck[192];
       cr_pin_scope_key(ck, sizeof ck, cs, cpn);
@@ -8600,6 +8694,16 @@ static int cr_seq_local_read(CrGen *g, int id) {
   return cr_seq_local_read_d(g, id, 0);
 }
 
+/* The read names a user-method PARAMETER whose Array annotation carries the nil
+   arm (cr_scan_gap_params): the slot really can hold a nil hole, so a store
+   onto it pads through sp_arr_gap_store and a concrete element use asserts. */
+static int cr_recv_gap_param(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  return n && sc && sc->pnames && cr_param_is_gap_array(g, sc, n);
+}
+
 static int cr_recv_gap_array(CrGen *g, int recv) {
   if (recv < 0) return 0;
   int lr = recv;
@@ -8613,6 +8717,7 @@ static int cr_recv_gap_array(CrGen *g, int recv) {
     Scope *sc = comp_scope_of(g->c, lr);
     return sc && sc->class_id >= 0 && cr_ivar_gap_pinned(g, sc->class_id, n);
   }
+  if (cr_recv_gap_param(g, lr)) return 1;  /* the callee's own growth store */
   return cr_pin_has(g, &g->gap_arrays, lr, n);
 }
 
@@ -10170,6 +10275,31 @@ static int cr_arg_is_poly_array_param(CrGen *g, int id) {
   if (!callee || !callee->pnames || ai >= callee->nparams) return 0;
   if (cr_param_is_spstr_array(g, callee, callee->pnames[ai])) return 0;
   return cr_param_is_poly_array(g, callee, callee->pnames[ai]);
+}
+
+/* True when this array LITERAL is handed straight to a parameter the nil-gap
+   model widened: Crystal refines a restricted parameter to the ARGUMENT's own
+   type, so the literal carries the nil arm the callee's growth store needs
+   (`grow([1, 2, 3] of Int64?)`). A splat element leaves the length unknown to
+   the `of T?` spelling, so that form keeps today's path. */
+static int cr_arg_is_gap_array_param(CrGen *g, int id) {
+  if (id < 0 || !g->parent || nt_kind(g->nt, id) != NK_ArrayNode) return 0;
+  int par = g->parent[id];
+  if (par < 0 || !nt_type(g->nt, par) ||
+      !sp_streq(nt_type(g->nt, par), "ArgumentsNode")) return 0;
+  int call = g->parent[par];
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  int argc = 0; const int *argv = call_args(g->nt, call, &argc);
+  int ai = -1;
+  for (int i = 0; i < argc; i++) if (argv[i] == id) { ai = i; break; }
+  if (ai < 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  int recv = nt_ref(g->nt, call, "receiver");
+  if (!nm) return 0;
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+  if (!callee || !callee->pnames || ai >= callee->nparams) return 0;
+  return cr_param_is_gap_array(g, callee, callee->pnames[ai]);
 }
 
 static int cr_boxed_array_src(CrGen *g, int id, int depth) {
@@ -18417,6 +18547,23 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         }
         buf_puts(b, "] of SpValue");
         return;
+      }
+      /* A direct argument of a parameter whose annotation carries the nil arm:
+         Crystal takes the element type from the ARGUMENT, so the literal itself
+         is the `of T?` form the callee's growth store pads with nils. */
+      if (n > 0 && cr_arg_is_gap_array_param(g, id)) {
+        int splat = 0;
+        for (int i = 0; i < n; i++)
+          if (nt_kind(g->nt, els[i]) == NK_SplatNode) splat = 1;
+        if (!splat) {
+          Buf gb; memset(&gb, 0, sizeof gb);
+          if (cr_emit_gap_literal(g, id, comp_ntype(g->c, id), &gb)) {
+            buf_puts(b, gb.p);
+            free(gb.p);
+            return;
+          }
+          free(gb.p);
+        }
       }
       /* A literal the callee stores a foreign kind into (`h[i] = "y"` on an
          Array(Int64)), or a method-value literal the analyzer widened
@@ -27081,6 +27228,20 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
           g->nil_ok = sv;
           return 1;
         }
+      }
+      /* A CONCRETE use of the nil-gap parameter's element (`gs += g[k]`): the
+         slot really can hold a hole the callee's own store padded, so the read
+         asserts. Ruby answers NoMethodError on `nil + 1` and Crystal's
+         NilAssertionError ends the program the same way -- empty stdout, exit 1
+         -- which is the sanctioned assert-or-refuse answer; a nil-tolerant use
+         (`g->nil_ok`) took the `[]?` form above. */
+      if (!g->nil_ok && nt_kind(g->nt, argv[0]) != NK_RangeNode &&
+          cr_recv_gap_param(g, recv)) {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, "[");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, "].not_nil!");
+        return 1;
       }
       /* A method whose TAIL is this dynamic-index read answers Ruby's nil for
          an out-of-range index. Every call site stores that answer into a slot

@@ -27656,3 +27656,69 @@ regressions; the DIFF inventory is clean at 30 rows, with the hoisted program's
 needs three further pieces (a past-the-end store ON a parameter, a may-nil local
 binding `v = a[i]`, and concrete-op element uses in a parameter body) —
 `experiments/2026-11-23-gap-param-widening.md`.
+
+## Phase n52: the growth store ON a parameter widens the caller's literal (+1 PASS, 2026-11-23)
+
+The n51 note assumed "a call argument is retyped from the parameter annotation,
+so the caller's literal needs no change." Measured on Crystal 1.21.4, that is
+wrong: a block parameter restricted with `of T` is REFINED to the argument's
+type, so passing `[1,2,3]` into `Array(Int64?)` still gives `Array(Int64)` and
+the callee's `a[i] = nil` raises. The caller's literal has to take `of T?`
+too. This phase lands the whole rung, proven end-to-end against a hand-patched
+emission first (`experiments/2026-11-23-gap-param-body-store.md`).
+
+- `cr_callee_param_gap_store` finds a callee (any scope, by method name, in the
+  style of `cr_callee_stores_into_param`) whose OWN body stores past the
+  receiver's length — a literal index at/after the literal length, or a
+  `size`/`length`/`count`-keyed store — through a receiver expression that
+  emits the parameter itself (`cr_expr_emits_param`: an exact name match, so a
+  shadowing block parameter is not it). That is `cr_scan_gap_params`' missing
+  direct case: the slot's nil-extension is proven inside the callee, and the
+  caller's literal must carry it, not just tolerate it.
+- `cr_scan_gap_params` now marks an ARRAY ARGUMENT whose element type cannot
+  hold nil (`cr_elem_kind_forbids_nil`, so a mutable-String literal stays out
+  of the shared-handle rung) when the callee writes it, or when the argument is
+  the receiver of a call whose own body gap-stores its parameter (one hop —
+  `test_nested_while_shared_header`'s `grow(data, …) -> pad(a, …)`). A literal
+  never joins `gap_params_bad`: nothing about the caller's slot follows from a
+  literal, and marking one lets a *later* non-literal binding inherit
+  `gap_arrays` and lose its `.tap` identity spelling (measured: the n46/n47
+  canary `test_iter_bound_evaluated_once` regressed).
+- `cr_callee_param_gap_reads_ok` answers the read side for the parameter's
+  whole scope. The local rule's first arm ("every read sits in a print
+  argument") cannot serve a parameter: a growing array is usually iterated, so
+  the local rule reports the safe-surface reads unsafe, and a parameter body
+  sees uses in its OWN method plus other scopes. The admissible set is
+  deliberately narrower than n51's general `cr_gap_read_ok` (measured too broad
+  here: it admitted a direct `[x] << x`, so the declaration's element type was
+  asked to hold a non-nil value it never had): a print or nil predicate, a
+  safe send, the receiver of a nil-guarded call, `dup`, an `Array(T)`-
+  incompatible store, an alias to a fresh `[]`, and — the new arm — a concrete
+  operator on an element read, answered with `.not_nil!`, Ruby's own
+  NoMethodError, so `sum { |g| gs += g[k] }` keeps its answer and its raise.
+- `cr_recv_gap_param` makes such a marked parameter itself a gap receiver, so
+  `cr_emit_arr_read` asserts a concrete element use and the ivar model's
+  nil-tolerant element store applies to it (a parameter slot is declared from
+  the annotation, so the store widens the slot's element type and never the
+  caller's literal).
+- The call-site decision is a boolean over the ARGUMENT expression, not a scan
+  of the local's writes (`cr_arg_is_gap_array_param`): a fresh literal has no
+  writes, and an alias local may be re-bound. `cr_scan_gap_params`' own
+  marking loop now consults it too, so a literal reaching a gap-storing
+  parameter through a helper is marked before either emission pass.
+
+PASS 2,205 → 2,206 (`test_nested_while_shared_header` DIFF→PASS, byte-identical
+to CRuby; the same program without ARGV was already the oracle's answer, so its
+`.expected` stays as it is). The manifest moves for exactly two programs: the
+target, and `test_hoisted_store_clears_nil_bit`, which already carried the
+`of T?` literal (its call-site `gap_arg` test only read a local's single write)
+and keeps its baselined PASS. A 128-program run of every gap/nil-family program
+reports 128 PASS, the five gap canaries (`test_user_eq_on_nil_slot`,
+`test_or_default_never_nil`, `test_nil_narrowing_flag_window`,
+`test_iter_bound_evaluated_once`, `test_array_pad_through_sequence_receiver`)
+included. The `a[i] ||= v` form, a computed store index, a growing parameter
+read through an ivar/constant/globals hop, a parameter whose callee keeps no
+provable store, and the nested-helper chain beyond one hop stay refused or
+unchanged; the boxed-container model, the emitted-union member list and the
+class-value/virtual-dispatch rungs stay parked —
+`experiments/2026-11-23-gap-param-body-store.md`.
