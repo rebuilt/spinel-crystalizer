@@ -27434,3 +27434,43 @@ which is not refused, so a new `expect_agree` ledger case,
 a corpus program: a CLASS or MODULE receiver (Ruby writes `for class Integer` /
 `for module Comparable`) and the `private method` phrasing; both are sized in
 `experiments/2026-11-22-nometh-receiver-nil-text.md`.
+
+### Phase n47 — the boxed `Hash#key?` rung measured and reverted; the frontier re-surveyed at HEAD (no emission change)
+
+The frontier map in `STATE.md` predates n45 and n46, so it was rebuilt from the
+repo's own tools. Re-running the adopted run's 104 BUILDFAIL programs at HEAD
+gives **94 BUILDFAIL, 10 PASS** (the uncredited Rational/Time rungs), and
+`crystal_buildfail_survey.sh` over that fresh result finds **largest cluster 2,
+92 singletons across 94** -- every remaining build error is a boxed-container,
+emitted-union or value-model singleton, so there is no cheap cluster left in
+BUILDFAIL. The largest emitter-refusal buckets are the two exception-catch ones
+(~90 `rescue NoMethodError`, ~46 `rescue TypeError`, both n44's parked claim),
+then 169 poly/unknown-typed ivars, 82 lambda/proc, 79 pattern matching, 65
+immutable-String `<<`, 63 class-body statements.
+
+The best-looking candidate was the boxed hash's key test: ten programs whose
+printed first obstacle is `key?` on a `Hash(SpValue, SpValue)` carrier. It was
+built (`uses_hash_key_boxed`, gated `sp_hash_key_raw`/`sp_hash_key_p` reusing the
+Ruby-faithful `sp_hash_key_eq` -- `SpValue` is a struct over the `Raw` union, so
+Crystal's `==` answers `1 == 1.0` where Ruby's `eql?` does not, which a first
+probe measured against CRuby) and measured over all 9,159 programs: **1
+REFUSED->PASS, 8 REFUSED->DIFF, 2 REFUSED->BUILDFAIL**. All eight DIFFs die at
+run time with `Unhandled exception: Index out of bounds (IndexError)`: the same
+programs read an array literal at a COMPUTED index that is always past the end
+(`b = [5, 6][ARGV.size + 7]`), where Ruby answers nil -- n45's fold covers a
+LITERAL index, and Item 3 already sizes the dynamic-index/past-the-end-store
+family as one representation rung. **The `key?` refusal was load-bearing**: it
+hid that seam, so lifting it alone buys one PASS and produces eight wrong
+answers, which the loop forbids (seven of the eight DIFFs were run and their
+stderr checked; `hash_nil_key_method_answer_beside_literal` is the eighth and was
+outside that subset). The implementation is kept in
+`experiments/2026-11-23-boxed-hash-key-p.patch` to land with that rung, and the
+measurement is in `experiments/2026-11-23-boxed-hash-key-p.md`, together with the
+process finding that a `git stash` revert leaves `bin/spinel` carrying the
+reverted arm: **rebuild the compiler before measuring a revert** (proved with
+`strings bin/spinel | grep -c <new-helper>`).
+
+HEAD therefore measures **PASS 2,200 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94 /
+REFUSED 6,830** (0 PASS regressions against the adopted 2,189; the claim line
+still names `20261122-142215` because no new emitter commit landed here). Gate
+green; the emission manifest is unchanged over all 9,159 programs.

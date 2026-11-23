@@ -4896,13 +4896,28 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   "gained" program against a rebuilt PRE-change compiler is how a subset run's
   PASSes are attributed -- the eight here are not this change's.
 
-  Item 1 -- **re-survey the frontier**: the `## Frontier` map below predates phases
-  n45 and n46, and every item this block named has now landed. Rebuild it from the
-  repo's own tools -- the newest corpus run's `logs/` with
-  `scripts/crystal_buildfail_survey.sh <run-dir>` for the largest first-error
-  clusters, and `scripts/crystal_obstacle_survey.sh` for the largest `only`
-  sole-obstacle buckets -- then land the single rung with the best measured
-  (expected PASS) / (risk + effort), taking the parked items below in order.
+  Item 1 -- **re-survey is DONE (n47); the next rung is Item 2's.** The frontier was
+  rebuilt at HEAD with the repo's own tools: 94 BUILDFAIL, **92 of them
+  singletons, largest cluster 2** (`Pointer#copy_from`), every one a
+  boxed-container / emitted-union / value-model shape -- no cheap BUILDFAIL cluster
+  is left there. Sole-obstacle refusal buckets, names verbatim: ~90 `rescue
+  NoMethodError`, ~46 `rescue TypeError` (both are Item 2's wall), 169
+  poly/unknown-typed ivar, 82 lambda/proc, 79 pattern matching, 65
+  immutable-String `<<`, 63 class-body statement, 62 64-bit overflow, 51
+  keyword-argument hash, 39 `method`, 38 `proc`. Do **not** re-attempt the boxed
+  `Hash#key?` bucket (the tempting one): measured at n47 over the full corpus it is
+  **+1 PASS for 8 REFUSED->DIFF**, because those ten programs' real blocker is the
+  dynamic-index out-of-range read of Item 3 -- the numbers are in
+  `experiments/2026-11-23-boxed-hash-key-p.md` and the working code in
+  `2026-11-23-boxed-hash-key-p.patch`, to land WITH that rung, not before it.
+  Re-baselining is owed: HEAD measures **PASS 2,200 / DIFF 33 / EXITDIFF 2 /
+  BUILDFAIL 94 / REFUSED 6,830** (11 attributed gains over the adopted 2,189, 0
+  regressions), so the next delta run that reproduces it is an adoption turn -- and
+  the FULL backstop is due by 2026-11-28, which a full run satisfies for both.
+  Proof discipline n47 added: **after a revert, rebuild `bin/spinel` before
+  measuring anything** -- a `git stash` revert leaves the proof binary carrying the
+  reverted arm (that is how n47's first delta run measured the arm, not HEAD);
+  prove the rebuild with `strings bin/spinel | grep -c <helper-the-arm-added>`.
 
   Item 2 -- **Ruby's NoMethodError at the emitter's own call sites** (6 pure-form
   programs in n44's DIFF set): CRuby raises (a private method called by name,

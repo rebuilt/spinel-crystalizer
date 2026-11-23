@@ -1,0 +1,85 @@
+diff --git a/src/codegen_crystal.c b/src/codegen_crystal.c
+index 74af6fee8..9f017a50c 100644
+--- a/src/codegen_crystal.c
++++ b/src/codegen_crystal.c
+@@ -879,6 +879,10 @@ typedef struct {
+                             default-aware helper is appended. */
+   int uses_hash_dig_any; /* Hash#dig with such a key; Ruby's nil-for-a-miss
+                             helper is appended. */
++  int uses_hash_key_boxed; /* Hash#key? on the boxed hash carrier; the helper
++                              that locates the key with Ruby's own key protocol
++                              (NOT Crystal's `==`, which equates 1 and 1.0) is
++                              appended. */
+   int uses_int_bit;     /* Integer#[] bit read / bit field was emitted; the
+                            clamped shift helpers are appended. */
+   int uses_flt_mod;     /* a Float `%`/`modulo` was emitted; CRuby's flodivmod
+@@ -32393,11 +32397,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
+     return 1;
+   }
+   /* `key?` on a BOXED value: Crystal spells Hash#key? as has_key? and defines
+-     `key?` on nothing, and the dispatch seam has no arm for it, so the call
+-     shipped a build error (`g = options[group]; g.key?(key)`). Refused by name;
+-     a typed (unboxed) hash still takes the has_key? remap. */
++     `key?` on nothing. When the receiver is the pinned BOXED HASH CARRIER the
++     answer is Ruby's own key protocol over the stored SpValue keys (see the
++     gated sp_hash_key_p); any other boxed value keeps the named refusal, because
++     the dispatch seam has no arm for it and the call would ship a build error
++     (`g = options[group]; g.key?(key)`). A typed (unboxed) hash still takes the
++     has_key? remap. */
+   if (recv >= 0 && sp_streq(name, "key?") && argc == 1 &&
+       cr_node_is_spvalue(g, recv) && !cr_user_method_ok(g, name, TY_POLY, 0)) {
++    if (cr_recv_pin_kind(g, recv) == 2) {
++      g->uses_hash_key_boxed = 1;
++      buf_puts(b, "sp_hash_key_p(");
++      cr_emit_recv(g, recv, b);
++      buf_puts(b, ", ");
++      /* Ruby reads the key like any other value: `seen.key?(x)` with a nil `x`
++         asks for the NIL KEY, so the read must not assert. */
++      int sv_no = g->nil_ok;
++      g->nil_ok = 1;
++      cr_emit_expr(g, argv[0], b);
++      g->nil_ok = sv_no;
++      buf_puts(b, ")");
++      return 1;
++    }
+     cr_mark_unsupported(g, id, "Hash#key? on a boxed value (Crystal defines only "
+                               "has_key?, and the dispatch seam has no arm for it)");
+     buf_puts(b, "nil");
+@@ -52409,7 +52430,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
+      misses every other kind, so the typed-Hash helpers locate the STORED key
+      first and then read it (a Crystal `Hash(K, V)` only accepts its own K).
+      An Integer never equals a Float or a Bool, unlike Crystal's `==`. */
+-  if (g.uses_hash_fetch_any || g.uses_hash_fetch_d || g.uses_hash_dig_any)
++  if (g.uses_hash_fetch_any || g.uses_hash_fetch_d || g.uses_hash_dig_any ||
++      g.uses_hash_key_boxed)
+     buf_puts(&b,
+       "def sp_hash_key_eq(a, b)\n"
+       "  if a.is_a?(Int)\n"
+@@ -52427,6 +52449,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
+       "  end\n"
+       "  nil\n"
+       "end\n");
++  /* Ruby's Hash#key? on the BOXED hash carrier. The carrier keys its entries
++     with SpValues (`sp_hash_store_any` stores `h[sp_box(k)]`), so the tempting
++     spelling `has_key?(sp_box(k))` compares SpValues with `==` -- and a struct
++     over the Raw union equates 1 with 1.0, where Ruby's key protocol is eql?
++     (`{1 => :a}.key?(1.0)` is false). Measured, see
++     experiments/2026-11-23-boxed-hash-key-p.md. So the key is LOCATED with the
++     same Ruby-faithful comparison the typed-Hash helpers use, over each stored
++     key unwrapped to the Ruby value it holds (a mutable String compares as its
++     String, as Ruby's String key does). Appended only when used. */
++  if (g.uses_hash_key_boxed) buf_puts(&b,
++    "def sp_hash_key_raw(x)\n"
++    "  y = x.is_a?(SpValue) ? x.raw : x\n"
++    "  y.is_a?(SpStr) ? y.to_s : y\n"
++    "end\n"
++    "def sp_hash_key_p(h : Hash(SpValue, SpValue), k) : Bool\n"
++    "  kk = sp_hash_key_raw(k)\n"
++    "  h.each_key do |hk|\n"
++    "    return true if sp_hash_key_eq(sp_hash_key_raw(hk.raw), kk)\n"
++    "  end\n"
++    "  false\n"
++    "end\n\n");
+   /* Ruby's KeyError#key (and its "key not found" message) for a one-argument
+      Hash#fetch/ENV.fetch miss, plus Ruby's KeyError#receiver (the object the
+      failing method ran on) when a program reads it. Appended only when used. */
