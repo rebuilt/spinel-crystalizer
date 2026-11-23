@@ -27765,3 +27765,41 @@ phases n51 and n52 already own) and **zero regressions**, with all seven
 nil-extension canaries green. `test_array_concat_boxed_into_nilable_number`
 stays BUILDFAIL: its `into` is a nil-gap `Array(T?)` parameter, whose concat
 needs the same model on the nilable carrier.
+
+### Phase n54 (iteration 21, 2026-11-23): Ruby's Rational readers across a union
+### that may hold a fraction
+
+`a = [Rational(3, 4), 7]` then `a[1].numerator` is a build error, because Crystal
+types `a[i]` the WHOLE element union — `(Int64 | SpRational)` — while the analyzer
+reports only the picked element, and `Int64` has no `numerator` at all. Ruby
+answers each arm's own reader: `Integer#numerator` is itself, `Integer#denominator`
+is 1, and `Float#numerator` is the exact fraction's. The Rational VALUE model was
+already complete (`struct SpRational` carries both readers, `sp_rat_f` converts a
+Float to the exact binary fraction), so the whole gap is the union spelling.
+
+`cr_elem_may_rational` is the container-side twin of the parameter evidence
+`cr_scan_rat_params` already collects: an index read whose receiver is an array
+LITERAL — written inline or through a single-write local — with an element the
+analyzer types `TY_RATIONAL`. The analyzer's type for the read itself says nothing
+about the fraction, so the evidence has to come from the container. One emitter arm
+then claims a zero-argument `numerator`/`denominator` whose receiver is
+POLY/UNKNOWN/emitted-union with that evidence, and a program that defines the name
+keeps its own dispatch. `sp_rat_numb`/`sp_rat_denom` join the `uses_rational`
+prelude block, one `Int64` answer each: an `SpValue` unwraps and recurses (a boxed
+fraction reads its own terms), `SpRational` answers its terms, `Int` answers
+itself/1, a `Float` goes through `sp_rat_f`, and any other kind raises Ruby's
+`undefined method 'numerator' for an instance of X` through `sp_nmethod_recv_name`
+— the one spelling every other missing-method arm uses. The first version wrote its
+own receiver-namer and printed a class name where CRuby prints `an instance of
+String`, and `:sym` where the measured rule says a Symbol is not special
+(`experiments/2026-11-20-nometh-receiver-name.md`); replaced before landing.
+
+`test_issue_2934` BUILDFAIL→PASS (byte-identical to live CRuby 4.0.9: `2`, `3`,
+`7`, `1`) over a manifest delta of the 20 programs the `uses_rational` block now
+carries the two defs in; the whole 539-program `Rational`/`numerator`/
+`denominator`/`to_r`/`rationalize` family was re-run and moves exactly that one
+way, **zero regressions** (16 of the 20 changed programs are baselined PASS and
+hold, which also proves the two defs are harmless where the arm never fires:
+Crystal instantiates a method body only at a call, and the receiver-namer's flag
+is set exactly at the arm). A concrete `SpRational` receiver keeps its own
+methods; a receiver with no `TY_RATIONAL` in sight keeps the old path.

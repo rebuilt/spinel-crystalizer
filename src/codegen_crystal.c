@@ -5727,6 +5727,36 @@ static int cr_may_rational(CrGen *g, int nd) {
   return nameset_has(&g->rat_params, ck);
 }
 
+/* Whether an INDEX READ may answer a Rational at run time: the receiver is an
+   array LITERAL — written inline, or held by a local with exactly one write to
+   one — with at least one element the analyzer types TY_RATIONAL. Crystal types
+   such a read the whole element union (`[Rational(3, 4), 7][1]` is `Int64 |
+   SpRational`), where the analyzer only says which element was picked, so the
+   reader has to ask the SOURCE whether a fraction can come out of it. This is
+   the same evidence cr_scan_rat_params collects for a parameter, read off the
+   container instead of off the call sites. */
+static int cr_elem_may_rational(CrGen *g, int nd) {
+  if (nd < 0 || nt_kind(g->nt, nd) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, nd, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, nd, &argc);
+  if (!argv || argc != 1) return 0;
+  int lit = nt_ref(g->nt, nd, "receiver");
+  if (lit < 0) return 0;
+  if (nt_kind(g->nt, lit) == NK_LocalVariableReadNode) {
+    lit = cr_local_single_write_value(g, lit);
+    if (lit < 0) return 0;
+  }
+  if (nt_kind(g->nt, lit) != NK_ArrayNode) return 0;
+  int eln = 0;
+  const int *ev = nt_arr(g->nt, lit, "elements", &eln);
+  if (!ev) return 0;
+  for (int i = 0; i < eln; i++)
+    if (comp_ntype(g->c, ev[i]) == TY_RATIONAL) return 1;
+  return 0;
+}
+
 /* A Ruby optional parameter whose DEFAULT is literally `nil` accepts nil:
    `def initialize(path, header = nil)` called with one argument binds header
    to nil, and `h = nil` inside the body sees nil. The analyzer types the
@@ -32688,6 +32718,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      Tuples, Hash has no flatten, Array has no slice(i)/assoc). Route those
      through helpers that dispatch on the concrete kind and answer Ruby's
      shape. A concrete receiver keeps its own arm above. */
+  /* Ruby's Rational readers on a receiver the EMITTER spells as a union that may
+     hold a fraction: `a = [Rational(3, 4), 7]` then `a[1].numerator` is the
+     Integer's own answer (itself; `denominator` is 1) while `a[0].numerator`
+     reads the fraction's terms. Crystal answers neither for the union, and its
+     Int64 has no such method at all, so the read is a build error. A program
+     that defines the name keeps its own dispatch, and a receiver with no
+     Rational in sight keeps today's path. */
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "numerator") || sp_streq(name, "denominator")) &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      (cr_may_rational(g, recv) || cr_elem_may_rational(g, recv))) {
+    g->uses_rational = 1;
+    g->uses_nmethod_recv_name = 1; /* the missing-method arm names its receiver */
+    buf_printf(b, "%s(", sp_streq(name, "numerator") ? "sp_rat_numb" : "sp_rat_denom");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   if (recv >= 0 && block < 0 &&
       (srt == TY_POLY || srt == TY_UNKNOWN) &&
       !cr_user_method_ok(g, name, srt, 0)) {
@@ -60074,6 +60123,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  else\n"
       "    SpRational.build(i.to_i128, 1_i128 << -sh)\n"
       "  end\n"
+      "end\n"
+      /* Ruby's Rational readers on a value the emitter spells as a UNION, or
+         holds boxed: the fraction answers its own terms, an Integer is already
+         one (its numerator is itself, its denominator 1), a Float is read as the
+         exact fraction Ruby converts it to, and a kind with no reader gets
+         Ruby's NoMethodError naming the receiver the way Ruby does. */
+      "def sp_rat_numb(x) : Int64\n"
+      "  return sp_rat_numb(x.raw) if x.is_a?(SpValue)\n"
+      "  return x.numerator if x.is_a?(SpRational)\n"
+      "  return x.to_i64 if x.is_a?(Int)\n"
+      "  return sp_rat_f(x).numerator if x.is_a?(Float)\n"
+      "  raise NoMethodError.new(\"undefined method 'numerator' for #{sp_nmethod_recv_name(x)}\")\n"
+      "end\n"
+      "def sp_rat_denom(x) : Int64\n"
+      "  return sp_rat_denom(x.raw) if x.is_a?(SpValue)\n"
+      "  return x.denominator if x.is_a?(SpRational)\n"
+      "  return 1_i64 if x.is_a?(Int)\n"
+      "  return sp_rat_f(x).denominator if x.is_a?(Float)\n"
+      "  raise NoMethodError.new(\"undefined method 'denominator' for #{sp_nmethod_recv_name(x)}\")\n"
       "end\n"
       "def sp_rat_i(n : Int) : SpRational\n"
       "  SpRational.build(n.to_i128, 1_i128)\n"
