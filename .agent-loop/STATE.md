@@ -2,12 +2,15 @@
 
 claim: pass=2203 diff=30 exitdiff=2 buildfail=94 refused=6830 measured=20261123-031454
 
-Last updated: 2026-11-23 (**phase n57 -- Ruby's Integer bit ops (`|`, `&`, `^`),
-the `#[]` bit read and truncating `/` on the BOXED value: 1 BUILDFAIL->PASS, 390
-baselined PASSes re-run with 0 regressions, fast gate green; the unconditional
-prelude re-hashes all 2,329 emitted programs and three emit different code -- one
-now PASSes, two hold their verdicts; see the NEXT section at the end. The
-narrative below is phase n50's**).
+Last updated: 2026-11-23 (**phase n59 -- blockless `String#gsub(pattern)`
+is the Enumerator over the FULL matches that Ruby says it is: 1 BUILDFAIL->PASS,
+manifest delta exactly the three programs that emit the shape, full gate green
+(agree=131 refuse=17 diverge=0, inventory 30 rows); the driver's assigned SpStr
+comparison rung was measured and PARKED -- four comparisons are not enough (Crystal's
+Range::Step walks `succ`) and with all five hand-patched the target builds and
+diverges only on the three first-class Enumerator `inspect` labels, the parked
+step/enumerator VALUE model; see experiments/2026-11-23-spstr-cmp-and-gsub-enum.md
+and the NEXT section at the end**).
 
 Previous entry: 2026-11-23 (**ADOPTION -- corpus run `20261123-031454` is the new
 baseline at PASS 2,203 / DIFF 30 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830; 14
@@ -4896,85 +4899,85 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- **phase n58 LANDED this turn: `values_at` on a UNION
-  receiver.** `test_boxed_respond_to_size_values_at` emitted `a = [[1, 2], "s"][0]`
-  uncast, so its Crystal type is `Array(Int64) | String` and the build refused the
-  program's one remaining call (`undefined method 'values_at' for String`). The new
-  gated `sp_values_at_any(x, *idx)` tests the VALUE at run time -- the
-  `is_a?(Array)` arm answers Ruby's nil-padded `sp_arr_values_at`, every other
-  member raises Ruby's `NoMethodError` naming it. Two design facts, both measured
-  BEFORE writing the arm (experiments/2026-11-23-union-values-at.md): an OVERLOAD
-  pair cannot express this (Crystal resolves an overload against the union as a
-  whole, and `Array(Int64) | String` is not a subtype of `Array(T)`, so the raising
-  overload would win and print the WRONG answer -- a silent divergence), and
-  `is_a?(Array)` with TWO Array members of different element kinds does not compile
-  (`sp_arr_values_at` gets no `forall T` instantiation for the narrowed union). So
-  `cr_union_values_at_recv` requires the mixed literal -- reached through the `[i]`
-  read itself or through the single-write local it was bound to -- to hold exactly
-  ONE distinct array element kind and NO Hash element (Ruby's `Hash#values_at`
-  answers the value list, so a raising arm would be wrong); any other shape keeps
-  today's build error. **+1 PASS** (byte-identical to CRuby), manifest delta
-  **exactly that one row**, gate green (`agree=131 refuse=17 diverge=0`, inventory
-  clean at 30 rows), and a 92-program subset of every `values_at` user plus the
-  eight gap/pin canaries reports 22 PASS / 1 BUILDFAIL / 69 REFUSED with the target
-  and three already-landed forward steps as the ONLY transitions. Regressions none.
-  Ledger: the claim line still names the MEASURED run `20261123-031454`
-  (pass=2203 diff=30 exitdiff=2 buildfail=94 refused=6830), taken at the adopted
-  n49 HEAD; phases n50-n58 landed after it. RE-MEASURED this turn: those 94
-  BUILDFAILs re-run at this HEAD give **87 BUILDFAIL / 7 PASS** (so BUILDFAIL 87
-  at HEAD -- no rung created a new one, the manifest delta was one program), so
-  HEAD expects **2,213 PASS / DIFF 30 / EXITDIFF 2 / BUILDFAIL 87 / REFUSED 6,827**
-  (nine of the ten gains were BUILDFAIL->PASS or REFUSED->PASS; DIFF is unchanged
-  at 30 and the inventory is clean, so 3 came from REFUSED -- the figures close
-  over 9,159). The next adoption re-measures n50-n58.
+  Status: RUNNING -- **phase n59 LANDED this turn: blockless
+  `String#gsub(pattern)` is the Enumerator over the matches.** Ruby's
+  `s.gsub(pat)` with no block answers that Enumerator; Crystal's `gsub` demands a
+  block or a replacement for BOTH pattern kinds and resolves the bare call
+  against `gsub(hash : Hash(Char, _))`, so every such program was a build error.
+  CRuby's probe fixed the surface (`.agent-loop/experiments/
+  2026-11-23-spstr-cmp-and-gsub-enum.md`): the answer is the FULL match list
+  (`"abc".gsub(/(b)(c)?/).to_a == ["bc"]` -- not the groups, not a MatchData), a
+  String pattern is literal, and `sub` is NOT claimable because Ruby's blockless
+  `sub` is an ArgumentError. The arm takes a definite `TY_STRING` receiver, one
+  argument whose analyzer type is `TY_REGEX` or `TY_STRING`, and no program
+  `class String` that defines `gsub`; it emits the gated `sp_gsub_enum(s :
+  String, pat : Regex | String)`, which collects the matches from the very
+  substitution Ruby runs (`s.gsub(pat) { |m| ms << m; m }` -- the block answers
+  the match back) and hands them to the runtime's materialized `Enumerator`.
+  **+1 PASS** (`test_string_enum_arg_forms`, byte-identical, the phase is its
+  ONLY seam), manifest delta **exactly the three programs that emit a blockless
+  `gsub`**, of which the other two hold their BUILDFAIL verdicts at their next
+  seam -- so no other verdict can move. Gate green (`agree=131 refuse=17
+  diverge=0`, inventory clean at 30 rows). Regressions none. Ledger: the claim
+  line still names the MEASURED run `20261123-031454` (pass=2203 diff=30
+  exitdiff=2 buildfail=94 refused=6830), taken at the adopted n49 HEAD; phases
+  n50-n59 landed after it, and **this commit is the 10th emitter commit against
+  it -- `crystal_status.sh --check` still passes (`-le 10`) but the driver's next
+  run should be adopted first.** HEAD expects **2,214 PASS / DIFF 30 / EXITDIFF 2
+  / BUILDFAIL 86 / REFUSED 6,827**.
 
-  **Chosen item for the next turn: give the mutable String `SpStr` Ruby's String
-  comparison operators.** Target `test_srange_step_enum_roots` (BUILDFAIL). Measured
-  first error at HEAD (emit + `crystal build`):
+  **Chosen item for the next turn: the SPLAT row of the blockless-`gsub` rung.**
+  `test_splat_gsub_runtime_length` (BUILDFAIL) is the family's next member and
+  n59 already reaches part of it: `p s.gsub(*sargs(1)).to_a` now emits
+  `sp_gsub_enum(s, __spls26[0])` (a `TY_STRING` element), while the FIRST build
+  error is the sibling whose element is a union --
 
   ```
-  In .../crystal-1.19.1-lib/crystal/range.cr:589:23
-   589 | if @current > end_value || (@current == end_value && @range.exclusive?)
-  Error: undefined method '>' for SpStr
+  1874 | s.gsub(__spls6[0_i64])
+  Error: expected argument #1 to 'String#gsub' to be Hash(Char, _) or
+         NamedTuple(T), not (Regex | String)
   ```
 
-  The failure is INSIDE Crystal's stdlib `Range#step` loop: the program builds
-  `("aa".."ad").step(2)` and `(String.new("a") .. "e").step(2)`, so the Range's
-  bound is an `SpStr` (the emitter's mutable-String representation) and Crystal's
-  step loop compares successive values. `SpStr` carries `==` but not `<`, `<=`,
-  `>`, `>=`. Ruby compares Strings by bytes, so the rung is a gated `class SpStr`
-  reopen (three already exist in the emitter -- see `grep -n 'class SpStr'
-  src/codegen_crystal.c`) defining the four comparisons against String / SpStr /
-  Char through the buffer's content, gated on the program comparing a mutable
-  String so no other program's prelude moves. Check `<= 2`-style ordering sites and
-  `sort` too. Canaries: the SpStr-model programs
-  (`test/string_index_write_boxed`, `test/handle_shape_r11_poly_mutate_alloc_arg`,
-  `test/setbyte_handle_in_place`, `test/embedded_nul_promoted_handle`) plus the
-  eight gap/pin canaries below.
-  NAMED ALTERNATIVE, measured but NOT chosen: `test_ctor_block_return_spliced_caller`
-  emits `p((with() do |b__bp5|` at line 1942 -- a SYNTAX error
-  (`expecting identifier 'yield', not 'do'`), i.e. a `with()` wrapper emitted with
-  NO receiver, not a type gap; find who emits `with(` and why its receiver is empty.
+  i.e. the splat expansion's `size == 1` / no-block branch emits the bare call.
+  The rung is (a) a run-time-dispatching generic `pat` overload on `sp_gsub_enum`
+  (`pat.is_a?(Regex) ? ... : ...`, the n58 lesson: an OVERLOAD pair cannot resolve
+  against a union as a whole) and (b) routing that splat row to it. MEASURED
+  BEFORE STARTING: the program also holds a blockless `gsub!(*args(1))` (line 52,
+  Ruby's Enumerator AND an in-place mutation) and a Hash-replacement form, so
+  check first whether the union row is its LAST seam -- if not, park it with the
+  remaining error and take a sibling instead.
+  NAMED ALTERNATIVES, all measured BUILDFAIL singletons at this HEAD, each with
+  its first error (all union-member dispatches, n58's shape, one gated helper
+  each -- but each needs the "is the union arm its LAST seam?" probe first):
+  `test_poly_call_unanswered_unrelated_class` (`build` on `(Array(Item) | Rel)`
+  at `p show(owner.comments().build())`), `test_anon_superclass_user_reflection_method`
+  (`ancestors` on `(Mod | String | Nil)` at `m.superclass().ancestors()`),
+  `test_hash_chunk_pair_params` (`even?` on `(Int64 | Symbol)` at `kv[1].even?` --
+  a destructured poly-Hash PAIR, a different root), and
+  `test_ctor_block_return_spliced_caller` (`with()` emitted with NO receiver at
+  line 1942, a SYNTAX error `expecting identifier 'yield', not 'do'` -- find who
+  emits `with(` and why its receiver is empty).
 
-  THEN, from the 87 BUILDFAILs that survive at HEAD (re-survey after each rung:
-  `bash scripts/crystal_buildfail_survey.sh /tmp/opencode/bf94n58` -- all 87 are
-  SINGLETONS, so the unit of work stays a rung that moves a family):
-  - the union-receiver dispatch siblings of n58, same shape, one helper each:
-    `test_combination_each_spread_value` (`combinations` on
-    `(Array(Int64) | Int64)`; NOTE iteration 773 excluded this family as
-    multi-seam), `test_poly_call_unanswered_unrelated_class` (`build` on
-    `(Array(Item) | Rel)`), `test_anon_superclass_user_reflection_method`
-    (`ancestors` on `(Mod | String | Nil)`); `test_hash_chunk_pair_params`
-    (`even?` on `(Int64 | Symbol)`) is NOT that shape -- its union is a
-    destructured poly-Hash PAIR, a different root;
-  - the `sp_box` "cannot box" group and the `'m'/'a' for SpValue` sites (the parked
-    `sp_box_send` dispatch),
-  - the numeric-operator family (`enumerable.cr:1865`, `range.cr:280/283/530`,
-    `steppable.cr:76`, `number.cr:233` -- measured to fail INSIDE the Crystal
-    stdlib; n58's target is the first member of it that the SpStr reopen reaches),
-  - the `Hash(...)#[]=` key/value-kind and `Array(SpValue)`-store tail (each
-    needs the boxed-container or mutable-String VALUE model).
-
+  MEASURED AND BLOCKED, do NOT re-attempt alone: **the driver's assigned n59 item
+  -- Ruby's comparison operators for the mutable `SpStr`.** Four comparisons are
+  NOT enough: Crystal's `Range::Step` walks `succ` and `SpStr` has only the bang,
+  so the rung is FIVE methods (`succ : SpStr`, plus `<`, `<=`, `>`, `>=` against
+  String and SpStr through the buffer). Hand-patched with all five,
+  `test_srange_step_enum_roots` BUILDS and prints **11 of its 14 lines exactly
+  like CRuby**; the three divergences are all the first-class Enumerator VALUE's
+  `inspect` (`#<Enumerator: "aa".."ad":step(3)>` vs Crystal's `Range::StepIterator`
+  dump, and my `Enumerator(String)` for the `gsub` value). Landing the five alone
+  would be a BUILDFAIL->DIVERGE, so the rung waits on the PARKED step/enumerator
+  VALUE model (the `inspect` label) -- and only 1 of the 87 surviving BUILDFAILs
+  has an `for SpStr` error, so it buys no PASS by itself.
+  THEN, from the 86 BUILDFAILs that survive at HEAD (re-survey after each rung:
+  `bash scripts/crystal_buildfail_survey.sh <run-dir>` -- they are all SINGLETONS,
+  so the unit of work stays a rung that moves a family): the `sp_box` "cannot box"
+  group and the `'m'/'a' for SpValue` sites (the parked `sp_box_send` dispatch),
+  the numeric-operator family (`enumerable.cr:1865`, `range.cr:280/283/530`,
+  `steppable.cr:76`, `number.cr:233` -- measured to fail INSIDE the Crystal
+  stdlib), and the `Hash(...)#[]=` key/value-kind and `Array(SpValue)`-store tail
+  (each needs the boxed-container or mutable-String VALUE model).
   PARKED rungs, do NOT re-attempt without the named unblock: the boxed container
   model, the emitted-union member list, class-value / virtual dispatch,
   `Hash#flatten(-1)`, `Hash#update` block, `method(:m)`, Complex,
@@ -4988,20 +4991,6 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   `test/array_pad_through_sequence_receiver`,
   `test/hoisted_store_clears_nil_bit`, `test/nested_while_shared_header`,
   `test/array_nil_bit_after_shift_and_backtrack`.
-
-  DRIVER NOTE for the next turn: a `bash scripts/agent_loop.sh` process (PID
-  791228, started Nov 22) is ALIVE and rewrites the two archive files it owns
-  (`.agent-loop/STATE.md`, `docs/internals/crystal-backend.md`) -- during n51,
-  n52, n53 and n54 they reverted to their committed contents MID-TURN while the
-  emitter and manifest kept theirs. n58 was NOT hit by it (verified: this turn
-  wrote the bookkeeping last and committed it in the same command, and
-  `git update-index --refresh` before `git diff --stat`). If the archives DO revert
-  under you, that is a reconciliation commit, not a lost change -- the emitter and
-  manifest are the record. Write bookkeeping LAST and commit it in the SAME command
-  that writes it (`git add -A && git commit`); rewrite the NEXT section by anchoring
-  on a line that IS `## NEXT` (the string also appears inline, and
-  `s.index('## NEXT')` will truncate the archive). A full corpus backstop is due by
-  Nov 28; the emitter-commit counter against the claim line is at 9 of 10 after
-  n58, so the NEXT emitter commit should expect `crystal_status.sh --check` to ask
-  for an adoption -- a delta run qualifies (its cache key carries the toolchain
-  fingerprint), so re-baseline from the driver's next run before landing a rung.
+  String-handle canaries too: `test/string_index_write_boxed`,
+  `test/handle_shape_r11_poly_mutate_alloc_arg`, `test/setbyte_handle_in_place`,
+  `test/embedded_nul_promoted_handle`, `test/string_enum_arg_forms`.

@@ -810,6 +810,11 @@ typedef struct {
   int uses_spstr_sub_block; /* sub/gsub with a block on a mutable SpStr: Ruby's
                            non-bang substitution answers a NEW String, and
                            Crystal defines it on String, not on the buffer. */
+  int uses_gsub_enum;   /* blockless String#gsub(pattern): Ruby answers an
+                           Enumerator over the full matches, where Crystal's
+                           gsub requires a block or a replacement (for the
+                           String AND the Regex pattern form). Appended only
+                           when such a call was emitted. */
   int uses_spstr_bang_more; /* chop!/squeeze!/lstrip!/rstrip!/delete!/
                            delete_prefix!/delete_suffix! on a mutable SpStr:
                            Crystal's String has none of them, so the gated
@@ -41307,6 +41312,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
 
+  /* Ruby's BLOCKLESS `gsub(pattern)` is an Enumerator over the full matches (a
+     probe: `/(b)(c)?/` gives ["bc"], not the groups and not a MatchData), while
+     Crystal's `gsub` needs a block or a replacement for BOTH pattern kinds and
+     resolves the bare call against `gsub(hash : Hash(Char, _))`. A blockless
+     `sub` is not claimed: CRuby raises ArgumentError for it. Only a definite
+     String receiver with a Regex or String pattern is taken, and a `class String`
+     that defines `gsub` of its own keeps its own dispatch. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "gsub") &&
+      comp_ntype(g->c, recv) == TY_STRING &&
+      (comp_ntype(g->c, argv[0]) == TY_REGEX ||
+       comp_ntype(g->c, argv[0]) == TY_STRING) &&
+      !cr_class_reopened_method(g, "String", "gsub")) {
+    g->uses_gsub_enum = 1;
+    buf_puts(b, "sp_gsub_enum(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* Ruby's String#sub/#gsub with a NILABLE pattern or replacement: a maybe-nil
      value matches no Crystal overload (`String#sub` takes a String or Regexp
      pattern and a String replacement), while Ruby raises TypeError at the
@@ -55648,6 +55674,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  def gsub(pat, &block : String -> String) : String\n"
     "    to_s.gsub(pat) { |m| block.call(m) }\n"
     "  end\n"
+    "end\n\n");
+
+  /* Ruby's blockless String#gsub(pattern) answers an Enumerator over the FULL
+     matches (`/(b)(c)?/` gives ["bc"] -- not the groups, not a MatchData), while
+     Crystal's `gsub` requires a block or a replacement for BOTH pattern kinds.
+     The matches are collected by the very substitution Ruby would run (the block
+     answers the match back, so the rewrite is a no-op) and handed to the
+     runtime's materialized Enumerator, which carries to_a/size/next/peek/
+     rewind/map/select. Appended only when such a call was emitted. */
+  if (g.uses_gsub_enum) buf_puts(&b,
+    "def sp_gsub_enum(s : String, pat : Regex) : Enumerator(String)\n"
+    "  ms = [] of String\n"
+    "  s.gsub(pat) { |m| ms << m; m }\n"
+    "  Enumerator.new(ms)\n"
+    "end\n"
+    "def sp_gsub_enum(s : String, pat : String) : Enumerator(String)\n"
+    "  ms = [] of String\n"
+    "  s.gsub(pat) { |m| ms << m; m }\n"
+    "  Enumerator.new(ms)\n"
     "end\n\n");
 
   /* Ruby's remaining in-place String mutators on a MUTABLE SpStr. Crystal's

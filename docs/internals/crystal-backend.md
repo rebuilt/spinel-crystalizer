@@ -27971,3 +27971,50 @@ BUILDFAIL `test_float_range_index_boxed` is the parked union-store item).
 `crystal_agent_gate.sh` green (`agree=131 refuse=17 diverge=0`, inventory clean at
 30 rows). Regressions: none. Re-measuring the archived run's 94 BUILDFAILs at this
 HEAD leaves **87** (7 gained since: six from n50–n57 and this one), all singletons.
+
+### Phase n59 (iteration 25, 2026-11-23): blockless `String#gsub(pattern)` is the
+### Enumerator over the matches that Ruby says it is
+
+Ruby's `s.gsub(pattern)` with no block answers an Enumerator over the matched
+strings; Crystal's `gsub` demands a block or a replacement for **both** pattern
+kinds, and resolves the bare call against `gsub(hash : Hash(Char, _))`, so every
+such program was a build error. CRuby's probe fixes the surface the rung claims:
+
+```
+"a1b2".gsub(/\d/).to_a      => ["1", "2"]     "abc".gsub("(b)").to_a     => []
+"abc".gsub(/(b)/).to_a      => ["b"]          "abc".gsub(/(b)(c)?/).to_a => ["bc"]
+"aXbX".gsub("X").to_a       => ["X", "X"]     "abc".sub(/b/)             => ArgumentError
+```
+
+so the answer is the **full** match list — not the groups, not a `MatchData` —
+and `sub` is not claimed at all, because Ruby's blockless `sub` is an arity
+error. The emitter arm takes a definite `TY_STRING` receiver (a mutable `SpStr`
+and a union keep their paths), exactly one argument whose analyzer type is
+`TY_REGEX` or `TY_STRING`, and a `class String` that defines `gsub` of its own.
+It emits the gated `sp_gsub_enum(s : String, pat : Regex | String)`, which
+collects the matches from the very substitution Ruby would run — `s.gsub(pat) {
+|m| ms << m; m }`, the block answering the match back so the rewrite is a no-op —
+and hands them to the runtime's materialized `Enumerator`, the same value the
+`each_slice`, `chunk` and blockless-pair rungs emit, so `to_a`, `size`, `next`,
+`peek`, `rewind`, `map` and `select` are all there. Appended only when such a
+call was emitted, so no other program's prelude moves.
+
+The turn began on the driver's assigned rung — Ruby's comparison operators for
+the mutable `SpStr`, target `test_srange_step_enum_roots` — and PARKED it after
+two measurements (`.agent-loop/experiments/2026-11-23-spstr-cmp-and-gsub-enum.md`):
+the four comparisons alone do not reach it, because Crystal's `Range::Step` walks
+`succ` and `SpStr` has only the bang, so the rung is five methods; and with all
+five hand-patched the target stops at *this* phase's seam. Exactly one of the 87
+surviving BUILDFAILs has an `for SpStr` error, so the comparison rung buys 0 PASS
+today and waits here with both pieces recorded.
+
+Measured: **+1 PASS** (`test_string_enum_arg_forms`, BUILDFAIL→PASS,
+byte-identical to CRuby — the phase is its only seam), manifest delta **exactly
+the three programs that emit a blockless `gsub`**: the target plus
+`test_splat_gsub_runtime_length` (a *splat* `gsub(*args(n))` with a `Regex |
+String` union pattern — unchanged verdict, its seam is the union argument) and
+`test_srange_step_enum_roots` (unchanged verdict, its next seam is the parked
+`SpStr` rung). No other corpus program re-emits, so no other verdict can move.
+`crystal_agent_gate.sh` green (`agree=131 refuse=17 diverge=0`, inventory clean at
+30 rows). Regressions: none. HEAD expects **2,214 PASS / DIFF 30 / EXITDIFF 2 /
+BUILDFAIL 86 / REFUSED 6,827**.
