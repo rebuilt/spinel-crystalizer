@@ -4926,42 +4926,51 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- **phase n50 LANDED**: `cr_gap_read_ok` now accepts a
-  `pop`/`shift`/combinator READ of a widened element, so
-  `test_array_nil_bit_after_shift_and_backtrack` goes DIFF->PASS with a manifest
-  delta of exactly 1 program (`bash scripts/crystal_agent_gate.sh` -> GATE: PASS,
+  Status: RUNNING -- **phase n51 LANDED**: the nil-extension (gap) model crosses
+  the call boundary -- `cr_scan_gap_params` marks a parameter whose callee body
+  gap-stores or may-store-past-the-end, `cr_param_is_gap_array` + `cr_emit_param_ann`
+  spell that annotation `Array(T?)`, and the mark is VETOED for the whole program by
+  any array argument the local pin does not cover (Crystal's `Array` is INVARIANT:
+  only a literal retypes from the annotation, a variable or call answer does not) --
+  so `test_hoisted_store_clears_nil_bit` goes DIFF->PASS with a manifest delta of
+  exactly 1 program (`bash scripts/crystal_agent_gate.sh` -> GATE: green,
   `agree=131 refuse=17 diverge=0`; `crystal_diff_inventory.sh` clean at 30 rows).
-  **HEAD expects PASS 2,204 / DIFF 29**: that program's `nil-extension` inventory
-  row drops at the next adoption, and the claim line still carries the 2,203
-  adoption `20261123-031454` (n50 is the 1 emitter commit since it). The FULL
-  backstop is due by 2026-11-28 (last full `20261121-030624`); whichever driver
-  run lands on or after that date is full and the turn that sees it adopts it.
+  **HEAD expects PASS 2,205 / DIFF 28 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED
+  6,830**: TWO inventory rows are owed at the next adoption -- n50's
+  `test_array_nil_bit_after_shift_and_backtrack` (`nil-extension`) and n51's
+  `test_hoisted_store_clears_nil_bit` (`analysis-hoisting`, inventory line 10) --
+  and the claim line still carries the 2,203 adoption `20261123-031454` (n50 and
+  n51 are the 2 emitter commits since it). The FULL backstop is due by 2026-11-28
+  (last full `20261121-030624`); whichever driver run lands on or after that date
+  is full and the turn that sees it adopts it.
+  NOTE for the next turn: a `bash scripts/agent_loop.sh` process (PID 791228,
+  started Nov 22) is ALIVE, and during n51 the two archive files it can rewrite
+  (`.agent-loop/STATE.md`, `docs/internals/crystal-backend.md`) silently reverted
+  to their committed contents mid-turn even though the emitter and manifest kept
+  theirs. If a bookkeeping edit vanishes again, re-apply and commit in the same
+  command, and check `ps -ef | grep agent_loop` before starting the turn.
 
-  Item 1 -- **the PARAMETER wall of the nil-extension model**: a callee whose
-  body gives its Array parameter a NIL -- a may-nil VALUE stored in range, or a
-  store past the end -- must take `Array(T?)`, and the call site's literal must
-  widen to match. n50 measured both members
-  (`experiments/2026-11-23-gap-read-pop-shift-combinators.md`, "What the rung
-  still needs, sized"): `test/hoisted_store_clears_nil_bit` (BUILDFAIL) does
-  `x = [1, 2, 3]; x[1] = [5][ARGV.size + 3]` -- the STORE VALUE may be nil (Ruby
-  answers nil for the out-of-range read), the index is IN range so
-  `cr_scan_gap_arrays` never fires, the read emits without `?` so Crystal raises
-  where Ruby answers nil, and `def fill(a : Array(Int64))` is the annotation
-  wall; `test/nested_while_shared_header` (DIFF) grows its PARAMETER past the end
-  (`holes`: `a[(i + k) + 4] = [7][i + 5]`) with the same may-nil read beside the
-  same concrete annotation. Both `cr_scan_gap_*` scans are scope-keyed and skip
-  parameters. Cheapest discriminating experiment: hand-patch the EMITTED `.cr` --
-  widen ONE annotation and its call site (`def holes(a : Array(Int64?))` with
-  `holes([1, 2, 3] of Int64?)`, and the `?` on the value read) -- then run it
-  against CRuby with no ARGV and with ARGV=1; that says whether the emitter alone
-  reaches the answer and which call sites must widen. Then land only the shape
-  the probe proves, keep the canaries green (`test/user_eq_on_nil_slot`,
-  `test/or_default_never_nil`, `test/gap_store_before_branch` -- 606 / 627 / 927),
-  and remember the two limits: `test/loop_bounded_index_read`'s `gs += g[k]` is a
-  CONCRETE-OP element use that must raise Ruby's `TypeError: nil can't be
-  coerced into Integer` (an assert on the element, or a refusal -- not a silent
-  `+ nil`), and an Array slot that reaches differently-typed call sites is the
-  parked boxed-container model, so such a program stays REFUSED by name.
+  Item 1 -- **the PARAMETER as the array slot** (n51's remaining sibling):
+  `test/nested_while_shared_header` is still DIFF and its emission is UNCHANGED
+  by n51 (`experiments/2026-11-23-gap-param-widening.md`, "Deferred sibling").
+  Three seams, measured and separate: (a) the growth store is ON THE PARAMETER
+  (`holes`: `a[(i + k) + 4] = [7][i + 5]`) -- n51's `cr_scan_gap_params` only
+  asks "may the VALUE be nil", so a PAST-THE-END store on a parameter must also
+  mark it, and the caller's literal must then pin `of T?` (the mechanism exists:
+  `cr_local_write_is_gap_array` reads `gap_params` at the declaration);
+  (b) the may-nil LOCAL binding `v = a[i]` -- `cr_local_write_may_nil` needs an
+  index-read arm whose index may miss (n51 only made the STORE's value/index
+  nil-tolerant); (c) a CONCRETE-OP element use inside the callee (`grow`'s
+  `gs += g[k]`) must assert or be refused by name, never emit a silent `+ nil`.
+  Cheapest discriminating experiment, the same shape n51 used: hand-patch the
+  EMITTED `.cr` (widen the two parameter annotations and the caller's literals,
+  bind `v` nil-tolerantly), run it against CRuby with no ARGV and with ARGV=1,
+  then land only the pieces the probe proves. Keep the gap canaries green:
+  `test/user_eq_on_nil_slot`, `test/or_default_never_nil`,
+  `test/nil_narrowing_flag_window`, `test/iter_bound_evaluated_once`,
+  `test/array_pad_through_sequence_receiver`; an Array slot that reaches
+  differently-typed call sites stays REFUSED by name (the parked boxed-container
+  model).
   Still HARD-RULED: `experiments/2026-11-23-boxed-hash-key-p.patch` (the
   `SpClassName` guard in `cr_hash_key_kind`) lands ONLY with the MAY-NIL BINDING
   model (a local bound to a boxed read, re-bound to a mutable String; entry

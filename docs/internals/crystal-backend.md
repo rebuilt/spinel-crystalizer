@@ -27626,3 +27626,33 @@ two remaining members of the cluster (`hoisted_store_clears_nil_bit`,
 `nested_while_shared_header`) are the callee-annotation wall, and the parked
 `Hash#key?` carrier patch keeps its iteration-714 rule — both in
 `experiments/2026-11-23-gap-read-pop-shift-combinators.md`.
+
+## Phase n51: the nil-extension reaches a callee's Array parameter (+1 PASS, 2026-11-23)
+
+An Array slot the gap model widens to `Array(T?)` could not reach a method whose
+parameter the emitter spells `Array(T)`: Crystal's `Array` is INVARIANT, so
+`fill(a)` against `def fill(a : Array(Int64))` is a build error even though every
+element read inside the callee is already nil-tolerant. The scan now carries the
+widening across the call boundary. `cr_scan_gap_params` marks a parameter whose
+callee body performs a Ruby-faithful gap store, or an index store whose index may
+land past the end (`cr_array_index_may_miss`, the same rule the fresh-literal
+`[]=` arm uses), and `cr_emit_param_ann` spells that annotation `Array(T?)`. The
+mark lands only where the local pin lands too — the widening is gated on
+`cr_local_write_is_gap_array`, and any call site handing the callee an array the
+pin does not cover (a literal, a local, or a call answer that is not a pinned gap
+array, which Crystal's invariance will not retype) vetoes the parameter for the
+whole program (`gap_params_bad`), which keeps such a program at the parked
+boxed-container model instead of shipping a wrong answer. The circularity between
+the local pin and the parameter mark is broken by having the argument-position arm
+of `cr_gap_read_ok` ask the callee's body directly
+(`cr_callee_param_takes_nil_array`). Both the value and the index of a gap store
+are now read nil-tolerantly (`nil_ok` around them), so a store fed by a past-the-end
+read — which is exactly how the growth store spells its own index — compiles.
+Manifest delta exactly one program; `test_hoisted_store_clears_nil_bit` DIFF→PASS,
+byte-identical to CRuby with no ARGV and with `ARGV=["1"]` (the hand-patched `.cr`
+was verified first). Gate green (`agree=131 refuse=17 diverge=0`); 0 PASS
+regressions; the DIFF inventory is clean at 30 rows, with the hoisted program's
+`analysis-hoisting` row now stale. Measured, not landed: `nested_while_shared_header`
+needs three further pieces (a past-the-end store ON a parameter, a may-nil local
+binding `v = a[i]`, and concrete-op element uses in a parameter body) —
+`experiments/2026-11-23-gap-param-widening.md`.
