@@ -27803,3 +27803,49 @@ hold, which also proves the two defs are harmless where the arm never fires:
 Crystal instantiates a method body only at a call, and the receiver-namer's flag
 is set exactly at the arm). A concrete `SpRational` receiver keeps its own
 methods; a receiver with no `TY_RATIONAL` in sight keeps the old path.
+
+### Phase n55 (iteration 22, 2026-11-23): a local handed to a callee that boxes the array
+
+The largest coherent BUILDFAIL cluster of run `20261123-031454` (3 programs) was
+a **callee parameter annotated `Array(T)` receiving the caller's boxed
+`Array(SpValue)`**: the emitter widens an empty array literal *at the call site*
+when the callee's body stores a foreign value into its parameter, but when the
+argument is a local — especially one the callee forwards to a third method
+(`collect_names(buf)`) — nothing decided that local's carrier, so the callee
+pinned `Array(String)` from its other argument while the caller emitted the
+boxed literal. `cr_scan_poly_array_arg_locals` decides all three spellings: a
+census (keyed by method name plus the RESOLVED callee scope) of every call whose
+argument is an evidence-less empty-literal local or a bare empty literal, each
+site recording its element evidence (`cr_find_pushed_elem` over the local's
+push/`<<`/`concat`/`insert`/`store`/`unshift` calls — a foreign value, a
+pinned/widened/boxed element, or a nil-able read of a boxed container); a local
+whose sites disagree is pinned `Array(SpValue)`, and every parameter whose sites
+show a boxed carrier and no concrete evidence — consulting the method body
+(`cr_param_element_written`) where a site carries none — is annotated
+`Array(SpValue)`, so caller and callee agree on one carrier.
+
+Two measured traps shaped it. An implied-self call must resolve through
+`comp_scope_of` + `cr_method_scope_in_chain` BEFORE the name-only fallback:
+name-only answered `Config#add_to` for `add_to(v)` inside `Mixed#add_to`, the
+census recorded the wrong scope, and Crystal bound the un-widened
+instantiation. And the census must not route a LOCAL through
+`cr_boxed_array_src`: that helper deliberately falls through when the local's
+pin loses to a stronger declaration annotation (`ints = []` + `ints.push(7)`
+declares `Array(Int64)`, not `Array(SpValue)`), and answering boxed there
+pinned `Mixed#add_to` against a concrete `Array(Int64)` argument. A separate
+pass owning its own census therefore leaves `cr_scan_poly_array_params`'s site
+resolution untouched.
+
+Measured: **+2 PASS** (`test_issue_3154`,
+`test_ivar_array_pushed_through_boxed_param`, both byte-identical to CRuby),
+manifest delta exactly those two rows, no BUILDFAIL exposure
+(`test_empty_array_param` keeps the identical first error it had at HEAD — its
+named next seam is an empty-literal local declaration taking the callee's
+concrete parameter type, iteration 580's rule extended through the local, which
+is the next item), and no other status move across the targets plus the eight
+pin/widening canaries (`test_array_aset_boxed_index_widens`,
+`test_array_push_stmt_ivar_set_by_name`, `test_array_push_lift_root`,
+`test_ptr_array_push_poly_value`, `test_iter_bound_evaluated_once`,
+`test_nil_extension_gap_store_object`, `test_array_concat_nil_operand`,
+`test_array_param_push_beside_user_shift`). `crystal_agent_gate.sh` green.
+Regressions: none.

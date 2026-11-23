@@ -9228,6 +9228,13 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
         TyKind rt = comp_ntype(g->c, rrecv);
         if (ty_is_object(rt)) tci = ty_object_class(rt);
       }
+      /* A pre-emission scan has no `cur_class`: the reading method's own class
+         is the same answer, so the pin-flow pre-pass asks a bare `flags()` (an
+         implied-self reader) of the class the call is written in. */
+      if (tci < 0 && rrecv < 0) {
+        Scope *wsc = comp_scope_of(g->c, recv);
+        if (wsc) tci = wsc->class_id;
+      }
       if (tci >= 0) {
         char iv[136];
         snprintf(iv, sizeof iv, "@%s", cn);
@@ -10539,6 +10546,18 @@ static int cr_boxed_array_src(CrGen *g, int id, int depth) {
     int b = nt_ref(g->nt, id, "body");
     return cr_boxed_array_src(g, b, depth + 1);
   }
+  /* A read of a container the EMITTER spells as the boxed carrier -- an ivar
+     whose empty-literal pin chose Array(SpValue), or a getter that answers such
+     an ivar -- arrives as Array(SpValue) whatever the analyzer's element type
+     says. The callee's own pushes give its parameter a concrete annotation
+     (Array(String), Array(Flag)), which then rejects the carrier the caller
+     really hands (test_ivar_array_pushed_through_boxed_param, test_issue_3154).
+     A LOCAL or a literal keeps the rules below: a local's pin can lose to a
+     stronger declaration annotation (`ints = []` beside `ints.push(7)` is
+     spelled Array(Int64)), and calling that boxed hands the callee an
+     Array(Int64) it was never given (test_empty_array_param's Mixed#add_to). */
+  if (k != NK_LocalVariableReadNode && k != NK_ArrayNode &&
+      cr_recv_pin_kind(g, id) == 1) return 1;
   if (k == NK_LocalVariableReadNode) {
     const char *n = nt_str(g->nt, id, "name");
     Scope *sc = comp_scope_of(g->c, id);
@@ -10711,6 +10730,152 @@ static void cr_scan_yield_ivar_types(CrGen *g) {
     if (!ok || sites == 0) continue;
     ivar_set_type(ci, ivk, ty);
   }
+}
+
+/* The callee scope a call site reaches: the same resolution the emitter's own
+   boxed/typed parameter decision uses, plus the enclosing class's chain for a
+   bare, implied-self call inside a method body (`add_to(flags)`), which is where
+   #3154's boxed ivar and its reader are. NULL when nothing resolves. */
+static Scope *cr_poly_site_callee(CrGen *g, int id, const char *nm) {
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0) {
+    /* Ruby's implied self is the class that owns the scope the call sits in, and
+       it must be asked FIRST: the name-only search answers whichever same-named
+       method it finds first, which in a program with `Config#add_to` beside
+       `Mixed#add_to` is not the one `add_to(ints)` inside `Mixed` reaches. */
+    Scope *from = comp_scope_of(g->c, id);
+    Scope *own = from ? cr_method_scope_in_chain(g, nm, from->class_id) : NULL;
+    if (own) return own;
+  }
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  Scope *cs = cr_callee_scope(g, nm, rt, recv < 0);
+  if (!cs) cs = cr_constructor_scope(g, nm, recv);
+  return cs;
+}
+
+/* One name/scope pair of the call-site census below. A boxed site is what claims
+   a parameter; a site that hands a definite, non-boxed array is what must keep
+   it concrete. A site whose callee the census cannot resolve records itself
+   against the name alone, so it blocks every scope of that name: an argument the
+   call site spells `Array(Int64)` against an `Array(SpValue)` parameter is a
+   build error, and never making one is the whole condition of this pass. */
+typedef struct {
+  const char *nm;
+  Scope *sc;
+  int boxed;
+  int user;
+} CrPolyArgSite;
+
+static int cr_poly_arg_site_find(CrPolyArgSite *v, int n, const char *nm,
+                                 Scope *sc) {
+  for (int i = 0; i < n; i++)
+    if (v[i].sc == sc && strcmp(v[i].nm, nm) == 0) return i;
+  return -1;
+}
+
+/* The caller half of the boxed-parameter pin, and the implied-self half of the
+   call-site census. A user-method parameter whose EVERY visible call site hands
+   either the boxed carrier or a local whose only write is an empty array literal
+   with no element evidence of its own, and whose body writes elements, is the
+   boxed container Ruby widens in place: the parameter is annotated
+   `Array(SpValue)` and each such local takes that carrier too -- its declaration
+   would otherwise fall back to the UNANNOTATED boxed literal, whose element
+   reads never unbox (test_empty_array_param prints the boxes). A local that
+   already has a pin of its own (`names1 : Array(String) = []`, which its own
+   `push("more")` decided) keeps that. A parameter with a concrete site beside
+   the boxed ones, or one an SpStr/gap/poly-hash/nilable annotation outranks, is
+   left exactly as it was. */
+static void cr_scan_poly_array_arg_locals(CrGen *g) {
+  CrPolyArgSite *v = NULL;
+  int n = 0, cap = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || (nm[0] == '_' && nm[1] == '_')) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    int has_boxed = 0, known = 0;
+    for (int i = 0; i < argc; i++) {
+      if (cr_boxed_array_src(g, argv[i], 0)) { has_boxed = 1; break; }
+      if (nt_kind(g->nt, argv[i]) == NK_ArrayNode) continue;   /* the pin decides */
+      known = 1;
+    }
+    if (!has_boxed && !known) continue;
+    Scope *cs = cr_poly_site_callee(g, id, nm);
+    int ix = cr_poly_arg_site_find(v, n, nm, cs);
+    if (ix < 0 && has_boxed && (!cs || cs->def_node < 0)) continue;
+    if (ix < 0) {
+      if (cs && !has_boxed) continue;   /* concrete site, unclaimable scope */
+      if (n == cap) {
+        cap = cap ? cap * 2 : 16;
+        v = realloc(v, (size_t)cap * sizeof *v);
+        if (!v) return;
+      }
+      v[n].nm = nm; v[n].sc = cs; v[n].boxed = 0; v[n].user = 0;
+      ix = n++;
+    }
+    if (has_boxed) v[ix].boxed = 1; else v[ix].user = 1;
+  }
+
+  for (int si = 1; si < g->c->nscopes; si++) {
+    Scope *sc = &g->c->scopes[si];
+    if (sc->def_node < 0 || !sc->pnames || sc->nparams <= 0 || !sc->name) continue;
+    int eligible = 0;
+    for (int i = 0; i < n; i++) {
+      if (strcmp(v[i].nm, sc->name) != 0) continue;
+      if ((v[i].sc == sc || v[i].sc == NULL) && v[i].user) { eligible = 0; break; }
+      if (v[i].sc == sc && v[i].boxed) eligible = 1;
+    }
+    if (!eligible) continue;
+    for (int pi = 0; pi < sc->nparams; pi++) {
+      const char *pn = sc->pnames[pi];
+      if (!pn) continue;
+      /* Every annotation that outranks the boxed one in cr_emit_param_ann, and a
+         parameter a call site hands nil, keep their own spelling. */
+      LocalVar *plv = scope_local(sc, pn);
+      if (cr_param_is_spstr_array(g, sc, pn) || cr_param_is_poly_array(g, sc, pn) ||
+          cr_param_is_gap_array(g, sc, pn) ||
+          cr_param_is_poly_hash(g, sc, pn) ||
+          (plv && plv->nullable_int) || cr_param_is_nilable(g, sc, pn))
+        continue;
+      if (!cr_param_element_written(g, sc, pn)) continue;
+      Scope *lscopes[16];
+      const char *lnames[16];
+      int total = 0, fresh = 0, ok = 1;
+      for (int id = 0; id < g->nt->count && ok; id++) {
+        if (nt_kind(g->nt, id) != NK_CallNode) continue;
+        const char *nm = nt_str(g->nt, id, "name");
+        if (!nm || strcmp(nm, sc->name) != 0) continue;
+        if (cr_poly_site_callee(g, id, nm) != sc) continue;
+        int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+        total++;
+        if (pi >= argc || cr_boxed_array_src(g, argv[pi], 0)) continue;
+        if (nt_kind(g->nt, argv[pi]) != NK_LocalVariableReadNode) { ok = 0; break; }
+        const char *rn = nt_str(g->nt, argv[pi], "name");
+        Scope *rs = comp_scope_of(g->c, argv[pi]);
+        if (!rn || !rs || !cr_local_binds_empty_array(g, rs, rn)) { ok = 0; break; }
+        if (cr_pin_has(g, &g->poly_arrays, argv[pi], rn) ||
+            nameset_has(&g->spstr_arrays, rn)) { ok = 0; break; }
+        /* Element evidence of its own: the declaration spells the array its own
+           pushes say, and no pin is missing. */
+        TyKind et = TY_UNKNOWN, refuse_kind = TY_UNKNOWN;
+        int widen = 0, refuse_id = -1, all_arrays = 0;
+        const char *refuse_why = NULL;
+        cr_find_pushed_elem(g, rn, rs, &et, &widen, &refuse_id, &refuse_kind,
+                            &refuse_why, &all_arrays);
+        if (refuse_id >= 0 || et != TY_UNKNOWN || widen) { ok = 0; break; }
+        if (total < 16) { lscopes[fresh] = rs; lnames[fresh] = rn; }
+        fresh++;
+      }
+      if (!ok || total == 0) continue;
+      char key[192];
+      cr_pin_scope_key(key, sizeof key, sc, pn);
+      cr_ns_add_key(&g->poly_array_params, key, NULL);
+      int nl = fresh < 16 ? fresh : 16;
+      for (int i = 0; i < nl; i++)
+        cr_pin_add_scope(g, &g->poly_arrays, lscopes[i], lnames[i]);
+    }
+  }
+  free(v);
 }
 
 /* A user-method parameter that EVERY visible call site hands a boxed array is
@@ -51624,6 +51789,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_str_iter_block_risk(&g);
   cr_scan_scan_blocks(&g);
   cr_scan_spstr_array_params(&g);
+  cr_scan_poly_array_arg_locals(&g);
   cr_scan_poly_array_params(&g);
   cr_scan_merge_param_family(&g);
   /* The engine constants a program READS (`RUBY_DESCRIPTION.class`) are defined
