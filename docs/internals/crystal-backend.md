@@ -27888,3 +27888,49 @@ the n55 note thought might be owed (`test_hoisted_store_clears_nil_bit`,
 `test_array_nil_bit_after_shift_and_backtrack`) both measure PASS, so none is.
 `crystal_agent_gate.sh` green (`agree=131 refuse=17 diverge=0`, inventory clean).
 Regressions: none.
+
+### Phase n57 (iteration 24, 2026-11-23): Ruby's Integer bit ops, bit read and truncating `/` on the boxed value
+
+`test_bundle_classd_19` is `same_page?(a, b)` called with `[addr, 0]` and
+`[addr | FLAG, "x"]`: the analyzer widens the parameters to POLY and the emitter
+spells them UN-ANNOTATED, so Crystal instantiates the body over the boxed value
+and stopped at `undefined method '|' for SpValue`, then at `a[8] / 3`.
+
+The runtime answers the first half. `SpValue` gains `|`, `&` and `^` (a
+`SpValue` overload and a `SpValue::Raw` overload each) through `sp_scalar_bitop`,
+and its `[]` gains a `when Int64` arm through `sp_int_aref` / `sp_aref_index`.
+All four follow CRuby 4.0.9's measured surface, probed first: an Integer operand
+compares bit by bit; a `true`/`false`/`nil` RECEIVER answers the total boolean
+(`nil & 1` is false, `false ^ 0` is true); anything else raises Ruby's own
+coercion text, and Ruby does NOT coerce a Float (`5 | 2.0` is
+`TypeError: 2.0 can't be coerced into Integer`, and `5.0 | 1` is a
+NoMethodError because Ruby removed `Float#&|^` in 2.4) with the operand's
+`inspect` as the message's subject; the bit read answers 0 for a negative index,
+1 at or above the word width of a negative Integer, and reads a Float index by
+truncation. The helpers sit in the UNCONDITIONAL prelude because the emitter
+cannot see that an un-annotated parameter instantiates to `SpValue` — a gated
+helper would miss exactly the site that needed it (the same choice as phases 866
+and 886, and the manifest therefore re-hashes all 2,329 emitted programs; only
+the hash column moves, the emitted/refused lists are identical).
+
+The `/` half is an emitter question: Ruby's `/` on two Integers truncates,
+Crystal's always answers a Float, and the existing arm keys on the ANALYZER's
+receiver type, which types a two-level read of a mixed Array literal by the
+selected literal rather than by the union the expression emits. So
+`cr_nested_lit_read_is_int` asks the EMITTER the same question the cast arm
+already asks (a fresh array-literal read, inline or through a single-write
+local, selecting an INTEGER literal) and joins the integer test — deliberately
+for `/` alone: `7 % 2` and `7 * 2` already answer Ruby's Integer on `Int64`.
+
+Measured: **+1 PASS** (`test_bundle_classd_19`, BUILDFAIL→PASS, byte-identical
+to CRuby). The emitter change is bounded exactly: every emitted program was
+emitted with HEAD's binary and this one and diffed, and only THREE bodies differ
+— the target (→PASS), `test_inline_rbs_signatures` (PASS held) and
+`test_poly_aset_bool_into_typed_int` (BUILDFAIL held at its next seam). A
+390-program subset of every baselined PASS whose name mentions
+poly/box/any/bundle/bit/shift/div/arith/mask/enum reports **390 PASS / 0
+regressions**, the target plus the eight gap/pin canaries 10/10 PASS, and no
+corpus program defines a name the prelude additions use.
+`crystal_agent_gate.sh` green (`agree=131 refuse=17 diverge=0`, inventory clean
+at 30 rows). Regressions: none. Re-measuring the archived run's 94 BUILDFAILs at
+this HEAD leaves 88 (6 gained since: five from n50–n56 and this one).

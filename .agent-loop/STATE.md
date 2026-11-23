@@ -2,9 +2,11 @@
 
 claim: pass=2203 diff=30 exitdiff=2 buildfail=94 refused=6830 measured=20261123-031454
 
-Last updated: 2026-11-23 (**phase n56 -- an empty-literal LOCAL takes the
-callee's concrete array parameter type: 1 BUILDFAIL->PASS, manifest delta exactly
-that one row, gate green, 0 regressions; see the NEXT section at the end. The
+Last updated: 2026-11-23 (**phase n57 -- Ruby's Integer bit ops (`|`, `&`, `^`),
+the `#[]` bit read and truncating `/` on the BOXED value: 1 BUILDFAIL->PASS, 390
+baselined PASSes re-run with 0 regressions, fast gate green; the unconditional
+prelude re-hashes all 2,329 emitted programs and three emit different code -- one
+now PASSes, two hold their verdicts; see the NEXT section at the end. The
 narrative below is phase n50's**).
 
 Previous entry: 2026-11-23 (**ADOPTION -- corpus run `20261123-031454` is the new

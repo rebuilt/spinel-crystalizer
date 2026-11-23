@@ -22285,6 +22285,61 @@ static TyKind cr_local_folded_elem_ty(CrGen *g, int recv) {
   return sel >= 0 ? comp_ntype(g->c, sel) : TY_UNKNOWN;
 }
 
+/* The outer read of a two-level read of an array literal — `arr[1][2]` with
+   `arr = [lookup, [100, 200, 300]]`. The emitter casts the INNER read to the
+   selected literal's own element type (`arr[1].as(Array(Int64))`), so the
+   OUTER read answers that element kind in Crystal even though the analyzer
+   types the poly dispatch unknown. Ruby's `/` on two Integers truncates while
+   Crystal's `/` always answers a Float, and the `/` arm reads the analyzer's
+   type; this answers "the emitted read is an Integer" so the arm picks `//`.
+   Both indexes are literals proven inside their literal's length, and the
+   selected inner element is an array whose elements are all Integer — so
+   either the inner cast is emitted (exact) or every element of the outer
+   literal is that same all-Integer array (`cr_local_literal_array` refuses a
+   literal a mutator touches). */
+static int cr_nested_lit_read_is_int(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm || !sp_streq(nm, "[]") || nt_ref(g->nt, recv, "block") >= 0) return 0;
+  int ac = 0;
+  const int *av = call_args(g->nt, recv, &ac);
+  if (ac != 1 || !av || nt_kind(g->nt, av[0]) != NK_IntegerNode) return 0;
+  int inner = cr_peek(g, nt_ref(g->nt, recv, "receiver"));
+  if (inner < 0 || nt_kind(g->nt, inner) != NK_CallNode) return 0;
+  nm = nt_str(g->nt, inner, "name");
+  if (!nm || !sp_streq(nm, "[]") || nt_ref(g->nt, inner, "block") >= 0) return 0;
+  int ic = 0;
+  const int *iv = call_args(g->nt, inner, &ic);
+  if (ic != 1 || !iv || nt_kind(g->nt, iv[0]) != NK_IntegerNode) return 0;
+  int irecv = cr_peek(g, nt_ref(g->nt, inner, "receiver"));
+  int arr = -1;
+  if (irecv < 0) return 0;
+  if (nt_kind(g->nt, irecv) != NK_ArrayNode && !cr_local_literal_array(g, irecv, &arr))
+    return 0;
+  if (arr < 0) arr = irecv;
+  int n = 0;
+  const int *els = nt_arr(g->nt, arr, "elements", &n);
+  if (n == 0 || !els) return 0;
+  long long iix = nt_int(g->nt, iv[0], "value", -1);
+  if (iix < 0) iix += n;
+  if (iix < 0 || iix >= n) return 0;
+  int sel = cr_def_recv_peel(g->nt, els[(int)iix]);
+  if (sel < 0 || nt_kind(g->nt, sel) != NK_ArrayNode) return 0;
+  int m = 0;
+  const int *ms = nt_arr(g->nt, sel, "elements", &m);
+  if (m == 0 || !ms) return 0;
+  long long oix = nt_int(g->nt, av[0], "value", -1);
+  if (oix < 0) oix += m;
+  if (oix < 0 || oix >= m) return 0;
+  for (int i = 0; i < m; i++) {
+    int e = cr_def_recv_peel(g->nt, ms[i]);
+    if (e < 0) return 0;
+    TyKind kt = comp_ntype(g->c, e);
+    if (kt != TY_INT && kt != TY_BIGINT) return 0;
+  }
+  return 1;
+}
+
 /* A read of Ruby's Dir#path / #to_path (Crystal spells both `path`), directly or
    through a local whose only write is one. Ruby answers a FRESH unfrozen String
    on every call, so `frozen?` on the read is provably false — while the plain
@@ -23037,11 +23092,15 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       }
     }
     /* Ruby's `/` on two integers is truncating integer division; Crystal's `/`
-       always yields a Float, so the integer case must use `//`. */
+       always yields a Float, so the integer case must use `//`. The analyzer
+       types a two-level read of a mixed array literal poly even though the
+       emitted read answers the selected element's own kind, so that shape asks
+       the emitter's question as well. */
     if (sp_streq(name, "/")) {
       TyKind rt = comp_ntype(g->c, recv);
       TyKind at = comp_ntype(g->c, argv[0]);
-      int ri = (rt == TY_INT || rt == TY_BIGINT);
+      int ri = (rt == TY_INT || rt == TY_BIGINT) ||
+               cr_nested_lit_read_is_int(g, recv);
       int ai = (at == TY_INT || at == TY_BIGINT);
       if (ri && ai) op = "//";
     }
