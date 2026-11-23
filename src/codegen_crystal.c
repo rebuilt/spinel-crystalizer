@@ -1379,6 +1379,11 @@ typedef struct {
   struct CrLswEnt *lsw; /* the (scope, name) -> single write index, built once
                            by cr_lsw_build; lsw_cap its size, lsw_n its entries */
   int lsw_cap, lsw_n;
+  int main_scope_dynamic; /* 0 until scanned, then 1 when the program has some
+                             source of a method the emitter cannot place in time
+                             (an `include`/`prepend`/`extend`, or an
+                             `eval`/`*_eval`/`define_method` call), or 2 when it
+                             has none and every method's `def` line is known. */
 } CrGen;
 
 /* A CallNode's shape, bundled so the call handlers take (g, c, b) instead of
@@ -42769,12 +42774,116 @@ static int cr_ctor_ignores_block(CrGen *g, int recv) {
   return 1;
 }
 
+/* True when emission is in the program's own top-level body: not inside a
+ * method body, a class or module body, or a block. Ruby defines a method when
+ * its `def` RUNS, so only the top-level statement order can observe a call that
+ * runs before the definition that would satisfy it. A block is left out: Ruby
+ * raises there too, but the block's own value and the iterator's are not the
+ * only thing at stake, so that shape keeps the hoisted call. */
+static int cr_main_body_only(CrGen *g, int id) {
+  if (g->cur_meth || g->cur_class >= 0) return 0;
+  for (int p = g->parent ? g->parent[id] : -1, guard = 0;
+       p >= 0 && guard++ < 512; p = g->parent[p]) {
+    NodeKind k = nt_kind(g->nt, p);
+    if (k == NK_DefNode || k == NK_ClassNode || k == NK_ModuleNode ||
+        k == NK_SingletonClassNode || k == NK_BlockNode || k == NK_LambdaNode)
+      return 0;
+  }
+  return 1;
+}
+
+/* True when the program has some source of a method the emitter cannot place in
+ * statement order: a module included or prepended somewhere (Ruby puts its
+ * methods on the including class, and a top-level `include` onto Object, i.e.
+ * onto main), or an `eval`/`*_eval`/`define_method`/`attr_*`/`alias_method`
+ * (which define a method at run time or through a computed name). The "is any
+ * definition of this name still to come?" question cannot be answered for
+ * those, so the raise below stands down. */
+static int cr_main_scope_dynamic(CrGen *g) {
+  if (g->main_scope_dynamic) return g->main_scope_dynamic == 1;
+  g->main_scope_dynamic = 2;
+  for (int c = 0; c < g->c->nclasses; c++)
+    if (g->c->classes[c].nincluded_mods > 0 ||
+        g->c->classes[c].nprepended_mods > 0) {
+      g->main_scope_dynamic = 1;
+      return 1;
+    }
+  for (int i = 0; i < g->nt->count; i++) {
+    if (nt_kind(g->nt, i) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, i, "name");
+    if (!n) continue;
+    if (sp_streq(n, "eval") || sp_streq(n, "class_eval") ||
+        sp_streq(n, "module_eval") || sp_streq(n, "singleton_class_eval") ||
+        sp_streq(n, "instance_eval") || sp_streq(n, "instance_exec") ||
+        sp_streq(n, "define_method") || sp_streq(n, "attr_accessor") ||
+        sp_streq(n, "attr_writer") || sp_streq(n, "attr_reader") ||
+        sp_streq(n, "attr") || sp_streq(n, "alias_method") ||
+        sp_streq(n, "extend") || sp_streq(n, "include") ||
+        sp_streq(n, "prepend")) {
+      g->main_scope_dynamic = 1;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Ruby defines a method when its `def` runs, so a top-level call that runs
+ * before the only top-level definition of its name raises NoMethodError. The
+ * emitter hoists every method into a table filled before the program body runs,
+ * so that same call answers the method's value instead. Claims the shape when
+ * the earliest top-level `def` of the name starts strictly after the call, no
+ * run-time source of a method exists (cr_main_scope_dynamic), and every argument
+ * is a pure read (Ruby evaluates them -- printing them -- before it raises). */
+static int cr_bare_call_before_def(CrGen *g, const char *name, int node) {
+  if (strpbrk(name, "\"\\\n")) return 0; /* the message is emitted as a literal */
+  /* The analyzer synthesises helper methods with `__`-prefixed names (the
+     comparison, remainder and iterator lowerings) whose `def` the source does
+     not contain: those calls are not Ruby's, and their order is the emitter's. */
+  if (name[0] == '_' && name[1] == '_') return 0;
+  if (object_instance_method_name(name) || object_public_method_name(name))
+    return 0; /* Kernel/Object answers it in both languages */
+  if (cr_program_object_method(g, name)) return 0; /* `class Object` defines it */
+  if (cr_main_scope_dynamic(g)) return 0;
+  long line = nt_int(g->nt, node, "node_line", 0);
+  /* The same scope-shape test cr_toplevel_defines_method uses for "a top-level
+     `def` of this name", read for the earliest one's line. */
+  long first = -1;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (!sc->name || sc->def_node < 0 || sc->class_id >= 0 ||
+        sc->is_cmethod || sc->is_proc_form || !sp_streq(sc->name, name))
+      continue;
+    long dl = nt_int(g->nt, sc->def_node, "node_line", 0);
+    if (first < 0 || dl < first) first = dl;
+  }
+  if (first < 0 || first <= line) return 0;
+  int n = 0;
+  const int *argv = call_args(g->nt, node, &n);
+  for (int i = 0; i < n; i++) {
+    NodeKind ak = nt_kind(g->nt, argv[i]);
+    if (ak == NK_SplatNode || ak == NK_ForwardingArgumentsNode ||
+        ak == NK_BlockArgumentNode || !cr_node_is_pure_read(g, argv[i]))
+      return 0;
+  }
+  return 1;
+}
+
 static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
   int argc  = 0; const int *argv = call_args(g->nt, id, &argc);
   int block = nt_ref(g->nt, id, "block");
   if (!name) { g->unsupported++; buf_puts(b, "nil"); return; }
+  /* A bare call that runs before the `def` which would answer it: Ruby has
+     raised NoMethodError by then, the hoisted method table has not. `main` is
+     Ruby's name for the top-level self, so it is the receiver Ruby names. */
+  if (recv < 0 && block < 0 && cr_main_body_only(g, id) &&
+      cr_bare_call_before_def(g, name, id)) {
+    g->uses_named_error = 1;
+    buf_printf(b, "raise(SpNamedError.new(\"NoMethodError\", \"undefined method "
+                  "'%s' for main\"))", name);
+    return;
+  }
   /* `"lit".tap { |x| … }`: the corpus oracle runs CRuby WITHOUT
      `--enable-frozen-string-literal`, so a String literal is a FRESH MUTABLE
      String and `tap` hands that very String to its block. Wrapping the literal

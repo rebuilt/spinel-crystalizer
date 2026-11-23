@@ -2,7 +2,30 @@
 
 claim: pass=2189 diff=34 exitdiff=2 buildfail=104 refused=6830 measured=20261122-142215
 
-Last updated: 2026-11-23 (**phase n46 -- every NoMethodError the emitter raises names
+Last updated: 2026-11-23 (**phase n48 -- a top-level call that runs before its
+`def` now raises Ruby's `NoMethodError` instead of answering the hoisted method:
+`cr_bare_call_before_def` +1 PASS, 0 regressions, manifest delta exactly 1
+program**). Ruby defines a method when its `def` RUNS, and the emitter hoists
+every method into a table filled before the body, so `foo(1)` above
+`def foo(x); x * 2; end` answered `2` where CRuby raises
+`undefined method 'foo' for main` and exits 1. The claim is narrow by
+construction: a BARE, block-less call in the program's own top-level body (no
+`DefNode`/class/`BlockNode`/`LambdaNode` above it), a name Kernel/Object does not
+answer and `class Object` does not define, no analyzer-synthesized `__*__` helper
+name, no `include`/`prepend` or `eval`/`define_method`/`attr*` anywhere in the
+program (those reach main with no `def` line to order), the EARLIEST top-level
+`def` of that name strictly after the call, and every argument a pure read (Ruby
+evaluates and prints them before it raises). Whole-corpus: exactly ONE program
+reaches it -- `test_top_level_call_before_def_raises` **DIFF->PASS** -- its
+inventory row drops at the next adoption (the committed baseline still says DIFF).
+A `rescue NoMethodError` around such a call is still the parked n44 claim, so no
+ledger case covers the raise. Probes and the two guard-necessity measurements are
+in `experiments/2026-11-23-call-before-def-raise.md`, together with the proof
+finding that a corpus KEY is the path with `/` -> `_`: `$SRC/${key}.rb` misses
+every program in a `test/` SUBDIRECTORY, and a stale `/tmp` binary will happily
+answer for the missing file.
+
+Previous entry: 2026-11-23 (**phase n46 -- every NoMethodError the emitter raises names
 its receiver the way Ruby does: 37 more raise sites go through `sp_nmethod_recv_name`,
 0 PASS moved, 0 regressions, manifest delta 391 programs**). CRuby renders that
 receiver BY VALUE (`for nil`, `for true`, `for an instance of Integer`); the helper

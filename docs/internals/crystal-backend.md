@@ -27474,3 +27474,44 @@ HEAD therefore measures **PASS 2,200 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94 /
 REFUSED 6,830** (0 PASS regressions against the adopted 2,189; the claim line
 still names `20261122-142215` because no new emitter commit landed here). Gate
 green; the emission manifest is unchanged over all 9,159 programs.
+
+### Phase n48 — a top-level call that runs before its `def` raises (+1 PASS)
+
+Ruby defines a method when its `def` RUNS; the emitter hoists every method into a
+table filled before the program body, so `foo(1)` above `def foo(x); x * 2; end`
+answered `2` where CRuby raises `undefined method 'foo' for main` and exits 1.
+`cr_bare_call_before_def` now claims that call and emits
+`raise(SpNamedError.new("NoMethodError", "undefined method 'foo' for main"))`.
+
+The claim is narrow because Ruby's answer depends on who could still answer the
+name: only a BARE call in the program's OWN top-level body (no `DefNode`,
+class/module body, `BlockNode` or `LambdaNode` above it -- `cr_main_body_only`
+walks `g->parent`), whose name is not Kernel/Object's
+(`object_instance_method_name`/`object_public_method_name`, so `sleep` before
+`def sleep` keeps answering the builtin), not the program's `class Object`
+(`cr_program_object_method`), not one of the analyzer's synthesized `__`-prefixed
+helpers (`__cmp_clamp__0`, `__int_remainder__1` -- without that guard two REFUSED
+programs raised for a name Ruby never uses), with no `include`/`prepend` anywhere
+and no `eval`/`*_eval`/`define_method`/`attr*`/`alias_method`/`extend` call
+(`cr_main_scope_dynamic`: those reach main without a `def` line to order), whose
+EARLIEST top-level `def` (`cr_toplevel_defines_method`'s own scope test) starts
+strictly after the call, and whose arguments are all `cr_node_is_pure_read` --
+Ruby evaluates and prints them before it raises, so anything with an effect stands
+down. Two shapes are knowingly left: a call in a BLOCK body (Ruby raises, but the
+block's value and the iterator's are at stake) and a call whose name a
+`class Object` body defines later.
+
+Measured over all 9,159 programs (`experiments/2026-11-23-call-before-def-raise.md`
+lists the eight probes): **exactly one program reaches the arm**,
+`test_top_level_call_before_def_raises` **DIFF->PASS**, byte-identical stdout with
+exit 1; the manifest delta is exactly that program, 0 PASS regressions. Gate green
+(`agree=131 refuse=17 diverge=0`). The inventory row stays until the next adoption
+because the committed baseline still carries the DIFF verdict; a `rescue
+NoMethodError` around the call is the parked n44 rescue claim, so no ledger case
+covers the raise.
+
+HEAD therefore measures **PASS 2,201 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 94 /
+REFUSED 6,830** (0 PASS regressions against the adopted 2,189; the claim line still
+names `20261122-142215`, the run the baseline is built from, until the next delta
+run reproduces HEAD). Gate green; `crystal_status.sh --check` passes with 9 emitter
+commits since the measured run.
