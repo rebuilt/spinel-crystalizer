@@ -2,7 +2,48 @@
 
 claim: pass=2189 diff=34 exitdiff=2 buildfail=104 refused=6830 measured=20261122-142215
 
-Last updated: 2026-11-22 (**phase n40 -- Comparable reaches the Rational value:
+Last updated: 2026-11-22 (**phase n41 -- the Rational named divisions and
+precisions, all inside the `uses_rational`-gated `SpRational` struct: `quo` and
+`div` are split into one overload per operand kind because Crystal rejects `Int`
+in a program-level union (`can't use Int in unions yet`), each with a `Float64`
+arm -- spelled `Float64`, NOT the `Float` alias -- and `div`'s Float body is
+`fdiv(o).floor.to_i64`, because **Crystal's `Float#floor` keeps its Float type**
+(`(1.5).floor.class` is `Float64`, unlike Ruby): `floor` alone answers a Float
+where Ruby answers an Integer, and `to_i64` alone truncates toward zero, which is
+wrong for a negative quotient; `self.round_i` ends `.to_i64` because its Int128
+answer is not the declared `Int64`, which was killing every `round`; and
+`floor`/`ceil`/`truncate` take Ruby's NEGATIVE precision -- the *place* to round
+to, answering the INTEGER there (`Rational(157,2)`: `truncate(-1) == 70`,
+`truncate(-2) == 0`, `floor(-1) == 70`, `ceil(-1) == 80`), which makes
+`floor(nd)`/`ceil(nd)` genuinely `Int64 | SpRational`, as `round`/`truncate`
+already were. Piece (d) of the handoff needed NO change: `#{e.class}` on a
+rescued `DivisionByZeroError` already reads `ZeroDivisionError` through
+`sp_class_of_exc`): **1 BUILDFAIL→PASS** (`test_rational_div_family`,
+byte-identical -- and the emitted file after the C change is byte-identical to
+the hand-patched file that was built and RUN byte-identical to CRuby), manifest
+delta **exactly 20 programs** -- the whole `uses_rational` set, all 20 re-run:
+15 PASS / 5 BUILDFAIL, the 8 baselined PASSes held, **0 PASS regressions**, no
+new DIFF, no REFUSED moved. The ledger is NOT re-baselined (no corpus run this
+turn), so the claim line still names the adopted delta `20261122-142215` at
+**PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830**. **HEAD
+measures PASS 2,196 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,830**
+(manifest 2,329 emitted / 6,830 refused): those 20 programs are the union of
+every emission change since the adoption (n38-n41) and every other program's
+emitted `.cr` is byte-identical to the adopted run's, so the derivation is CLOSED
+rather than projected -- 8 of the 20 were PASS at the baseline and 15 are PASS at
+HEAD, and the five classes sum to the corpus's 9,159. The inventory stays clean
+at 34 rows (28 structural, 6 environmental, 0 fixable, **no row owed**) and
+`crystal_status.sh --check` passes. The FULL backstop is due by 2026-11-28 (last
+full `20261121-030624`). Gate green at this HEAD: agree=130 refuse=17 diverge=0,
+reject/manifest/inventory ok. See
+`experiments/2026-11-22-rational-div-round-truncate.md`. The `rational` cluster
+is now down to its two step programs, both the parked step/enumerator VALUE
+model: `test_rational_step` (item 1) and `test_int_step_rational`, which fails
+inside Crystal's own `steppable.cr:76` (`self + (step - step)`). `1 %
+Rational(2,3)` remains a recorded GAP (`%`/`**` are not in `cr_rat_binop`) that
+no corpus program reaches.
+
+Previous entry: 2026-11-22 (**phase n40 -- Comparable reaches the Rational value:
 `clamp`/`between?` on a TY_RATIONAL receiver route through iteration 493's
 `sp_clamp_any`/`sp_between?`, and `sp_cmp_any` gains five Rational compare arms
 (the pair and Rational-with-Integer/Float decide by the value's own
@@ -4800,99 +4841,52 @@ manifest 2,204 emitted / 9,159, inventory 32 rows, ledger agree=118 refuse=17
 diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
+
 ## NEXT
-  Status: RUNNING -- phase n40 landed (Comparable reaches the Rational value: the
-  `clamp` and `between?` call-site arms accept a TY_RATIONAL receiver and route to
-  iteration 493's `sp_clamp_any`/`sp_between?`; `sp_cmp_any` gains five Rational
-  compare arms gated on `uses_rational` (the pair and Rational-with-Int/Float
-  decide by the value's own cross-multiplied `<=>`, the REVERSED numeric pair
-  negates it because Crystal's `Int`/`Float` `<=>` have no Rational arm, and an
-  incomparable pair answers nil and falls through to `cmp_failed` -- which also
-  fixes SORTING a Rational pair, previously a raise); and `sp_cmp_user` is emitted
-  in a Rational-aware spelling ONLY when `uses_rational`, because the
-  unconditional `sp_ruby_class_name` cannot name the gated value): **1
-  BUILDFAIL→PASS** (`test_issue_3233`, byte-identical, and its four reachable
-  error shapes verified byte-identical against CRuby), manifest delta **exactly
-  two programs** (`test_rational_step` re-emits with the arms and KEEPS its
-  `undefined method 'step' for SpRational` BUILDFAIL), 0 PASS regressions over the
-  177-program `rational|clamp|between|comparable|numeric` subset (its only
-  transitions are n38/n39's three already-credited gains), no new DIFF. The
-  ledger is NOT re-baselined (no corpus run this turn), so the claim line still
-  names the adopted delta `20261122-142215` at **PASS 2,189 / DIFF 34 / EXITDIFF
-  2 / BUILDFAIL 104 / REFUSED 6,830**. **HEAD measures PASS 2,195 / DIFF 34 /
-  EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,830** (manifest 2,329 emitted), derived
-  EXACTLY rather than projected: the three emitter commits since that adoption
-  (n38, n39, n40) move 20 programs' emission, and those 20 were run through the
-  corpus harness at this HEAD -- **6 BUILDFAIL→PASS** (`test_issue_3159`,
-  `test_issue_3233`, `test_kernel_rational_string_zerodenom`,
-  `test_poly_rational_arithmetic`, `test_rational_to_i_from_sum`,
-  `test_typed_array_include_reopened_eq`), 8 PASSes and 6 BUILDFAILs held,
-  0 regressions, 0 new DIFF, 0 REFUSED moved; every other program's emitted
-  `.cr` is byte-identical to the adopted run's, and the totals sum to 9,159.
-  (This corrects n39's own credit to `test_rational_div_family`: that program is
-  STILL a BUILDFAIL at HEAD, on `can't use Int in unions yet` from the gated
-  `SpRational#quo`/`#div` signatures -- item 2 below.) The inventory stays clean
-  at 34 rows (28 structural, 6 environmental, 0 fixable, **no row owed**) and
-  `crystal_status.sh --check` passes. The FULL backstop is due by 2026-11-28
-  (last full `20261121-030624`). Gate green at this HEAD: agree=130 refuse=17
-  diverge=0, reject/manifest/inventory ok.
-  Two Rational programs were measured and NOT taken: `test_int_step_rational`
-  fails inside Crystal's own `steppable.cr:76` (`self + (step - step)`), so it is
-  the parked step-VALUE model (with `test_int_step_blockless_enumerator`), not an
-  operator arm; and `1 % Rational(2,3)` is a latent BUILDFAIL
-  (`expected argument #1 to 'Int64#%' to be Int, not SpRational` -- neither `%`
-  nor `**` is in `cr_rat_binop`) that **no corpus program reaches**, so it is
-  recorded as a gap, not landed. See
-  experiments/2026-11-22-rational-div-operand.md. A third measurement -- the
-  `test_rational_div_family` ladder, hand-patched to a clean type check and 23
-  byte-identical lines -- was taken as the NEXT item 1 rather than landed here
-  (one item per turn): `experiments/2026-11-22-rational-comparable-clamp.md`.
+  Status: RUNNING -- phase n41 landed (the Rational named divisions and
+  precisions, all inside the `uses_rational`-gated `SpRational` struct: `quo`
+  and `div` split into one overload per operand kind -- Crystal rejects `Int` in
+  a program-level union -- each with a `Float64` arm spelled `Float64` and NOT
+  the `Float` alias, `div`'s Float body `fdiv(o).floor.to_i64` because Crystal's
+  `Float#floor` KEEPS its Float type; `self.round_i` narrowed with `.to_i64`; and
+  `floor`/`ceil`/`truncate` answering Ruby's negative precision as the INTEGER at
+  that place, which widens `floor(nd)`/`ceil(nd)` to `Int64 | SpRational`. The
+  handoff's piece (d) needed no change -- `#{e.class}` on a rescued
+  `DivisionByZeroError` already reads `ZeroDivisionError` through
+  `sp_class_of_exc`): **1 BUILDFAIL→PASS** (`test_rational_div_family`,
+  byte-identical; the emitted file is byte-identical to the hand-patched file
+  that was built and RUN byte-identical to CRuby), manifest delta **exactly 20
+  programs** -- the whole `uses_rational` set, all re-run through the corpus
+  harness: 15 PASS / 5 BUILDFAIL, the 8 baselined PASSes held, **0 PASS
+  regressions**, 0 new DIFF, 0 REFUSED moved. The ledger is NOT re-baselined (no
+  corpus run this turn), so the claim line still names the adopted delta
+  `20261122-142215` at **PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 /
+  REFUSED 6,830**. **HEAD measures PASS 2,196 / DIFF 34 / EXITDIFF 2 / BUILDFAIL
+  97 / REFUSED 6,830** (manifest 2,329 emitted / 6,830 refused). That is DERIVED,
+  not projected: the same 20 programs are the union of every emission change
+  since the adoption (n38-n41), every other program's emitted `.cr` is
+  byte-identical to the adopted run's, 8 of the 20 were PASS at the baseline and
+  15 are PASS at HEAD, and the five classes sum to 9,159. The list is in
+  `experiments/2026-11-22-rational-div-round-truncate.md`; the file list form is
+  `sed 's|^test_|test/|; s|$|.rb|'` over the manifest-delta keys. The inventory
+  stays clean at 34 rows (28 structural, 6 environmental, 0 fixable, **no row
+  owed**) and `crystal_status.sh --check` passes. The FULL backstop is due by
+  2026-11-28 (last full `20261121-030624`). Gate green at this HEAD: agree=130
+  refuse=17 diverge=0, reject/manifest/inventory ok.
 
-  Item 1 -- **the Rational div / round / truncate family, which is
-  `test_rational_div_family` (BUILDFAIL) and a fully-measured +1 PASS.** The
-  handoff's `SpRational | Int` note is its FIRST error; this turn PROVED the
-  rest of the ladder by hand-patching the emitted `.cr`, building it and RUNNING
-  it: with the four pieces below the program TYPE CHECKS (`crystal build
-  --no-codegen` clean) and its first 23 lines are BYTE-IDENTICAL to
-  `ruby test/rational_div_family.rb` (whose output equals the pinned
-  `.expected`), then it dies at `trcm1(Rational(157, 2))`. All four pieces are
-  inside the `uses_rational`-gated `SpRational` struct:
-  (a) `def quo(o : SpRational | Int)` / `def div(o : SpRational | Int)` do not
-      compile (Crystal rejects `Int` in a program-level union). Split each into
-      overloads, and the FLOAT arm is not optional -- the test calls `q_f`/`dv_f`
-      and Ruby answers `(3/4).quo(0.5) == 1.5` (a Float), `(7/2).div(1.5) == 2`
-      (an Integer), `(3/4).quo(2) == (3/8)`, with `quo(0)`/`div(0)` raising
-      `ZeroDivisionError: divided by 0`. Spell the parameter `Float64`, NOT the
-      `Float` ALIAS: `Float` is `Float32 | Float64` and `Float32#floor` answers
-      `Int32`, which is exactly what makes the `div` return type fail to match.
-  (b) `def self.round_i(n : Int128, d : Int128) : Int64` answers Int128 (its
-      literals are Int32, the product Int128), so every `round` is dead:
-      `method SpRational.round_i must return Int64 but it is returning Int32`.
-      Spell the literals `_i128` and end the body with `.to_i64`.
-  (c) `floor(nd : Int)`, `ceil(nd : Int)` and `truncate(nd = 0)` all RAISE
-      `ArgumentError: negative argument` on a negative precision; Ruby does not.
-      Probed on `Rational(157, 2)`: `truncate(-1) == 70` (toward zero),
-      `floor(-1) == 70`, `ceil(-1) == 80`, `truncate(-2) == 0`, while
-      `truncate(1) == (157/2)` stays a Rational. So a negative precision scales
-      by `pow10(-nd)` and answers the INTEGER at that place (the emitted
-      `round` already does this -- its `round(-1) == 80` is right -- so copy
-      that shape).
-  (d) then re-check the test's two `ZeroDivisionError` rescues: the emitted arms
-      raise `DivisionByZeroError`, a Ruby subclass so the `rescue` catches, but
-      the printed `#{e.class}` has to read `ZeroDivisionError`. That is the last
-      thing between this program and a PASS.
-  Manifest delta: the programs that emit the gated struct; the 20-program set in
-  `experiments/2026-11-22-rational-comparable-clamp.md` is the no-regression
-  proof to re-run.
+  The `rational` cluster is down to its two step programs. `test_int_step_rational`
+  is NOT an operator arm: it fails inside Crystal's own `steppable.cr:76`
+  (`self + (step - step)`), so it is the parked step-VALUE model (with
+  `test_int_step_blockless_enumerator`). `1 % Rational(2,3)` is a recorded GAP
+  (`%` and `**` are not in `cr_rat_binop`) that **no corpus program reaches**.
 
-  Item 2 -- **`Rational#step` as a MATERIALIZED sequence, which is all
-  `test_rational_step` needs** (the `rational` cluster's last other member; a
-  BUILDFAIL today on `undefined method 'step' for SpRational`). MEASURED this
-  turn against this oracle: CRuby 4.0.9 DOES answer `Numeric#step` on a
-  Rational -- the n39 warning "Ruby removed Rational#step long ago" is WRONG
-  for this oracle. `r.step(10)` yields `r`, `r + n`, `r + 2n`, … while
-  `<= limit`; `r.step(10) { }` answers the RECEIVER; the blockless value is an
-  Enumerator; no limit is ENDLESS; a zero step raises
+  Item 1 -- **`Rational#step` as a MATERIALIZED sequence, which is all
+  `test_rational_step` needs** (a BUILDFAIL today on `undefined method 'step' for
+  SpRational`). MEASURED against this oracle: CRuby 4.0.9 DOES answer
+  `Numeric#step` on a Rational -- the n39 warning "Ruby removed Rational#step
+  long ago" is WRONG for this oracle. `r.step(10)` yields `r`, `r + n`,
+  `r + 2n`, … while `<= limit`; `r.step(10) { }` answers the RECEIVER; the
+  blockless value is an Enumerator; no limit is ENDLESS; a zero step raises
   `ArgumentError: step can't be 0`.
   Shape: a `SpRational`-receiver arm emitting a bounded, EAGER materialization
   -- `__spst = [] of SpRational; __sx = <recv>; while <limit>.nil? ? true :
@@ -4902,22 +4896,24 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   block, iterate the array and answer the RECEIVER. Gate: a literal-or-nil
   step and limit; the endless form and a non-numeric operand stay NAMED
   refusals. This lives in the `uses_rational`-gated struct, so the manifest
-  delta is only the programs that emit it.
+  delta is only the programs that emit it -- the same 20, which are the
+  no-regression proof to re-run (15 PASS / 5 BUILDFAIL must become 16 PASS /
+  4 BUILDFAIL, `test_rational_step` the only move).
   Do NOT hand-roll a Crystal `Iterator`: iteration 767's zero-argument
   `SpStep0` and 900's `sp_arr_fill` both show a stored/lazy value wants the
   parked VALUE model, and the test's tenth-value + `1/3`-step prints make a
   wrong order show immediately. Hand-patch the emitted `.cr` and RUN it against
   `ruby test/rational_step.rb` before touching C.
 
-  Item 3 (only if 1 and 2 both stall) -- **re-survey the BUILDFAIL frontier**
-  with `bash scripts/crystal_buildfail_survey.sh $(ls -d .agent-loop/corpus/* |
-  tail -1)` -- the n37-era survey is STALE (iterations n38-n40 moved 18
-  programs' emission and closed two clusters), so re-run it rather than
-  re-reading an old table. Then take the largest cluster that is NOT one of the
-  parked models below. The tail is singletons, so the unit of work is a rung
-  that moves a whole error family, and a candidate must reach its cluster as
-  its LAST blocker -- otherwise it only converts a REFUSED into a BUILDFAIL at
-  the next seam.
+  Item 2 (only if item 1 stalls) -- **re-survey the BUILDFAIL frontier** with
+  `bash scripts/crystal_buildfail_survey.sh $(ls -d .agent-loop/corpus/* |
+  tail -1)` -- the n37-era survey is STALE (n38-n41 moved 20 programs' emission
+  and closed the Rational div/round cluster), so re-run it rather than re-reading
+  an old table. Then take the largest cluster that is NOT one of the parked
+  models below. The tail is singletons, so the unit of work is a rung that moves
+  a whole error family, and a candidate must reach its cluster as its LAST
+  blocker -- otherwise it only converts a REFUSED into a BUILDFAIL at the next
+  seam.
 
   Do NOT pick: a class-constant `case`/`if` dispatch on a NARROWED mixed-literal
   element local (`test_numeric_coerce_poly_literal_relop`) -- measured twice
@@ -4926,22 +4922,24 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   Float64 | Complex` type, a `case v` on it does not narrow to one branch's
   class, and `v.numerator` then reads `Bool | Int64 | Complex | SpRational |
   Nil` (the emitted-union-member gap again; the unblock is the emitter knowing a
-  narrowed read's class test narrows the SAME local). `Rational#clamp`/
-  `#between?` are LANDED (n40) -- do not re-do them;
-  the exception-catch mapping (n34 measured the lifted refusal at
-  16 PASS / 38 DIFF / 112 BUILDFAIL, parked in BLOCKERS with its unblock); the
-  neighbouring Complex bucket (a different value model,
-  `nilclass_bool_ops_conversions`); the parked boxed-container model (`sp_box`
-  with an SpRational -- `test_coerce_factory_and_explicit_call`, and
-  `test_range_sum_empty_float_seed` whose first error is `Float64#+` against an
-  SpValue) and the parked emitted-union-member gap (`test_issue_2934`,
-  `numerator` on `(Int64 | SpRational)`); the parked step/enumerator VALUE model
+  narrowed read's class test narrows the SAME local). LANDED, so do not re-do:
+  `Rational#clamp`/`#between?` (n40) and the Rational `quo`/`div`/`round`/
+  `floor`/`ceil`/`truncate` family (n41). Also parked with their measurements:
+  the exception-catch mapping (n34 measured the lifted refusal at 16 PASS /
+  38 DIFF / 112 BUILDFAIL, parked in BLOCKERS with its unblock); the neighbouring
+  Complex bucket (a different value model, `nilclass_bool_ops_conversions`); the
+  parked boxed-container model (`sp_box` with an SpRational --
+  `test_coerce_factory_and_explicit_call`, and `test_range_sum_empty_float_seed`
+  whose first error is `Float64#+` against an SpValue) and the parked
+  emitted-union-member gap (`test_issue_2934`, `numerator` on
+  `(Int64 | SpRational)`); the parked step/enumerator VALUE model
   (`test_int_step_rational`, `test_int_step_blockless_enumerator`);
   `Hash#flatten(-1)`, `Hash#update` with a block, `method(:m)` values, and the
   parked nil-extension / class-value rungs named in BLOCKERS.md. Do not grow
   `SpValue.raw`, and do not add an arm to the UNCONDITIONAL prelude (it re-emits
   all 2,329 programs and puts a full re-baseline in the debt column -- n39's
-  `Rational` class name was kept in a gated helper for exactly that reason).
+  `Rational` class name was kept in a gated helper, and n41's whole rung lives in
+  the `uses_rational`-gated struct, for exactly that reason).
 
   Environment caveats for this turn's tooling: emit with
   `bin/spinel --target crystal -S prog.rb > out.cr 2>/dev/null` (never `-o`; the
@@ -4949,14 +4947,17 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   makes Crystal die on `unexpected token: "classes"` -- n39 hit this twice, and a
   missing binary looks identical to an empty emission, so use an absolute path
   from /tmp). `crystal build --no-codegen out.cr` names the same FIRST error ~5x
-  faster than `--release`. `scripts/crystal_corpus.sh` takes repo-relative FILE
-  PATHS (`test/foo.rb`) -- passing manifest/baseline KEYS silently reports bogus
-  REFUSED rows -- and `ls test/*FOO*.rb` also matches `test/promote_*.rb`, which
-  `scripts/crystal_corpus_list.sh` EXCLUDES (they need `--int-overflow=promote`),
-  so those rows are not corpus rows and are not regressions. A BUILDFAIL that
-  becomes a RUNTIME CRASH is a DIFF step, so always RUN the hand-patched
-  program. A subset run (`bash scripts/crystal_corpus.sh /tmp/subset.txt
-  /tmp/subset 4`) plus the manifest delta is the no-regression proof outside the
-  delta, because the delta cache key is the emitted `.cr` hash + test source +
-  toolchain fingerprint. Scratch dirs under `/tmp/opencode` get cleaned between
-  turns; commit early.
+  faster than `--release`, and it catches every one of n41's four type errors --
+  but NOT a wrong ANSWER, so still build and RUN. `scripts/crystal_corpus.sh`
+  takes repo-relative FILE PATHS (`test/foo.rb`) -- passing manifest/baseline KEYS
+  silently reports bogus REFUSED rows -- and `ls test/*FOO*.rb` also matches
+  `test/promote_*.rb`, which `scripts/crystal_corpus_list.sh` EXCLUDES (they need
+  `--int-overflow=promote`), so those rows are not corpus rows and are not
+  regressions. To read the ledgers: `test/crystal_corpus_baseline.txt` is
+  `STATUS␣␣␣␣␣KEY` (so `awk -v K=key '$2==K{print $1}'`), the emission manifest is
+  `HASH\tKEY` (so `cut -f2`). A BUILDFAIL that becomes a RUNTIME CRASH is a DIFF
+  step, so always RUN the hand-patched program. A subset run
+  (`bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/subset 4`) plus the
+  manifest delta is the no-regression proof outside the delta, because the delta
+  cache key is the emitted `.cr` hash + test source + toolchain fingerprint.
+  Scratch dirs under `/tmp/opencode` get cleaned between turns; commit early.

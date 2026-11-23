@@ -27170,3 +27170,50 @@ blockless use in the test is an immediate `.to_a`/`.map`), and
 `test_rational_div_family` needs, past the `SpRational | Int` restriction, a
 `Float64` operand arm on `quo`/`div`, a `round_i` that answers `Int64`, and
 `floor`/`ceil`/`truncate` that accept a NEGATIVE precision as Ruby does.
+
+## Phase n41 (2026-11-22): the Rational named divisions and precisions — `quo` / `div` / `round` / `truncate` (+1 PASS)
+
+`test_rational_div_family` fails at the gated struct's own signature: Crystal
+rejects `def quo(o : SpRational | Int)` with `can't use Int in unions yet, use a
+more specific type`, so the moment any program calls either named division the
+restriction itself is the error. Splitting it is not enough — the whole ladder
+was proven by hand-patching the emitted `.cr`, type-checking with
+`crystal build --no-codegen` (~5x cheaper than `--release`) and then BUILDING and
+RUNNING the file against `ruby test/rational_div_family.rb`: the `Float` operand
+arm is not optional (the test asks `(3/4).quo(0.5) == 1.5`, `(7/2).div(1.5) == 2`),
+`round_i`'s Int128 answer is not the declared `Int64`, and a NEGATIVE precision
+made `floor`/`ceil`/`truncate` raise `ArgumentError: negative argument` where Ruby
+rounds to that place. All four pieces are inside the `uses_rational`-gated
+`SpRational` struct, so the unconditional prelude — and the other 2,309 programs —
+do not move.
+
+Two measurements corrected the handoff's shape. Crystal refuses `Int` in a
+program-level union but accepts the `Float` ALIAS, and the alias is a trap:
+`Float` is `Float32 | Float64`, and more importantly **Crystal's `Float#floor`
+keeps its Float type** (`(1.5).floor.class` is `Float64`, unlike Ruby). So the
+`Float64` arms answer `Float64` for `quo` and `fdiv(o).floor.to_i64` for `div` —
+`floor` to keep Ruby's toward-−∞ direction and `to_i64` to actually answer an
+Integer, because `to_i64` alone truncates toward zero and is wrong for a negative
+quotient. And `#{e.class}` for a rescued `DivisionByZeroError` needed nothing:
+the emitter already routes that interpolation through `sp_class_of_exc`, which
+maps the name to Ruby's `ZeroDivisionError`. A negative precision is the *place*
+to round to and Ruby answers the Integer there (`Rational(157,2)`: `truncate(-1)
+== 70`, `truncate(-2) == 0`, `floor(-1) == 70`, `ceil(-1) == 80`), so
+`floor(nd)`/`ceil(nd)` are genuinely `Int64 | SpRational`, as `round`/`truncate`
+already were; `round`'s existing `if nd < 0` branch was the shape to copy.
+
+Landed, the emitted file is byte-identical to the hand-patched one that was run
+byte-identical to CRuby. The manifest delta is exactly **20 programs** — the whole
+`uses_rational` set — and all 20 were re-run through the corpus harness: **15 PASS
+/ 5 BUILDFAIL**, `test_rational_div_family` **BUILDFAIL→PASS**, the 8 baselined
+PASSes held, **0 PASS regressions**, no new DIFF, no REFUSED moved. The five
+remaining BUILDFAILs are the parked models, each unchanged: two boxed-container
+(`test_coerce_factory_and_explicit_call`, `test_range_sum_empty_float_seed`), one
+emitted-union member (`test_issue_2934`) and the step/enumerator value model
+(`test_int_step_rational`, which still fails inside Crystal's own
+`steppable.cr:76`, and `test_rational_step`, the next item). Gate green
+(`agree=130 refuse=17 diverge=0`, inventory clean at 34 rows, 2,329 emitted /
+6,830 refused). HEAD measures **PASS 2,196 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 /
+REFUSED 6,830**: the 20-program set is the union of every emission change since the
+adoption, so the derivation is closed and its five classes sum to the corpus's
+9,159. See `experiments/2026-11-22-rational-div-round-truncate.md`.
