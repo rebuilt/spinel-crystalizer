@@ -4896,7 +4896,8 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- **phase n56 LANDED**: an empty-literal local declaration takes
+  Status: RUNNING -- **phase n57 LANDED** (see the LANDED paragraph below for the
+  handoff item). Earlier this turn, **phase n56 LANDED**: an empty-literal local declaration takes
   the callee's CONCRETE parameter type. `cr_local_callee_array_elem` walks every
   read of a local whose scope binding is an evidence-less empty literal through
   `cr_arg_param_var` (the one argument-to-parameter resolver) and returns the one
@@ -4921,8 +4922,31 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   note flagged (`test_hoisted_store_clears_nil_bit`,
   `test_array_nil_bit_after_shift_and_backtrack`) both measure PASS at HEAD.
 
-  **Chosen item for the next turn: `test_bundle_classd_19` -- a bitwise `|` whose
-  receiver is a boxed (poly) value.** Measured at HEAD over the 94 BUILDFAILs of
+  **LANDED as phase n57 (commit 95951902d): `test_bundle_classd_19`** -- `SpValue`
+  carries `|`/`&`/`^` and the `#[]` bit read (unconditional prelude, folding
+  through `sp_scalar_bitop` with CRuby 4.0.9's coercion errors), and a
+  `.not_nil!`-wrapped literal read now counts for the truncating-`/` fold. +1
+  PASS, the 390-program regression net clean, and -- as measured below -- `<<`
+  and `>>` were NOT bundled. **HEAD expects 2,212 PASS / DIFF 30 / EXITDIFF 2 /
+  BUILDFAIL 88 / REFUSED 6,830**; the claim line still names the measured run
+  `20261123-031454` (2,203, at the adopted n49 HEAD) and the next adoption
+  re-measures phases n50-n57.
+
+  **Chosen item for the next turn: `test_boxed_respond_to_size_values_at` --
+  `values_at` on a UNION receiver.** Its sole remaining obstacle is
+  `p([true, true, a.values_at(1_i64)])` -> `undefined method 'values_at' for
+  String (compile-time type is (Array(Int64) | String))`. The shape is one more
+  member of the `sp_*_any` family beside the landed `sp_keys_any`/
+  `sp_values_any`: dispatch on the receiver's kind, the Array arm answering
+  Ruby's `values_at` (nil for an out-of-range index), a non-array arm raising
+  Ruby's `NoMethodError` text. Two alternatives measured only at their first
+  error: `test_yield_receiver_builtin_array_hash_string_more_shared`
+  (`yield.fetch_values()` -- the keys are dropped before the emitter sees the
+  call) and `test_local_read_before_widen` (`u3 = b3[0_i64]` -> `undefined
+  method '[]' for Int64`).
+
+  The superseded analysis below is the n57 item's own framing, kept for the record.
+  Measured at HEAD over the 94 BUILDFAILs of
   run `20261123-031454` (re-run: 5 are now PASS -- n50-n56 -- and 89 remain, all
   singletons): the build stops at
 
