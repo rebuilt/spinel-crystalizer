@@ -1629,6 +1629,24 @@ def wrap(s) = f(s)
 p f("hot")
 p wrap("ice")'
 
+# Ruby renders a NoMethodError's RECEIVER by value -- `for nil`, `for true`,
+# `for an instance of Integer` -- and the emitter's missing-method arms reach
+# that through one helper (CRuby's answer is observable here because a top-level
+# `raise` of a builtin exception is caught by `rescue Exception`; the message
+# text itself is what is pinned).
+expect_agree "nometh_receiver_value_rendering" 'begin
+  v = [1, "a", nil, true][2]
+  v.ljust(2)
+rescue Exception => e
+  puts e.message
+end
+begin
+  w = [1, "a", nil, true][3]
+  w.tr("a", "b")
+rescue Exception => e
+  puts e.message
+end' 'def sp_nmethod_recv_name(x) : String|for #{sp_nmethod_recv_name(s)}'
+
 # And when a call site hands the same parameter an Array, `.to_s` would render
 # the array and print its inspect text out of the copy (`"v]"`): that shape is
 # refused by name instead of answering a String the program never had.

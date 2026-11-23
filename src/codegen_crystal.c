@@ -31435,6 +31435,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
     int ft = g->tmp_seq++;
     g->uses_no_method_error = 1;
+    g->uses_nmethod_recv_name = 1;
     buf_printf(b, "(begin; __spfi%d = ", ft);
     cr_emit_recv(g, recv, b);
     buf_printf(b, "; __spfa%d = ", ft);
@@ -31445,7 +31446,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                   "[__spfik%d, __spfiv%d] }.index(__spfa%d)\n",
                ft, ft, ft, ft, ft, ft);
     buf_printf(b, "else raise NoMethodError.new(\"undefined method 'find_index' "
-                  "for an instance of #{sp_ruby_class_name(__spfi%d)}\")\nend; end)",
+                  "for #{sp_nmethod_recv_name(__spfi%d)}\")\nend; end)",
                ft);
     return 1;
   }
@@ -33804,7 +33805,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
           if (cb[0])
             buf_printf(b, "when %s then __spe%d.%s()\n", cb, et, cr_def_name(name));
         }
-        buf_printf(b, "else raise(NoMethodError.new(\"undefined method '%s' for an instance of \" + sp_ruby_class_name(__spe%d)))\nend)",
+        g->uses_nmethod_recv_name = 1;
+        buf_printf(b, "else raise(NoMethodError.new(\"undefined method '%s' for \" + sp_nmethod_recv_name(__spe%d)))\nend)",
                    name, et);
         return 1;
       }
@@ -35534,8 +35536,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         buf_printf(b, "\nwhen %s then __spdg%d.default", cb, t);
       }
       buf_printf(b, "\nwhen Hash then __spdg%d.default", t);
+      g->uses_nmethod_recv_name = 1;
       buf_printf(b, "\nelse raise NoMethodError.new(\"undefined method 'default' "
-                    "for an instance of \" + __spdg%d.class.to_s)\nend)", t);
+                    "for \" + sp_nmethod_recv_name(__spdg%d))\nend)", t);
       return 1;
     }
   }
@@ -42000,8 +42003,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_printf(b, "(case __spr%d = ", pt);
     cr_emit_recv(g, recv, b);
     buf_printf(b, "\nwhen Range then __spr%d.excludes_end?\n", pt);
+    g->uses_nmethod_recv_name = 1;
     buf_printf(b, "else raise(NoMethodError.new(\"undefined method "
-                  "'exclude_end?' for an instance of \" + sp_ruby_class_name(__spr%d)))\nend)",
+                  "'exclude_end?' for \" + sp_nmethod_recv_name(__spr%d)))\nend)",
                pt);
     return 1;
   }
@@ -49938,15 +49942,20 @@ static int cr_top_mentions_self(const NodeTable *nt, int id, int depth) {
 /* Ruby renders the RECEIVER of a NoMethodError BY VALUE: nil, true and false
    answer their literal, every other kind answers "an instance of <Class>"
    (measured against CRuby 4.0.9, experiments/2026-11-20-nometh-receiver-name.md;
-   a Symbol is NOT special the way Ruby 3.x spelled it). Every arm that raises
-   that message uses this one spelling, so a nil or boolean member cannot print a
+   a Symbol is NOT special the way Ruby 3.x spelled it). A BOXED value names the
+   value it carries, exactly as `sp_conv_name` does for a conversion failure: a
+   poly slot's nil is Ruby's nil, not an `SpValue`. Every arm that raises that
+   message uses this one spelling, so a nil or boolean member cannot print a
    class name where Ruby prints the value. A prelude block that needs it can sit
    anywhere in the prelude, so the helper travels with its FIRST user. */
 static const char CR_RECV_NAME_DEF[] =
     "def sp_nmethod_recv_name(x) : String\n"
-    "  return \"nil\" if x.nil?\n"
-    "  return (x ? \"true\" : \"false\") if x.is_a?(Bool)\n"
-    "  \"an instance of #{sp_ruby_class_name(x)}\"\n"
+    "  case x\n"
+    "  when Nil     then \"nil\"\n"
+    "  when Bool    then x ? \"true\" : \"false\"\n"
+    "  when SpValue then sp_nmethod_recv_name(x.raw)\n"
+    "  else              \"an instance of #{sp_ruby_class_name(x)}\"\n"
+    "  end\n"
     "end\n\n";
 
 static void cr_prelude_recv_name_def(CrGen *g, Buf *b) {
@@ -51659,7 +51668,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      copy), Integer#-@ and Float#-@ negate, and any other kind has no `-@`.
      Crystal resolves a union across these overloads; the generic arm names
      Ruby's NoMethodError. Appended only when used. */
-  if (g.uses_neg_any) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_neg_any,
     "def sp_neg_any(x : String) : String\n"
     "  x\n"
     "end\n"
@@ -51673,7 +51682,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  -x\n"
     "end\n"
     "def sp_neg_any(x)\n"
-    "  raise NoMethodError.new(\"undefined method '-@' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  raise NoMethodError.new(\"undefined method '-@' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n\n");
 
   /* Ruby's one-index String#byteslice answers nil when the index is outside
@@ -52120,7 +52129,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
 
   /* to_i(base) on a poly/union receiver. Appended only when used. */
-  if (g.uses_to_i_base) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_to_i_base,
     "def sp_to_i_base(x : String, base)\n"
     "  sp_to_i_arg(x, base)\n"
     "end\n"
@@ -52161,7 +52170,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when Int    then r.to_i64\n"
     "  when Float  then r.to_i64\n"
     "  when Nil    then 0_i64\n"
-    "  else raise NoMethodError.new(\"undefined method 'to_i' for an instance of #{sp_ruby_class_name(r)}\")\n"
+    "  else raise NoMethodError.new(\"undefined method 'to_i' for #{sp_nmethod_recv_name(r)}\")\n"
     "  end\n"
     "end\n"
     "def sp_to_i_any(x)\n"
@@ -52214,13 +52223,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* A call on a union receiver that no member answers: Ruby raises
      NoMethodError naming the method and the RECEIVER's Ruby class (nil has its
      own wording). Appended only when such a call was emitted. */
-  if (g.uses_nomethod_union) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_nomethod_union,
     "def sp_nomethod_union(name : String, v) : NoReturn\n"
-    "  if v.nil?\n"
-    "    raise NoMethodError.new(\"undefined method '#{name}' for nil\")\n"
-    "  end\n"
-    "  raise NoMethodError.new(\"undefined method '#{name}' for an instance of "
-    "#{sp_ruby_class_name(v)}\")\n"
+    "  raise NoMethodError.new(\"undefined method '#{name}' "
+    "for #{sp_nmethod_recv_name(v)}\")\n"
     "end\n\n");
   /* A nilable value used as a call receiver: Ruby raises NoMethodError naming
      the method (`undefined method 'each' for nil`), where Crystal's `.not_nil!`
@@ -52372,30 +52378,30 @@ char *codegen_program_crystal(const NodeTable *nt) {
      (or StopIteration / KeyError) arm answers, and any other member raises
      Ruby's NoMethodError where Crystal refuses the call outright. Appended
      only when used. */
-  if (g.uses_exc_surface_any) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_exc_surface_any,
     "def sp_exc_message_any(x : Exception) : String\n"
     "  x.message\n"
     "end\n"
     "def sp_exc_message_any(x)\n"
-    "  raise NoMethodError.new(\"undefined method 'message' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  raise NoMethodError.new(\"undefined method 'message' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n"
     "def sp_exc_result_any(x : StopIteration) : SpValue?\n"
     "  x.result\n"
     "end\n"
     "def sp_exc_result_any(x)\n"
-    "  raise NoMethodError.new(\"undefined method 'result' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  raise NoMethodError.new(\"undefined method 'result' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n"
     "def sp_key_any(x : KeyError) : String | Int64 | Float64 | Symbol | Bool | Nil\n"
     "  x.key\n"
     "end\n"
     "def sp_key_any(x)\n"
-    "  raise NoMethodError.new(\"undefined method 'key' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  raise NoMethodError.new(\"undefined method 'key' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n"
     "def sp_receiver_any(x : KeyError) : SpValue\n"
     "  x.receiver\n"
     "end\n"
     "def sp_receiver_any(x)\n"
-    "  raise NoMethodError.new(\"undefined method 'receiver' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  raise NoMethodError.new(\"undefined method 'receiver' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n\n");
   /* Ruby's Hash key protocol for a key that is not the receiver's own key type
      (nil, a narrower integer, a mixed literal's element): Ruby compares the
@@ -52594,7 +52600,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      as the width untouched. Crystal's take one Char. Appended only when used;
      the catch-all answers Ruby's NoMethodError so a poly receiver dispatches per
      member. */
-  if (g.uses_str_pad) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_str_pad,
     "def sp_ljust_s(s : String, w : Int, pad : String) : String\n"
     "  raise ArgumentError.new(\"zero width padding\") if pad.empty?\n"
     "  return s if s.size >= w\n"
@@ -52609,7 +52615,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  sp_ljust_s(s.raw, w, pad)\n"
     "end\n"
     "def sp_ljust_s(s, w : Int, pad : String) : String\n"
-    "  raise NoMethodError.new(\"undefined method 'ljust' for an instance of #{sp_ruby_class_name(s)}\")\n"
+    "  raise NoMethodError.new(\"undefined method 'ljust' for #{sp_nmethod_recv_name(s)}\")\n"
     "end\n"
     "def sp_rjust_s(s : String, w : Int, pad : String) : String\n"
     "  raise ArgumentError.new(\"zero width padding\") if pad.empty?\n"
@@ -52625,7 +52631,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  sp_rjust_s(s.raw, w, pad)\n"
     "end\n"
     "def sp_rjust_s(s, w : Int, pad : String) : String\n"
-    "  raise NoMethodError.new(\"undefined method 'rjust' for an instance of #{sp_ruby_class_name(s)}\")\n"
+    "  raise NoMethodError.new(\"undefined method 'rjust' for #{sp_nmethod_recv_name(s)}\")\n"
     "end\n"
     "def sp_center_s(s : String, w : Int, pad : String) : String\n"
     "  raise ArgumentError.new(\"zero width padding\") if pad.empty?\n"
@@ -52644,7 +52650,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  sp_center_s(s.raw, w, pad)\n"
     "end\n"
     "def sp_center_s(s, w : Int, pad : String) : String\n"
-    "  raise NoMethodError.new(\"undefined method 'center' for an instance of #{sp_ruby_class_name(s)}\")\n"
+    "  raise NoMethodError.new(\"undefined method 'center' for #{sp_nmethod_recv_name(s)}\")\n"
     "end\n\n");
 
   /* A multiple assignment from a non-literal value (see the MultiWriteNode
@@ -52780,7 +52786,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      element, a Symbol): Ruby indexes it by Int/Range/String/Regexp and a
      Regexp read answers the match (or the n-th group) while RECORDING the
      attempt in the SpLM backref. Appended only when used. */
-  if (g.uses_strx_index) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_strx_index,
     "def sp_strx_str(s : String, key) : String?\n"
     "  if key.is_a?(Regex)\n"
     "    m = key.match(s)\n"
@@ -52806,7 +52812,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  sp_strx_str(x, key)\n"
     "end\n"
     "def sp_strx_index(x, key) : String?\n"
-    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n"
     "def sp_strx_match(x : String, re : Regex, n : Int) : String?\n"
     "  m = re.match(x)\n"
@@ -52848,7 +52854,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      the concrete Crystal kind and answer Ruby's shape (a Hash's pair as an
      Array, a Hash's flatten as its flat pair list, Array#slice(i) as the index
      read, the pair-search of assoc/rassoc). Appended only when used. */
-  if (g.uses_poly_any_receivers) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_poly_any_receivers,
     "def sp_first_any(a : Array)\n"
     "  a.first?\n"
     "end\n"
@@ -52879,7 +52885,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when String then sp_strx_str(v, i)\n"
     "  when SpStr then sp_strx_str(v.to_s, i)\n"
     "  when Symbol then sp_strx_str(v.to_s, i)\n"
-    "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method 'slice' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method 'slice' for #{sp_nmethod_recv_name(x)}\")\n"
     "  end\n"
     "end\n"
     "def sp_slice_any(x : Hash, k)\n"
@@ -52906,7 +52912,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      answers the first element of an Array / the first pair of a Hash, else
      NoMethodError. Emitted only when such a call exists (see
      uses_first_any_union). */
-  if (g.uses_first_any_union) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_first_any_union,
     "def sp_first_any(x)\n"
     "  case x\n"
     "  when Array then x.first?\n"
@@ -52914,7 +52920,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    kv = x.first?\n"
     "    kv.nil? ? nil : [kv[0], kv[1]]\n"
     "  else\n"
-    "    raise SpNamedError.new(\"NoMethodError\", \"undefined method 'first' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "    raise SpNamedError.new(\"NoMethodError\", \"undefined method 'first' for #{sp_nmethod_recv_name(x)}\")\n"
     "  end\n"
     "end\n\n");
 
@@ -52924,6 +52930,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      member and the member surface raises Ruby's NoMethodError for a value that
      is not the table. Appended only when the program constructs one. */
   if (g.uses_openstruct) {
+    cr_prelude_recv_name_def(&g, &b); /* the missing-method arms name their receiver */
     g.uses_named_error = 1;
     buf_puts(&b,
       "def sp_ostruct_key(k) : String\n"
@@ -52931,7 +52938,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  when String then k\n"
       "  when SpStr then k.to_s\n"
       "  when Symbol then k.to_s\n"
-      "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method 'to_sym' for an instance of #{sp_ruby_class_name(k)}\")\n"
+      "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method 'to_sym' for #{sp_nmethod_recv_name(k)}\")\n"
       "  end\n"
       "end\n"
       "def sp_ostruct_new : Hash(String, SpValue)\n"
@@ -52946,7 +52953,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  case v\n"
       "  when Hash then v[name]?\n"
       "  when Nil then raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}' for nil\")\n"
-      "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}' for an instance of #{sp_ruby_class_name(v)}\")\n"
+      "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}' for #{sp_nmethod_recv_name(v)}\")\n"
       "  end\n"
       "end\n"
       "def sp_ostruct_put(v, name : String, val)\n"
@@ -52956,7 +52963,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "    v[name] = sp_box(val)\n"
       "    val\n"
       "  when Nil then raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}=' for nil\")\n"
-      "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}=' for an instance of #{sp_ruby_class_name(v)}\")\n"
+      "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}=' for #{sp_nmethod_recv_name(v)}\")\n"
       "  end\n"
       "end\n"
       "def sp_ostruct_inspect(v) : String\n"
@@ -52994,7 +53001,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
         "  when Hash\n"
         "    v.each { |k, val| r[sp_ostruct_sym(k)] = val }\n"
         "  when Nil then raise SpNamedError.new(\"NoMethodError\", \"undefined method 'to_h' for nil\")\n"
-        "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method 'to_h' for an instance of #{sp_ruby_class_name(v)}\")\n"
+        "  else raise SpNamedError.new(\"NoMethodError\", \"undefined method 'to_h' for #{sp_nmethod_recv_name(v)}\")\n"
         "  end\n"
         "  r\n"
         "end\n\n");
@@ -53766,6 +53773,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* A `prepend` on a receiver that may be a mutable String: SpStr prepends in
      place, every other kind raises Ruby's NoMethodError. */
   if (g.uses_mut_prepend) {
+    cr_prelude_recv_name_def(&g, &b); /* the missing-method arm names its receiver */
     buf_puts(&b,
       "def sp_mut_prepend(s : SpStr, x) : SpStr\n"
       "  s.prepend(x.to_s)\n"
@@ -53780,7 +53788,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  end\n"
       "end\n"
       "def sp_mut_prepend(s, x)\n"
-      "  raise NoMethodError.new(\"undefined method 'prepend' for an instance of #{sp_ruby_class_name(s)}\")\n"
+      "  raise NoMethodError.new(\"undefined method 'prepend' for #{sp_nmethod_recv_name(s)}\")\n"
       "end\n\n");
   }
 
@@ -53788,7 +53796,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      receiver is mutated (measured: `s = "ab"; s.prepend(s, "c")` answers
      "abcab"), and they land in the order given, so the in-place one-value
      chain runs BACKWARDS over that snapshot. Ruby answers the receiver. */
-  if (g.uses_mut_prepend_n) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_mut_prepend_n,
     "def sp_mut_prepend_n(s : SpStr, *args) : SpStr\n"
     "  d = args.map { |x| x.to_s }\n"
     "  d.reverse.each { |x| s.prepend(x) }\n"
@@ -53804,7 +53812,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n"
     "def sp_mut_prepend_n(s, *args)\n"
-    "  raise NoMethodError.new(\"undefined method 'prepend' for an instance of #{sp_ruby_class_name(s)}\")\n"
+    "  raise NoMethodError.new(\"undefined method 'prepend' for #{sp_nmethod_recv_name(s)}\")\n"
     "end\n\n");
 
   /* Ruby's `String#to_str` is the receiver itself. Appended only when used. */
@@ -53955,7 +53963,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      NoMethodError for any other kind. The Hash arm compares keys the way the
      Hash protocol does, so a foreign key kind simply misses. Appended only
      when used. */
-  if (g.uses_delete_any) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_delete_any,
     "def sp_delete_any(a : Array, v)\n"
     "  a.delete(v)\n"
     "end\n"
@@ -53974,7 +53982,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  raise SpNamedError.new(\"TypeError\", \"no implicit conversion of #{sp_ruby_class_name(a)} into String\")\n"
     "end\n"
     "def sp_delete_any(x, a)\n"
-    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method 'delete' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  raise SpNamedError.new(\"NoMethodError\", \"undefined method 'delete' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n\n");
 
   /* Ruby's Array set operations (`-`, `&`, `|` and the named union/difference/
@@ -53987,7 +53995,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      compares elementwise like Ruby's), the three helpers are Ruby's order and
      duplicate-removal rules, and the `_any` pair answers Ruby's NoMethodError
      for a receiver that holds no Array. Appended only when used. */
-  if (g.uses_ary_set_ops) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_ary_set_ops,
     "def sp_set_eql(a, b) : Bool\n"
     "  if a.is_a?(SpValue) || b.is_a?(SpValue)\n"
     "    sp_set_eql(a.is_a?(SpValue) ? a.raw : a, b.is_a?(SpValue) ? b.raw : b)\n"
@@ -54103,6 +54111,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      set), and NoMethodError on any other kind (a scalar member). Appended only
      when used. */
   if (g.uses_aref_any || g.uses_poly_at || g.uses_poly_slice_dyn) {
+    cr_prelude_recv_name_def(&g, &b); /* the missing-method arms name their receiver */
     /* A poly/union read whose members include a program class's own `[]`:
        Crystal's union `[]` answers a String a Char where Ruby answers the
        one-character String, and reaches no program object at all, so these
@@ -54121,7 +54130,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "    if x.responds_to?(:[])\n"
       "      sp_box(x[i])\n"
       "    else\n"
-      "      raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
+      "      raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for #{sp_nmethod_recv_name(x)}\")\n"
       "    end\n"
       "  end\n"
       "end\n\n");
@@ -54140,12 +54149,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "    if x.responds_to?(:[])\n"
       "      sp_box(x[r])\n"
       "    else\n"
-      "      raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
+      "      raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for #{sp_nmethod_recv_name(x)}\")\n"
       "    end\n"
       "  end\n"
       "end\n\n");
   }
   if (g.uses_aref_any) {
+    cr_prelude_recv_name_def(&g, &b); /* the missing-method arm names its receiver */
     if (g.uses_hash_default) buf_puts(&b,
       "def sp_aref_any(h : Hash(K, V), k) forall K, V\n"
       "  h.has_key?(k) ? h[k]? : h.default\n"
@@ -54161,7 +54171,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "end\n");
     buf_puts(&b,
       "def sp_aref_any(x, k)\n"
-      "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for an instance of #{sp_ruby_class_name(x)}\")\n"
+      "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for #{sp_nmethod_recv_name(x)}\")\n"
       "end\n\n");
   }
 
@@ -55409,6 +55419,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
       g.uses_to_f_any || g.uses_to_i_any || g.uses_str_chr_of ||
       g.uses_rational || g.uses_time_rational) {
     cr_prelude_conv_name_def(&g, &b);
+    /* sp_to_f_any's catch-all arm names its receiver the way Ruby does. */
+    cr_prelude_recv_name_def(&g, &b);
     buf_puts(&b,
     "class TypeError < Exception\n"
     "end\n"
@@ -55552,7 +55564,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  0.0\n"
     "end\n"
     "def sp_to_f_any(x)\n"
-    "  raise NoMethodError.new(\"undefined method 'to_f' for an instance of #{sp_conv_name(x)}\")\n"
+    "  raise NoMethodError.new(\"undefined method 'to_f' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n"
     "\n"
     "def sp_float_clean(s : String) : String\n"
@@ -55736,7 +55748,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      `[-len, len]` or a negative length answers nil (and mutates nothing), and a
      run past the end is clamped. A poly receiver decides the kind at run time.
      Appended only when used. */
-  if (g.uses_slice_bang_poly) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_slice_bang_poly,
     "def sp_slice_bang_any(x : SpStr, i : Int, n : Int) : String?\n"
     "  str = x.to_s\n"
     "  len = str.size\n"
@@ -55759,7 +55771,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  removed\n"
     "end\n"
     "def sp_slice_bang_any(x, i : Int, n : Int)\n"
-    "  raise NoMethodError.new(\"undefined method 'slice!' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  raise NoMethodError.new(\"undefined method 'slice!' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n\n");
 
   /* Comparable#between? with a bound that may be nil raises Ruby's comparison
@@ -55928,12 +55940,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  x\n"
     "end\n\n");
 
-  if (g.uses_prepend_none) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_prepend_none,
     "def sp_prepend_none(x : String) : String; x; end\n"
     "def sp_prepend_none(x : SpStr) : SpStr; x; end\n"
     "def sp_prepend_none(x : Array) : Array; x; end\n"
     "def sp_prepend_none(x)\n"
-    "  raise NoMethodError.new(\"undefined method 'prepend' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  raise NoMethodError.new(\"undefined method 'prepend' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n\n");
 
   /* Ruby's String#insert with a NEGATIVE index counts from the end (-1 is the
@@ -56204,12 +56216,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
      answers a FRESH mutable String, because Ruby's transforms answer new
      Strings that the program may then mutate in place; any other kind raises
      Ruby's NoMethodError. Appended only when used. */
-  if (g.uses_strxr) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_strxr,
     "def sp_strxr0(x, name : String) : SpStr\n"
     "  case x\n"
     "  when SpStr then sp_strxr0s(x.to_s, name)\n"
     "  when String then sp_strxr0s(x, name)\n"
-    "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  else raise NoMethodError.new(\"undefined method '#{name}' for #{sp_nmethod_recv_name(x)}\")\n"
     "  end\n"
     "end\n"
     "def sp_strxr0s(s : String, name : String) : SpStr\n"
@@ -56225,7 +56237,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  case x\n"
     "  when SpStr then sp_strxr1s(x.to_s, name, a)\n"
     "  when String then sp_strxr1s(x, name, a)\n"
-    "  else raise NoMethodError.new(\"undefined method '#{name}' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  else raise NoMethodError.new(\"undefined method '#{name}' for #{sp_nmethod_recv_name(x)}\")\n"
     "  end\n"
     "end\n"
     "def sp_strxr1s(s : String, name : String, a : String) : SpStr\n"
@@ -56238,7 +56250,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  case x\n"
     "  when SpStr then SpStr.wrap(sp_center_s(x.to_s, w, pad))\n"
     "  when String then SpStr.wrap(sp_center_s(x, w, pad))\n"
-    "  else raise NoMethodError.new(\"undefined method 'center' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  else raise NoMethodError.new(\"undefined method 'center' for #{sp_nmethod_recv_name(x)}\")\n"
     "  end\n"
     "end\n"
     "def sp_strxr_tr_s(x, from : String, to : String) : SpStr\n"
@@ -56248,7 +56260,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    SpStr.wrap(SpTr.any?(y, from) ? SpTr.translate_squeeze(y, from, to) : y)\n"
     "  when String\n"
     "    SpStr.wrap(SpTr.any?(x, from) ? SpTr.translate_squeeze(x, from, to) : x)\n"
-    "  else raise NoMethodError.new(\"undefined method 'tr_s' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "  else raise NoMethodError.new(\"undefined method 'tr_s' for #{sp_nmethod_recv_name(x)}\")\n"
     "  end\n"
     "end\n\n");
 
@@ -57734,6 +57746,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      a user class of that name wins. A non-File receiver (an IO pipe) raises
      Ruby's NoMethodError. */
   if (g.uses_flock) {
+    cr_prelude_recv_name_def(&g, &b); /* the non-File arm names its receiver */
     int user_sce = 0;
     for (int ci = 0; ci < c->nclasses; ci++)
       if (c->classes[ci].name && sp_streq(c->classes[ci].name, "SystemCallError"))
@@ -57742,7 +57755,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     buf_puts(&b,
       "def sp_flock(f, op : Int) : Int32 | Bool\n"
       "  unless f.is_a?(File)\n"
-      "    raise NoMethodError.new(\"undefined method 'flock' for an instance of #{sp_ruby_class_name(f)}\")\n"
+      "    raise NoMethodError.new(\"undefined method 'flock' for #{sp_nmethod_recv_name(f)}\")\n"
       "  end\n"
       "  r = LibC.flock(f.fd, LibC::FlockOp.new(op.to_i32))\n"
       "  return 0_i32 if r == 0\n"
@@ -58045,7 +58058,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  a.select! { |x| yield x }\n"
     "  a.size == n ? nil : a\n"
     "end\n\n");
-  if (g.uses_arr_head_tail) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_arr_head_tail,
     /* The count may be a union (the second value of a two-value `&:sym`
        chain): narrow it to Ruby's Integer first, truncating a Float and
        raising Ruby's TypeError texts for a nil or another kind. */
@@ -58074,7 +58087,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    if a.responds_to?(:first)\n"
     "      a.first(m).to_a\n"
     "    else\n"
-    "      raise NoMethodError.new(\"undefined method 'first' for an instance of #{sp_ruby_class_name(a)}\")\n"
+    "      raise NoMethodError.new(\"undefined method 'first' for #{sp_nmethod_recv_name(a)}\")\n"
     "    end\n"
     "  end\n"
     "end\n"
@@ -59792,14 +59805,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
      String, a regexp candidate anchors at the start and records the attempt in
      the SpLM backref, a String candidate copies Ruby's memcmp, and any other
      kind is Ruby's TypeError. */
-  if (g.uses_prefix_re) buf_puts(&b,
+  cr_prelude_puts_recv_name(&g, &b, g.uses_prefix_re,
     "module SpLM\n"
     "  def self.sw_subject(x, name : String) : String\n"
     "    case x\n"
     "    when String then x\n"
     "    when SpStr then x.to_s\n"
     "    when Symbol then x.to_s\n"
-    "    else raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}' for an instance of #{sp_ruby_class_name(x)}\")\n"
+    "    else raise SpNamedError.new(\"NoMethodError\", \"undefined method '#{name}' for #{sp_nmethod_recv_name(x)}\")\n"
     "    end\n"
     "  end\n"
     "  def self.sw_re(s : String, re : Regex) : Bool\n"

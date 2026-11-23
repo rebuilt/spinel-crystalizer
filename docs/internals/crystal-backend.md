@@ -27393,3 +27393,44 @@ index, a past-the-end STORE, a definite parameter, or an unrelated `nil === nil`
 seam) and the nine boxed/ptr-array element reads inside n44's parked rescue claim
 need the nil-extension element model; all are sized in `STATE.md`'s `## NEXT` and
 `experiments/2026-11-22-static-index-fold.md`.
+
+### Phase n46 — every NoMethodError the emitter raises names its receiver the way Ruby does (a latent divergence closes)
+
+CRuby renders a `NoMethodError`'s RECEIVER BY VALUE -- `undefined method 'tr' for nil`,
+`... for true`, `... for an instance of Integer` (measured 2026-11-20 and again here
+against 4.0.9). The emitter had ONE helper for that, `sp_nmethod_recv_name`, and 40 of
+its raise sites used it; 37 more still spelled `for an instance of
+#{sp_ruby_class_name(v)}` inline, so any nil or boolean member reaching one of those arms
+printed a class name where Ruby prints the value. This phase closes the family. The
+helper itself was wrong for a BOXED value: `x.nil?` is false for the `SpValue` a poly
+slot holds, so a nil in a boxed slot rendered `an instance of SpValue`; it is now the
+`case` its sibling `sp_conv_name` already was -- `Nil` -> `nil`, `Bool` ->
+`true`/`false`, `SpValue` -> recurse on `.raw`, else `an instance of <Ruby class>` --
+so a poly slot's nil is Ruby's nil. `sp_nomethod_union`'s explicit `if v.nil?` arm
+became redundant and is gone, and `sp_to_f_any`'s catch-all, which had rendered
+`for an instance of #{sp_conv_name(x)}`, is fixed on the way: that text was a real
+divergence for a nil receiver, not a style point. ONE site is left alone on purpose --
+`private method '%s' called for an instance of ...` -- because CRuby prints the
+receiver's INSPECT for an object and `Foo:Class` for a class there, a phrasing that
+needs its own measurement. Wiring follows the existing idiom: a gated prelude block that
+emits the text asks for the def through `cr_prelude_puts_recv_name` (16 blocks converted
+from the bare `if (g.uses_X) buf_puts` form) or, for a brace-bodied block, a direct
+`cr_prelude_recv_name_def`; an inline site inside a class or statement body sets
+`uses_nmethod_recv_name`, which the prelude reads after the classes and statements are
+emitted. The proof that mattered is not the corpus but an AUDIT over all 9,159
+re-emitted programs -- every `.cr` that USES the helper must DEFINE it: the first wiring
+pass missed the `uses_ary_set_ops` block and 11 programs would have failed to build with
+`undefined method 'sp_nmethod_recv_name'`, invisible to a status-only gate. After the
+fix, 391 users and 391 definitions. Measured: manifest check exactly **391 CHANGED
+programs, 0 NEW-EMIT, 0 NOW-REFUSED** (totals unchanged, 2,329 emitted); all 391 re-ran
+through the corpus harness at 355 PASS / 2 DIFF / 34 BUILDFAIL, and against the baseline
+the only 8 transitions are BUILDFAIL->PASS in the Rational `step`/`type.zero` family
+which the PRE-change compiler reproduces -- uncredited earlier work, so **this rung is
+0 PASS gained, 0 PASS regressions, 0 new DIFFs**, the latent-closure profile it was
+predicted to have (the text is observable on stdout only through `rescue Exception`,
+which is not refused, so a new `expect_agree` ledger case,
+`nometh_receiver_value_rendering`, is where it is pinned). Gate green
+(`agree=131 refuse=17 diverge=0`). Still open in the family, measured but unreachable by
+a corpus program: a CLASS or MODULE receiver (Ruby writes `for class Integer` /
+`for module Comparable`) and the `private method` phrasing; both are sized in
+`experiments/2026-11-22-nometh-receiver-nil-text.md`.
