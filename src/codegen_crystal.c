@@ -871,6 +871,9 @@ typedef struct {
                            emitted; the Symbol/String dispatch is appended. */
   int uses_values_at;   /* Array#values_at was emitted; Ruby's index coercion
                            (Float truncation, Range, nil padding) is appended. */
+  int uses_values_at_any; /* values_at on a UNION receiver was emitted; the
+                             run-time kind dispatch is appended (Crystal refuses
+                             the call for the whole union type). */
   int uses_hash_values_at; /* Hash#values_at was emitted; the Array/nil-padding
                               helper is appended (Crystal answers a Tuple and
                               raises on a miss). */
@@ -13110,6 +13113,41 @@ static int cr_array_literal_of(CrGen *g, int id) {
       return v;
   }
   return -1;
+}
+
+/* `id` reads a UNION value out of a mixed array literal, and that literal is one
+   an Array-only `values_at` dispatch can answer: reached through the read itself
+   or through the single-write local it was bound to, its elements hold at least
+   one Array, exactly ONE distinct array element kind (two kinds would leave the
+   `is_a?(Array)` arm with a union `sp_arr_values_at` cannot instantiate), and no
+   Hash element (Ruby's Hash#values_at answers the value list, which this helper
+   is not). Answers 0 for every other shape, so the caller keeps its path. */
+static int cr_union_values_at_recv(CrGen *g, int id) {
+  if (id < 0 || !cr_value_emitted_union(g, id)) return 0;
+  int probe = id;
+  if (nt_kind(g->nt, probe) == NK_LocalVariableReadNode) {
+    int v = cr_local_single_write_value(g, probe);
+    if (v >= 0) probe = v;
+  }
+  if (nt_kind(g->nt, probe) == NK_ParenthesesNode)
+    probe = nt_ref(g->nt, probe, "body");
+  if (probe < 0 || nt_kind(g->nt, probe) != NK_CallNode) return 0;
+  const char *rn = nt_str(g->nt, probe, "name");
+  if (!rn || !sp_streq(rn, "[]")) return 0;
+  int lit = cr_array_literal_of(g, nt_ref(g->nt, probe, "receiver"));
+  if (lit < 0) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, lit, "elements", &n);
+  TyKind arr = TY_UNKNOWN;
+  int saw_arr = 0;
+  for (int i = 0; i < n; i++) {
+    TyKind t = comp_ntype(g->c, els[i]);
+    if (ty_is_hash(t)) return 0;
+    if (!ty_is_array(t)) continue;
+    if (!saw_arr) { arr = t; saw_arr = 1; }
+    else if (t != arr) return 0;
+  }
+  return saw_arr;
 }
 
 /* The element count of a fresh array literal or a local bound to one, or -1
@@ -35666,6 +35704,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), argc)) {
     g->uses_values_at = 1;
     buf_puts(b, "sp_arr_values_at(");
+    cr_emit_recv(g, recv, b);
+    if (argc) { buf_puts(b, ", "); cr_emit_args(g, argv, argc, b); }
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* A union receiver (`a = [[1, 2], "s"][0]`) has no single `values_at`: Crystal
+     refuses the call for the whole union type. Ruby's method belongs to the
+     Array member alone, so `sp_values_at_any` tests the VALUE at run time -- the
+     Array arm answers Ruby's nil-padded read, every other member raises Ruby's
+     NoMethodError naming it. An overload pair cannot express this: Crystal
+     resolves an overload against the union as a whole and `Array(Int64) |
+     String` is not a subtype of `Array(T)`, so the raising arm would win. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "values_at") &&
+      cr_union_values_at_recv(g, recv) &&
+      !cr_program_defines_method(g, "values_at")) {
+    g->uses_values_at_any = 1;
+    g->uses_values_at = 1;
+    g->uses_nmethod_recv_name = 1;
+    buf_puts(b, "sp_values_at_any(");
     cr_emit_recv(g, recv, b);
     if (argc) { buf_puts(b, ", "); cr_emit_args(g, argv, argc, b); }
     buf_puts(b, ")");
@@ -59929,6 +59986,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  acc = Array(T?).new\n"
     "  idx.each { |v| sp_values_at_one(a, v, acc) }\n"
     "  acc\n"
+    "end\n\n");
+
+  /* Ruby's values_at belongs to the Array member of a union; Crystal refuses the
+     call for the whole union type. One method, run-time test: the raise arm is
+     NoReturn, so the inferred answer is the Array arm's Array(T?). */
+  if (g.uses_values_at_any) buf_puts(&b,
+    "def sp_values_at_any(x, *idx)\n"
+    "  if x.is_a?(Array)\n"
+    "    sp_arr_values_at(x, *idx)\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'values_at' for \" + "
+    "sp_nmethod_recv_name(x))\n"
+    "  end\n"
     "end\n\n");
 
   /* Hash#values_at pads a missing key with nil (Crystal's answers a Tuple and

@@ -27934,3 +27934,40 @@ corpus program defines a name the prelude additions use.
 `crystal_agent_gate.sh` green (`agree=131 refuse=17 diverge=0`, inventory clean
 at 30 rows). Regressions: none. Re-measuring the archived run's 94 BUILDFAILs at
 this HEAD leaves 88 (6 gained since: five from n50–n56 and this one).
+
+### Phase n58 (iteration 25, 2026-11-23): `values_at` on a union receiver — the run-time kind dispatch
+
+`test_boxed_respond_to_size_values_at` emitted `a = [[1, 2], "s"][0]` uncast, so
+`a`'s Crystal type is the union `Array(Int64) | String`, and Crystal refused the
+one call the program still made: *undefined method 'values_at' for String
+(compile-time type is (Array(Int64) | String))*. Ruby's `values_at` belongs to the
+Array member alone; the emitter's Array arm is gated on
+`ty_is_array(comp_ntype(recv)) || cr_recv_pin(recv) == 1`, neither of which holds
+for `TY_POLY`, so the call fell through to the plain `.values_at(...)` spelling.
+
+`sp_values_at_any(x, *idx)` tests the VALUE at run time: `if x.is_a?(Array)` then
+`sp_arr_values_at(x, *idx)` else Ruby's `NoMethodError` naming the receiver. The
+`raise` arm is `NoReturn`, so the method's inferred answer is the Array arm's
+`Array(T?)` — one concrete type per call site, which is what the print argument
+needs. **An overload pair cannot express this shape**: Crystal resolves an overload
+against the union as a whole, and `Array(Int64) | String` is not a subtype of
+`Array(T)`, so the raising overload would win and print the wrong answer (measured
+before writing the arm). Nor may `is_a?(Array)` face two Array members of
+different element kinds — the narrowed receiver stays a union and
+`sp_arr_values_at` has no instantiation for it — so `cr_union_values_at_recv`
+requires the mixed literal (reached through the `[i]` read itself or through the
+single-write local it was bound to) to hold exactly ONE distinct array element
+kind, and no Hash element, because Ruby's `Hash#values_at` answers the value list
+and a raising arm would be a wrong answer. A Hash or two-kind member therefore
+keeps today's build error instead of a silent divergence.
+
+Measured: **+1 PASS** (`test_boxed_respond_to_size_values_at`, BUILDFAIL→PASS,
+byte-identical to CRuby), manifest delta **exactly that one row** — no other
+corpus program emits the shape, so no other verdict can move — and a 92-program
+subset of every `values_at` user plus the eight gap/pin canaries reports
+**22 PASS / 1 BUILDFAIL / 69 REFUSED** against the committed baseline with the
+target and three already-landed forward steps as the only transitions (the
+BUILDFAIL `test_float_range_index_boxed` is the parked union-store item).
+`crystal_agent_gate.sh` green (`agree=131 refuse=17 diverge=0`, inventory clean at
+30 rows). Regressions: none. Re-measuring the archived run's 94 BUILDFAILs at this
+HEAD leaves **87** (7 gained since: six from n50–n57 and this one), all singletons.

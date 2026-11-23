@@ -4896,98 +4896,93 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- **phase n57 LANDED** (see the LANDED paragraph below for the
-  handoff item). Earlier this turn, **phase n56 LANDED**: an empty-literal local declaration takes
-  the callee's CONCRETE parameter type. `cr_local_callee_array_elem` walks every
-  read of a local whose scope binding is an evidence-less empty literal through
-  `cr_arg_param_var` (the one argument-to-parameter resolver) and returns the one
-  concrete element type every site's parameter spells, so `names = []` beside
-  `def collect_names(buf : Array(String))` declares `Array(String)` instead of
-  falling through to the boxed carrier. A read that is not an argument (`puts
-  names`, `names.size`) is not evidence; a splat read, a parameter another
-  annotation outranks (boxed / SpStr / gap carriers), a non-concrete parameter and
-  two disagreeing sites all answer 0 so the pin keeps winning; the arm sits at the
-  END of the empty-literal chain, gated off `gap_arrays`, `self_hold_arrays` and
-  `callee_box_arrays`. **+1 PASS** (`test_empty_array_param`, byte-identical to
-  CRuby), manifest delta **exactly that one row**, gate green
-  (`agree=131 refuse=17 diverge=0`, inventory clean), and a 14-program subset over
-  n55's targets, the pin/widening canaries and the gap/pin canaries reports 12
-  PASS / 1 BUILDFAIL (`test_ptr_array_push_poly_value`, its recorded state) / 1
-  REFUSED (`test_nil_extension_gap_store_object` is not a file in this tree -- the
-  harness scores a missing file as REFUSED). Ledger: the claim line still names the
-  MEASURED run `20261123-031454` (pass=2203 diff=30 exitdiff=2 buildfail=94
-  refused=6830), taken at the adopted n49 HEAD; phases n50-n56 (eight PASS gains)
-  landed after it and are not in it -- the next adoption re-measures and HEAD
-  expects **2,211 PASS**. No inventory row is owed: the two candidates the n55
-  note flagged (`test_hoisted_store_clears_nil_bit`,
-  `test_array_nil_bit_after_shift_and_backtrack`) both measure PASS at HEAD.
+  Status: RUNNING -- **phase n58 LANDED this turn: `values_at` on a UNION
+  receiver.** `test_boxed_respond_to_size_values_at` emitted `a = [[1, 2], "s"][0]`
+  uncast, so its Crystal type is `Array(Int64) | String` and the build refused the
+  program's one remaining call (`undefined method 'values_at' for String`). The new
+  gated `sp_values_at_any(x, *idx)` tests the VALUE at run time -- the
+  `is_a?(Array)` arm answers Ruby's nil-padded `sp_arr_values_at`, every other
+  member raises Ruby's `NoMethodError` naming it. Two design facts, both measured
+  BEFORE writing the arm (experiments/2026-11-23-union-values-at.md): an OVERLOAD
+  pair cannot express this (Crystal resolves an overload against the union as a
+  whole, and `Array(Int64) | String` is not a subtype of `Array(T)`, so the raising
+  overload would win and print the WRONG answer -- a silent divergence), and
+  `is_a?(Array)` with TWO Array members of different element kinds does not compile
+  (`sp_arr_values_at` gets no `forall T` instantiation for the narrowed union). So
+  `cr_union_values_at_recv` requires the mixed literal -- reached through the `[i]`
+  read itself or through the single-write local it was bound to -- to hold exactly
+  ONE distinct array element kind and NO Hash element (Ruby's `Hash#values_at`
+  answers the value list, so a raising arm would be wrong); any other shape keeps
+  today's build error. **+1 PASS** (byte-identical to CRuby), manifest delta
+  **exactly that one row**, gate green (`agree=131 refuse=17 diverge=0`, inventory
+  clean at 30 rows), and a 92-program subset of every `values_at` user plus the
+  eight gap/pin canaries reports 22 PASS / 1 BUILDFAIL / 69 REFUSED with the target
+  and three already-landed forward steps as the ONLY transitions. Regressions none.
+  Ledger: the claim line still names the MEASURED run `20261123-031454`
+  (pass=2203 diff=30 exitdiff=2 buildfail=94 refused=6830), taken at the adopted
+  n49 HEAD; phases n50-n58 landed after it. RE-MEASURED this turn: those 94
+  BUILDFAILs re-run at this HEAD give **87 BUILDFAIL / 7 PASS** (so BUILDFAIL 87
+  at HEAD -- no rung created a new one, the manifest delta was one program), so
+  HEAD expects **2,213 PASS / DIFF 30 / EXITDIFF 2 / BUILDFAIL 87 / REFUSED 6,827**
+  (nine of the ten gains were BUILDFAIL->PASS or REFUSED->PASS; DIFF is unchanged
+  at 30 and the inventory is clean, so 3 came from REFUSED -- the figures close
+  over 9,159). The next adoption re-measures n50-n58.
 
-  **LANDED as phase n57 (commit 95951902d): `test_bundle_classd_19`** -- `SpValue`
-  carries `|`/`&`/`^` and the `#[]` bit read (unconditional prelude, folding
-  through `sp_scalar_bitop` with CRuby 4.0.9's coercion errors), and a
-  `.not_nil!`-wrapped literal read now counts for the truncating-`/` fold. +1
-  PASS, the 390-program regression net clean, and -- as measured below -- `<<`
-  and `>>` were NOT bundled. **HEAD expects 2,212 PASS / DIFF 30 / EXITDIFF 2 /
-  BUILDFAIL 88 / REFUSED 6,830**; the claim line still names the measured run
-  `20261123-031454` (2,203, at the adopted n49 HEAD) and the next adoption
-  re-measures phases n50-n57.
-
-  **Chosen item for the next turn: `test_boxed_respond_to_size_values_at` --
-  `values_at` on a UNION receiver.** Its sole remaining obstacle is
-  `p([true, true, a.values_at(1_i64)])` -> `undefined method 'values_at' for
-  String (compile-time type is (Array(Int64) | String))`. The shape is one more
-  member of the `sp_*_any` family beside the landed `sp_keys_any`/
-  `sp_values_any`: dispatch on the receiver's kind, the Array arm answering
-  Ruby's `values_at` (nil for an out-of-range index), a non-array arm raising
-  Ruby's `NoMethodError` text. Two alternatives measured only at their first
-  error: `test_yield_receiver_builtin_array_hash_string_more_shared`
-  (`yield.fetch_values()` -- the keys are dropped before the emitter sees the
-  call) and `test_local_read_before_widen` (`u3 = b3[0_i64]` -> `undefined
-  method '[]' for Int64`).
-
-  The superseded analysis below is the n57 item's own framing, kept for the record.
-  Measured at HEAD over the 94 BUILDFAILs of
-  run `20261123-031454` (re-run: 5 are now PASS -- n50-n56 -- and 89 remain, all
-  singletons): the build stops at
+  **Chosen item for the next turn: give the mutable String `SpStr` Ruby's String
+  comparison operators.** Target `test_srange_step_enum_roots` (BUILDFAIL). Measured
+  first error at HEAD (emit + `crystal build`):
 
   ```
-  puts h.same_page?(h.x, h.x | 0x100)
-  Error: undefined method '|' for SpValue (compile-time type is SpValue)
+  In .../crystal-1.19.1-lib/crystal/range.cr:589:23
+   589 | if @current > end_value || (@current == end_value && @range.exclusive?)
+  Error: undefined method '>' for SpStr
   ```
 
-  `attr_reader :x` over a mixed-write ivar answers the boxed carrier, so `|` has no
-  receiver method. The shape to land is one more member of the `sp_*_any`
-  kind-dispatch family (cf. `sp_mul_any`, `sp_cmp_any`, `sp_rel_any`): a gated
-  `sp_bor_any(a : SpValue, b : U)` whose arms do Ruby's Integer-or-coerced answer
-  and raise Ruby's `NoMethodError`/`TypeError` text otherwise, emitted for a `|`
-  whose receiver reads as boxed and whose argument is a literal or a plain scalar.
-  Two things to measure first: (1) the un-annotated `same_page?(a, b)` parameters
-  are instantiated by Crystal from the FIRST call site (`SpValue`, and whatever
-  `sp_bor_any` answers) -- the helper must answer ONE concrete type (Int64) or the
-  two sites disagree; (2) whether the whole bitwise family (`|`, `&`, `^`, `<<`,
-  `>>`) is worth landing at once -- the other two bitwise-shaped BUILDFAILs are
-  `test_fallback_block_gets_the_missing_key` (`'<<'` on an immutable String: the
-  parked mutability model) and `test_nilclass_bool_ops_conversions` (a measured
-  five-seam program, iteration 895), so neither comes for free: do NOT lump them in.
-  Canaries: the programs that already emit `sp_mul_any` / `sp_cmp_any` /
-  `sp_rel_any`, plus `test/poly_arithmetic_invalid_raises`.
+  The failure is INSIDE Crystal's stdlib `Range#step` loop: the program builds
+  `("aa".."ad").step(2)` and `(String.new("a") .. "e").step(2)`, so the Range's
+  bound is an `SpStr` (the emitter's mutable-String representation) and Crystal's
+  step loop compares successive values. `SpStr` carries `==` but not `<`, `<=`,
+  `>`, `>=`. Ruby compares Strings by bytes, so the rung is a gated `class SpStr`
+  reopen (three already exist in the emitter -- see `grep -n 'class SpStr'
+  src/codegen_crystal.c`) defining the four comparisons against String / SpStr /
+  Char through the buffer's content, gated on the program comparing a mutable
+  String so no other program's prelude moves. Check `<= 2`-style ordering sites and
+  `sort` too. Canaries: the SpStr-model programs
+  (`test/string_index_write_boxed`, `test/handle_shape_r11_poly_mutate_alloc_arg`,
+  `test/setbyte_handle_in_place`, `test/embedded_nul_promoted_handle`) plus the
+  eight gap/pin canaries below.
+  NAMED ALTERNATIVE, measured but NOT chosen: `test_ctor_block_return_spliced_caller`
+  emits `p((with() do |b__bp5|` at line 1942 -- a SYNTAX error
+  (`expecting identifier 'yield', not 'do'`), i.e. a `with()` wrapper emitted with
+  NO receiver, not a type gap; find who emits `with(` and why its receiver is empty.
 
-  THEN, from the 89 BUILDFAILs that survive at HEAD (re-survey after each rung:
-  `bash scripts/crystal_buildfail_survey.sh <run>` -- 89 singletons, so the unit of
-  work stays a rung that moves a family):
+  THEN, from the 87 BUILDFAILs that survive at HEAD (re-survey after each rung:
+  `bash scripts/crystal_buildfail_survey.sh /tmp/opencode/bf94n58` -- all 87 are
+  SINGLETONS, so the unit of work stays a rung that moves a family):
+  - the union-receiver dispatch siblings of n58, same shape, one helper each:
+    `test_combination_each_spread_value` (`combinations` on
+    `(Array(Int64) | Int64)`; NOTE iteration 773 excluded this family as
+    multi-seam), `test_poly_call_unanswered_unrelated_class` (`build` on
+    `(Array(Item) | Rel)`), `test_anon_superclass_user_reflection_method`
+    (`ancestors` on `(Mod | String | Nil)`); `test_hash_chunk_pair_params`
+    (`even?` on `(Int64 | Symbol)`) is NOT that shape -- its union is a
+    destructured poly-Hash PAIR, a different root;
   - the `sp_box` "cannot box" group and the `'m'/'a' for SpValue` sites (the parked
     `sp_box_send` dispatch),
   - the numeric-operator family (`enumerable.cr:1865`, `range.cr:280/283/530`,
     `steppable.cr:76`, `number.cr:233` -- measured to fail INSIDE the Crystal
-    stdlib),
-  - the `Hash(…)#[]=` key/value-kind and `Array(SpValue)`-store tail (each
+    stdlib; n58's target is the first member of it that the SpStr reopen reaches),
+  - the `Hash(...)#[]=` key/value-kind and `Array(SpValue)`-store tail (each
     needs the boxed-container or mutable-String VALUE model).
 
   PARKED rungs, do NOT re-attempt without the named unblock: the boxed container
   model, the emitted-union member list, class-value / virtual dispatch,
   `Hash#flatten(-1)`, `Hash#update` block, `method(:m)`, Complex,
   `test_ruby_version_value`, `&local`/proc value, rescue-catch spelling, the
-  step/enumerator VALUE model. Gap/pin canaries that must stay green:
+  step/enumerator VALUE model, `test_float_range_index_boxed`,
+  `test_int_step_blockless_enumerator`, `test_nilclass_bool_ops_conversions`,
+  `test_fallback_block_gets_the_missing_key` (immutable-String mutation).
+  Gap/pin canaries that must stay green:
   `test/user_eq_on_nil_slot`, `test/or_default_never_nil`,
   `test/nil_narrowing_flag_window`, `test/iter_bound_evaluated_once`,
   `test/array_pad_through_sequence_receiver`,
@@ -4998,13 +4993,15 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   791228, started Nov 22) is ALIVE and rewrites the two archive files it owns
   (`.agent-loop/STATE.md`, `docs/internals/crystal-backend.md`) -- during n51,
   n52, n53 and n54 they reverted to their committed contents MID-TURN while the
-  emitter and manifest kept theirs; that is what turned n54 into a reconciliation
-  commit (n55 hit it too and re-wrote the bookkeeping after the revert). Write
-  bookkeeping LAST and commit it in the SAME command that writes it (`git add -A
-  && git commit`); rewrite the NEXT section by anchoring on a line that IS
-  `## NEXT` (the string also appears inline, and `s.index('## NEXT')` will
-  truncate the archive). Run `git update-index --refresh` before concluding a
-  change is gone (a stale stat cache hides `src/codegen_crystal.c` from `git
-  diff --stat`). A hook inserted into the pre-pass list by `sed` must match the
-  file's 2-space indent, and a helper used ABOVE its definition needs a `static`
-  forward declaration in this file. A full corpus backstop is due by Nov 28.
+  emitter and manifest kept theirs. n58 was NOT hit by it (verified: this turn
+  wrote the bookkeeping last and committed it in the same command, and
+  `git update-index --refresh` before `git diff --stat`). If the archives DO revert
+  under you, that is a reconciliation commit, not a lost change -- the emitter and
+  manifest are the record. Write bookkeeping LAST and commit it in the SAME command
+  that writes it (`git add -A && git commit`); rewrite the NEXT section by anchoring
+  on a line that IS `## NEXT` (the string also appears inline, and
+  `s.index('## NEXT')` will truncate the archive). A full corpus backstop is due by
+  Nov 28; the emitter-commit counter against the claim line is at 9 of 10 after
+  n58, so the NEXT emitter commit should expect `crystal_status.sh --check` to ask
+  for an adoption -- a delta run qualifies (its cache key carries the toolchain
+  fingerprint), so re-baseline from the driver's next run before landing a rung.
