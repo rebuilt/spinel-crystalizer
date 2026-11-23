@@ -45829,6 +45829,60 @@ static void cr_emit_ctl_value(CrGen *g, int id, Buf *b) {
   if (wrap) buf_puts(b, ")");
 }
 
+/* The ONE Crystal element type every call site of the empty-literal local
+   `name` expects, spelled into `out`. This is iteration 580's rule -- "an empty
+   array literal takes the callee's own parameter type" -- read THROUGH the
+   local: `names = []; collect_names(names)` with
+   `def collect_names(buf); buf.push("alpha"); end` types the parameter
+   `Array(String)` from the callee's own pushes, so the declaration must spell
+   that array too -- the boxed carrier the local otherwise falls back to does
+   not match the signature (`expected argument #1 to 'collect_names' to be
+   Array(String), not Array(SpValue)`). Ruby passes the SAME array the callee
+   widens in place, so the two spellings are one object and must agree.
+   Answers 0, keeping the boxed carrier, when the local is never handed to a
+   user parameter, when a site's parameter is not a concrete array the emitter
+   annotates (the boxed/gap/SpStr carriers, or a poly the sites disagree on),
+   when two sites disagree with each other, or when a site's argument is
+   something the read is not (a splat). A read that is not an argument at all
+   (`puts names`, `names.size`) is not evidence and is ignored. */
+static int cr_local_callee_array_elem(CrGen *g, const char *name, int use,
+                                      Buf *out) {
+  if (!name || !g->parent) return 0;
+  Scope *sc = comp_scope_of(g->c, use);
+  if (!sc || !cr_local_binds_empty_array(g, sc, name)) return 0;
+  char seen[192] = "";
+  int any = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, id, "name");
+    if (!rn || strcmp(rn, name) != 0) continue;
+    if (comp_scope_of(g->c, id) != sc) continue;
+    /* A splat expansion hands out ELEMENTS, not the array: it says nothing the
+       signature reads, and the boxed spelling may be what makes that call work. */
+    if (g->parent[id] >= 0 && nt_kind(g->nt, g->parent[id]) == NK_SplatNode)
+      return 0;
+    Scope *callee = NULL;
+    const char *pn = NULL;
+    LocalVar *lv = cr_arg_param_var(g, id, &callee, &pn);
+    if (!lv) continue;                     /* not an argument of a user call */
+    TyKind pt = lv->type;
+    if (!ty_is_array(pt) || pt == TY_POLY_ARRAY ||
+        cr_param_is_poly_array(g, callee, pn) ||
+        cr_param_is_spstr_array(g, callee, pn) ||
+        cr_param_is_gap_array(g, callee, pn))
+      return 0;
+    Buf eb; memset(&eb, 0, sizeof eb);
+    if (!cr_array_elem_type(g, pt, &eb)) { free(eb.p); return 0; }
+    if (any && !sp_streq(seen, eb.p)) { free(eb.p); return 0; }
+    snprintf(seen, sizeof seen, "%s", eb.p);
+    free(eb.p);
+    any = 1;
+  }
+  if (!any) return 0;
+  buf_puts(out, seen);
+  return 1;
+}
+
 /* Emit a declaration for one local bound to a bare empty array literal.
    Used by the multi-assign fast path, where the literal has no declaration
    node of its own to consult; the push scan is keyed by the target name, the
@@ -46985,6 +47039,27 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
               free(el.p);
               cr_mark_unsupported(g, val, "poly array: the pushed element type has no "
                                           "Crystal 1.21 type (it has no untyped type)");
+            } else if (et == TY_UNKNOWN &&
+                       !cr_pin_has(g, &g->gap_arrays, id, name) &&
+                       !cr_pin_has(g, &g->self_hold_arrays, id, name) &&
+                       !cr_pin_has(g, &g->callee_box_arrays, id, name)) {
+              /* Nothing the LOCAL does decides its element type -- it is never
+                 pushed to. Its call sites do: every one hands it to a parameter
+                 the emitter spells with one concrete element type, so the
+                 declaration takes that array (cr_local_callee_array_elem). A
+                 gap/self-hold/callee-store pin outranks it, as does any site
+                 whose parameter is not that same concrete array. */
+              Buf cb; memset(&cb, 0, sizeof cb);
+              if (cr_local_callee_array_elem(g, name, id, &cb)) {
+                cr_indent(b, indent);
+                buf_printf(b, "%s : Array(%s) = [] of %s", cr_local(name),
+                           cb.p, cb.p);
+                free(cb.p);
+                nameset_add(&g->locals, name);
+                buf_puts(b, "\n");
+                return;
+              }
+              free(cb.p);
             }
           }
         } else if (cr_literal_store_widens(g, val, name, id)) {

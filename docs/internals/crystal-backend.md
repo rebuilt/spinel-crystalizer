@@ -27849,3 +27849,42 @@ pin/widening canaries (`test_array_aset_boxed_index_widens`,
 `test_nil_extension_gap_store_object`, `test_array_concat_nil_operand`,
 `test_array_param_push_beside_user_shift`). `crystal_agent_gate.sh` green.
 Regressions: none.
+
+### Phase n56 (iteration 23, 2026-11-23): an empty-literal local takes the callee's concrete array
+
+n55's named next seam, and the last member of its three-program cluster:
+`test_empty_array_param` emitted `names = Array(SpValue).new` beside
+`def collect_names(buf : Array(String))`, and Crystal refused the call —
+*expected argument #1 to 'collect_names' to be Array(String), not
+Array(SpValue)*. The local had no push of its own (every element the callee
+pushes goes in through its parameter), so its declaration fell through every
+element-evidence arm to the boxed carrier, while the callee's own pushes had
+typed its parameter `Array(String)`. Ruby passes ONE array, so the two spellings
+must agree.
+
+Iteration 580's rule for a *direct* empty literal — "an empty array literal
+takes the callee's own parameter type" — now reads THROUGH the local:
+`cr_local_callee_array_elem` walks every read of the local in its scope through
+`cr_arg_param_var`, the one resolver every "what does the callee's signature say
+about this argument" question already uses, and returns the single concrete
+element type they all name. A read that is not an argument of a resolvable user
+call (`puts names`, `names.size`) is not evidence; a read inside a splat answers
+0, as does a parameter that is not a concrete array or that another annotation
+outranks (the boxed, SpStr and gap carriers), and two sites that disagree answer
+0 so the pin keeps winning. The arm sits at the END of the empty-literal chain,
+after the refuse/widen/pushed-element arms and gated off the `gap_arrays`,
+`self_hold_arrays` and `callee_box_arrays` pins, each of which owns another
+spelling of the same binding.
+
+Measured: **+1 PASS** (`test_empty_array_param`, BUILDFAIL→PASS, byte-identical
+to CRuby), manifest delta **exactly that one row** — no other corpus program
+emits the shape, so no other verdict can move — and a 14-program subset over
+n55's two targets, the pin/widening canaries and the gap/pin canaries reports
+**12 PASS / 1 BUILDFAIL / 1 REFUSED** with the target the only transition: the
+BUILDFAIL is `test_ptr_array_push_poly_value`, already recorded at its next seam,
+and the REFUSED is `test_nil_extension_gap_store_object`, which is not a file in
+this tree (the harness scores a missing file as REFUSED). The two inventory rows
+the n55 note thought might be owed (`test_hoisted_store_clears_nil_bit`,
+`test_array_nil_bit_after_shift_and_backtrack`) both measure PASS, so none is.
+`crystal_agent_gate.sh` green (`agree=131 refuse=17 diverge=0`, inventory clean).
+Regressions: none.
