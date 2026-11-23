@@ -28018,3 +28018,54 @@ String` union pattern — unchanged verdict, its seam is the union argument) and
 `crystal_agent_gate.sh` green (`agree=131 refuse=17 diverge=0`, inventory clean at
 30 rows). Regressions: none. HEAD expects **2,214 PASS / DIFF 30 / EXITDIFF 2 /
 BUILDFAIL 86 / REFUSED 6,827**.
+
+## Adoption: corpus run 20261123-135349 (2,214 PASS, 2026-11-23)
+
+No emitter change. `test/crystal_corpus_baseline.txt` is re-baselined in place from
+the loop-owned run `20261123-135349` (`kind=delta`, head `15c1217d4`, `dirty=0`,
+9,159 programs, Crystal 1.19.1, ruby 4.0.9): **PASS 2,214 / DIFF 27 / EXITDIFF 2 /
+BUILDFAIL 86 / REFUSED 6,830**. Same keys, same order, 11 status rows changed, 0
+PASS regressions (`crystal-corpus-gate: PASS (2214 PASS baselined, 0
+regressions)`). Unlike an ordinary delta, this one re-measured **every emitted
+program** (2,329): phase n57's bit-op helpers sit in the unconditional prelude, so
+each emitted `.cr` hash moved since `20261123-031454`; the toolchain fingerprint is
+part of the delta cache key either way, so every reused verdict — only the 6,830
+REFUSED rows — came from the same compiler. The full backstop stays due 2026-11-28
+(last full `20261121-030624`).
+
+The adoption was blocked by the ledger, and as at the previous adoption the block
+was the opposite of what the marker said: no DIFF lacked a row — **three** rows
+named programs that are no longer DIFF, so all three were dropped and the inventory
+closes at **27 rows: 0 fixable, 21 structural, 6 environmental**. Each was recorded
+DIFF->PASS by the phase that fixed it and simply never retired, because the
+staleness check belongs to the adoption (`crystal_diff_inventory.sh
+<run>/results.txt`), not to the gate's run-less inventory leg: phase n50
+`test_array_nil_bit_after_shift_and_backtrack`, phase n51
+`test_hoisted_store_clears_nil_bit` (whose entry even wrote "the hoisted
+program's `analysis-hoisting` row now stale"), phase n52
+`test_nested_while_shared_header`. The three are gap/pin canaries and now sit in
+the PASS column, which is what a canary wants.
+
+Each transition is credited by the commit that re-emitted the program: eight
+BUILDFAIL->PASS are phase n53's callee-concat (`array_concat_boxed_numeric_reads`),
+n54's union Rational readers (`issue_2934`), n55's boxed-array hand-off
+(`issue_3154`, `ivar_array_pushed_through_boxed_param`), n56's empty-literal
+parameter (`empty_array_param`), n57's boxed bit ops (`bundle_classd_19`), n58's
+union `values_at` (`boxed_respond_to_size_values_at`) and n59's blockless `gsub`
+Enumerator (`string_enum_arg_forms`); the three DIFF->PASS are n50, n51 and n52 as
+above. n59's own entry expected "DIFF 30 … REFUSED 6,827" at this head; the
+measured ledger is DIFF 27 / REFUSED 6,830, wrong by exactly those three
+already-fixed rows — recorded here so the history and the ledger agree.
+Measurement and set arithmetic: `experiments/2026-11-23-adoption-20261123-135349.md`.
+
+Measured the same turn, no source change. (a) n59's splat row is NOT
+`test_splat_gsub_runtime_length`'s last seam: past the `Regex | String` splat
+argument sit two bare blockless `gsub!(*args(1))` calls whose CRuby answer is
+`#<Enumerator: "abcb":gsub!(/b/)>` — the parked step/enumerator VALUE model's
+`inspect` label plus the in-place mutation. Parked with that. (b)
+`test_ctor_block_return_spliced_caller`'s SYNTAX error is a name collision:
+`with` is a Crystal KEYWORD (`with … yield … end`), so any bare `with() { }` is a
+parse error, and `self.with { }` parses only inside a class body ("there's no self
+in this scope" at top level). Renaming the emitted method and its call sites makes
+the program **byte-identical to CRuby**, so an emitted-name rename for a Crystal
+keyword is its last seam and the next item.

@@ -2,12 +2,10 @@
 # Columns: key<TAB>family<TAB>disposition
 # disposition: fixable | structural | environmental
 test_array_eql_to_ary_operand	coercion	structural
-test_array_nil_bit_after_shift_and_backtrack	nil-extension	structural
 test_float_pow_negative_fractional	float-math	environmental
 test_gc_root_fixed_param_arg	boxed-slot	structural
 test_gc_roots_beyond_array	oracle-drift	environmental
 test_hoisted_arg_keeps_nil	analysis-hoisting	structural
-test_hoisted_store_clears_nil_bit	analysis-hoisting	structural
 test_loop_bounded_index_read	nil-extension	structural
 test_main_singleton_beside_object_versions	method-version	structural
 test_main_singleton_entries_beside_object	method-version	structural
@@ -15,7 +13,6 @@ test_main_singleton_versions	method-version	structural
 test_method_version_body_interval	method-version	structural
 test_method_version_entry_body	method-version	structural
 test_method_version_name_clash	method-version	structural
-test_nested_while_shared_header	analysis-hoisting	structural
 test_paren_def_body_versions	method-version	structural
 test_poly_recv_hash_dup	poly-container	structural
 test_reduce_symbol_versions	method-version	structural

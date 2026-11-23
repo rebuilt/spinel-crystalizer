@@ -1,16 +1,39 @@
 # Loop state
 
-claim: pass=2203 diff=30 exitdiff=2 buildfail=94 refused=6830 measured=20261123-031454
+claim: pass=2214 diff=27 exitdiff=2 buildfail=86 refused=6830 measured=20261123-135349
 
-Last updated: 2026-11-23 (**phase n59 -- blockless `String#gsub(pattern)`
+Last updated: 2026-11-23 (**ADOPTION -- corpus run `20261123-135349` is the new
+baseline at PASS 2,214 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 86 / REFUSED 6,830; 11
+status rows moved, 0 PASS regressions, no emitter change in this commit**). The
+run's `provenance.tsv` says `kind=delta head=15c1217d4 dirty=0`, and it
+re-measured EVERY emitted program (2,329), because phase n57's bit-op helpers sit
+in the unconditional prelude and moved each emitted `.cr` hash. The adoption was
+blocked by the ledger and the block was inverted from the marker again: no DIFF
+lacked a row -- THREE rows named programs that are no longer DIFF (n50
+`test_array_nil_bit_after_shift_and_backtrack`, n51 `test_hoisted_store_clears_nil_bit`,
+n52 `test_nested_while_shared_header`, each recorded DIFF->PASS by its own phase),
+so all three were dropped and the inventory closes at **27 rows (0 fixable, 21
+structural, 6 environmental)**. The 8 BUILDFAIL->PASS are phases n53-n59
+(`array_concat_boxed_numeric_reads`, `issue_2934`, `issue_3154`,
+`ivar_array_pushed_through_boxed_param`, `empty_array_param`, `bundle_classd_19`,
+`boxed_respond_to_size_values_at`, `string_enum_arg_forms`); n59's own "REFUSED
+6,827 / DIFF 30" expectation was wrong by exactly those three already-fixed rows.
+Measured with no source change: n59's splat row is NOT `test_splat_gsub_runtime_length`'s
+last seam (two bare blockless `gsub!(*args(1))` sit behind it, whose CRuby answer
+`#<Enumerator: "abcb":gsub!(/b/)>` is the parked step/enumerator VALUE model), and
+`test_ctor_block_return_spliced_caller` fails because **`with` is a Crystal
+KEYWORD** -- hand-renaming the emitted method and its call sites makes it
+byte-identical to CRuby, so that rename is the next item. See
+experiments/2026-11-23-adoption-20261123-135349.md and the NEXT section at the end.
+
+Previous entry: 2026-11-23 (**phase n59 -- blockless `String#gsub(pattern)`
 is the Enumerator over the FULL matches that Ruby says it is: 1 BUILDFAIL->PASS,
 manifest delta exactly the three programs that emit the shape, full gate green
 (agree=131 refuse=17 diverge=0, inventory 30 rows); the driver's assigned SpStr
 comparison rung was measured and PARKED -- four comparisons are not enough (Crystal's
 Range::Step walks `succ`) and with all five hand-patched the target builds and
 diverges only on the three first-class Enumerator `inspect` labels, the parked
-step/enumerator VALUE model; see experiments/2026-11-23-spstr-cmp-and-gsub-enum.md
-and the NEXT section at the end**).
+step/enumerator VALUE model; see experiments/2026-11-23-spstr-cmp-and-gsub-enum.md**).
 
 Previous entry: 2026-11-23 (**ADOPTION -- corpus run `20261123-031454` is the new
 baseline at PASS 2,203 / DIFF 30 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830; 14
@@ -4899,77 +4922,65 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- **phase n59 LANDED this turn: blockless
-  `String#gsub(pattern)` is the Enumerator over the matches.** Ruby's
-  `s.gsub(pat)` with no block answers that Enumerator; Crystal's `gsub` demands a
-  block or a replacement for BOTH pattern kinds and resolves the bare call
-  against `gsub(hash : Hash(Char, _))`, so every such program was a build error.
-  CRuby's probe fixed the surface (`.agent-loop/experiments/
-  2026-11-23-spstr-cmp-and-gsub-enum.md`): the answer is the FULL match list
-  (`"abc".gsub(/(b)(c)?/).to_a == ["bc"]` -- not the groups, not a MatchData), a
-  String pattern is literal, and `sub` is NOT claimable because Ruby's blockless
-  `sub` is an ArgumentError. The arm takes a definite `TY_STRING` receiver, one
-  argument whose analyzer type is `TY_REGEX` or `TY_STRING`, and no program
-  `class String` that defines `gsub`; it emits the gated `sp_gsub_enum(s :
-  String, pat : Regex | String)`, which collects the matches from the very
-  substitution Ruby runs (`s.gsub(pat) { |m| ms << m; m }` -- the block answers
-  the match back) and hands them to the runtime's materialized `Enumerator`.
-  **+1 PASS** (`test_string_enum_arg_forms`, byte-identical, the phase is its
-  ONLY seam), manifest delta **exactly the three programs that emit a blockless
-  `gsub`**, of which the other two hold their BUILDFAIL verdicts at their next
-  seam -- so no other verdict can move. Gate green (`agree=131 refuse=17
-  diverge=0`, inventory clean at 30 rows). Regressions none. Ledger: the claim
-  line still names the MEASURED run `20261123-031454` (pass=2203 diff=30
-  exitdiff=2 buildfail=94 refused=6830), taken at the adopted n49 HEAD; phases
-  n50-n59 landed after it, and **this commit is the 10th emitter commit against
-  it -- `crystal_status.sh --check` still passes (`-le 10`) but the driver's next
-  run should be adopted first.** HEAD expects **2,214 PASS / DIFF 30 / EXITDIFF 2
-  / BUILDFAIL 86 / REFUSED 6,827**.
+  Status: RUNNING -- **iteration 26 was an ADOPTION turn: corpus run
+  `20261123-135349` is the new baseline at PASS 2,214 / DIFF 27 / EXITDIFF 2 /
+  BUILDFAIL 86 / REFUSED 6,830**, 11 status rows moved, 0 PASS regressions, no
+  emitter change. The three stale inventory rows (n50/n51/n52's DIFF->PASS
+  canaries) are dropped; the inventory is clean at 27 rows and
+  `crystal_status.sh --check` is green with 0 emitter commits since the measured
+  run. HEAD equals the adopted run.
 
-  **Chosen item for the next turn: the SPLAT row of the blockless-`gsub` rung.**
-  `test_splat_gsub_runtime_length` (BUILDFAIL) is the family's next member and
-  n59 already reaches part of it: `p s.gsub(*sargs(1)).to_a` now emits
-  `sp_gsub_enum(s, __spls26[0])` (a `TY_STRING` element), while the FIRST build
-  error is the sibling whose element is a union --
+  **Chosen item for the next turn: the emitted-name rename for a method whose
+  Ruby name is a Crystal KEYWORD (`with`).**
+  `test/ctor_block_return_spliced_caller.rb` (BUILDFAIL) dies on a *syntax*
+  error, not a type error:
 
   ```
-  1874 | s.gsub(__spls6[0_i64])
-  Error: expected argument #1 to 'String#gsub' to be Hash(Char, _) or
-         NamedTuple(T), not (Regex | String)
+  1942 | p((with() do |b__bp5|
+                        ^
+  Error: expecting identifier 'yield', not 'do'
   ```
 
-  i.e. the splat expansion's `size == 1` / no-block branch emits the bare call.
-  The rung is (a) a run-time-dispatching generic `pat` overload on `sp_gsub_enum`
-  (`pat.is_a?(Regex) ? ... : ...`, the n58 lesson: an OVERLOAD pair cannot resolve
-  against a union as a whole) and (b) routing that splat row to it. MEASURED
-  BEFORE STARTING: the program also holds a blockless `gsub!(*args(1))` (line 52,
-  Ruby's Enumerator AND an in-place mutation) and a Hash-replacement form, so
-  check first whether the union row is its LAST seam -- if not, park it with the
-  remaining error and take a sibling instead.
+  MEASURED (experiments/2026-11-23-adoption-20261123-135349.md): Crystal has a
+  `with … yield … end` keyword, so **every** bare `with() { }` / `with() do … end`
+  is a parse error, parenthesized or not, brace or `do`; `self.with() { }` parses
+  inside a `class` body but is refused at top level and inside a top-level `def`
+  ("there's no self in this scope"), and a `def with(&)` header itself is fine.
+  Hand-patching the emitted `.cr` to rename the def and its call sites
+  (`with` -> `sp_rb_with`) makes the program BUILD and print **byte-identical to
+  CRuby** -- so the rename is its LAST seam: worth **+1 PASS**. The rung is an
+  emitted-name map for the method's declaration plus every BARE call site (the
+  `recv.x` form already works; `send(:with)`, `method(:with)`, `respond_to?(:with)`
+  and `define_method` keep their existing paths and the facts tables), most likely
+  keyed on a small keyword list read where a def name is emitted and where a bare
+  call name is emitted. READ FIRST: the only name lists today are the two "record"
+  refusal sites (`src/codegen_crystal.c:47977` `MACROS8`, `:50790` `MACROS9`,
+  iteration 526's refusal of a top-level Crystal-macro name) -- decide
+  rename-vs-refuse against them, and prefer renaming ONLY the names measured to be
+  uncallable bare. `with` is the only Ruby-legal, Prism-parsed name the corpus
+  actually hits today; the other `with` users (`block_forward_value_class`,
+  `instance_eval_trampoline`, `issue_3226`, `empty_array_literal_splat_push`,
+  `dup_in_base_method_subclass`) are REFUSED at other seams, so a REFUSED->BUILDFAIL
+  exposure there is expected and must be recorded, not chased.
+
   NAMED ALTERNATIVES, all measured BUILDFAIL singletons at this HEAD, each with
-  its first error (all union-member dispatches, n58's shape, one gated helper
-  each -- but each needs the "is the union arm its LAST seam?" probe first):
+  its first error (union-member dispatches, n58's shape -- but each needs the
+  "is the union arm its LAST seam?" probe first, which just killed two items):
   `test_poly_call_unanswered_unrelated_class` (`build` on `(Array(Item) | Rel)`
   at `p show(owner.comments().build())`), `test_anon_superclass_user_reflection_method`
-  (`ancestors` on `(Mod | String | Nil)` at `m.superclass().ancestors()`),
+  (`ancestors` on `(Mod | String | Nil)` at `m.superclass().ancestors()`), and
   `test_hash_chunk_pair_params` (`even?` on `(Int64 | Symbol)` at `kv[1].even?` --
-  a destructured poly-Hash PAIR, a different root), and
-  `test_ctor_block_return_spliced_caller` (`with()` emitted with NO receiver at
-  line 1942, a SYNTAX error `expecting identifier 'yield', not 'do'` -- find who
-  emits `with(` and why its receiver is empty).
+  a destructured poly-Hash PAIR, a different root).
 
-  MEASURED AND BLOCKED, do NOT re-attempt alone: **the driver's assigned n59 item
-  -- Ruby's comparison operators for the mutable `SpStr`.** Four comparisons are
-  NOT enough: Crystal's `Range::Step` walks `succ` and `SpStr` has only the bang,
-  so the rung is FIVE methods (`succ : SpStr`, plus `<`, `<=`, `>`, `>=` against
-  String and SpStr through the buffer). Hand-patched with all five,
-  `test_srange_step_enum_roots` BUILDS and prints **11 of its 14 lines exactly
-  like CRuby**; the three divergences are all the first-class Enumerator VALUE's
-  `inspect` (`#<Enumerator: "aa".."ad":step(3)>` vs Crystal's `Range::StepIterator`
-  dump, and my `Enumerator(String)` for the `gsub` value). Landing the five alone
-  would be a BUILDFAIL->DIVERGE, so the rung waits on the PARKED step/enumerator
-  VALUE model (the `inspect` label) -- and only 1 of the 87 surviving BUILDFAILs
-  has an `for SpStr` error, so it buys no PASS by itself.
+  MEASURED AND BLOCKED, do NOT re-attempt alone: **n59's splat row.**
+  `test_splat_gsub_runtime_length` is NOT finished by the `Regex | String` splat
+  overload: behind it sit two bare blockless `gsub!(*args(1))` calls, whose CRuby
+  answer is `#<Enumerator: "abcb":gsub!(/b/)>` + the in-place mutation -- the
+  parked step/enumerator VALUE model again (the same wall as n59's SpStr
+  comparison rung and its `#<Enumerator: "aa".."ad":step(3)>` labels). The
+  SpStr comparison rung waits there too: four comparisons are not enough
+  (Crystal's `Range::Step` walks `succ`, `SpStr` has only `succ!`) and with all
+  five hand-patched the target builds and diverges only on those inspect labels.
   THEN, from the 86 BUILDFAILs that survive at HEAD (re-survey after each rung:
   `bash scripts/crystal_buildfail_survey.sh <run-dir>` -- they are all SINGLETONS,
   so the unit of work stays a rung that moves a family): the `sp_box` "cannot box"
@@ -4984,13 +4995,15 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   `test_ruby_version_value`, `&local`/proc value, rescue-catch spelling, the
   step/enumerator VALUE model, `test_float_range_index_boxed`,
   `test_int_step_blockless_enumerator`, `test_nilclass_bool_ops_conversions`,
-  `test_fallback_block_gets_the_missing_key` (immutable-String mutation).
+  `test_fallback_block_gets_the_missing_key` (immutable-String mutation),
+  `test_splat_gsub_runtime_length` (blockless `gsub!` VALUE + mutation).
   Gap/pin canaries that must stay green:
   `test/user_eq_on_nil_slot`, `test/or_default_never_nil`,
   `test/nil_narrowing_flag_window`, `test/iter_bound_evaluated_once`,
   `test/array_pad_through_sequence_receiver`,
   `test/hoisted_store_clears_nil_bit`, `test/nested_while_shared_header`,
-  `test/array_nil_bit_after_shift_and_backtrack`.
+  `test/array_nil_bit_after_shift_and_backtrack` (the last three are PASS at this
+  HEAD -- they must stay PASS, and their inventory rows are gone).
   String-handle canaries too: `test/string_index_write_boxed`,
   `test/handle_shape_r11_poly_mutate_alloc_arg`, `test/setbyte_handle_in_place`,
   `test/embedded_nul_promoted_handle`, `test/string_enum_arg_forms`.

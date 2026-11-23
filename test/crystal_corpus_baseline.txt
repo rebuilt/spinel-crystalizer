@@ -120,7 +120,7 @@ REFUSED     test_array_concat_bad_argument
 REFUSED     test_array_concat_before_reopen
 REFUSED     test_array_concat_boxed_bulk
 BUILDFAIL   test_array_concat_boxed_into_nilable_number
-BUILDFAIL   test_array_concat_boxed_numeric_reads
+PASS        test_array_concat_boxed_numeric_reads
 BUILDFAIL   test_array_concat_boxed_symbol
 REFUSED     test_array_concat_capture_identity
 PASS        test_array_concat_frozen_misfit_fallback
@@ -255,7 +255,7 @@ REFUSED     test_array_new_fill_sized
 REFUSED     test_array_new_forward_no_block
 PASS        test_array_new_poly_size
 PASS        test_array_new_size_before_literal_fill
-DIFF        test_array_nil_bit_after_shift_and_backtrack
+PASS        test_array_nil_bit_after_shift_and_backtrack
 REFUSED     test_array_nil_elem_in_proved_loop
 REFUSED     test_array_nil_elem_through_answered_receiver
 REFUSED     test_array_nil_elem_through_splatted_yield
@@ -893,7 +893,7 @@ REFUSED     test_boxed_reopen_self_call_block
 REFUSED     test_boxed_replace_receiver_and_source_checked
 REFUSED     test_boxed_replace_user_class_owns
 REFUSED     test_boxed_respond_to_override_answers
-BUILDFAIL   test_boxed_respond_to_size_values_at
+PASS        test_boxed_respond_to_size_values_at
 REFUSED     test_boxed_respond_to_with_override
 REFUSED     test_boxed_rev_chain
 REFUSED     test_boxed_round_float_digits_beside_class
@@ -1135,7 +1135,7 @@ REFUSED     test_bundle_classd_13
 PASS        test_bundle_classd_14
 REFUSED     test_bundle_classd_17
 REFUSED     test_bundle_classd_18
-BUILDFAIL   test_bundle_classd_19
+PASS        test_bundle_classd_19
 REFUSED     test_bundle_classd_26
 REFUSED     test_bundle_classd_27
 REFUSED     test_bundle_classd_28
@@ -2295,7 +2295,7 @@ REFUSED     test_empty_array_literal_splat_push
 REFUSED     test_empty_array_literal_splat
 PASS        test_empty_array_local_arg_widen
 PASS        test_empty_array_loop_intermediate_push
-BUILDFAIL   test_empty_array_param
+PASS        test_empty_array_param
 PASS        test_empty_array_pop_shift_minmax_nil
 REFUSED     test_empty_array_push_container_elem
 REFUSED     test_empty_array_push_ptr
@@ -3477,7 +3477,7 @@ DIFF        test_hoisted_arg_keeps_nil
 REFUSED     test_hoisted_begin_value_held
 REFUSED     test_hoisted_handle_arg_into_boxed_param
 REFUSED     test_hoisted_read_after_nil_store
-DIFF        test_hoisted_store_clears_nil_bit
+PASS        test_hoisted_store_clears_nil_bit
 REFUSED     test_hook_param_class
 REFUSED     test_i1006
 REFUSED     test_i1007
@@ -4119,7 +4119,7 @@ PASS        test_issue_2930
 REFUSED     test_issue_2931
 REFUSED     test_issue_2932
 REFUSED     test_issue_2933
-BUILDFAIL   test_issue_2934
+PASS        test_issue_2934
 PASS        test_issue_2935
 REFUSED     test_issue_2936
 REFUSED     test_issue_2937
@@ -4324,7 +4324,7 @@ REFUSED     test_issue_3150
 PASS        test_issue_3151
 REFUSED     test_issue_3152
 REFUSED     test_issue_3153
-BUILDFAIL   test_issue_3154
+PASS        test_issue_3154
 REFUSED     test_issue_3155
 REFUSED     test_issue_3156
 PASS        test_issue_3157
@@ -4504,7 +4504,7 @@ REFUSED     test_ivar_array_filled_from_outside
 REFUSED     test_ivar_array_foreign_push_shapes
 REFUSED     test_ivar_array_op_assign
 REFUSED     test_ivar_array_poly_index_store
-BUILDFAIL   test_ivar_array_pushed_through_boxed_param
+PASS        test_ivar_array_pushed_through_boxed_param
 REFUSED     test_ivar_array_pushed_via_singleton
 REFUSED     test_ivar_array_push_foreign_elem
 PASS        test_ivar_array_slot_inherited
@@ -5279,7 +5279,7 @@ REFUSED     test_nested_struct_name_collision
 REFUSED     test_nested_table_boxed_by_reference
 PASS        test_nested_table_iter
 REFUSED     test_nested_thread_body_self
-DIFF        test_nested_while_shared_header
+PASS        test_nested_while_shared_header
 PASS        test_nested_yield_with_block_param
 REFUSED     test_never_returns_boxed_unreached_arm
 REFUSED     test_new_arity_args_run_first
@@ -7895,7 +7895,7 @@ REFUSED     test_string_encode_binary_utf8
 REFUSED     test_string_encoding_eq_binary_tag
 REFUSED     test_string_encoding_nil_ivar_raises
 PASS        test_string_encoding
-BUILDFAIL   test_string_enum_arg_forms
+PASS        test_string_enum_arg_forms
 PASS        test_string_enum_block_returns_self
 REFUSED     test_string_enum_inspect_source
 REFUSED     test_string_eq_ascii_literal
