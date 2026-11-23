@@ -16562,3 +16562,60 @@ proves nothing else holds. The target is byte-identical to CRuby; manifest delta
 exactly 3 programs. Counts at HEAD: PASS 1,798 / DIFF 32 / EXITDIFF 2 /
 BUILDFAIL 175 / REFUSED 7,152. Recorded in
 `experiments/2026-11-10-fresh-array-foreign-widening.md`.
+
+Last updated: 2026-11-22 (**phase n42 -- `Rational#step` as a MATERIALIZED
+sequence**: a blockless `Rational#step` is Ruby's `Numeric#step` walk -- n39's
+warning that Ruby removed it is confirmed WRONG for this oracle -- and the
+emitted value is `Array(SpRational)`, so the sequence is built EAGERLY by a
+`uses_rat_step`-gated `sp_rat_step(recv, limit, by) : Array(SpRational)` inside
+the `uses_rational` struct (the zero-step `ArgumentError: step can't be 0`
+before any walk, then `while by < 0 ? x >= lim : x <= lim`, which is Ruby's
+DIRECTION rule -- `Rational(5,2).step(1,-1)` answers `(5/2) (3/2) (1/2)`), with
+`sp_rat_i` normalizing an Integer bound or step so every comparison and addition
+is the value's own operator and the receiver expression is evaluated EXACTLY
+ONCE (the naive `__sx = <recv>; __sl = <limit>` form reads `recv` twice -- the
+keyword-order probe is what caught it). Three call-site spellings: blockless
+answers the Array, a block in statement position is `sp_rat_step(..).each do
+|v| .. end`, and a block in VALUE position is
+`(__sprstN = recv; __sprstN.tap { |b| sp_rat_step(..).each do .. end })` because
+Ruby answers the RECEIVER where Crystal's `each` answers Nil. An explicit nil
+STEP is Ruby's default 1 (`step(2, nil)` answers `1/2 3/2`); only a nil LIMIT is
+endless, and that plus a FLOAT bound (Ruby answers FLOATS there, measured
+`[0.5, 1.5, 2.5]`), an operand the value cannot add, and a block that can
+`break` are the four NAMED refusals. A stored/lazy value was rejected on
+purpose: iteration 767's `SpStep0` and 900's `sp_arr_fill` both show a stored
+value wants the parked VALUE model, and the test's tenth value `(19/2)` plus the
+`1/3`-step row make a wrong order print at once), **1 BUILDFAIL→PASS**
+(`test_rational_step`, byte-identical to CRuby after the hand-patched emission
+was built and RUN first, and byte-identical again after the C change), manifest
+delta **exactly one program** -- the helper is inside the gated struct, so the
+other 19 `uses_rational` programs do not re-emit and the unconditional prelude is
+untouched. The no-regression proof is the CLOSED set of emission changes since
+the adoption: `git diff` of the manifest against `8e8b4bc95` names **exactly 20
+programs** (n38-n42 together), all 20 were run through the corpus harness (19 in
+the 22-program `grep 'Rational\|to_r'` ∩ emitted set, `test_range_sum_empty_float_seed`
+alone), and the only transitions against the adopted baseline are **8
+BUILDFAIL→PASS** -- `test_issue_3159`, `test_issue_3233`,
+`test_kernel_rational_string_zerodenom`, `test_poly_rational_arithmetic`,
+`test_rational_div_family`, `test_rational_step` (this rung),
+`test_rational_to_i_from_sum`, `test_typed_array_include_reopened_eq` -- with
+**0 PASS regressions**, 0 new DIFF and 0 REFUSED moved. The four BUILDFAILs left
+in the set are all parked models: boxed container
+(`test_coerce_factory_and_explicit_call`), step/enumerator VALUE
+(`test_int_step_rational`, still inside Crystal's `steppable.cr:76`),
+emitted-union member (`test_issue_2934`) and the Complex value model
+(`test_nilclass_bool_ops_conversions`). The ledger is NOT re-baselined (no corpus
+run this turn), so the claim line still names the adopted delta
+`20261122-142215` at **PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 /
+REFUSED 6,830**. **HEAD measures PASS 2,197 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96
+/ REFUSED 6,830** (manifest 2,329 emitted / 6,830 refused): derived, not
+projected -- 20 programs' emission differs from the adopted run's, every other
+program's emitted `.cr` is byte-identical to it, 8 of those 20 were BUILDFAIL and
+are now PASS, and the five classes sum to the corpus's 9,159. The inventory stays
+clean at 34 rows (28 structural, 6 environmental, 0 fixable, **no row owed**) and
+`crystal_status.sh --check` passes. The FULL backstop is due by 2026-11-28 (last
+full `20261121-030624`). Gate green at this HEAD: agree=130 refuse=17 diverge=0,
+reject/manifest/inventory ok. See
+`experiments/2026-11-22-rational-step-sequence.md`. The `rational` cluster is now
+EXHAUSTED: every program it reached is PASS or one of the parked models, so the
+frontier is a fresh BUILDFAIL survey, not another Rational arm.

@@ -27269,3 +27269,58 @@ HEAD measures **PASS 2,197 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED
 6,830**; the ledger still measures the adoption, since no corpus run was taken.
 The `rational` cluster is now exhausted — every program it reached is PASS or one
 of the parked models. See `experiments/2026-11-22-rational-step-sequence.md`.
+
+## Phase n43 (2026-11-22): the array splice store splices any kind (+2 PASS)
+
+`test_poly_array_splice_equal_length` and `test_poly_ivar_slice_bound` both died
+at the store: `expected argument #3 to 'Array(Bool)#[]=' to be Array(Bool) or
+Bool, not Array(Int64)` for `b[0, 3] = [1, 2, 3]`, and the same shape for
+`xs[0, 1] = [B.new]` against `xs = [A.new, 0]`. Crystal's three-argument `[]=`
+demands the receiver's own element type; Ruby splices anything and WIDENS the
+array in place. What the measurement added is that Crystal accepts a replacement
+whose kind is a SUBSET of the element union — `a[1, 2] = [9, 8]` on
+`[1, "x", :s, nil, 2.5]` and `d[1, 1] = [7, 8, 9]` on `[0, "z"]` compile as
+spelled — so only a FOREIGN kind needs anything, which is exactly the question
+`cr_lit_push_needs_lift` already asks for a pushed element.
+
+A `sp_arr_splice` helper was rejected before it was written: the build error is
+about the RECEIVER's element type, which no call-site helper can change, and a
+complete one would have to carry the negative-index, clamping,
+answer-is-the-replacement and nil-padding rules — the last being the parked
+nil-extension rung. Element-union widening was rejected too, because
+`xs = [A.new, 0]` splices a different CLASS and the union would break the reads
+that already pass. What fits is the carrier the loop already has: `cr_scan_slice_boxing`
+pins the FRESH literal the receiver names (itself, or the literal a local's only
+write is) into `arr_box_lits` — the same boxed carrier `fill`, the callee-store,
+fresh-push and constant widenings use — and the store then splices
+`sp_boxed_arr(rep)` into it, in the three-argument form
+(`recv[i, sp_splice_count(n)] =`) and in the Range form
+(`recv[i..j] =`). A two-argument store onto a lifted literal boxes its value as
+well, so the local keeps one Crystal type.
+
+The rung's trap is not the build, it is a silent wrong answer: the boxed
+element read (`o = xs[0]`) is an `SpValue`, and the untyped
+`sp_ivar_get(v, name : Symbol)` overload matches that and answers NIL, so
+`p o.instance_variable_get(:@z)` prints nothing where Ruby prints `7`. The gated
+`uses_ivar_get` blocks therefore gained `sp_ivar_get(v : SpValue, …)` and
+`sp_ivar_set(v : SpValue, …)`, which open the box and ask the object inside, and
+raise Ruby's `NoMethodError` naming the boxed value's own class otherwise. Four
+shapes stay on the existing NAMED refusal instead of being guessed: a POLY or
+UNKNOWN replacement (Ruby would splice its elements one by one at run time), a
+mutable-String replacement (the shared-handle rung), a receiver that is neither
+a fresh literal nor a single-write local of one, and a local the nil-gap model
+already owns.
+
+Both programs were hand-patched, BUILT and RUN byte-identical to CRuby before the
+C change, and the emitted files are byte-identical again after it. The manifest
+delta is **33 programs**: the two targets plus the 31 programs that emit the
+ivar-reflection helper blocks (the two new overloads live inside those gated
+blocks, so the unconditional prelude — and the other 2,296 emitted programs — do
+not move). All 33 were run through the corpus harness: **32 PASS / 1 BUILDFAIL**,
+the two targets **BUILDFAIL→PASS**, the 30 baselined PASSes held,
+`test_data_ivar_set_value_gc` still BUILDFAIL at its own next seam, **0 PASS
+regressions**, no new DIFF, no REFUSED moved. Gate green (`agree=130 refuse=17
+diverge=0`, inventory clean at 34 rows, 2,329 emitted / 6,830 refused). HEAD
+measures **PASS 2,199 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830**;
+the ledger still measures the adoption, since no corpus run was taken. See
+`experiments/2026-11-22-array-splice-store-boxed.md`.

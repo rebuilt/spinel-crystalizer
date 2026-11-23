@@ -22892,11 +22892,12 @@ static const char *cr_arr_elem_token(CrGen *g, int id) {
   return NULL;
 }
 
-/* The array LITERAL a `fill` receiver is: the receiver itself (through a
-   parenthesised sequence), or the literal a local's only write is. That is the
-   object Ruby widens in place when the fill's value holds a kind the element
-   type cannot. -1 when the receiver is not such a literal. */
-static int cr_fill_recv_lit(CrGen *g, int recv) {
+/* The array LITERAL a container-WIDENING store's receiver is: the receiver
+   itself (through a parenthesised sequence), or the literal a local's only
+   write is. That is the object Ruby widens in place when the store's value
+   holds a kind the element type cannot -- `fill`'s value, or a slice store's
+   replacement. -1 when the receiver is not such a literal. */
+static int cr_widen_store_recv_lit(CrGen *g, int recv) {
   int rc = cr_seq_value(g, recv);
   if (rc < 0) return -1;
   if (nt_kind(g->nt, rc) == NK_LocalVariableReadNode)
@@ -22905,11 +22906,12 @@ static int cr_fill_recv_lit(CrGen *g, int recv) {
   return rc;
 }
 
-/* True when this fill's receiver is a literal cr_scan_fill_boxing pinned into
-   the boxed carrier, so the call takes sp_arr_fill (whose sp_fill_elem boxes
-   the value for an Array(SpValue)). */
-static int cr_fill_recv_boxed(CrGen *g, int recv) {
-  int lit = cr_fill_recv_lit(g, recv);
+/* True when this store's receiver is an array literal the widening scans
+   (cr_scan_fill_boxing, cr_scan_slice_boxing) pinned into the boxed carrier, so
+   the call takes the boxed spelling (sp_arr_fill boxes the fill value, and a
+   splice boxes its replacement). */
+static int cr_store_recv_boxed(CrGen *g, int recv) {
+  int lit = cr_widen_store_recv_lit(g, recv);
   if (lit < 0) return 0;
   char k[24];
   snprintf(k, sizeof k, "n%d", lit);
@@ -22935,7 +22937,7 @@ static void cr_scan_fill_boxing(CrGen *g) {
     const int *argv = call_args(nt, id, &argc);
     if (argc < 1 || argc > 3 || !argv) continue;
     if (argv[0] < 0 || nt_kind(nt, argv[0]) == NK_SplatNode) continue;
-    int lit = cr_fill_recv_lit(g, nt_ref(nt, id, "receiver"));
+    int lit = cr_widen_store_recv_lit(g, nt_ref(nt, id, "receiver"));
     if (lit < 0) continue;
     const char *rt = cr_arr_elem_token(g, lit);
     if (!rt || sp_streq(rt, "MIXED")) continue;
@@ -22953,6 +22955,104 @@ static void cr_scan_fill_boxing(CrGen *g) {
     snprintf(k, sizeof k, "n%d", lit);
     nameset_add_copy(&g->arr_box_lits, k);
   }
+}
+
+/* Ruby's slice store SPLICES any element kind into the receiver: `b = [true,
+   false, true]; b[0, 3] = [1, 2, 3]` leaves `b` holding Integers, and the Range
+   form `xs[0..0] = [B.new]` does the same to an array of objects. Crystal's
+   three-argument `Array(T)#[]=` demands T (or `Array(T)`) and refuses anything
+   else, so a foreign replacement is a build error. The FRESH literal the
+   receiver's only write is is the one place that widening can be done exactly
+   (nothing else has observed the array), so the literal takes the same boxed
+   carrier the fill and callee-store scans use, and the store boxes what it
+   splices. Gated on a literal replacement whose element kinds match NONE of the
+   receiver's own elements (cr_lit_push_needs_lift, the rule the fresh-literal
+   push already applies), so a splice whose kinds agree -- `a[1, 2] = [9, 8]` on
+   a mixed literal -- keeps its native store and its concrete element type. A
+   mutable-String element is a HANDLE (the shared-handle rung) and keeps the
+   existing path. */
+static void cr_scan_slice_boxing(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  if (!CR_POLY_CONTAINERS) return;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm || !sp_streq(nm, "[]=")) continue;
+    int argc = 0;
+    const int *argv = call_args(nt, id, &argc);
+    if (!argv) continue;
+    /* `a[i, n] = rep` reaches the emitter as a three-argument []=, and Ruby's
+       Range form `a[i..j] = rep` as a two-argument one whose index is a Range.
+       A two-argument store with an INTEGER index replaces ONE element, which
+       widens nothing a splice would not. */
+    int vi = -1;
+    if (argc == 3) vi = 2;
+    else if (argc == 2 && comp_ntype(g->c, argv[0]) == TY_RANGE) vi = 1;
+    if (vi < 0 || argv[vi] < 0) continue;
+    int val = cr_seq_value(g, argv[vi]);
+    if (val < 0 || nt_kind(nt, val) != NK_ArrayNode) continue;
+    int en = 0;
+    const int *els = nt_arr(nt, val, "elements", &en);
+    if (en <= 0) continue;
+    int skip = 0;
+    for (int i = 0; i < en && !skip; i++) {
+      if (nt_kind(nt, els[i]) == NK_SplatNode) { skip = 1; break; }
+      /* A handle Ruby stores and can still mutate through the array. */
+      if (cr_value_is_spstr(g, els[i])) skip = 1;
+    }
+    if (skip) continue;
+    int rnode = cr_seq_value(g, nt_ref(nt, id, "receiver"));
+    if (rnode < 0) continue;
+    /* The nil-gap model owns this local's element type (it widens it to T? to
+       pad a hole); two widenings on one literal cannot both be spelled. */
+    if (nt_kind(nt, rnode) == NK_LocalVariableReadNode) {
+      const char *rn = nt_str(nt, rnode, "name");
+      if (rn && cr_pin_has(g, &g->gap_arrays, rnode, rn)) continue;
+    }
+    int lit = cr_widen_store_recv_lit(g, rnode);
+    if (lit < 0) continue;
+    if (!cr_lit_push_needs_lift(g, lit, els, en)) continue;
+    char k[24];
+    snprintf(k, sizeof k, "n%d", lit);
+    nameset_add_copy(&g->arr_box_lits, k);
+  }
+}
+
+/* The replacement a slice store splices into the boxed carrier: an Array
+   answers its elements boxed (sp_boxed_arr is the identity for an
+   Array(SpValue)), an empty literal is Ruby's delete, and a scalar is the one
+   element Ruby wraps. */
+static void cr_emit_slice_value_boxed(CrGen *g, int val, Buf *b) {
+  int v = cr_seq_value(g, val);
+  if (v >= 0 && nt_kind(g->nt, v) == NK_ArrayNode) {
+    int n = 0;
+    nt_arr(g->nt, v, "elements", &n);
+    if (n == 0) {
+      buf_puts(b, "Array(SpValue).new");
+      return;
+    }
+  }
+  TyKind vt = comp_ntype(g->c, val);
+  if (ty_is_array(vt) || ty_is_obj_array(vt) || vt == TY_POLY_ARRAY) {
+    g->uses_widen_boxed = 1;
+    buf_puts(b, "sp_boxed_arr(");
+    cr_emit_expr(g, val, b);
+    buf_puts(b, ")");
+    return;
+  }
+  cr_emit_boxed(g, val, b);
+}
+
+/* A slice store onto the boxed carrier can be emitted: the value's kind is
+    known, so boxing it is exact. A poly value may BE an array whose elements
+    Ruby splices one by one -- the run-time shape this model cannot answer --
+    and keeps the existing refusal. */
+static int cr_slice_value_boxable(CrGen *g, int val) {
+  if (val < 0 || nt_kind(g->nt, val) == NK_SplatNode) return 0;
+  if (nt_kind(g->nt, val) == NK_ArrayNode) return 1;
+  TyKind vt = comp_ntype(g->c, val);
+  if (ty_is_array(vt) || ty_is_obj_array(vt) || vt == TY_POLY_ARRAY) return 1;
+  return vt != TY_POLY && vt != TY_UNKNOWN && vt != TY_VOID;
 }
 
 /* A local that is STORED INTO ITSELF (`r.push(r)`, `r << r`): Ruby's array then
@@ -27194,6 +27294,22 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ")");
       return 1;
     }
+    /* A replacement of a kind the receiver's elements cannot hold SPLICES it in,
+       and the receiver's fresh literal is emitted as the boxed carrier for that
+       reason (cr_scan_slice_boxing). Both sides then take the boxed spelling:
+       Crystal's `Array(SpValue)#[]=` takes an `Array(SpValue)`, which is what
+       Ruby's widened array holds. */
+    if (cr_store_recv_boxed(g, recv) && cr_slice_value_boxable(g, argv[2])) {
+      g->uses_splice_count = 1;
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "[");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", sp_splice_count(");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")] = ");
+      cr_emit_slice_value_boxed(g, argv[2], b);
+      return 1;
+    }
     /* A receiver whose type is not statically known may still be an Array: a
        splice with an ARRAY value is Ruby's widening splice (a String would
        raise TypeError), so name it rather than ship the raw []= form. A scalar
@@ -27446,6 +27562,19 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+    /* Ruby's Range store `a[i..j] = rep` SPLICES a run of elements, exactly like
+       the three-argument form; onto the boxed carrier the replacement's elements
+       are boxed (sp_boxed_arr is the identity for an Array(SpValue)), which is
+       what Crystal's Range overload then accepts. */
+    if (comp_ntype(g->c, argv[0]) == TY_RANGE && cr_store_recv_boxed(g, recv) &&
+        cr_slice_value_boxable(g, argv[1])) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "[");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "] = ");
+      cr_emit_slice_value_boxed(g, argv[1], b);
+      return 1;
+    }
     /* A widened container holds SpValues: a store onto one boxes what it stores,
        and a hash additionally boxes its key. Keyed off the one receiver-pin
        question (cr_recv_pin_kind), so a concrete container keeps its own element
@@ -27454,6 +27583,7 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     int pin = cr_recv_pin_kind(g, recv);
     if (pin == 1) box_val = 1;
     else if (pin == 2) { box_val = 1; box_key = 1; }
+    else if (cr_store_recv_boxed(g, recv)) box_val = 1;
     /* A mutable SpStr key on a String-keyed hash is stored BY VALUE (Ruby copies
        and freezes a String key on insertion): the emitted Hash(String, V)
        rejects the SpStr handle, and the snapshot is exactly Ruby's key. */
@@ -37645,7 +37775,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      still emitted with its concrete element type). Refuse at the call rather
      than emit `fill` and let Crystal reject it. */
   if (recv >= 0 && block < 0 && sp_streq(name, "fill") && argc == 1 &&
-      cr_recv_pin_kind(g, recv) != 1 && !cr_fill_recv_boxed(g, recv) &&
+      cr_recv_pin_kind(g, recv) != 1 && !cr_store_recv_boxed(g, recv) &&
       (srt == TY_INT_ARRAY || srt == TY_FLOAT_ARRAY || srt == TY_STR_ARRAY ||
        srt == TY_POLY_ARRAY) &&
       !cr_user_method_ok(g, name, srt, 1)) {
@@ -37667,7 +37797,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       (ty_is_array(comp_ntype(g->c, recv)) || cr_recv_pin_kind(g, recv) == 1) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), argc)) {
     int pinned_fill = cr_recv_pin_kind(g, recv) == 1;
-    int boxed_fill = cr_fill_recv_boxed(g, recv);
+    int boxed_fill = cr_store_recv_boxed(g, recv);
     TyKind flt = argc >= 2 ? comp_ntype(g->c, argv[1]) : TY_UNKNOWN;
     TyKind lnt = argc == 3 ? comp_ntype(g->c, argv[2]) : TY_UNKNOWN;
     int odd_fill = (argc == 2 &&
@@ -50335,6 +50465,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_hash_store_boxing(&g);
   cr_scan_array_store_boxing(&g);
   cr_scan_fill_boxing(&g);
+  cr_scan_slice_boxing(&g);
   cr_scan_store_box_widening(&g);
   cr_scan_proc_literals(&g);
   cr_scan_self_hold_arrays(&g);
@@ -52753,6 +52884,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
       buf_printf(&b, "def sp_ivar_get(v : %s, name : Symbol) : SpValue\n"
                      "  v.sp_ivar_get(name)\nend\n\n", cb9);
     }
+    /* The read through a BOXED element (`xs = [A.new, 0]; xs[0, 1] = [B.new]`
+       leaves the carrier holding an SpValue): open the box and ask the object
+       inside. An empty box or a non-object answers nil, Ruby's answer for a name
+       that was never set. */
+    buf_puts(&b, "def sp_ivar_get(v : SpValue, name : Symbol) : SpValue\n"
+                 "  r = v.raw\n"
+                 "  return SpValue.new(nil) unless r.is_a?(SpBox)\n"
+                 "  sp_ivar_get(r.val, name)\n"
+                 "end\n\n");
     buf_puts(&b, "def sp_ivar_get(v, name : Symbol) : SpValue\n"
                  "  SpValue.new(nil)\nend\n\n");
   }
@@ -52885,6 +53025,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
       buf_printf(&b, "def sp_ivar_set(v : %s, name : Symbol, val : SpValue) : SpValue\n"
                      "  v.sp_ivar_set(name, val)\nend\n\n", cb9);
     }
+    /* The store through a BOXED element: open the box, then the object inside
+       keeps its own layout. Ruby's NoMethodError carries the boxed value's own
+       class name. */
+    buf_puts(&b, "def sp_ivar_set(v : SpValue, name : Symbol, val : SpValue) : SpValue\n"
+                 "  r = v.raw\n"
+                 "  raise NoMethodError.new(\"undefined method 'instance_variable_set' for nil\") if r.nil?\n"
+                 "  raise NoMethodError.new(\"undefined method 'instance_variable_set' for \" + sp_ruby_class_name(r)) unless r.is_a?(SpBox)\n"
+                 "  sp_ivar_set(r.val, name, val)\n"
+                 "end\n\n");
     buf_puts(&b, "def sp_ivar_set(v, name : Symbol, val : SpValue) : SpValue\n"
                  "  raise NoMethodError.new(\"undefined method 'instance_variable_set' for \" + sp_ruby_class_name(v))\n"
                  "end\n\n");
