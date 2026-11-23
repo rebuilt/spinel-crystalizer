@@ -6803,17 +6803,24 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
   if (!n) return 0;
   int recv = nt_ref(nt, p1, "receiver");
   if (recv == read) {
+    /* `pop`/`shift` answer AN ELEMENT (Ruby's nil for a hole, and nil for the
+       empty array the same way), so they join the value-reading set below and
+       their own value is checked one level up. The combinatorial iterators
+       answer an Enumerator of ARRAYS of elements -- never a bare element -- so
+       like `map`/`sort` they consume the array without consuming an element. */
     static const char *const OK[] = {
       "[]", "at", "first", "last", "fetch", "compact", "size", "length",
       "empty?", "inspect", "to_s", "zip", "zip?", "each", "each_with_index",
       "map", "select", "reject", "sort", "min", "max", "join", "include?",
-      "nil?", "dup", "[]=", "<<", "push", "concat", NULL };
+      "nil?", "dup", "[]=", "<<", "push", "concat",
+      "pop", "shift", "combination", "permutation",
+      "repeated_combination", "repeated_permutation", NULL };
     int known = 0;
     for (int i = 0; OK[i]; i++) if (sp_streq(n, OK[i])) { known = 1; break; }
     if (!known) return 0;
     int value_read = sp_streq(n, "[]") || sp_streq(n, "at") || sp_streq(n, "first") ||
                      sp_streq(n, "last") || sp_streq(n, "fetch") || sp_streq(n, "min") ||
-                     sp_streq(n, "max");
+                     sp_streq(n, "max") || sp_streq(n, "pop") || sp_streq(n, "shift");
     if (!value_read) return 1;
     int p2 = par[p1];
     if (p2 < 0) return 0;

@@ -27596,3 +27596,33 @@ out-of-range fold (its emission hash moved `3211083a` -> `e397bfe9` at `e789ea88
 -- a gain n45's own entry did not claim, recorded here so the ledger and the
 history agree. Measurement and set arithmetic:
 `experiments/2026-11-23-adoption-20261123-031454.md`.
+
+## Phase n50: the gap model reaches a `pop`/`shift`/combinator read (+1 PASS, 2026-11-23)
+
+`cr_gap_read_ok` — the gate that decides whether an array carrying a Ruby nil-gap
+store may widen its elements to `T?` — stopped at an unknown receiver call, so
+`test/array_nil_bit_after_shift_and_backtrack` (DIFF, `Index out of bounds`) kept
+its growth store unmodelled: the element-widening WRITE model (528, alias-extended
+by 887) fires — a computed `TY_INT` index at or past a literal's length is Ruby's
+hole, emitted through `sp_arr_gap_store` — but the widening then collapsed because
+`a.pop`, `a.shift` and `b.combination(1)` were not reads the model accepted. A
+hand-patched `.cr` (`a = [1.5] of Float64?`, `b = [5_i64] of Int64?`) built and
+printed byte-identical to CRuby with no ARGV and with ARGV=["1"], so the gate was
+the only thing missing. Two arms, each in the shape the gate already used:
+`pop`/`shift` join the VALUE-READING set (`[]`, `at`, `first`, `last`, `fetch`,
+`min`, `max`) because the call IS an element — its own value must be consumed
+nil-tolerantly, so `a.pop` as a statement or `p a.shift` are accepted and `a.pop +
+1` is not; `combination`, `permutation`, `repeated_combination`,
+`repeated_permutation` join the NON-VALUE set (like `map`, `sort`, `each`) because
+they answer arrays of elements, where Ruby's nil rides as an element rather than
+being fed to an operation. The gate is per program and per array, so a program
+whose reads are not all nil-tolerant keeps its growth store unmodelled — the
+honest half: `test/array_loop_index_write_overshoot` and the nine
+`test/ptr_array_nil_elem_*` programs are unchanged at HEAD.
+Manifest delta exactly one program; `test_array_nil_bit_after_shift_and_backtrack`
+DIFF→PASS, byte-identical. Gate green (`agree=131 refuse=17 diverge=0`,
+`crystal_status.sh --check` PASS); 0 PASS regressions. Measured, not landed: the
+two remaining members of the cluster (`hoisted_store_clears_nil_bit`,
+`nested_while_shared_header`) are the callee-annotation wall, and the parked
+`Hash#key?` carrier patch keeps its iteration-714 rule — both in
+`experiments/2026-11-23-gap-read-pop-shift-combinators.md`.
