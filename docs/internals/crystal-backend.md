@@ -27722,3 +27722,46 @@ provable store, and the nested-helper chain beyond one hop stay refused or
 unchanged; the boxed-container model, the emitted-union member list and the
 class-value/virtual-dispatch rungs stay parked —
 `experiments/2026-11-23-gap-param-body-store.md`.
+
+### Phase n53 (iteration 20, 2026-11-23): a callee that concatenates into its array
+### parameter takes the boxed carrier
+
+`cr_scan_array_concat_boxing` (a pre-pass after `cr_scan_store_box_widening`)
+answers the question `cr_scan_array_store_boxing` asks for `[]=` and `push`, for
+the one mutator that scan does not reach: `def f(into); into.concat(src); end`
+called with a literal the program holds nowhere else. Ruby grows the receiver in
+place, so the parameter's carrier has to be the boxed `Array(SpValue)` already at
+that call-site literal; `cr_scan_spstr_params`'s `widen_param_array` covers the
+same argument for a `String | SpStr` parameter, and the emitter's `widen_arg_array`
+walks exactly the chain this scan walks — call to the resolved callee, parameter
+index through a `;` sequence to the mutator's receiver, argument value through a
+sequence and a single-write local or a `[x, 0].first` fold — so the two agree by
+construction.
+
+The measurement that shaped it: **a literal is emitted as the boxed carrier by
+four routes**, not the two the first version asked about. Besides the pre-pass
+registrations (`arr_box_lits`) and the method-value widening
+(`cr_ret_poly_lit`), the `NK_ArrayNode` arm spells a literal boxed when it is a
+direct argument of an `Array(SpValue)` parameter (`cr_arg_is_poly_array_param`),
+and a local DECLARATION spells it boxed when `cr_literal_store_widens` holds (the
+analyzer's `poly_array_pin` among its reasons) — the route this program's
+`ints = [1, 2, 3]` takes, which is why asking only the first two questions
+declined. The ArrayNode arms run in the order poly-argument, gap-argument
+(`of T?`), carrier: a source the nil-gap model claims is therefore *declined*
+here, because `Array(T?)` is not a carrier this concat can take.
+
+The parameter's other uses are gated (`cr_concat_carrier_uses_ok`) to the
+grow-the-array mutators, a print argument or the method's tail, because the
+parameter is emitted unannotated and Crystal instantiates it per call site — one
+concrete read would then see an `SpValue`. A splat element, a mutable-String
+element, and a source local whose write is not provably the carrier keep the
+refusal.
+
+`test_array_concat_boxed_numeric_reads` BUILDFAIL→PASS (byte-identical to live
+CRuby 4.0.9) over a manifest delta of exactly that one program; a
+216-program `concat`/`push`/`unshift`/`insert`/`frozen?`/gap-canary subset
+reports three forward steps (this gain plus the two gap-model DIFF→PASS steps
+phases n51 and n52 already own) and **zero regressions**, with all seven
+nil-extension canaries green. `test_array_concat_boxed_into_nilable_number`
+stays BUILDFAIL: its `into` is a nil-gap `Array(T?)` parameter, whose concat
+needs the same model on the nilable carrier.

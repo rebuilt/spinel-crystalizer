@@ -2,45 +2,10 @@
 
 claim: pass=2203 diff=30 exitdiff=2 buildfail=94 refused=6830 measured=20261123-031454
 
-Last updated: 2026-11-23 (**phase n52 -- the gap model's growth store ON a
-callee's own Array parameter: 1 DIFF->PASS, manifest delta 2 programs, 0
-regressions; see `## NEXT`. The header narrative below is phase n50's**).
-Below: phase n50 -- the nil-gap model accepts a
-`pop`/`shift`/combinator READ of a widened element: 1 DIFF->PASS, manifest delta
-1 program, 0 regressions**). The element-widening WRITE model (887/927) already
-fired for `test/array_nil_bit_after_shift_and_backtrack` -- it emitted
-`a = [1.5] of Float64?` with `sp_arr_gap_store(a, 2_i64 + n, 2.5)` -- but
-`cr_gap_read_ok` refused the WIDENING -- the array's other reads include `a.pop`,
-`a.shift` and `b.combination(1)`, which it did not recognise -- so the growth
-store emitted as a plain `[]=` and the program died at run time with Ruby's
-`Index out of bounds` (its baseline DIFF). A hand-patched `.cr` (widened literal
-plus `sp_arr_gap_store`) proved the shape is byte-identical to CRuby with no ARGV
-and with ARGV=["1"]. `pop`/`shift` are
-value-READING (the call IS the element: its own use must be nil-tolerant, which
-is what keeps a concrete op from being shipped a `T?`);
-`combination`/`permutation`/`repeated_combination`/`repeated_permutation` are
-not -- they answer ARRAYS of elements and Ruby's nil sits in them as an element.
-Manifest check exactly **1 CHANGED, 0 NEW-EMIT, 0 NOW-REFUSED**; the target is
-DIFF->PASS byte-identical and six baselined PASSes in the subset hold; gate
-green (`agree=131 refuse=17 diverge=0`, inventory 30 rows clean). HEAD expects
-**2,204 PASS / DIFF 29** -- that program's `nil-extension` inventory row drops
-at the next adoption. Two things measured and NOT landed: (i) the two remaining
-gap-cluster programs are the PARAMETER wall, not the read gate --
-`test_hoisted_store_clears_nil_bit` stores a may-nil VALUE (`x[1] = [5][ARGV.size
-+ 3]`, in range, so `cr_scan_gap_arrays` never fires; the read emits no `?` and
-Crystal raises where Ruby answers nil) into a local that stays `Array(Int64)`,
-and `test_nested_while_shared_header`'s `holes` grows its PARAMETER past the end
-(`a[(i + k) + 4] = [7][i + 5]`) beside the same may-nil read -- both then meet a
-CONCRETE callee annotation (`def fill(a : Array(Int64))`, `def holes(a :
-Array(Int64))`), which is BLOCKERS' 2026-11-21 caller-widening wall; (ii) the
-parked boxed-hash-key patch
-(`.agent-loop/experiments/2026-11-23-boxed-hash-key-p.patch`, measured at phase
-n47) -- it does fix `test_hash_key_p_mutable_string` but opens **8**
-`Hash(SpValue, SpValue)` DIFFs (the bare-pointer identity match `h[t.dup]`,
-`Hash(SpValue, Bool)` membership); the 91-program `key?`/`include?`/`member?`
-family re-ran at HEAD this turn for the record (43 PASS / 10 DIFF / 27 BUILDFAIL
-/ 11 REFUSED), so iteration 714's HARD RULE holds: it lands WITH the
-nil-extension may-nil BINDING model, never before.
+Last updated: 2026-11-23 (**phase n53 -- a callee that concat-s into its
+own Array parameter takes the boxed carrier: 1 BUILDFAIL->PASS, manifest delta
+exactly 1 program, 0 regressions; see the NEXT section at the end.
+The narrative below is phase n50's**).
 
 Previous entry: 2026-11-23 (**ADOPTION -- corpus run `20261123-031454` is the new
 baseline at PASS 2,203 / DIFF 30 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830; 14
@@ -4929,83 +4894,85 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- **phase n52 LANDED**: the nil-extension (gap) model now covers
-  the growth store ON a callee's OWN parameter, so `test_nested_while_shared_header`
-  goes DIFF->PASS. Three pieces, each proven by a discriminating probe first
-  (`experiments/2026-11-23-gap-param-body-store.md`): (a) `cr_callee_param_gap_store`
-  -- a callee whose body stores past the receiver's length (`[4] =`, `[size] =`)
-  through a receiver expression that emits the parameter (`cr_expr_emits_param`)
-  is `cr_scan_gap_params`' missing DIRECT case, and one hop of the same
-  (`grow` -> `pad`) reaches the caller's literal; (b) n51's assumption that a call
-  argument is "retyped from the parameter annotation" is **DISPROVED** -- Crystal
-  1.21 REFINES a `of T` parameter to the ARGUMENT's element type, so the caller's
-  literal must carry `of T?` too: `cr_arg_is_gap_array_param` is a boolean over the
-  ARGUMENT expression (fresh literal, or a local whose only write is one) used at
-  the call site and inside the scan; (c) `cr_callee_param_gap_reads_ok` admits the
-  parameter's scope (a concrete operator on an element read is answered with
-  `.not_nil!` in `cr_emit_arr_read` -- Ruby's NoMethodError and Crystal's
-  NilAssertionError both give empty stdout + exit 1, so assert-or-refuse is the
-  sanctioned choice, and n51's general `cr_gap_read_ok` was measured TOO broad
-  here: it admitted a direct `[x] << x`). Measured trap: adding a LITERAL-argument
-  mark to the scan's `gap_params`/`gap_param_arrays` loop also fed `gap_arrays`
-  through `cr_local_write_is_gap_array`, which suppresses the `.tap` identity
-  spelling and regressed the canary `test_iter_bound_evaluated_once` -- a literal is
-  now marked in the EMITTER only. Manifest delta exactly 2 programs (the target,
-  plus `test_hoisted_store_clears_nil_bit`, which already carried `of T?` and keeps
-  its PASS); a 128-program gap/nil family run reports **128 PASS** with all five
-  gap canaries green.
-  **HEAD expects PASS 2,206 / DIFF 28 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED
-  6,830** (`bash scripts/crystal_agent_gate.sh` -> GATE: green;
-  `crystal_diff_inventory.sh` clean at 30 rows). TWO inventory rows are still owed
-  at the next adoption -- n50's `test_array_nil_bit_after_shift_and_backtrack`
-  (`nil-extension`) and n51's `test_hoisted_store_clears_nil_bit`
-  (`analysis-hoisting`, inventory line 10) -- and the claim line still carries the
-  2,203 adoption `20261123-031454` (n50, n51 and n52 are the 3 emitter commits
-  since it). The FULL backstop is due by 2026-11-28 (last full `20261121-030624`);
-  whichever driver run lands on or after that date is full and the turn that sees
-  it adopts it.
-  NOTE for the next turn: a `bash scripts/agent_loop.sh` process (PID 791228,
-  started Nov 22) is ALIVE, and during n51 AND n52 the two archive files it can
-  rewrite (`.agent-loop/STATE.md`, `docs/internals/crystal-backend.md`) silently
-  reverted to their committed contents mid-turn even though the emitter and
-  manifest kept theirs (the driver also commits a baseline+manifest adoption on its
-  own). If a bookkeeping edit vanishes again, re-apply and commit in the same
-  command, and check `ps -ef | grep agent_loop` before starting the turn. Also: a
-  stale git stat cache can hide `src/codegen_crystal.c` from `git diff --stat` --
-  run `git update-index --refresh` before concluding a change is gone.
+  Status: RUNNING -- **phase n53 LANDED**: `cr_scan_array_concat_boxing` (a
+  pre-pass hooked AFTER `cr_scan_store_box_widening`) boxes a call-site array
+  literal handed to a callee whose body does `into.concat(src)` when the source's
+  EMITTED element kind is the carrier, so `test_array_concat_boxed_numeric_reads`
+  goes BUILDFAIL->PASS (byte-identical to live CRuby 4.0.9). Manifest delta is
+  exactly that one program; a 216-program `concat`/`push`/`unshift`/`insert`/
+  `frozen?`/gap-canary subset moves three ways, all forward (this gain, plus the
+  two gap-model DIFF->PASS steps n51 and n52 already own), **zero regressions**,
+  all seven nil-extension canaries green.
+  THE FACT THAT SHAPED IT -- an array LITERAL is emitted as the boxed carrier by
+  FOUR routes, and a scan that asks only two of them declines silently:
+  (1) `arr_box_lits` (the store/fill/slice/store-box pre-passes), (2)
+  `cr_ret_poly_lit`, (3) the `NK_ArrayNode` arm near 18733,
+  `cr_arg_is_poly_array_param` (a direct argument of an `Array(SpValue)`
+  parameter), and (4) the local DECLARATION arm near 46772 gated on
+  `cr_literal_store_widens` (whose first reason is the analyzer's
+  `LocalVar.poly_array_pin` -- the route this program's `ints = [1, 2, 3]` takes.
+  The ArrayNode arms run in the order poly-argument, gap-argument (`of T?`),
+  carrier, so a source the nil-gap model claims is DELIBERATELY declined by n53:
+  `Array(T?)` is not a carrier `concat` has an overload for. Also: the pre-pass
+  list's order is load-bearing -- a scan that reads `arr_box_lits` must sit after
+  `cr_scan_store_box_widening` (51445).
+  **HEAD expects PASS 2,207 / DIFF 28 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED
+  6,830** (`bash scripts/crystal_agent_gate.sh` -> GATE: green, agree=131
+  refuse=17 diverge=0; `crystal_diff_inventory.sh` clean at 30 rows). TWO
+  inventory rows are still owed at the next adoption -- n50's
+  `test_array_nil_bit_after_shift_and_backtrack` (`nil-extension`) and n51's
+  `test_hoisted_store_clears_nil_bit` (`analysis-hoisting`, inventory line 10) --
+  and the claim line still carries the 2,203 adoption `20261123-031454` (n50,
+  n51, n52 and n53 are the 4 emitter commits since it). The FULL backstop is due
+  by 2026-11-28 (last full `20261121-030624`); whichever driver run lands on or
+  after that date is full and the turn that sees it adopts it.
 
-  Item 1 -- **the BUILDFAIL survey** is the frontier now that the gap rung's
-  members land: `bash scripts/crystal_buildfail_survey.sh
-  .agent-loop/corpus/20261123-031454` over the 94 BUILDFAILs (re-run against the
-  newest run under `.agent-loop/corpus/`) names the largest first-error family;
-  land one bounded rung that moves a cluster (a translation arm, a helper
-  overload, a faithful Ruby error message) or turn the cluster into a named
-  refusal. Gap-model follow-ups, if a survey cluster stalls them: the
-  `a[i] ||= v` growth form, a COMPUTED store index, a growing parameter whose
-  reads escape through an ivar/constant/globals hop, and a helper chain deeper
-  than one hop all stay refused by measurement, not by omission. Keep the gap
-  canaries green: `test/user_eq_on_nil_slot`, `test/or_default_never_nil`,
+  Item 1 -- **the BUILDFAIL survey** is still the frontier: `bash
+  scripts/crystal_buildfail_survey.sh .agent-loop/corpus/<newest>` over the ~93
+  BUILDFAILs names the largest first-error family; land ONE bounded rung that
+  moves a cluster (a translation arm, a helper overload, a faithful Ruby error)
+  or turn it into a named refusal. Two families were measured dead this turn and
+  must not be re-attempted blind: the `sp_box` "cannot box" group is FOUR
+  different value models (class value, `SpRational`, `(Char | String | Nil)`,
+  `Regex`), and the numeric-operator family's 12 members die INSIDE Crystal's
+  stdlib (`enumerable.cr:1865`, `range.cr:280/283/530`, `steppable.cr:76`,
+  `number.cr:233`) over 5 distinct mechanisms. The natural follow-up to n53 is
+  the NILABLE carrier -- `test/array_concat_boxed_into_nilable_number`, whose
+  `into` is a gap-model `Array(Int64?)` and whose concat argument is a boxed
+  value: the gap model plus a `concat` form on `Array(T?)` (probe the Crystal
+  spelling first -- `Array(Int64?)#concat` will not take an `Array(SpValue)`).
+  Gap-model follow-ups, if a survey cluster stalls them: the `a[i] ||= v` growth
+  form, a COMPUTED store index, a growing parameter whose reads escape through an
+  ivar/constant/global hop, and a helper chain deeper than one hop all stay
+  refused by measurement, not by omission. Keep the gap canaries green:
+  `test/user_eq_on_nil_slot`, `test/or_default_never_nil`,
   `test/nil_narrowing_flag_window`, `test/iter_bound_evaluated_once`,
-  `test/array_pad_through_sequence_receiver`, plus n51/n52's
-  `test/hoisted_store_clears_nil_bit` and `test/nested_while_shared_header`; an
-  Array slot that reaches differently-typed call sites stays REFUSED by name (the
-  parked boxed-container model).
-  Still HARD-RULED: `experiments/2026-11-23-boxed-hash-key-p.patch` (the
-  `SpClassName` guard in `cr_hash_key_kind`) lands ONLY with the MAY-NIL BINDING
-  model (a local bound to a boxed read, re-bound to a mutable String; entry
+  `test/array_pad_through_sequence_receiver`, `test/hoisted_store_clears_nil_bit`,
+  `test/nested_while_shared_header`, `test/array_nil_bit_after_shift_and_backtrack`.
+  `test/array_concat_typed_nil_operand` is a DIFF (nil-extension, structural).
+
+  Item 2 -- the frontier's other live buckets, if Item 1 stalls: the `SpValue.raw`
+  "case must be non-exhaustive" build errors, the three `main` singleton-version
+  DIFFs, and the hoisted `__spinel_cg_*` method-version cluster. The parked rungs
+  stay parked and must NOT be touched (boxed container model, emitted-union
+  MEMBER list, class-value / virtual dispatch, `Hash#flatten(-1)`, `Hash#update`
+  block, `method(:m)`, Complex, `test_ruby_version_value`, the `&local`/proc
+  value, rescue-catch spelling, the step/enumerator VALUE model); each has a
+  measured blocker in `.agent-loop/BLOCKERS.md`. Still HARD-RULED:
+  `experiments/2026-11-23-boxed-hash-key-p.patch` (the `SpClassName` guard in
+  `cr_hash_key_kind`) lands ONLY with the MAY-NIL BINDING model (entry
   `test/ivar_recv_before_boxed_index_user_brackets`), never before -- phase n47
-  measured it: it fixes `test_hash_key_p_mutable_string` and opens **8**
-  `Hash(SpValue, SpValue)` DIFFs (the bare-pointer identity match `h[t.dup]`,
-  `Hash(SpValue, Bool)` membership). n50 re-ran the 91-program family at HEAD for
-  the record: 43 PASS / 10 DIFF / 27 BUILDFAIL / 11 REFUSED. `hoisted_arg_keeps_nil` stays out of scope: it needs the parked
-  nil-tolerant-parameter model (885's trade-off).
+  measured 1 fix against **8** new `Hash(SpValue, SpValue)` DIFFs.
 
-  Item 2 -- the frontier's other live buckets, if Item 1 stalls: the
-  `SpValue.raw` "case must be non-exhaustive" build errors, the three `main`
-  singleton-version DIFFs, and the hoisted `__spinel_cg_*` method-version cluster. The
-  parked rungs stay parked and must NOT be touched (boxed container model,
-  emitted-union MEMBER list, class-value / virtual dispatch, `Hash#flatten(-1)`,
-  `Hash#update` block, `method(:m)`, Complex, `test_ruby_version_value`, the
-  `&local`/proc value, rescue-catch spelling, the step/enumerator VALUE model); each
-  has a measured blocker in `.agent-loop/BLOCKERS.md`.
-
+  DRIVER NOTE for the next turn: a `bash scripts/agent_loop.sh` process (PID
+  791228, started Nov 22) is ALIVE and rewrites the two archive files it owns
+  (`.agent-loop/STATE.md`, `docs/internals/crystal-backend.md`) -- during n51,
+  n52 and n53 they reverted to their committed contents MID-TURN while the
+  emitter and manifest kept theirs. Write bookkeeping last and commit it in the
+  SAME command that writes it (`git add -A && git commit`); rewrite the NEXT
+  section by anchoring on a line that IS `## NEXT` (the string also appears
+  inline, and `s.index('## NEXT')` will truncate the archive). Run `git
+  update-index --refresh` before concluding a change is gone (a stale stat cache
+  hides `src/codegen_crystal.c` from `git diff --stat`). A hook inserted into the
+  pre-pass list by `sed` must match the file's 2-space indent, and a helper used
+  ABOVE its definition needs a `static` forward declaration in this file.

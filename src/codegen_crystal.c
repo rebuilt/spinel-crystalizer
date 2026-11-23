@@ -7874,6 +7874,206 @@ static void cr_scan_array_store_boxing(CrGen *g) {
   }
 }
 
+static int cr_arg_is_poly_array_param(CrGen *g, int id);
+static int cr_arg_is_gap_array_param(CrGen *g, int id);
+
+/* The element a fresh literal read selects: `<literal>[i]`, `<literal>.first`,
+   `.last` or `.shift` -- the spelling the emitter folds to the element itself.
+   -1 when the read is not that shape. */
+static int cr_call_selected_elem(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return -1;
+  if (nt_ref(g->nt, id, "block") >= 0) return -1;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_ArrayNode) return -1;
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  const char *nm = nt_str(g->nt, id, "name");
+  int n = 0;
+  const int *els = nt_arr(g->nt, recv, "elements", &n);
+  if (n <= 0 || !els) return -1;
+  if (nm && !strcmp(nm, "first")) return els[0];
+  if (nm && (!strcmp(nm, "last") || !strcmp(nm, "shift"))) return els[n - 1];
+  if (nm && !strcmp(nm, "[]") && argc == 1 &&
+      nt_kind(g->nt, argv[0]) == NK_IntegerNode) {
+    long long i = nt_int(g->nt, argv[0], "value", -1);
+    if (i < 0 || i >= n) return -1;
+    return els[(int)i];
+  }
+  return -1;
+}
+
+/* Every use the boxed carrier may spell for a parameter a `concat` widens: the
+   concat itself and the other grow-the-array mutators, or the value the method's
+   tail hands back (a caller's print renders the whole array, SpValue elements
+   included). An index read, a size or an arithmetic use would see the SpValue
+   the carrier holds, so the widening is declined for that parameter -- a missed
+   gain, never a regression. */
+static int cr_concat_carrier_uses_ok(CrGen *g, Scope *callee, const char *pn) {
+  int tail = cr_tail_stmt(g, callee->body);
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableReadNode) continue;
+    if (comp_scope_of(g->c, x) != callee) continue;
+    const char *n = nt_str(g->nt, x, "name");
+    if (!n || !sp_streq(n, pn)) continue;
+    if (x == tail) continue;
+    int p = g->parent ? g->parent[x] : -1;
+    if (p >= 0 && nt_kind(g->nt, p) == NK_CallNode &&
+        nt_ref(g->nt, p, "receiver") == x) {
+      const char *cn = nt_str(g->nt, p, "name");
+      if (cn && (sp_streq(cn, "concat") || sp_streq(cn, "push") ||
+                 sp_streq(cn, "append") || sp_streq(cn, "<<") ||
+                 sp_streq(cn, "pop") || sp_streq(cn, "shift") ||
+                 sp_streq(cn, "unshift") || sp_streq(cn, "prepend")))
+        continue;
+      return 0;
+    }
+    int ok = 0;
+    for (int d = p, k = 0; d >= 0 && k < 4; d = g->parent[d], k++) {
+      if (nt_kind(g->nt, d) != NK_CallNode) continue;
+      const char *cn = nt_str(g->nt, d, "name");
+      if (cn && (sp_streq(cn, "p") || sp_streq(cn, "pp") ||
+                 sp_streq(cn, "puts") || sp_streq(cn, "print"))) {
+        ok = 1;
+        break;
+      }
+    }
+    if (!ok) return 0;
+  }
+  return 1;
+}
+
+/* Ruby grows a container IN PLACE: `a.concat(b)` where `b` holds values the
+   receiver's elements cannot hold widens `a` itself, while Crystal's
+   `Array(T)#concat` takes `Array(T)` and stops the build inside `array.cr`'s
+   `copy_from`. The receiver's only spellable widening is the boxed carrier, and
+   a parameter follows the CALL SITE's spelling, so a literal the pre-pass owns
+   joins `arr_box_lits` exactly as a stored element's does (see
+   cr_scan_array_store_boxing). Gated on the parameter's other uses being ones
+   the carrier spells, and on the source's EMITTED element kind -- a literal the
+   analyzer already wants boxed holds SpValues whatever its elements look like
+   (`ints = [1, 2, 3]` beside `ints[1] = nil`). */
+static void cr_scan_array_concat_boxing(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    if (nt_ref(nt, id, "block") >= 0) continue;
+    int argc = 0;
+    const int *argv = call_args(nt, id, &argc);
+    if (argc <= 0 || !argv) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm) continue;
+    int recv = nt_ref(nt, id, "receiver");
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!callee || !callee->pnames || callee->body < 0) continue;
+    for (int x = 0; x < nt->count; x++) {
+      if (nt_kind(nt, x) != NK_CallNode) continue;
+      if (comp_scope_of(g->c, x) != callee) continue;
+      const char *cn = nt_str(nt, x, "name");
+      if (!cn || !sp_streq(cn, "concat")) continue;
+      if (nt_ref(nt, x, "block") >= 0) continue;
+      int sargc = 0;
+      const int *sargv = call_args(nt, x, &sargc);
+      if (sargc != 1 || !sargv) continue;
+      int sr = cr_seq_value(g, nt_ref(nt, x, "receiver"));
+      if (sr < 0 || nt_kind(nt, sr) != NK_LocalVariableReadNode) continue;
+      const char *rn = nt_str(nt, sr, "name");
+      if (!rn) continue;
+      int pi = -1;
+      for (int j = 0; j < callee->nparams; j++)
+        if (callee->pnames[j] && sp_streq(callee->pnames[j], rn)) {
+          pi = j;
+          break;
+        }
+      if (pi < 0 || pi >= argc) continue;
+      int lit = cr_seq_value(g, argv[pi]);
+      if (lit < 0 || nt_kind(nt, lit) != NK_ArrayNode) continue;
+      int en = 0;
+      const int *els = nt_arr(nt, lit, "elements", &en);
+      if (en <= 0 || en > 64) continue;
+      /* A splat's element kind is not knowable here, and a mutable-String
+         element carries a shared handle the box would copy. */
+      int skip = 0;
+      for (int i = 0; i < en; i++)
+        if (nt_kind(nt, els[i]) == NK_SplatNode ||
+            (nt_kind(nt, els[i]) == NK_StringNode &&
+             cr_value_is_spstr(g, els[i])))
+          skip = 1;
+      if (skip) continue;
+      char lk[24];
+      snprintf(lk, sizeof lk, "n%d", lit);
+      if (nameset_has(&g->arr_box_lits, lk)) continue;   /* already widened */
+      /* The concatenated source AT THIS SITE: follow the callee's parameter
+         name back to the argument this site passes, then through the local
+         bindings and fresh-literal reads that carry it. A String or any other
+         non-array source is Ruby's TypeError, which this arm does not claim. */
+      int src = cr_seq_value(g, sargv[0]);
+      if (nt_kind(nt, src) == NK_LocalVariableReadNode) {
+        const char *qn = nt_str(nt, src, "name");
+        for (int j = 0; j < callee->nparams; j++)
+          if (qn && callee->pnames[j] && sp_streq(callee->pnames[j], qn) &&
+              j < argc) {
+            src = cr_seq_value(g, argv[j]);
+            break;
+          }
+      }
+      const char *src_name = NULL;   /* the local that holds the source */
+      for (int h = 0; h < 6 && src >= 0; h++) {
+        int nxt = -1;
+        if (nt_kind(nt, src) == NK_LocalVariableReadNode) {
+          nxt = cr_local_single_write_value(g, src);
+          if (nxt >= 0) src_name = nt_str(nt, src, "name");
+        } else {
+          nxt = cr_call_selected_elem(g, src);
+        }
+        if (nxt < 0) break;
+        src = cr_seq_value(g, nxt);
+      }
+      if (src < 0) continue;
+      char sk[24];
+      snprintf(sk, sizeof sk, "n%d", src);
+      /* The source's EMITTED element kind, which is what the callee's parameter
+         is instantiated from: the pre-pass registrations, the method-value
+         widening, or the argument arm the emitter itself takes for a literal
+         handed to an `Array(SpValue)` parameter. The nil-gap arm spells the same
+         literal `of T?` -- a carrier this concat cannot take -- so it declines. */
+      int src_boxed =
+          nt_kind(nt, src) == NK_ArrayNode && !cr_arg_is_gap_array_param(g, src) &&
+          (nameset_has(&g->arr_box_lits, sk) || cr_ret_poly_lit(g, src) ||
+           cr_arg_is_poly_array_param(g, src) ||
+           (src_name && cr_literal_store_widens(g, src, src_name, src)));
+      TyKind st = comp_ntype(g->c, src);
+      Buf sb;
+      memset(&sb, 0, sizeof sb);
+      if (src_boxed || st == TY_POLY_ARRAY) {
+        buf_puts(&sb, "SpValue");                 /* the boxed carrier */
+      } else if (nt_kind(nt, src) == NK_ArrayNode) {
+        int sn = 0;
+        const int *sels = nt_arr(nt, src, "elements", &sn);
+        if (sn <= 0 || !sels || nt_kind(nt, sels[0]) == NK_SplatNode ||
+            nt_kind(nt, sels[0]) == NK_NilNode)
+          continue;
+        if (!cr_map_type(g, comp_ntype(g->c, sels[0]), &sb)) continue;
+      } else {
+        continue;
+      }
+      int matches = 0;
+      for (int i = 0; i < en && !matches; i++) {
+        Buf eb;
+        memset(&eb, 0, sizeof eb);
+        if (cr_map_type(g, comp_ntype(g->c, els[i]), &eb) && eb.p && sb.p &&
+            strcmp(eb.p, sb.p) == 0)
+          matches = 1;
+        free(eb.p);
+      }
+      free(sb.p);
+      if (matches) continue;
+      if (!cr_concat_carrier_uses_ok(g, callee, rn)) continue;
+      nameset_add_copy(&g->arr_box_lits, lk);
+    }
+  }
+}
+
 static void cr_scan_gap_ivars(CrGen *g) {
   const NodeTable *nt = g->nt;
   const int *par = g->parent;
@@ -51252,9 +51452,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_hash_elem_key_boxing(&g);
   cr_scan_hash_store_boxing(&g);
   cr_scan_array_store_boxing(&g);
+  cr_scan_array_concat_boxing(&g);
   cr_scan_fill_boxing(&g);
   cr_scan_slice_boxing(&g);
   cr_scan_store_box_widening(&g);
+  cr_scan_array_concat_boxing(&g);
   cr_scan_proc_literals(&g);
   cr_scan_self_hold_arrays(&g);
   cr_scan_callee_store_widening(&g);
