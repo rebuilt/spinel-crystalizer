@@ -27217,3 +27217,55 @@ emitted-union member (`test_issue_2934`) and the step/enumerator value model
 REFUSED 6,830**: the 20-program set is the union of every emission change since the
 adoption, so the derivation is closed and its five classes sum to the corpus's
 9,159. See `experiments/2026-11-22-rational-div-round-truncate.md`.
+
+## Phase n42 (2026-11-22): `Rational#step` as a materialized sequence (+1 PASS)
+
+`test_rational_step` failed on `undefined method 'step' for SpRational`, and the
+handoff's warning that Ruby removed `Rational#step` is wrong for this oracle:
+CRuby 4.0.9 answers `Numeric#step` on a Rational with the exact walk — start,
+start + n, start + 2n while the bound holds. Every blockless use in the test is
+an immediate `.to_a`/`.map`, so the emitted value is an `Array(SpRational)` built
+EAGERLY, which lets the machinery that already exists for array literals drive
+it (`cr_emit_iter_dispatch`, the auto-splat row, `next`/`peek`/`rewind`). A
+stored or lazy value was rejected on purpose: iteration 767's `SpStep0` and 900's
+`sp_arr_fill` both show that a stored value wants the parked VALUE model, and the
+test's tenth value `(19/2)` and its `1/3`-step row make a wrong order print at
+once.
+
+Three measurements shaped the rung. The walk's DIRECTION is the step's sign, not
+the limit's (`Rational(5,2).step(1, -1)` answers `(5/2) (3/2) (1/2)`), and an
+explicit nil STEP is Ruby's default `1` — only a nil LIMIT is endless. Every
+bound and step is normalized into the value first, through `sp_rat_i`, so each
+comparison and addition is the struct's own operator; that also fixes an
+evaluation-order bug the naive spelling has, because reading `<recv>` once into
+the walk and again into the bound reads a method-call receiver twice. And a block
+in VALUE position answers the RECEIVER, where Crystal's `each` answers `Nil`, so
+that spelling is `(__sprstN = recv; __sprstN.tap { |b| sp_rat_step(…).each do …
+end })`. Four shapes stay NAMED refusals rather than wrong answers: the endless
+step (it cannot be materialized), a FLOAT bound (Ruby answers Float values, the
+emitted walk answers Rationals — measured `[0.5, 1.5, 2.5]`), an operand the
+value cannot add, and a block that can `break` (Ruby answers the break value out
+of the call).
+
+The helper is emitted only when `uses_rat_step` is set, inside the
+`uses_rational`-gated struct, so the manifest delta is exactly **one program**
+and the unconditional prelude — and the other 2,309 emitted programs — do not
+move. The hand-patched emission was built and RUN byte-identical to CRuby before
+the C change, and the emitted file after it is byte-identical again. The
+no-regression proof is the closed set of emission changes since the adoption: the
+manifest diff against `8e8b4bc95` names exactly **20 programs** (n38–n42
+together) and all 20 were run through the corpus harness, giving **8
+BUILDFAIL→PASS** (`test_issue_3159`, `test_issue_3233`,
+`test_kernel_rational_string_zerodenom`, `test_poly_rational_arithmetic`,
+`test_rational_div_family`, `test_rational_step`, `test_rational_to_i_from_sum`,
+`test_typed_array_include_reopened_eq`) with **0 PASS regressions**, no new DIFF
+and no REFUSED moved. The four BUILDFAILs still in that set are parked models,
+each unchanged: the boxed container (`test_coerce_factory_and_explicit_call`),
+the step/enumerator value (`test_int_step_rational`, still inside Crystal's own
+`steppable.cr:76`), the emitted-union member (`test_issue_2934`) and the Complex
+value model (`test_nilclass_bool_ops_conversions`). Gate green (`agree=130
+refuse=17 diverge=0`, inventory clean at 34 rows, 2,329 emitted / 6,830 refused).
+HEAD measures **PASS 2,197 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED
+6,830**; the ledger still measures the adoption, since no corpus run was taken.
+The `rational` cluster is now exhausted — every program it reached is PASS or one
+of the parked models. See `experiments/2026-11-22-rational-step-sequence.md`.

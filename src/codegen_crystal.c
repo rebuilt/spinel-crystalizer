@@ -650,6 +650,8 @@ typedef struct {
                            through sp_step1/sp_step2. */
   int uses_step_iter;   /* a step in a lazy context (block form or a local later
                            `.next`ed) went through sp_step1_i/sp_step2_i. */
+  int uses_rat_step;    /* a `step` on the emitted Rational walked sp_rat_step,
+                           the materialized sequence of exact values. */
   int uses_key_error_key; /* a one-argument Hash#fetch was emitted through
                              sp_hash_fetch, which carries Ruby's KeyError#key;
                              the KeyError reopen is appended only then. */
@@ -30848,6 +30850,30 @@ static int cr_open_flags_fold(CrGen *g, int node, long long *out, int depth) {
   return 0;
 }
 
+/* One `step` bound as the emitted Rational: a bound of the value's own kind IS
+   it, an Integer is lifted by the gated constructor, and the omitted STEP is
+   Ruby's default of 1. */
+static void cr_emit_rat_bound(CrGen *g, int nd, Buf *b) {
+  if (nd < 0) { buf_puts(b, "sp_rat_i(1_i64)"); return; }
+  if (comp_ntype(g->c, nd) == TY_RATIONAL) { cr_emit_expr(g, nd, b); return; }
+  buf_puts(b, "sp_rat_i(");
+  cr_emit_expr(g, nd, b);
+  buf_puts(b, ")");
+}
+
+/* The materialized Rational step sequence, over the receiver expression `rv`
+   when the caller has already bound it and once fewer arguments. */
+static void cr_emit_rat_step(CrGen *g, const char *rv, int recv, int lim,
+                             int by, Buf *b) {
+  buf_puts(b, "sp_rat_step(");
+  if (rv) buf_puts(b, rv); else cr_emit_recv(g, recv, b);
+  buf_puts(b, ", ");
+  cr_emit_rat_bound(g, lim, b);
+  buf_puts(b, ", ");
+  cr_emit_rat_bound(g, by, b);
+  buf_puts(b, ")");
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
@@ -30872,6 +30898,79 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                               "emitted Rational implements the two-operand "
                               "operators only)");
     buf_puts(b, "nil");
+    return 1;
+  }
+  /* Ruby's Numeric#step on a Rational receiver walks the EXACT sequence: it
+     yields `r`, `r + by`, `r + 2*by`, … while the walk has not passed LIMIT --
+     the direction follows the STEP's sign, so a negative step descends --
+     answers the RECEIVER when a block is given, and raises `ArgumentError:
+     step can't be 0` before yielding anything (all measured on this oracle,
+     CRuby 4.0.9, which does answer Numeric#step for a Rational). The emitted
+     SpRational defines no `step`, so the walk runs here as a bounded, EAGER
+     materialization the Array machinery then drives: `to_a`, `map`, `each` and
+     a stored value's next/peek/rewind all answer an Array's, which is exactly
+     Ruby's sequence. Both bounds are normalized into the value's own kind, so
+     the forms that change the element type or never end stay NAMED refusals: a
+     FLOAT bound (Ruby answers Float values there), a nil limit (Ruby's endless
+     sequence), a bound the walk cannot add or compare, and a block that can
+     BREAK -- Ruby answers the break value out of the call, which an `each` over
+     a materialized Array cannot reproduce. */
+  if (recv >= 0 && comp_ntype(g->c, recv) == TY_RATIONAL &&
+      sp_streq(name, "step") && argc <= 2) {
+    int lim = argc >= 1 ? argv[0] : -1;
+    int by = argc == 2 ? argv[1] : -1;
+    /* An EXPLICIT nil step is Ruby's default of 1 (only a nil LIMIT is the
+       endless form), so the walk drops it the same way the omitted one is. */
+    if (by >= 0 && nt_kind(g->nt, by) == NK_NilNode) by = -1;
+    TyKind lt = lim < 0 ? TY_UNKNOWN : comp_ntype(g->c, lim);
+    TyKind bt = by < 0 ? TY_INT : comp_ntype(g->c, by);
+    const char *bad = NULL;
+    if (lt != TY_INT && lt != TY_RATIONAL)
+      bad = (lim < 0 || nt_kind(g->nt, lim) == NK_NilNode)
+                ? "an endless Rational#step (the sequence never ends, so it "
+                  "cannot be materialized)"
+                : lt == TY_FLOAT
+                    ? "a Rational#step with a FLOAT bound (Ruby answers Float "
+                      "values there, the emitted walk answers Rationals)"
+                    : "a Rational#step bound the emitted Rational cannot "
+                      "compare (only an Integer or a Rational bound walks the "
+                      "exact sequence)";
+    else if (bt != TY_INT && bt != TY_RATIONAL)
+      bad = "a Rational#step operand the emitted Rational cannot add (only an "
+            "Integer or a Rational step walks the exact sequence)";
+    else if (block >= 0 && cr_subtree_has_kind(g, block, NK_BreakNode))
+      bad = "a Rational#step block that can break (Ruby answers the break "
+            "value out of the call)";
+    if (bad) {
+      cr_mark_unsupported(g, id, bad);
+      buf_puts(b, "nil");
+      return 1;
+    }
+    g->uses_rational = 1;
+    g->uses_rat_step = 1;
+    if (block < 0) {
+      cr_emit_rat_step(g, NULL, recv, lim, by, b);
+      return 1;
+    }
+    /* Ruby's block form answers the RECEIVER (Crystal's each answers nil), so a
+       call in value position binds it once and answers it through `tap` -- only
+       for a block that cannot break, which the gate above already proved. */
+    if (g->cur_ctx.value != 1) {
+      cr_emit_rat_step(g, NULL, recv, lim, by, b);
+      buf_puts(b, ".each");
+      cr_emit_block(b, g, block, 0, recv, "step");
+      return 1;
+    }
+    char ta[48], tb[48];
+    snprintf(ta, sizeof ta, "__sprst%d", g->tmp_seq++);
+    snprintf(tb, sizeof tb, "__sprst%d_b", g->tmp_seq++);
+    buf_printf(b, "(%s = ", ta);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\n%s.tap { |%s| ", ta, tb);
+    cr_emit_rat_step(g, tb, -1, lim, by, b);
+    buf_puts(b, ".each");
+    cr_emit_block(b, g, block, 0, recv, "step");
+    buf_puts(b, " })");
     return 1;
   }
   /* A String transform READ on a receiver the emitter spells as a scalar|String
@@ -58981,6 +59080,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "    op == \">\" ? c == 1 : c >= 0\n"
       "  end\n"
       "end\n\n");
+    /* Ruby's Numeric#step on a Rational, as the exact sequence it is: the walk
+       starts at the receiver and adds the step while it has not passed the
+       bound, whose DIRECTION follows the step's sign (a negative step descends,
+       and a positive one whose bound is behind the start yields nothing). A
+       zero step raises before anything is yielded, as Ruby's does. The walk is
+       bounded by the caller's gate (an endless or Float-bounded step is refused
+       by name), so materializing it answers Ruby's sequence in order. */
+    if (g.uses_rat_step) buf_puts(&b,
+      "def sp_rat_step(a : SpRational, lim : SpRational, by : SpRational) : Array(SpRational)\n"
+      "  raise ArgumentError.new(\"step can't be 0\") if by.zero?\n"
+      "  list = [] of SpRational\n"
+      "  x = a\n"
+      "  while by < 0 ? x >= lim : x <= lim\n"
+      "    list << x\n"
+      "    x = x + by\n"
+      "  end\n"
+      "  list\n"
+      "end\n");
   }
 
   cr_prelude_puts_recv_name(&g, &b, g.uses_time_surface,
