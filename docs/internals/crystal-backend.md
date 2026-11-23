@@ -28069,3 +28069,57 @@ parse error, and `self.with { }` parses only inside a class body ("there's no se
 in this scope" at top level). Renaming the emitted method and its call sites makes
 the program **byte-identical to CRuby**, so an emitted-name rename for a Crystal
 keyword is its last seam and the next item.
+
+### Phase n60 (iteration 27, 2026-11-23): a top-level method whose Ruby name is a
+### Crystal KEYWORD is emitted under a private spelling (+1 PASS)
+
+`with` is not a Ruby keyword but it IS a Crystal one — `with expr yield … end` —
+so a bare `with()` is not a call at all to Crystal's parser. Four minimal
+programs fix what exactly is uncallable
+(`experiments/2026-11-23-with-keyword-rename.md`):
+
+```crystal
+def with(x); x + 1; end
+p with(1)              # Error: expecting identifier 'yield', not 'NEWLINE'
+class C
+  def with(x); x; end
+  def m; with(1); end  # Error: the SAME, inside a class that defines it
+  def n; self.with(1); end   # parses
+end
+p C.new.with(1)        # parses
+p self.with(1)         # Error: there's no self in this scope   (top level)
+```
+
+so the bare spelling is a syntax error in EVERY scope, `self.` is available only
+where a self exists, and a RENAMED top-level def is callable bare from anywhere,
+a class body included. Ruby reaches a top-level `def` — Object's private method —
+from every bare call site, including the top level, so that is the declaration
+the rung renames:
+
+- `cr_bare_keyword_name` is the measured list, `with` → `sp_rb_with`. Only names
+  proven uncallable bare belong there: `select` already has its own arm (a
+  channel keyword, spelled `self.` inside a class, iteration 663) and `record`
+  its own refusal (a macro that wins at the call site, iteration 526).
+- `cr_scope_name` applies it for a TOP-LEVEL scope only (`class_id < 0`, the test
+  `MACROS8` uses). A method of the name on a program class keeps it: `recv.with`
+  parses, and renaming a class method would have to reach every name table that
+  spells the emitted method (`sp_box_send`, `sp_respond_any`, `define_method`)
+  for no measured gain.
+- `cr_translate_name` routes the BARE call to the same spelling when a top-level
+  def carries the name and neither the enclosing class chain nor the
+  instance_eval rebinding answers it — those reach a class method whose def kept
+  the plain name, and cr_emit_call spells the rebinding with a receiver temp.
+
+The emission delta is exactly one program and the 15 programs that mention a
+`with` def or call re-run as **1 PASS / 14 REFUSED**:
+`test_ctor_block_return_spliced_caller` BUILDFAIL→PASS, byte-identical to CRuby,
+the 14 others refused at their own first obstacle, so no exposure. Full gate
+green (agree=131 refuse=17 diverge=0, inventory 27 rows).
+
+Measured as the next item, not landed here: an UNRESOLVED constant read is
+emitted as the constant, so `h = -> { NoSuchConst }` is `undefined constant
+NoSuchConst`. Hand-patching that one line to
+`raise NameError.new("uninitialized constant NoSuchConst")` — the text the
+`const_get` helper `cr_emit_const_missing` already builds — makes
+`test_proc_unknown_tail_raise` build and print **byte-identical to CRuby**
+(`NoMethodError`, `NameError`, `done`), so the NameError raise is its last seam.

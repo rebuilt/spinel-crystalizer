@@ -15761,6 +15761,34 @@ static TyKind cr_recv_ty(CrGen *g, int recv) {
   return comp_ntype(g->c, recv);
 }
 
+/* The Crystal spelling of a Ruby method name Crystal cannot PARSE at a bare
+   call site, or NULL when the name parses there. `with` is Crystal's
+   `with expr yield … end` keyword: a bare `with()` -- parenthesized or not, with
+   a brace or a `do` block -- is a syntax error in EVERY scope, a class body that
+   defines its own `with` included, and the `self.with` that does parse needs a
+   self the top level does not have (each measured,
+   experiments/2026-11-23-with-keyword-rename.md). Ruby reaches a top-level `def`
+   from every bare call site as Object's private method, so that def is emitted
+   under this spelling (cr_scope_name) and the bare calls that resolve to it
+   follow. Only names MEASURED uncallable bare belong here: `select` has its own
+   arm in cr_emit_call, `record` its own refusal. */
+static const char *cr_bare_keyword_name(const char *n) {
+  if (n && sp_streq(n, "with")) return "sp_rb_with";
+  return NULL;
+}
+
+/* True when the program declares a TOP-LEVEL method of the name -- Ruby's
+   private Object method (or main's singleton), which is what a bare call
+   reaches where no enclosing class answers the name. */
+static int cr_toplevel_def_named(CrGen *g, const char *n) {
+  if (!n) return 0;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->class_id < 0 && sc->name && sp_streq(sc->name, n)) return 1;
+  }
+  return 0;
+}
+
 static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) {
   /* Ruby's Integer#magnitude and Float#magnitude are #abs (the same method);
      Crystal spells only abs. A user class's own magnitude keeps its name. */
@@ -16080,6 +16108,23 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
     if (!ms) ms = cr_callee_scope_of_node(g, n, id);
     if (ms && ms->main_n > 0)
       return main_ctx ? cr_scope_name(ms) : n;   /* elsewhere: Object's method */
+  }
+  /* A BARE call of a name Crystal cannot parse bare (`with`, its
+     `with … yield … end` keyword) is a syntax error wherever it is written, so
+     it takes the private spelling of the TOP-LEVEL def Ruby resolves it to. A
+     class whose own chain answers the name keeps the plain spelling: Ruby
+     reaches THAT method, whose def is not renamed, and cr_emit_call spells an
+     instance_eval rebinding with a receiver temp, which parses. */
+  if (recv < 0 && id >= 0 && cr_bare_keyword_name(n) &&
+      cr_toplevel_def_named(g, n)) {
+    Scope *bcur = comp_scope_of(g->c, id);
+    int own = bcur && bcur->class_id >= 0 &&
+              (bcur->is_cmethod
+                   ? comp_cmethod_in_chain(g->c, bcur->class_id, n, NULL)
+                   : comp_method_in_chain(g->c, bcur->class_id, n, NULL)) >= 0;
+    int rbound = g->self_subst && g->self_subst_class >= 0 &&
+                 comp_method_in_chain(g->c, g->self_subst_class, n, NULL) >= 0;
+    if (!own && !rbound) return cr_bare_keyword_name(n);
   }
   return n;
 }
@@ -18109,14 +18154,19 @@ static const char *cr_def_name(const char *name) {
    spellings. Every other scope keeps the plain name. */
 static const char *cr_scope_name(Scope *s) {
   if (!s) return "";
+  /* A TOP-LEVEL method whose name Crystal cannot parse at a bare call site is
+     emitted under its private spelling: the bare call Ruby writes is a syntax
+     error there, and no `self` exists to qualify it with. */
+  const char *kw = s->class_id < 0 ? cr_bare_keyword_name(s->name) : NULL;
   if (s->main_n > 0) {
     static char bufs[4][256];
     static int turn;
     char *out = bufs[turn++ & 3];
-    snprintf(out, sizeof bufs[0], "%s__main%d", cr_def_name(s->name), s->main_n);
+    snprintf(out, sizeof bufs[0], "%s__main%d", kw ? kw : cr_def_name(s->name),
+             s->main_n);
     return out;
   }
-  return cr_def_name(s->name);
+  return kw ? kw : cr_def_name(s->name);
 }
 
 /* True when the program defines an instance method named `name` anywhere.

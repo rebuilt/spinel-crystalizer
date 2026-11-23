@@ -2,7 +2,23 @@
 
 claim: pass=2214 diff=27 exitdiff=2 buildfail=86 refused=6830 measured=20261123-135349
 
-Last updated: 2026-11-23 (**ADOPTION -- corpus run `20261123-135349` is the new
+Last updated: 2026-11-23 (**phase n60 -- a top-level method whose Ruby name is a
+Crystal KEYWORD is emitted under a private spelling: `with` is Crystal's
+`with … yield … end` keyword, so a bare `with()` is a SYNTAX error in every scope
+(measured: even inside a class that defines its own `with`), `self.with` parses only
+where a self exists, and a renamed top-level def is callable bare from anywhere.
+`cr_bare_keyword_name` (the def site, top-level scopes only, via `cr_scope_name`) plus
+the bare-call arm of `cr_translate_name` give `sp_rb_with`; a method of the name on a
+program class keeps its name because `recv.with` already parses. That is 1
+BUILDFAIL->PASS (`test_ctor_block_return_spliced_caller`, byte-identical to CRuby) with
+the manifest delta EXACTLY that program, and the 15 programs that mention a `with` def
+or call re-run 1 PASS / 14 REFUSED -- no exposure. Full gate green (agree=131
+refuse=17 diverge=0, inventory 27 rows). HEAD reads **PASS 2,215 / DIFF 27 / EXITDIFF 2
+/ BUILDFAIL 85 / REFUSED 6,830 expected**; the claim line stays at the measured run
+`20261123-135349` (1 emitter commit since). See
+experiments/2026-11-23-with-keyword-rename.md**).
+
+Previous entry: 2026-11-23 (**ADOPTION -- corpus run `20261123-135349` is the new
 baseline at PASS 2,214 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 86 / REFUSED 6,830; 11
 status rows moved, 0 PASS regressions, no emitter change in this commit**). The
 run's `provenance.tsv` says `kind=delta head=15c1217d4 dirty=0`, and it
@@ -4922,55 +4938,49 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- **iteration 26 was an ADOPTION turn: corpus run
-  `20261123-135349` is the new baseline at PASS 2,214 / DIFF 27 / EXITDIFF 2 /
-  BUILDFAIL 86 / REFUSED 6,830**, 11 status rows moved, 0 PASS regressions, no
-  emitter change. The three stale inventory rows (n50/n51/n52's DIFF->PASS
-  canaries) are dropped; the inventory is clean at 27 rows and
-  `crystal_status.sh --check` is green with 0 emitter commits since the measured
-  run. HEAD equals the adopted run.
+  Status: RUNNING -- **iteration 27 (phase n60) landed the keyword-name
+  rename**: a TOP-LEVEL `def with` and every bare call that resolves to it are
+  emitted as `sp_rb_with` (`cr_bare_keyword_name` + `cr_toplevel_def_named`,
+  consulted by `cr_scope_name` and `cr_translate_name`; a CLASS method of that
+  name keeps its Ruby spelling because `recv.with` parses and the rename would
+  have to reach every method-name table).
+  `test/ctor_block_return_spliced_caller.rb` BUILDFAIL->PASS, byte-identical to
+  CRuby. Gate green (agree=131 refuse=17 diverge=0), inventory clean at 27 rows,
+  emission-manifest delta exactly one program, no exposure over the 15-program
+  `with` subset. HEAD therefore expects **PASS 2,215 / DIFF 27 / EXITDIFF 2 /
+  BUILDFAIL 85 / REFUSED 6,830**; the next adoption must come from a run taken
+  at or after this commit (the adopted `20261123-135349` predates it).
 
-  **Chosen item for the next turn: the emitted-name rename for a method whose
-  Ruby name is a Crystal KEYWORD (`with`).**
-  `test/ctor_block_return_spliced_caller.rb` (BUILDFAIL) dies on a *syntax*
-  error, not a type error:
-
-  ```
-  1942 | p((with() do |b__bp5|
-                        ^
-  Error: expecting identifier 'yield', not 'do'
-  ```
-
-  MEASURED (experiments/2026-11-23-adoption-20261123-135349.md): Crystal has a
-  `with … yield … end` keyword, so **every** bare `with() { }` / `with() do … end`
-  is a parse error, parenthesized or not, brace or `do`; `self.with() { }` parses
-  inside a `class` body but is refused at top level and inside a top-level `def`
-  ("there's no self in this scope"), and a `def with(&)` header itself is fine.
-  Hand-patching the emitted `.cr` to rename the def and its call sites
-  (`with` -> `sp_rb_with`) makes the program BUILD and print **byte-identical to
-  CRuby** -- so the rename is its LAST seam: worth **+1 PASS**. The rung is an
-  emitted-name map for the method's declaration plus every BARE call site (the
-  `recv.x` form already works; `send(:with)`, `method(:with)`, `respond_to?(:with)`
-  and `define_method` keep their existing paths and the facts tables), most likely
-  keyed on a small keyword list read where a def name is emitted and where a bare
-  call name is emitted. READ FIRST: the only name lists today are the two "record"
-  refusal sites (`src/codegen_crystal.c:47977` `MACROS8`, `:50790` `MACROS9`,
-  iteration 526's refusal of a top-level Crystal-macro name) -- decide
-  rename-vs-refuse against them, and prefer renaming ONLY the names measured to be
-  uncallable bare. `with` is the only Ruby-legal, Prism-parsed name the corpus
-  actually hits today; the other `with` users (`block_forward_value_class`,
-  `instance_eval_trampoline`, `issue_3226`, `empty_array_literal_splat_push`,
-  `dup_in_base_method_subclass`) are REFUSED at other seams, so a REFUSED->BUILDFAIL
-  exposure there is expected and must be recorded, not chased.
+  **Chosen item for the next turn: Ruby's NameError for an UNRESOLVED constant
+  read in a value position.** `test/proc_unknown_tail_raise.rb` (BUILDFAIL)
+  emits the lambda body `-> { NoSuchConst }` as the bare constant, which Crystal
+  rejects with `undefined constant NoSuchConst`; Ruby raises `NameError:
+  uninitialized constant NoSuchConst` and the program prints `NoMethodError`,
+  `NameError`, `done`. MEASURED: hand-patching that one emitted line to
+  `raise NameError.new("uninitialized constant NoSuchConst")` builds and prints
+  byte-identical to CRuby (`/tmp/opencode/exp/next/pur1.cr`, this turn).
+  Cheapest form: in the `NK_ConstantReadNode` arm, a read that resolves to
+  neither a program nor a builtin constant emits that raise (Ruby's text names
+  the constant as written, minus a leading `::`) instead of the bare name,
+  gated on the program having no `const_missing` (its own hook keeps priority --
+  `cr_emit_const_missing`, ~`src/codegen_crystal.c:30759`, already spells the
+  raise and its shape). Do not disturb the class-value fold (n50's
+  `test_class_in_collection`), `cr_const_visible`, or the hoisted-constant and
+  compact-path arms (n58/n60).
 
   NAMED ALTERNATIVES, all measured BUILDFAIL singletons at this HEAD, each with
   its first error (union-member dispatches, n58's shape -- but each needs the
   "is the union arm its LAST seam?" probe first, which just killed two items):
   `test_poly_call_unanswered_unrelated_class` (`build` on `(Array(Item) | Rel)`
   at `p show(owner.comments().build())`), `test_anon_superclass_user_reflection_method`
-  (`ancestors` on `(Mod | String | Nil)` at `m.superclass().ancestors()`), and
-  `test_hash_chunk_pair_params` (`even?` on `(Int64 | Symbol)` at `kv[1].even?` --
-  a destructured poly-Hash PAIR, a different root).
+  (`ancestors` on `(Mod | String | Nil)` at `m.superclass().ancestors()`) -- both
+  need the emitted-union MEMBER LIST (`src/compiler.h` exposes no union-member
+  API, so no gate can be built), and
+  `test_hash_chunk_pair_params` (a destructured poly-Hash PAIR, a different root;
+  measured THIS turn to need TWO rungs: the cast `kv[1].as(Int64)` clears its
+  first error, then `[1,[2,3],4].slice_before { |a,b| }` raises Crystal's "wrong
+  number of block parameters (given 2, expected 1)" -- Ruby AUTO-SPLATS the
+  element, so this is the parked auto-splat-for-a-union receiver rung).
 
   MEASURED AND BLOCKED, do NOT re-attempt alone: **n59's splat row.**
   `test_splat_gsub_runtime_length` is NOT finished by the `Regex | String` splat
@@ -4981,7 +4991,7 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   SpStr comparison rung waits there too: four comparisons are not enough
   (Crystal's `Range::Step` walks `succ`, `SpStr` has only `succ!`) and with all
   five hand-patched the target builds and diverges only on those inspect labels.
-  THEN, from the 86 BUILDFAILs that survive at HEAD (re-survey after each rung:
+  THEN, from the 85 BUILDFAILs that survive at HEAD (re-survey after each rung:
   `bash scripts/crystal_buildfail_survey.sh <run-dir>` -- they are all SINGLETONS,
   so the unit of work stays a rung that moves a family): the `sp_box` "cannot box"
   group and the `'m'/'a' for SpValue` sites (the parked `sp_box_send` dispatch),
