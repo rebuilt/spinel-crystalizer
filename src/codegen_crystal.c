@@ -38525,7 +38525,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     TyKind brt = comp_ntype(g->c, recv);
     int comparable = brt == TY_INT || brt == TY_FLOAT || brt == TY_STRING ||
-                     brt == TY_TIME ||
+                     brt == TY_TIME || brt == TY_RATIONAL ||
                      (ty_is_object(brt) && cr_user_method_ok(g, "<=>", brt, 0));
     /* A POLY/unknown receiver is usually an element read out of a container;
        Ruby's `between?` needs Comparable, which the value's own type must carry
@@ -38583,7 +38583,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     TyKind crt = comp_ntype(g->c, recv);
     int comparable = crt == TY_INT || crt == TY_FLOAT || crt == TY_STRING ||
-                     crt == TY_TIME ||
+                     crt == TY_TIME || crt == TY_RATIONAL ||
                      (ty_is_object(crt) && cr_user_method_ok(g, "<=>", crt, 0));
     if (comparable) {
       g->uses_clamp_any = 1;
@@ -56353,6 +56353,31 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    # NilClass#<=> answers 0 for the two-nil pair.\n"
     "    return 0\n"
     "  end\n");
+    /* Ruby's Rational compares EXACTLY: the pair decides by cross
+       multiplication in Int128 (the value's own `<=>`, which answers nil for a
+       kind it cannot compare), and the REVERSED numeric pair negates that
+       answer because Crystal's `Int`/`Float` `<=>` have no Rational overload
+       to select. A pair the value cannot compare (a String, a nil) answers nil
+       and falls through to the cmp_failed raise below, as Ruby's `cmp` does.
+       Appended only for a program that emits the Rational value, so no other
+       program's comparator moves. */
+    if (g.uses_rational) buf_puts(&b,
+      "  if x.is_a?(SpRational) && y.is_a?(SpRational)\n"
+      "    rv = x <=> y\n"
+      "    return rv if rv\n"
+      "  elsif x.is_a?(SpRational) && y.is_a?(Int)\n"
+      "    rv = x <=> y\n"
+      "    return rv if rv\n"
+      "  elsif x.is_a?(SpRational) && y.is_a?(Float)\n"
+      "    rv = x <=> y\n"
+      "    return rv if rv\n"
+      "  elsif y.is_a?(SpRational) && x.is_a?(Int)\n"
+      "    rv = y <=> x\n"
+      "    return -rv if rv\n"
+      "  elsif y.is_a?(SpRational) && x.is_a?(Float)\n"
+      "    rv = y <=> x\n"
+      "    return -rv if rv\n"
+      "  end\n");
     /* Ruby's DEFAULT `<=>` for a program class: Kernel#<=> asks the class's
        own `==`, so the pair answers 0 when it is true and nil otherwise,
        which the caller reads as the raise below (`sp_cmp_nil_any` turns
@@ -56376,7 +56401,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     }
     buf_puts(&b,
     "  return sp_cmp_user(x, y)\n"
-    "end\n\n"
+    "end\n\n");
+    /* Ruby's cmp_failed renders the RIGHT operand by VALUE for the immediate
+       kinds (Integer/Float/Symbol/true/false/nil: `99`, `1.5`, `:sym`) and by
+       CLASS name for everything else (`String`), and the left one by class.
+       The Rational VALUE is `Rational` in that message, and the shared
+       renderer cannot say so -- it lives in the unconditional prelude, which
+       knows no gated class -- so a program that emits the value tests for it
+       here; every other program keeps the plain renderer byte-identically. */
+    if (g.uses_rational) buf_puts(&b,
+    "def sp_cmp_user(x, y) : Int32\n"
+    "  cx = x.is_a?(SpRational) ? \"Rational\" : sp_ruby_class_name(x)\n"
+    "  d = y.is_a?(Int) || y.is_a?(Float) || y.is_a?(Symbol) || y.is_a?(Bool) || y.nil? ? y.inspect : (y.is_a?(SpRational) ? \"Rational\" : sp_ruby_class_name(y))\n"
+    "  raise ArgumentError.new(\"comparison of #{cx} with #{d} failed\")\n"
+    "end\n\n");
+    else buf_puts(&b,
     "def sp_cmp_user(x, y) : Int32\n"
     "  # Ruby's cmp_failed renders the RIGHT operand by VALUE for the immediate\n"
     "  # kinds (Integer/Float/Symbol/true/false/nil: `99`, `1.5`, `:sym`) and by\n"

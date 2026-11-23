@@ -27106,3 +27106,67 @@ BUILDFAIL 99 / REFUSED 6,830**. `%` on a literal Rational is the same latent
 build error and is recorded, not landed: no corpus program reaches it, and
 neither `**` nor `%` is in `cr_rat_binop`. See
 `experiments/2026-11-22-rational-div-operand.md`.
+
+## Phase n40 (2026-11-22): Comparable reaches the Rational value — `clamp` / `between?` (+1 PASS)
+
+`test_issue_3233` stopped at `undefined method 'clamp' for SpRational`: the two
+Comparable call-site arms list `TY_INT`/`TY_FLOAT`/`TY_STRING`/`TY_TIME` as
+comparable and never `TY_RATIONAL`, so the call was emitted straight on the
+value; and the helper they route to, iteration 493's `sp_cmp_any`, cannot compare
+an `SpRational` either — it falls through to `sp_cmp_user`, which raises. Both
+halves had to land together, because routing the call to a helper that raises
+would have swapped a build error for a wrong answer.
+
+CRuby 4.0.9 was probed first for the whole surface (`clamp` with an inverted pair
+→ `min argument must be less than or equal to max argument`, with a String bound →
+the min-vs-max compare failing FIRST, a nil bound → "no bound", `between?` with a
+String bound → `comparison of Rational with String failed`, `<=>` with a String →
+`nil`). `sp_clamp_any` and `sp_between?` already encode that order, so the rung is
+the comparator arm: five `&&`-pairs appended to `sp_cmp_any` when the program
+emits the value — the Rational pair and Rational-with-Integer/Float decide by the
+value's own cross-multiplied `<=>`, and the REVERSED numeric pair negates it,
+because Crystal's `Int`/`Float` `<=>` have no Rational overload to select. Two
+probe-forced shapes: `is_a?(SpRational) || is_a?(SpRational)` narrows neither
+operand, so a typed helper called from there would bind the union and pick its
+generic arm (the arms must be pairs); and `-(y <=> x)` inline does not type check
+because the answer is `Int32?`, so the value is bound and negated inside `if rv`.
+A pair the value cannot compare answers nil and falls through to `cmp_failed` —
+which also FIXES sorting a Rational pair, previously a raise.
+
+That raise names the left operand by class, and the shared renderer answers
+`SpRational`. `sp_ruby_class_name` is in the unconditional prelude (an arm there
+re-emits all 2,329 programs), so `sp_cmp_user` is emitted in two spellings: the
+current one verbatim, and a Rational-aware one only for a program that sets
+`uses_rational`. Verified byte-identical against CRuby on all four error shapes.
+
+Measured by hand-patching the emitted `.cr` and RUNNING it first. Landed, the
+manifest delta is exactly **two programs**: `test_issue_3233`
+**BUILDFAIL→PASS**, and `test_rational_step`, which already sets `uses_cmp_any`
+and `uses_rational` and re-emits with the new arms — its first error is unchanged
+(`undefined method 'step' for SpRational`), so it stays BUILDFAIL. The
+177-program `rational|clamp|between|comparable|numeric` subset through the corpus
+harness reports 33 PASS / 137 REFUSED / 5 BUILDFAIL / 2 DIFF with the only
+transitions being n38 and n39's three already-credited gains, **0 PASS
+regressions**, no new DIFF, gate green (`agree=130 refuse=17 diverge=0`,
+inventory clean at 34 rows, 2,329 emitted / 6,830 refused). HEAD expects **PASS
+2,195 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,830**. That figure is
+derived rather than projected: the three emitter commits since the adoption
+(n38, n39, n40) change the emission of exactly 20 programs, and running those 20
+through the corpus harness at HEAD measures **6 BUILDFAIL→PASS**
+(`test_issue_3159`, `test_issue_3233`, `test_kernel_rational_string_zerodenom`,
+`test_poly_rational_arithmetic`, `test_rational_to_i_from_sum`,
+`test_typed_array_include_reopened_eq`) with 8 PASSes and 6 BUILDFAILs held —
+no regression, no new DIFF, no REFUSED moved, and the five classes sum to the
+corpus's 9,159. It also corrects n39's credit to `test_rational_div_family`,
+which is STILL a BUILDFAIL at HEAD: it now fails one step later, on
+`can't use Int in unions yet`, from the gated struct's own
+`def quo(o : SpRational | Int)` / `def div(o : SpRational | Int)` restrictions,
+which Crystal rejects as soon as any program calls either method. Two Rational
+programs stay out and both are measured to their full ladder in
+`experiments/2026-11-22-rational-comparable-clamp.md`:
+`test_rational_step` needs the step sequence MATERIALIZED (CRuby DOES answer
+`Numeric#step`, contrary to the handoff's warning — measured, and every
+blockless use in the test is an immediate `.to_a`/`.map`), and
+`test_rational_div_family` needs, past the `SpRational | Int` restriction, a
+`Float64` operand arm on `quo`/`div`, a `round_i` that answers `Int64`, and
+`floor`/`ceil`/`truncate` that accept a NEGATIVE precision as Ruby does.
