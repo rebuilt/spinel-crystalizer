@@ -2,41 +2,29 @@
 
 claim: pass=2189 diff=34 exitdiff=2 buildfail=104 refused=6830 measured=20261122-142215
 
-Last updated: 2026-11-22 (**phase n44 -- `rescue NoMethodError` / `NameError` was
-implemented, MEASURED and REVERTED: no source, manifest or ledger change**. The
-claim was built as the ONE spelling the four earlier rows had not tried: the clause
-carries the emitter's class **and** `SpNamedError`, and the body is preceded by
-`raise <bind> unless sp_exc_named?(<bind>, "NoMethodError")` over a Ruby-parent table
-keyed by NAME (`NoMethodError < NameError < ArgumentError < ... < Exception`, with the
-alias rows `Exception => StandardError`, `IO::EOFError => EOFError`), so the body runs
-exactly when Ruby's clause would. It is CORRECT on that shape -- probed
-byte-identical to CRuby including the over-catch case (`raise ArgumentError` inside
-`rescue TypeError` re-raises, stdout AND exit status match) -- and over the 114
-programs whose only refusal is the clause it still gives **8 PASS (all REFUSED->PASS)
-/ 20 DIFF / 66 BUILDFAIL / 20 still refused**, 0 PASS regressions: the fifth
-measurement of a catch spelling to land on that split (964: 17/42/117; iteration 4:
-14/34/109; 2026-11-21: 16/38/112; this turn's class-only V1: 8/20/66). Running all 20
-DIFF binaries says why, measured and not assumed: **9** die on Crystal's `Index out of
-bounds` BEFORE the clause runs, where Ruby's `a[9]` answers nil; **6** are
-`cr_exc_declared_class`'s own documented failure in pure form -- CRuby RAISES
-NoMethodError there (a private method called by name, `allocate` on a module, a class
-method defined after the call) and the emitter calls straight through, so the clause
-has nothing to catch; **1** renders Crystal's `for an instance of NilClass` where CRuby
-writes `for nil`; **4** reach an unrelated later seam. A REFUSED->DIFF step is a hidden
-divergence, so the tree stayed at HEAD; the working emitter patch is kept at
-`experiments/2026-11-22-rescue-named-error-claim.patch` (176 lines, applies at this
-HEAD) with its note beside it, and both BLOCKERS rows are recorded. The handoff's other
-item, `&local` (a block argument bound to a proc/lambda literal), was measured and
-PARKED: the analyzer types an untied proc literal's parameters `Int64`
-(`~/.cache/andlocal/tr/u1.rb`, `u2.rb`), so no emitter-only arm can bind them. HEAD
-therefore measures the SAME **PASS 2,199 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 94 /
-REFUSED 6,830** as at the turn's start (manifest 2,329 emitted / 6,830 refused, byte
-identical to n43's), the claim line still names the adopted delta `20261122-142215`,
-and the FULL backstop is due by 2026-11-28 (last full `20261121-030624`). Gate green:
-agree=130 refuse=17 diverge=0, reject/manifest/inventory ok, `crystal_status.sh
---check` passes, inventory clean at 34 rows (28 structural, 6 environmental, 0
-fixable, no row owed). See `experiments/2026-11-22-rescue-named-error-claim.md` and
-phase n44 in `docs/internals/crystal-backend.md`.
+Last updated: 2026-11-22 (**phase n45 -- the statically out-of-range element read
+now FOLDS to Ruby's nil: +1 PASS, manifest delta exactly one program**). Where the
+receiver's length is statically known (an inline literal, or a single-write local of
+one whose elements are side-effect-free and which nothing else reaches) and the index
+is a literal integer outside `[-len, len)`, a NOT-nil-tolerant array read is folded to
+the `nil` CRuby answers instead of the concrete read that crashes with Crystal's
+`Index out of bounds`. Three proofs gate it: `cr_static_array_len` (the length),
+`cr_local_array_escapes` (the array reaches no other name -- Ruby mutates through every
+name that holds it, and `b = a.each_slice(2) { }` answers `a`), and
+`cr_fold_nil_at_definite_param` (a read that is an argument at a parameter the emitter
+spells DEFINITE keeps today's spelling, because a nil there is a build error: that
+program's seam is the nil-tolerant parameter, not this read). Measured: manifest check
+exactly one CHANGED program, `test_tail_ivar_write_nullable_number` DIFF->PASS
+byte-identical; gate green (`agree=130 refuse=17 diverge=0`); 0 PASS regressions.
+**HEAD measures PASS 2,200 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830**;
+the claim line still names the adopted delta `20261122-142215` at PASS 2,189 / DIFF 34
+/ EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830, and the FULL backstop is due by
+2026-11-28 (last full `20261121-030624`). Phase n44 (the `rescue NoMethodError` /
+`NameError` claim: 8 PASS for 20 DIFF + 66 exposures, the fifth measurement of that
+catch spelling to agree) was measured and REVERTED; its patch is kept at
+`experiments/2026-11-22-rescue-named-error-claim.patch` and its nine
+`Index out of bounds` DIFFs are BOXED/ptr-array element reads -- the parked
+nil-extension element model, which n45's fold does not reach.
 
 Previous entry: 2026-11-22 (**phase n41 -- the Rational named divisions and
 precisions, all inside the `uses_rational`-gated `SpRational` struct: `quo` and
@@ -4879,117 +4867,55 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- phase n44 was a MEASURED-AND-REVERTED step (the
-  `rescue NoMethodError`/`NameError` claim: 8 PASS for 20 DIFF + 66 exposures, the
-  fifth measurement of that catch spelling to agree; reverted, so HEAD, the manifest
-  and the ledger are exactly n43's). **HEAD measures PASS 2,199 / DIFF 34 / EXITDIFF 2
-  / BUILDFAIL 94 / REFUSED 6,830**; the claim line still names the adopted delta
-  `20261122-142215` at PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
-  6,830, and the FULL backstop is due by 2026-11-28 (last full `20261121-030624`).
+  Status: RUNNING -- phase n45 LANDED (the statically out-of-range element read folds
+  to Ruby's nil: **manifest delta exactly one program**, `test_tail_ivar_write_nullable_number`
+  DIFF->PASS byte-identical, gate green `agree=130 refuse=17 diverge=0`, 0 PASS
+  regressions). **HEAD measures PASS 2,200 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94 /
+  REFUSED 6,830**; the claim line still names the adopted delta `20261122-142215` at
+  PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830 (its row for the
+  now-PASS program drops at the next adoption), and the FULL backstop is due by
+  2026-11-28 (last full `20261121-030624`). Proof discipline that worked: the fold's
+  first build moved TWO programs (the second, `test_hoisted_arg_keeps_nil`, went
+  DIFF->BUILDFAIL because the nil landed in `F.add(x : Int64, ...)`); the third gate,
+  `cr_fold_nil_at_definite_param`, narrowed it to one. Measure the manifest check
+  BEFORE generating, and run every delta program through the corpus harness.
 
-  Item 1 -- **the statically out-of-range element read: Ruby answers NIL where Crystal
-  raises `Index out of bounds`**. This is now the highest-value rung on the board,
-  because two independent measurements point at it. (a) Eight BASELINED DIFFs crash
-  with that message today: `array_concat_typed_nil_operand`,
-  `array_nil_bit_after_shift_and_backtrack`, `call_plan_target_view`,
-  `hoisted_arg_keeps_nil`, `hoisted_store_clean_branch_still_clears_nil_bit`,
-  `loop_bounded_index_read`, `nested_while_shared_header`,
-  `tail_ivar_write_nullable_number`. (b) n44's rescue claim produced 20 DIFFs of which
-  NINE die on it before their clause runs: `elem_read_past_end_nil`,
-  `ptr_array_nil_elem_read_{begin,case,elsif_ladder}`,
-  `ptr_array_nil_elem_store_{begin,case}`, `boxed_index_elements_passed_strict`,
-  `string_bang_nil_local_raises` (the `/tmp` scratch is gone: re-derive them by
-  re-applying `experiments/2026-11-22-rescue-named-error-claim.patch` over the 114-list
-  in `experiments/2026-11-22-rescue-named-error-claim.md`). Landing it retires up to 8
-  inventory rows on its own AND unblocks the parked rescue claim.
+  Item 1 -- **Ruby's `for nil` in the NoMethodError text the emitter raises** (the
+  cheapest DIFF on the board, and a whole inventory family: `error-message-text`).
+  Where a call site the emitter itself guards raises NoMethodError, the message renders
+  Crystal's `for an instance of NilClass` where CRuby writes `for nil` (one of n44's 20
+  DIFFs dies on exactly this; see the tail of `experiments/2026-11-22-rescue-named-error-claim.md`).
+  CHEAPEST DISCRIMINATOR: pick the named program out of n44's DIFF list
+  (`experiments/2026-11-22-rescue-named-error-claim.md`, 114-list), emit it, and
+  `grep -n "for an instance of" ` the `.cr` -- the text comes from the runtime's
+  helper (or from Crystal's own raise), so the rung is ONE helper that renders Ruby's
+  receiver text (nil -> `nil`, true/false -> `true`/`false`, Integer -> the value,
+  String -> the inspected string, other -> Crystal's phrasing) plus whatever call sites
+  hand it a nilable receiver. Do not touch the rescue-catch spelling (n44's fifth
+  measurement says it costs 20 DIFF + 66 exposures).
 
-  CHEAPEST DISCRIMINATOR FIRST -- do not start from the gap-STORE model. For
-  `a = [1, 2, 3]`, Ruby answers `a[9]` and `a[-9]` as NIL: a VALUE, not a wider type.
-  So where the receiver's length is statically known (a literal, a single-write local
-  of one, `Array.new(n)`, an ivar the gap model already types) and the index is a
-  literal integer OUTSIDE `[-len, len)`, FOLD the read to `nil` rather than emitting
-  `[]?`. A fold changes no slot type, which is the whole point: iteration 592 measured
-  that making such a read `T?` regressed four PASSes and two DIFFs, because `nil_ok` is
-  a CALL-SITE fact and only a nil-tolerant USE accepts `[]?`. Hand-patch and run three
-  shapes before writing C: `p [1,2,3][9]`; `a = [1,2,3]; p a[9]`; `p a[-9]` -- and the
-  same receiver through `Array.new(3)`.
+  Item 2 -- **Ruby's NoMethodError at the emitter's own call sites** (6 pure-form
+  programs in n44's DIFF set): CRuby raises (a private method called by name,
+  `allocate` on a module, a class method defined after the call) while the emitter
+  calls straight through, so the parked `rescue NoMethodError` claim has nothing to
+  catch. Landing it re-opens `experiments/2026-11-22-rescue-named-error-claim.patch`
+  (re-apply it over the same 114-list to re-measure). Bigger than Item 1: it needs the
+  emitter's raise to carry Ruby's class AND name the method.
 
-  Traps already measured here, all in BLOCKERS/GOAL history -- respect them: (i) 503
-  and 504: a STORE is a different question (index == size is Ruby's append, past the
-  end PADS WITH NILS -- the nil-extension write is still parked), and the analyzer
-  lowers a masgn's index stores into `[]=` call nodes BESIDE the MultiWriteNode, so an
-  ancestor test does not exclude them; (ii) 594/596/597: any nil-use tally must be
-  keyed by READ NODE (`NilUseTally` + `miss_locals` landed at 597 -- a read sitting in
-  both a REF and an array slot of its `CallNode` parent is otherwise counted twice);
-  (iii) 605/606: the IVAR gap model emits `Array(T?).new(n) { x }` and is gated to
-  ivars -- the local form turned `test_user_eq_on_nil_slot` into a refusal; (iv) 887:
-  the ALIAS model (`cr_scan_gap_arrays` + `gap_aliases`) -- the ivar element-read arm
-  RETURNS its recursion, so generalise a local arm only as an extra ACCEPTANCE; (v)
-  607: a growth store on a PARAMETER is the caller-widening wall, not this item; (vi)
-  900: `test_float_range_index_boxed`'s `c[x] = [9]` store with an `Int | Range` index
-  needs the parked emitted-union-member model. A DYNAMIC index keeps today's path
-  unless 597's node-keyed tally says EVERY read of that node is nil-safe. Proof = the
-  manifest delta plus a corpus-harness run of EVERY program in it; a fold that moves a
-  baselined PASS is a stop, and a fold that answers nil where Ruby would raise is
-  worse than the refusal.
+  Item 3 -- what n45's fold could NOT reach, measured per program, so nobody re-derives
+  it: `array_concat_typed_nil_operand` (the receiver is built by a call, so the length
+  is not static; after the hand-fold the next seam is Ruby's `concat(nil)` TypeError),
+  `hoisted_arg_keeps_nil` (the nil is an argument at `x : Int64` -- the parked
+  nil-tolerant-parameter model), `call_plan_target_view` (its second seam is `p(nil ===
+  nil)`: the emitter raises `undefined method '===' for nil` where CRuby prints `true`),
+  `loop_bounded_index_read` / `nested_while_shared_header` /
+  `array_nil_bit_after_shift_and_backtrack` (a DYNAMIC index, or a past-the-end STORE:
+  the nil-extension WRITE, iterations 503/504/513/887), and the nine boxed/ptr-array
+  `nil_elem_read`/`nil_elem_store` programs (the nil-extension ELEMENT model). All of
+  those are one representation rung, not a fold.
 
-  Item 2 -- **Ruby's `NoMethodError` at the call sites the emitter calls straight
-  through** (Ruby's call-visibility model). Measured as SIX of n44's twenty DIFFs, so
-  the witnesses are concrete: a private method reached by name
-  (`module_private_attr_reader` -- CRuby prints `private method 'secret' called for an
-  instance of Box`, we print `1`), `allocate` on a module
-  (`unreferenced_class_switch_callers`), a class method called before its `class_eval`
-  defines it (`class_eval_text_call_before_def_raises` -- we print `not reached`), plus
-  `nil_guard_post_test_loop`, `boxed_to_i_nomethod` and
-  `module_function_include_private_copy`. It is a bucket in its own right (worth PASSes
-  outside the exception family) and the SECOND prerequisite of the rescue claim; read
-  `experiments/2026-11-22-rescue-named-error-claim.md` first. Raising an error CRuby
-  would not raise is as bad as missing one, so gate each site narrowly.
-
-  Item 3 (cheap, one DIFF) -- the emitter renders Crystal's phrasing `for an instance
-  of NilClass` where CRuby writes `for nil` (witness
-  `poly_string_transform_foreign_receiver_raises`). Many baselined PASSes PRINT a
-  NoMethodError message, so the manifest delta must be run IN FULL before landing.
-
-  Item 4 (only if 1-3 stall) -- re-survey AT HEAD: `while read -r p; do ... done <
-  /tmp/corpus.txt` (that file already holds `test/<name>.rb` PATHS -- prefixing it
-  again makes every `[ -f ]` fail and the survey silently reports ZERO programs); a
-  program is sole-obstacle when `SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal
-  "$p" -S 2>&1 >/dev/null | grep '^spinel-crystal-why:' | sort -u` yields exactly one
-  line; take a bucket whose members reach that shape as their LAST blocker.
-
-  Do NOT pick: ANY rescue-catch spelling (five measurements agree -- 964, iteration 4,
-  2026-11-21, n44 V1, n44 V2; the patch is saved, re-measure it only AFTER item 1);
-  `&local` / `&proc` / a conditional proc VALUE (the analyzer types an untied proc
-  literal's parameters `Int64` -- BLOCKERS row with its unblock probe); a
-  class-constant dispatch on a NARROWED mixed-literal element local
-  (`test_numeric_coerce_poly_literal_relop`, measured twice); the parked
-  boxed-container model (`test_coerce_factory_and_explicit_call`,
-  `test_range_sum_empty_float_seed`); the parked emitted-union-member gap
-  (`test_issue_2934`); the step/enumerator VALUE model (`test_int_step_rational`,
-  `test_int_step_blockless_enumerator`, and n44's `poly_step_blockless` /
-  `poly_step_int_and_float`); `Hash#flatten(-1)`; `Hash#update` with a block;
-  `method(:m)` values; `test_ruby_version_value` (oracle drift); the Complex bucket.
-  LANDED, do not re-do: `Rational` `clamp`/`between?` (n40), the
-  `quo`/`div`/`round`/`floor`/`ceil`/`truncate` family (n41), the array SPLICE store on
-  a boxed carrier (n43). Do not grow `SpValue.raw`, and do not add an arm to the
-  UNCONDITIONAL prelude (it re-emits all 2,329 programs and puts a full re-baseline in
-  the debt column).
-
-  Environment caveats: emit with `bin/spinel --target crystal prog.rb -S > out.cr
-  2>/dev/null` (never merge stderr: the `[spinel-crystal] classes=...` banner becomes
-  line 1 and Crystal dies on `unexpected token: "classes"`; and a REFUSED program emits
-  an EMPTY `.cr`, which builds into a do-nothing binary -- exit 0, no output -- so
-  check the emit status before trusting a "silent DIFF"). `crystal build --no-codegen
-  out.cr` names the same FIRST error ~5x faster but NOT a wrong ANSWER, so still build
-  AND run. `test/crystal_emission_manifest.txt` lists ALL 9,159 programs with `-` for
-  a refusal: the emitted keys are `grep -v '^-'`. Key -> path is `sed
-  's|^test_|test/|; s|$|.rb|'`; manifest-vs-source joins need `sort` on BOTH sides.
-  `scripts/crystal_corpus.sh` takes repo-relative FILE PATHS and `ls test/*FOO*.rb`
-  also matches `test/promote_*.rb`, which the corpus list EXCLUDES.
-  `test/crystal_corpus_baseline.txt` is `STATUS<spaces>KEY` (`awk -v K=key
-  '$2==K{print $1}'`). A BUILDFAIL that becomes a RUNTIME CRASH is a DIFF step. A
-  subset run (`bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/subset 4`) plus the
-  manifest delta is the no-regression proof outside the delta cache. Scratch dirs under
-  `/tmp/opencode` get cleaned between turns -- one vanished MID-turn -- so keep notes
-  in `~/.cache/<rung>/` and commit early.
+  Do NOT touch, in any item: the rescue-catch spelling, `&local`/proc values, the
+  boxed-container model, the emitted-union-member model, the step/enumerator VALUE
+  model, `Hash#flatten(-1)`, `Hash#update`'s block, `method(:m)`, Complex,
+  `test_ruby_version_value`. Do not grow `SpValue.raw`; do not add an arm to the
+  UNCONDITIONAL prelude (it re-emits all 2,329 programs).

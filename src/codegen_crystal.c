@@ -26298,6 +26298,144 @@ static int cr_index_needs_to_int(TyKind k) {
   }
 }
 
+/* This node is a read of the local `nm` in scope `sc`. */
+static int cr_read_of_local_sc(CrGen *g, int node, const char *nm, const Scope *sc) {
+  if (node < 0 || nt_kind(g->nt, node) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, node, "name");
+  return n && sp_streq(n, nm) && comp_scope_of(g->c, node) == sc;
+}
+
+/* The local appears somewhere in this subtree. Depth-bounded, and an
+   unproven-deep shape answers "yes": the caller treats it as an escape. */
+static int cr_subtree_reads_local_sc(CrGen *g, int id, const char *nm, const Scope *sc,
+                                     int depth) {
+  if (id < 0) return 0;
+  if (depth > 16) return 1;
+  if (cr_read_of_local_sc(g, id, nm, sc)) return 1;
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_subtree_reads_local_sc(g, nt_ref_at(g->nt, id, i), nm, sc, depth + 1)) return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0;
+    const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_subtree_reads_local_sc(g, a[j], nm, sc, depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* The array a local holds reaching anything but a read of it. Ruby mutates an
+   Array through EVERY name that holds it, and the single-write trace sees this
+   local's own writes only, so an escape means the length is not static. A read
+   used as the receiver of one of these query methods cannot change the length;
+   any other position -- an argument, a container element, a mutator, or the
+   value another local is bound to (`b = a.each_slice(2) { }` answers `a`, and a
+   store through `b` grows it) -- can, so nothing folds. */
+static int cr_local_array_escapes(CrGen *g, const char *nm, const Scope *sc) {
+  static const char *const query[] = {
+    "[]", "size", "length", "count", "first", "last", "each", "map", "collect",
+    "select", "filter", "reject", "sort", "sort_by", "reverse", "uniq",
+    "compact", "flatten", "to_a", "to_ary", "join", "include?", "index",
+    "rindex", "min", "max", "minmax", "sum", "any?", "all?", "none?", "one?",
+    "empty?", "find", "detect", "each_with_index", "each_with_object",
+    "each_slice", "each_cons", "values_at", "take", "take_while", "drop",
+    "drop_while", "sample", "shuffle", "zip", "flat_map", "group_by", "tally",
+    "chunk_while", "slice_when", "lazy", "reduce", "inject", "filter_map",
+    "find_index", "permutation", "combination", "product", "dig", "==",
+    "inspect", "to_s", "pretty_print", "nil?", "is_a?", "kind_of?", "then",
+    "tap", "itself", "+", "-", "*", NULL };
+  for (int id = 0; id < g->nt->count; id++) {
+    int hit = 0;
+    for (int i = 0; i < nt_num_refs(g->nt, id) && !hit; i++)
+      hit = cr_read_of_local_sc(g, nt_ref_at(g->nt, id, i), nm, sc);
+    for (int i = 0; i < nt_num_arrs(g->nt, id) && !hit; i++) {
+      int n = 0;
+      const int *a = nt_arr_at(g->nt, id, i, &n);
+      for (int j = 0; j < n; j++)
+        if (cr_read_of_local_sc(g, a[j], nm, sc)) { hit = 1; break; }
+    }
+    if (!hit) continue;
+    if (nt_kind(g->nt, id) == NK_CallNode &&
+        cr_read_of_local_sc(g, nt_ref(g->nt, id, "receiver"), nm, sc)) {
+      const char *cn = nt_str(g->nt, id, "name");
+      for (int m = 0; query[m]; m++)
+        if (cn && sp_streq(cn, query[m])) { hit = 0; break; }
+    }
+    if (hit) return 1;
+  }
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, id, "name");
+    if (!wn || sp_streq(wn, nm)) continue;
+    if (cr_subtree_reads_local_sc(g, nt_ref(g->nt, id, "value"), nm, sc, 0)) return 1;
+  }
+  return 0;
+}
+
+/* The array's length, known without running the program: an inline literal, or
+   a local whose ONLY write is one and which nothing else reaches
+   (cr_local_literal_array answers the literal and rejects a direct mutator).
+   Every element must be side-effect-free -- the fold skips the literal's own
+   evaluation -- and a splat makes the length dynamic. */
+static int cr_static_array_len(CrGen *g, int recv, int *out_len) {
+  int arr = -1;
+  if (nt_kind(g->nt, recv) == NK_ArrayNode) {
+    arr = recv;
+  } else if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    const char *nm = nt_str(g->nt, recv, "name");
+    const Scope *sc = comp_scope_of(g->c, recv);
+    if (!nm || !sc) return 0;
+    if (!cr_local_literal_array(g, recv, &arr)) return 0;
+    if (cr_local_array_escapes(g, nm, sc)) return 0;
+  } else {
+    return 0;
+  }
+  int n = 0;
+  const int *els = nt_arr(g->nt, arr, "elements", &n);
+  for (int i = 0; i < n; i++)
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode || !cr_fresh_pure(g, els[i])) return 0;
+  *out_len = n;
+  return 1;
+}
+
+/* The fold's one restriction: an argument at a parameter the emitter spells
+   with a DEFINITE type cannot take Ruby's nil (`F.add(x, y)` with `x : Int64`),
+   so the read keeps today's spelling there -- that program's own next seam is
+   the nil-tolerant parameter, not this read. An unannotated parameter (Crystal
+   types the instantiation from its call sites), one whose body tests the value,
+   and any callee this cannot resolve all take the fold. */
+static int cr_fold_nil_at_definite_param(CrGen *g, int id) {
+  int *par = g->parent;
+  int *tmp = NULL;
+  if (!par) { tmp = an_parent_map(g->nt); par = tmp; }
+  int blocked = 0;
+  int ap = par ? par[id] : -1;
+  if (ap >= 0 && nt_kind(g->nt, ap) == NK_ArgumentsNode) {
+    int call = par[ap];
+    if (call >= 0 && nt_kind(g->nt, call) == NK_CallNode) {
+      int n = 0;
+      const int *as = nt_arr(g->nt, ap, "arguments", &n);
+      int idx = -1;
+      for (int i = 0; i < n; i++)
+        if (as[i] == id) idx = i;
+      Scope *cl = cr_callee_class_scope(g, nt_str(g->nt, call, "name"), call);
+      if (idx >= 0 && idx < n && cl && idx < cl->nparams && cl->pnames &&
+          cl->pnames[idx] && !cr_param_is_nilable(g, cl, cl->pnames[idx])) {
+        const char *pn = cl->pnames[idx];
+        LocalVar *pl = scope_local(cl, pn);
+        if (pl && !pl->nullable_int && pl->type != TY_POLY &&
+            pl->type != TY_UNKNOWN) {
+          Buf t; memset(&t, 0, sizeof t);
+          int definite = cr_map_type(g, pl->type, &t);
+          free(t.p);
+          if (definite && !cr_body_tests_local(g, cl->body, pn, 0)) blocked = 1;
+        }
+      }
+    }
+  }
+  free(tmp);
+  return blocked;
+}
+
 static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
 
   int id = c->id; const char *name = c->name; int recv = c->recv;
@@ -26644,6 +26782,28 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         buf_puts(b, "]?");
         g->nil_ok = sv;
         return 1;
+      }
+      /* Ruby's `Array#[]` answers NIL for an index outside [-size, size];
+         Crystal's raises IndexError, and the `[]?` spelling only reaches a read
+         the emitter already knows is nil-tolerant (the arms above). A read at a
+         LITERAL index outside the range of an array whose length is statically
+         known, used where nil would not type, is therefore a crash today. The
+         read is folded to the `nil` CRuby answers -- a fold, not `[]?`, because
+         a fold changes no slot type (iteration 592 measured that widening such
+         a read to `T?` regresses programs that never take the branch). A
+         non-literal or in-range index, and any receiver whose length or escape
+         this cannot prove, keeps today's path. */
+      if (!g->nil_ok && block < 0 && nt_kind(g->nt, argv[0]) == NK_IntegerNode &&
+          !cr_fold_nil_at_definite_param(g, id)) {
+        int slen = 0;
+        if (cr_static_array_len(g, recv, &slen)) {
+          long long v = nt_int(g->nt, argv[0], "value", 0);
+          long long ix = v < 0 ? v + slen : v;
+          if (ix < 0 || ix >= slen) {
+            buf_puts(b, "nil");
+            return 1;
+          }
+        }
       }
     }
     /* Ruby's `s[start, len]` on a MUTABLE String: Crystal's SpStr has only a

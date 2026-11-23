@@ -27360,3 +27360,36 @@ for re-measurement once the element read lands. See
 `experiments/2026-11-22-rescue-named-error-claim.md`. Gate green at HEAD
 (`agree=130 refuse=17 diverge=0`), inventory clean at 34 rows, HEAD measures
 **PASS 2,199 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830**.
+
+### Phase n45 — a statically out-of-range element read folds to Ruby's nil
+
+Ruby's `Array#[]` answers nil for an index outside `[-size, size)`; Crystal's
+raises `Index out of bounds`. The emitter already spells the read `a[i]?` where it
+knows the use is nil-tolerant (`g->nil_ok`, a printed or guarded read, a method tail
+whose callers hold nil), so the crashes sat in the remaining case: a read at a
+literal index of an array whose length is statically known, used where nil would
+not type. Such a read is FOLDED to the `nil` CRuby answers -- a fold, not `[]?`,
+because a fold changes no slot type (iteration 592 measured that widening such a
+read to `T?` regresses four programs that never take the branch). `cr_static_array_len`
+proves the length from an inline literal or a local whose ONLY write is one
+(`cr_local_literal_array`, which already rejects a direct mutator), with no splat and
+every element `cr_fresh_pure` so the fold skips no side effect.
+`cr_local_array_escapes` proves the array reaches no other name -- Ruby mutates an
+Array through every name that holds it, and the single-write trace sees this local's
+own writes only: a mention that is not "the receiver of a query method" (an argument,
+a container element, another local bound from an expression that mentions it, as in
+`b = a.each_slice(2) { }`, iteration 887's gap-alias) refuses the fold. The first
+build moved two programs and the second was a regression in spirit
+(`test_hoisted_arg_keeps_nil`: the nil arrived at `F.add(x : Int64, ...)`, DIFF ->
+BUILDFAIL), so `cr_fold_nil_at_definite_param` -- through the parent map, the
+`cr_enclosing_type_of` idiom -- keeps today's spelling where the read is an argument
+at a parameter the emitter spells definite. Measured: the manifest check names
+EXACTLY one changed program over 9,159, and that program,
+`test_tail_ivar_write_nullable_number`, goes DIFF -> PASS byte-identical to CRuby.
+**+1 PASS (HEAD 2,200), 0 PASS regressions, 0 new DIFFs**; gate green
+(`agree=130 refuse=17 diverge=0`). The other seven programs that crashed with
+`Index out of bounds` need a different fact each (a call-built receiver, a dynamic
+index, a past-the-end STORE, a definite parameter, or an unrelated `nil === nil`
+seam) and the nine boxed/ptr-array element reads inside n44's parked rescue claim
+need the nil-extension element model; all are sized in `STATE.md`'s `## NEXT` and
+`experiments/2026-11-22-static-index-fold.md`.
