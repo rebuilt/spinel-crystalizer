@@ -27565,3 +27565,34 @@ them. The rest of the item is not folds: three programs index dynamically or
 STORE past the end, and nine read or write nil through a boxed carrier — all of
 them the nil-extension element model
 (`experiments/2026-11-23-n49-untyped-index-fold-and-nil-concat.md`).
+## Adoption: corpus run 20261123-031454 (2,203 PASS, 2026-11-23)
+
+No emitter change. `test/crystal_corpus_baseline.txt` is re-baselined in place from
+the loop-owned run `20261123-031454` (`kind=delta`, head `efd97c374`, `dirty=0`,
+9,159 programs, Crystal 1.19.1, ruby 4.0.9): **PASS 2,203 / DIFF 30 / EXITDIFF 2 /
+BUILDFAIL 94 / REFUSED 6,830**. Same keys, same order, 14 status rows changed, 0
+PASS regressions (`crystal-corpus-gate: PASS (2203 PASS baselined, 0
+regressions)`). The run re-measured the 424 programs whose cache key moved since
+`20261122-142215` (phases n38, n43, n45, n46, n48 and n49 -- n46's receiver-text
+pass alone touches 391) against 8,735 reused rows, and the toolchain fingerprint is
+part of the delta cache key, so every reused verdict came from the same compiler;
+the full backstop stays due 2026-11-28 (last full `20261121-030624`).
+
+The adoption was blocked by the ledger, and the block was the opposite of what the
+marker said: no DIFF lacked a row -- four rows named programs that are no longer
+DIFF (`crystal-diff-inventory: stale inventory row(s)`), so all four were dropped
+and the inventory closes at **30 rows: 0 fixable, 24 structural, 6 environmental**.
+
+Each transition is credited by the commit that re-emitted the program (the first
+manifest-hash change after the adopted run), not by the phase that happened to be
+last: eight BUILDFAIL->PASS are phase n38's Rational seam (`issue_3159`,
+`issue_3233`, `kernel_rational_string_zerodenom`, `poly_rational_arithmetic`,
+`rational_div_family`, `rational_step`, `rational_to_i_from_sum`,
+`typed_array_include_reopened_eq`), two are phase n43's array splice store
+(`poly_array_splice_equal_length`, `poly_ivar_slice_bound`), one is phase n48's
+call-before-`def` raise, two are phase n49's call-plan fold and `concat(nil)`
+TypeError. The tenth, `test_tail_ivar_write_nullable_number`, is **phase n45's**
+out-of-range fold (its emission hash moved `3211083a` -> `e397bfe9` at `e789ea886`)
+-- a gain n45's own entry did not claim, recorded here so the ledger and the
+history agree. Measurement and set arithmetic:
+`experiments/2026-11-23-adoption-20261123-031454.md`.
