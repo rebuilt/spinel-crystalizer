@@ -27324,3 +27324,39 @@ diverge=0`, inventory clean at 34 rows, 2,329 emitted / 6,830 refused). HEAD
 measures **PASS 2,199 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830**;
 the ledger still measures the adoption, since no corpus run was taken. See
 `experiments/2026-11-22-array-splice-store-boxed.md`.
+
+### Phase n44 — `rescue NoMethodError` / `NameError` measured with a carrier and a name guard, and reverted (no emission change)
+
+`cr_emit_rescue_head` refuses a clause naming `NoMethodError`, `NameError`,
+`TypeError` or `RangeError` even though `cr_exception_name` maps all four to
+classes the emitter declares itself: `cr_exc_declared_class` blocks them because
+the emitter raises them at its OWN sites while a builtin failure raises Crystal's
+class, so the clause would silently miss. The claim was implemented and measured
+in full rather than argued: the clause carries
+`<Cls> | SpNamedError` (the carrier is what Crystal's own `Exception` ancestors
+leave room for) and the body is preceded by `raise <bind> unless
+sp_exc_named?(<bind>, "NoMethodError")`, where `sp_exc_named?` walks a
+Ruby-parent table keyed by NAME (so `NoMethodError < NameError < ArgumentError <
+… < Exception`, with the alias rows `Exception => StandardError` and
+`IO::EOFError => EOFError`). It is correct on the shape it claims — probed
+byte-identical to CRuby, including the over-catch case, where a guard-less
+carrier answers `caught` and the guard restores both stdout and the exit status.
+
+Over the 114 programs whose only refusal is that clause it gives **8 PASS (all
+REFUSED→PASS) / 20 DIFF / 66 BUILDFAIL / 20 still refused**, with 0 PASS
+regressions — the fifth measurement of a catch spelling to land on that split
+(964: 17/42/117; iteration 4: 14/34/109; 2026-11-21: 16/38/112). Running all 20
+DIFF binaries says why: **9** die on Crystal's `Index out of bounds` before the
+clause runs, where Ruby's `a[9]` answers nil (the parked nil-extension element
+read); **6** are this refusal's own reason in pure form — CRuby *raises*
+NoMethodError (a private method called by name, `allocate` on a module, a class
+method defined after the call) and the emitter calls straight through, so the
+clause has nothing to catch; **1** renders Crystal's `for an instance of
+NilClass` where CRuby writes `for nil`; **4** reach an unrelated later seam. A
+REFUSED→DIFF step is a hidden divergence, so the change was reverted: HEAD keeps
+the named refusal, the manifest and the ledger are untouched, and the working
+emitter patch is kept at `experiments/2026-11-22-rescue-named-error-claim.patch`
+for re-measurement once the element read lands. See
+`experiments/2026-11-22-rescue-named-error-claim.md`. Gate green at HEAD
+(`agree=130 refuse=17 diverge=0`), inventory clean at 34 rows, HEAD measures
+**PASS 2,199 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830**.

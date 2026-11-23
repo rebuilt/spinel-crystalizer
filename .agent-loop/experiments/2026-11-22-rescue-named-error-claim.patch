@@ -1,0 +1,176 @@
+diff --git a/src/codegen_crystal.c b/src/codegen_crystal.c
+index 850af5df8..e581d6066 100644
+--- a/src/codegen_crystal.c
++++ b/src/codegen_crystal.c
+@@ -564,6 +564,11 @@ typedef struct {
+   int uses_named_error; /* a builtin exception class whose Crystal spelling is a
+                            DIFFERENT class was raised; SpNamedError (carrying the
+                            RUBY name) and the name helpers are appended then. */
++  int uses_exc_catch; /* a rescue clause names a Ruby exception class the emitter
++                         DECLARES (NoMethodError, NameError): the clause carries
++                         that class AND SpNamedError, and the run-time name guard
++                         (sp_exc_named? over Ruby's parent table) re-raises what
++                         Ruby's clause would not catch. Appended only when used. */
+   int uses_nmethod_recv_name; /* a NoMethodError raised at a union-dispatch arm
+                                  renders its RECEIVER; the one helper that spells
+                                  Ruby's rule (nil/true/false by value, every other
+@@ -14246,6 +14251,80 @@ static int cr_exc_declared_class(CrGen *g, const char *n) {
+   return comp_class_index(g->c, n) < 0;   /* a program class of that name wins */
+ }
+ 
++/* ---- catching Ruby's own exception classes ----
++   `rescue NoMethodError` is refused for a real reason: Crystal has no such class,
++   so the clause catches whatever the emitter raises at the failing site -- the
++   emitter's own `NoMethodError` at an unknown-method site, a `SpNamedError` at a
++   `raise Foo, "m"` site, and a `KeyError`/`IndexError`/`Exception` at a builtin
++   op. A clause that catches one and misses the rest is a silent wrong answer
++   (measured at iteration 964: 17 gains, 42 wrong answers).
++
++   The clause is claimed when BOTH halves of the answer are spelled:
++   - the CARRIER is the union of the class the emitter names for each operand AND
++     `SpNamedError`, so no raise site's object is swallowed by the clause's own
++     type (Crystal refuses an exception outside the declared carrier, which is
++     what turned 66 of the 94 sole-obstacle programs into BUILDFAILs at the
++     naive form); and
++   - a RE-RAISE GUARD runs before the body: unless the exception answers Ruby's
++     name for one of the operands -- through its own class, its `sp_name`, or
++     Ruby's parent chain -- it is raised again, so the body runs exactly when
++     Ruby's would. Crystal's `Exception` is the emitter's spelling of Ruby's
++     StandardError, and the parent table says so. */
++static const char *cr_exc_ruby_parent(const char *n) {
++  static const struct { const char *name, *parent; } tbl[] = {
++    { "NoMethodError", "NameError" }, { "NameError", "StandardError" },
++    { "IndexError", "RangeError" }, { "KeyError", "IndexError" },
++    { "RangeError", "StandardError" }, { "TypeError", "StandardError" },
++    { "ArgumentError", "StandardError" }, { "RuntimeError", "StandardError" },
++    { "StopIteration", "RuntimeError" }, { "LoadError", "ScriptError" },
++    { "NotImplementedError", "ScriptError" }, { "ScriptError", "Exception" },
++    { "IOError", "StandardError" }, { "EOFError", "IOError" },
++    { "SystemCallError", "StandardError" },
++    { "ZeroDivisionError", "StandardError" }, { "FiberError", "Exception" },
++    { "LocalJumpError", "StandardError" }, { "FrozenError", "RuntimeError" },
++    { "Timeout::Error", "RuntimeError" }, { "Exception", "StandardError" },
++    { "StandardError", "Exception" }, { "Errno::ENOENT", "SystemCallError" },
++    { "IO::EOFError", "EOFError" }, { "IO::TimeoutError", "Timeout::Error" },
++    { NULL, NULL } };
++  for (int i = 0; tbl[i].name; i++)
++    if (sp_streq(tbl[i].name, n)) return tbl[i].parent;
++  return NULL;
++}
++
++/* The i-th Ruby exception name the parent table knows (NULL past the end), so
++   the prelude can print the table without a second copy of it. */
++static const char *cr_exc_ruby_parent_at(int i) {
++  static const char *const names[] = {
++    "NoMethodError", "NameError", "IndexError", "KeyError", "RangeError",
++    "TypeError", "ArgumentError", "RuntimeError", "StopIteration", "LoadError",
++    "NotImplementedError", "ScriptError", "IOError", "EOFError",
++    "SystemCallError", "ZeroDivisionError", "FiberError", "LocalJumpError",
++    "FrozenError", "Timeout::Error", "Exception", "StandardError",
++    "Errno::ENOENT", "IO::EOFError", "IO::TimeoutError", NULL };
++  return (i >= 0 && i < (int)(sizeof names / sizeof *names)) ? names[i] : NULL;
++}
++
++/* Every operand of `clause` names a Ruby exception class the emitter DECLARES
++   itself (its raise sites build that very class, but a builtin op raises some
++   other Crystal class). Fills `names` with the operands and returns the count
++   when the clause may be claimed under the guard, 0 when it may not. A clause
++   with no explicit operands (Ruby's bare `rescue`) is the StandardError filter's
++   business, not this one's. */
++static int cr_exc_claims_clause(CrGen *g, int clause, char (*names)[64], int max) {
++  int nexc = 0;
++  const int *exc = nt_arr(g->nt, clause, "exceptions", &nexc);
++  if (nexc <= 0 || nexc > max) return 0;
++  int claimed = 0;
++  for (int i = 0; i < nexc; i++) {
++    const char *nm = cr_exception_operand(g, exc[i]);
++    if (!nm) return 0;
++    snprintf(names[i], 64, "%s", nm);
++    if (cr_exc_declared_class(g, nm)) claimed = 1;
++    else if (!cr_exception_name(g, nm)) return 0; /* unnameable: stays refused */
++  }
++  return claimed ? nexc : 0;
++}
++
+ /* ---- Ruby's exception message identity ----
+    `RuntimeError.new(t)` stores the String object t, and `#to_s`/`#message`
+    answer that same object back. Crystal's Exception copies the message into a
+@@ -14440,6 +14519,25 @@ static int cr_rescue_names(CrGen *g, int bv, const char *cls) {
+ static void cr_emit_rescue_head(CrGen *g, int clause, const char *vn, Buf *b, int indent) {
+   int nexc = 0; const int *exc = nt_arr(g->nt, clause, "exceptions", &nexc);
+ 
++  /* Ruby's own class the emitter declares: the carrier is that class AND
++     SpNamedError (its raise sites build both), and the caller puts the name
++     guard on the clause so it runs only for what Ruby's clause would catch. */
++  char claim[8][64];
++  if (cr_exc_claims_clause(g, clause, claim, 8) > 0) {
++    g->uses_exc_catch = 1;
++    g->uses_named_error = 1;  /* the carrier names SpNamedError */
++    cr_indent(b, indent);
++    buf_puts(b, "rescue");
++    if (vn) buf_printf(b, " %s : ", vn);
++    else buf_puts(b, " ");
++    for (int i = 0; i < nexc; i++) {
++      const char *cn = cr_exception_name(g, claim[i]);
++      buf_printf(b, "%s%s", i ? " | " : "", cn ? cn : "Exception");
++    }
++    buf_puts(b, " | SpNamedError\n");
++    return;
++  }
++
+   cr_indent(b, indent);
+   buf_puts(b, "rescue");
+   /* A binding takes `rescue e` when the clause is catch-all and `rescue e : A`
+@@ -14795,6 +14893,19 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
+       cr_indent(b, indent + 1);
+       buf_printf(b, "raise %s unless sp_std_error?(%s)\n", bind, bind);
+     }
++    /* A clause claiming a Ruby class the emitter DECLARES catches that class's
++       Crystal hierarchy (Exception), so the exception must ANSWER Ruby's name
++       for one of the operands or it is Ruby's class-miss: raise it again. */
++    char guard[8][64];
++    int nguard = cr_exc_claims_clause(g, clause, guard, 8);
++    if (nguard > 0) {
++      cr_indent(b, indent + 1);
++      buf_printf(b, "raise %s unless ", bind);
++      for (int i = 0; i < nguard; i++)
++        buf_printf(b, "%ssp_exc_named?(%s, \"%s\")",
++                   i ? " || " : "", bind, guard[i]);
++      buf_puts(b, "\n");
++    }
+     if (nexc == 0) saw_catchall = 1;
+     const char *save = g->rescue_var;
+     g->rescue_var = bind;
+@@ -55009,6 +55120,32 @@ char *codegen_program_crystal(const NodeTable *nt) {
+     "def sp_exc_name(e) : String\n"
+     "  e.is_a?(SpNamedError) ? e.rname : sp_ruby_class_name(e)\n"
+     "end\n\n");
++  /* Ruby's parent chain, by NAME, for the rescue clauses that claim a class
++     Crystal does not have: the clause catches the emitter's Exception hierarchy,
++     so the guard asks the exception for its Ruby name and walks this table to
++     decide whether Ruby's clause would have caught it. `Exception` is the
++     emitter's spelling of Ruby's StandardError, and Crystal's namespelled
++     classes answer Ruby's name through the alias rows. */
++  if (g.uses_exc_catch) {
++    buf_puts(&b, "SP_EXC_CATCH_PARENT = {\n");
++    for (int ep = 0; cr_exc_ruby_parent_at(ep); ep++) {
++      const char *en = cr_exc_ruby_parent_at(ep);
++      const char *epn = cr_exc_ruby_parent(en);
++      if (!epn) continue;
++      buf_printf(&b, "  \"%s\" => \"%s\",\n", en, epn);
++    }
++    buf_puts(&b, "}\n"
++      "def sp_exc_named?(e : Exception, want : String) : Bool\n"
++      "  name = sp_exc_name(e)\n"
++      "  32.times do\n"
++      "    return true if name == want\n"
++      "    up = SP_EXC_CATCH_PARENT[name]?\n"
++      "    return false if up.nil?\n"
++      "    name = up\n"
++      "  end\n"
++      "  false\n"
++      "end\n\n");
++  }
+   /* The helper every NoMethodError arm uses to name its RECEIVER by value; a
+      prelude block that needs it asks for it by calling cr_prelude_recv_name_def
+      at its own position, and this keeps a program that only asks for it while

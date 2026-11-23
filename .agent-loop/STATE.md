@@ -2,57 +2,41 @@
 
 claim: pass=2189 diff=34 exitdiff=2 buildfail=104 refused=6830 measured=20261122-142215
 
-Last updated: 2026-11-22 (**phase n43 -- the array SPLICE store splices any
-kind**: `recv[i, len] = rep` and `recv[i..j] = rep` where `rep`'s element kind is
-foreign to the receiver -- `b[0, 3] = [1, 2, 3]` against `b = [true, false, true]`
-and `xs[0, 1] = [B.new]` against `xs = [A.new, 0]` -- because Crystal's three
-argument `Array(T)#[]=` demands the receiver's OWN element type where Ruby splices
-anything. The landing REUSES the existing boxed carrier rather than a new helper: a
-new `cr_scan_slice_boxing` pre-pass (registered beside `cr_scan_fill_boxing`) marks
-the literal -- the receiver is a fresh `[]` literal, or a local whose only write is
-one and which no other call takes as a push/concat/insert/fill receiver, never a
-`gap_arrays` local -- into `g->arr_box_lits`, so `cr_emit_literal` emits it as
-`[sp_box(e)…] of SpValue`, and both splice arms answer a boxable-but-foreign
-replacement with `sp_boxed_arr(<rep>)` (the gate is `cr_lit_push_needs_lift`, i.e.
-element TOKENS, because Crystal's 3-arg `[]=` DOES accept a replacement whose kind
-is a SUBSET of the receiver's union -- so a `[1, "s"]` literal spliced with `[2,
-"t"]` needs no lift and does not move). Why no `sp_arr_splice` helper: a helper
-takes the RECEIVER as an `Array(T)` argument and cannot change its element type,
-which is exactly what these two failures are. One hidden seam came with it: lifting
-the carrier makes a boxed ELEMENT read reach ivar reflection as an `SpValue`, and
-the generic untyped `sp_ivar_get`/`sp_ivar_set` overloads answer NIL for it
-silently, so both `uses_ivar_get` blocks gained an `SpValue` overload that opens the
-box (and raises Ruby's `undefined method 'a' for an instance of Integer` for a
-boxed non-object). Four shapes stay on the existing NAMED refusal: a POLY/UNKNOWN
-replacement, a mutable-String replacement (the shared-handle rung), a receiver that
-is not a fresh literal or single-write local of one, and a local the nil-gap model
-owns), **2 BUILDFAIL->PASS** (`test_poly_ivar_slice_bound`,
-`test_poly_array_splice_equal_length`, both byte-identical to CRuby and both
-hand-patched, BUILT and RUN byte-identical BEFORE the C change), manifest delta
-**33 programs** = the 2 targets + the 31 programs that emit the ivar-reflection
-helper blocks (the unconditional prelude and the other 2,296 emitted programs do not
-move). All 33 were run through the corpus harness: **32 PASS / 1 BUILDFAIL**, the
-only transitions the two targets, the 30 baselined PASSes held,
-`test_data_ivar_set_value_gc` still BUILDFAIL at its own next seam, **0 PASS
-regressions**, 0 new DIFF, 0 REFUSED moved. The no-regression proof is the CLOSED
-emission-change set since the adoption: the manifest diff against `8e8b4bc95` names
-exactly **53 programs** (n38-n43 together) and the only transitions are **10
-BUILDFAIL->PASS** -- the eight of n38-n42 plus this rung's two -- with 0 PASS
-regressions. The ledger is NOT re-baselined (no corpus run this turn), so the claim
-line still names the adopted delta `20261122-142215` at **PASS 2,189 / DIFF 34 /
-EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830**. **HEAD measures PASS 2,199 / DIFF 34
-/ EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830** (manifest 2,329 emitted / 6,830
-refused): derived, not projected -- those 53 programs are the whole delta from the
-adopted run, every other emitted `.cr` is byte-identical to it, 10 of the 53 were
-BUILDFAIL and are now PASS, and the five classes sum to the corpus's 9,159. The
-inventory stays clean at 34 rows (28 structural, 6 environmental, 0 fixable, **no
-row owed**) and `crystal_status.sh --check` passes. The FULL backstop is due by
-2026-11-28 (last full `20261121-030624`). Gate green at this HEAD: agree=130
-refuse=17 diverge=0, reject/manifest/inventory ok. See
-`experiments/2026-11-22-array-splice-store-boxed.md`. The ARRAY-STORE cluster is now
-closed except the parked boxed-container model (`test_coerce_factory_and_explicit_call`,
-`test_range_sum_empty_float_seed`) and the mutable-String shared handle inside a
-container.
+Last updated: 2026-11-22 (**phase n44 -- `rescue NoMethodError` / `NameError` was
+implemented, MEASURED and REVERTED: no source, manifest or ledger change**. The
+claim was built as the ONE spelling the four earlier rows had not tried: the clause
+carries the emitter's class **and** `SpNamedError`, and the body is preceded by
+`raise <bind> unless sp_exc_named?(<bind>, "NoMethodError")` over a Ruby-parent table
+keyed by NAME (`NoMethodError < NameError < ArgumentError < ... < Exception`, with the
+alias rows `Exception => StandardError`, `IO::EOFError => EOFError`), so the body runs
+exactly when Ruby's clause would. It is CORRECT on that shape -- probed
+byte-identical to CRuby including the over-catch case (`raise ArgumentError` inside
+`rescue TypeError` re-raises, stdout AND exit status match) -- and over the 114
+programs whose only refusal is the clause it still gives **8 PASS (all REFUSED->PASS)
+/ 20 DIFF / 66 BUILDFAIL / 20 still refused**, 0 PASS regressions: the fifth
+measurement of a catch spelling to land on that split (964: 17/42/117; iteration 4:
+14/34/109; 2026-11-21: 16/38/112; this turn's class-only V1: 8/20/66). Running all 20
+DIFF binaries says why, measured and not assumed: **9** die on Crystal's `Index out of
+bounds` BEFORE the clause runs, where Ruby's `a[9]` answers nil; **6** are
+`cr_exc_declared_class`'s own documented failure in pure form -- CRuby RAISES
+NoMethodError there (a private method called by name, `allocate` on a module, a class
+method defined after the call) and the emitter calls straight through, so the clause
+has nothing to catch; **1** renders Crystal's `for an instance of NilClass` where CRuby
+writes `for nil`; **4** reach an unrelated later seam. A REFUSED->DIFF step is a hidden
+divergence, so the tree stayed at HEAD; the working emitter patch is kept at
+`experiments/2026-11-22-rescue-named-error-claim.patch` (176 lines, applies at this
+HEAD) with its note beside it, and both BLOCKERS rows are recorded. The handoff's other
+item, `&local` (a block argument bound to a proc/lambda literal), was measured and
+PARKED: the analyzer types an untied proc literal's parameters `Int64`
+(`~/.cache/andlocal/tr/u1.rb`, `u2.rb`), so no emitter-only arm can bind them. HEAD
+therefore measures the SAME **PASS 2,199 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 94 /
+REFUSED 6,830** as at the turn's start (manifest 2,329 emitted / 6,830 refused, byte
+identical to n43's), the claim line still names the adopted delta `20261122-142215`,
+and the FULL backstop is due by 2026-11-28 (last full `20261121-030624`). Gate green:
+agree=130 refuse=17 diverge=0, reject/manifest/inventory ok, `crystal_status.sh
+--check` passes, inventory clean at 34 rows (28 structural, 6 environmental, 0
+fixable, no row owed). See `experiments/2026-11-22-rescue-named-error-claim.md` and
+phase n44 in `docs/internals/crystal-backend.md`.
 
 Previous entry: 2026-11-22 (**phase n41 -- the Rational named divisions and
 precisions, all inside the `uses_rational`-gated `SpRational` struct: `quo` and
@@ -4895,130 +4879,117 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- phase n43 landed (the array SPLICE store splices any kind: a
-  `cr_scan_slice_boxing` pre-pass lifts a fresh array literal -- or a local whose
-  only write is one -- into the boxed `SpValue` carrier when a splice store's
-  replacement `sp_box`-boxes it (`cr_lit_push_needs_lift`, i.e. element TOKENS,
-  because Crystal's 3-argument `Array(T)#[]=` DOES take a replacement whose kind is
-  a SUBSET of the receiver's union and only a FOREIGN kind fails), and both splice
-  arms emit the replacement as `sp_boxed_arr(<rep>)` on such a receiver. No new
-  splice helper on purpose: a helper receives `Array(T)` and cannot change the
-  receiver's element type, which IS the failure. The boxed carrier brought one
-  hidden seam: a boxed ELEMENT read reaching ivar reflection passes an `SpValue`,
-  which the generic untyped `sp_ivar_get`/`sp_ivar_set` answered NIL silently, so
-  both `uses_ivar_get` blocks gained an `SpValue` overload that opens the box and
-  otherwise raises Ruby's `undefined method 'a' for an instance of Integer`. A
-  POLY/UNKNOWN replacement, a mutable-String replacement, a receiver that is not a
-  fresh literal or single-write local of one, and a `gap_arrays` local stay on the
-  NAMED refusal): **2 BUILDFAIL->PASS** (`test_poly_ivar_slice_bound`,
-  `test_poly_array_splice_equal_length`; both were hand-patched, BUILT and RUN
-  byte-identical to CRuby BEFORE the C change, and the emitted files are
-  byte-identical again after it), manifest delta **33 programs** (2 targets + the 31
-  `uses_ivar_get` programs -- the unconditional prelude is untouched), all 33 run:
-  **32 PASS / 1 held BUILDFAIL**, **0 PASS regressions**, 0 new DIFF, 0 REFUSED
-  moved. The ledger is NOT re-baselined (no corpus run this turn), so the claim line
-  still names the adopted delta `20261122-142215` at **PASS 2,189 / DIFF 34 /
-  EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830**. **HEAD measures PASS 2,199 / DIFF 34
-  / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830** (manifest 2,329 emitted / 6,830
-  refused) -- derived from the CLOSED emission-change set since the adoption: the
-  manifest diff against `8e8b4bc95` names exactly **53 programs** (n38-n43), 38 of
-  them baselined PASS and all still PASS, 15 of them BUILDFAIL and **10** now PASS
-  (the eight of n38-n42, this rung's two), 5 still BUILDFAIL; the five classes sum
-  to 9,159. The inventory stays clean at 34 rows (28 structural, 6 environmental, 0
-  fixable, **no row owed**) and `crystal_status.sh --check` passes. The FULL
-  backstop is due by 2026-11-28 (last full `20261121-030624`). Gate green at this
-  HEAD: agree=130 refuse=17 diverge=0, reject/manifest/inventory ok. See
-  `experiments/2026-11-22-array-splice-store-boxed.md`.
+  Status: RUNNING -- phase n44 was a MEASURED-AND-REVERTED step (the
+  `rescue NoMethodError`/`NameError` claim: 8 PASS for 20 DIFF + 66 exposures, the
+  fifth measurement of that catch spelling to agree; reverted, so HEAD, the manifest
+  and the ledger are exactly n43's). **HEAD measures PASS 2,199 / DIFF 34 / EXITDIFF 2
+  / BUILDFAIL 94 / REFUSED 6,830**; the claim line still names the adopted delta
+  `20261122-142215` at PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
+  6,830, and the FULL backstop is due by 2026-11-28 (last full `20261121-030624`).
 
-  Frontier MEASURED this turn. (a) BUILDFAIL: `bash
-  scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261122-142215` -- 104
-  programs, **100 singletons**, and only two size-2 clusters, one now closed (the
-  `SpRational` `zero`) and one parked (`Pointer#copy_from`, the nil-extension); 10
-  of the 104 are PASS at HEAD, so the BUILDFAIL side is 94 singletons and the unit
-  of work is a FAMILY that spans singletons. (b) REFUSED: by unique first-reason
-  name the largest buckets are `proc`, `method`, `Complex`, `ffi_func`, `lambda`,
-  `class`, `b`, `encoding`, `define_method`, `include` -- recounted AT THIS HEAD with
-  the rule in item 2, the `proc`+`lambda` bucket is **46 programs whose only refusal
-  is the literal**, and **12** of those 46 use it as a BLOCK ARGUMENT.
+  Item 1 -- **the statically out-of-range element read: Ruby answers NIL where Crystal
+  raises `Index out of bounds`**. This is now the highest-value rung on the board,
+  because two independent measurements point at it. (a) Eight BASELINED DIFFs crash
+  with that message today: `array_concat_typed_nil_operand`,
+  `array_nil_bit_after_shift_and_backtrack`, `call_plan_target_view`,
+  `hoisted_arg_keeps_nil`, `hoisted_store_clean_branch_still_clears_nil_bit`,
+  `loop_bounded_index_read`, `nested_while_shared_header`,
+  `tail_ivar_write_nullable_number`. (b) n44's rescue claim produced 20 DIFFs of which
+  NINE die on it before their clause runs: `elem_read_past_end_nil`,
+  `ptr_array_nil_elem_read_{begin,case,elsif_ladder}`,
+  `ptr_array_nil_elem_store_{begin,case}`, `boxed_index_elements_passed_strict`,
+  `string_bang_nil_local_raises` (the `/tmp` scratch is gone: re-derive them by
+  re-applying `experiments/2026-11-22-rescue-named-error-claim.patch` over the 114-list
+  in `experiments/2026-11-22-rescue-named-error-claim.md`). Landing it retires up to 8
+  inventory rows on its own AND unblocks the parked rescue claim.
 
-  Item 1 -- **`&local`: a block argument that is a local bound to a proc/lambda
-  literal**. Measured at this HEAD, all four facts: `pr = lambda { |s| s + "!" }`
-  with `pr.call("a")` EMITS and RUNS (so the binding and the call already work);
-  `p ["a"].map(&lambda { |s| s + "!" })` EMITS (iteration 30's inline form);
-  `pr = lambda { … }` then `p ["a"].map(&pr)` **REFUSES** on the literal; and Crystal
-  itself answers CRuby for exactly that shape -- `pr = ->(s : String) { s + "!" }`
-  with `["a","b"].map(&pr)` and `"a-b".sub(/-/, &pr)` prints `["a!", "b!"]` and
-  `"a-!b"`, verified with `crystal run` at this HEAD. So the rung is the
-  block-argument emitter: recognise `&name` whose target is a single-write local
-  bound to a proc/lambda literal (reuse the `->` lowering iteration 30 built, so the
-  local is ONE typed Proc and the two branches of a ternary like
-  `f ? lambda { |s| s + "!" } : lambda { |s| s + "?" }` agree on the type), and emit
-  the pass-through instead of refusing. 12 sole-obstacle members, the
-  `block_arg_one_of_two_lambdas{,_begin,_case,_logic,_rescue_modifier}` family and
-  `hash_merge_runtime_proc_beside_user_merge` among them (re-run the item-2
-  aggregation for the full list). HAND-PATCH AND RUN a member of each use-shape
-  before landing -- `map`, `each_char.map`, `sub`, `gsub` (the family program uses all
-  four), a block whose parameters are fewer than the Proc's (Ruby fills nil, Crystal
-  is strict), and a literal whose value ESCAPES to an Array/ivar/parameter, which is
-  the parked VALUE model and stays a NAMED refusal.
+  CHEAPEST DISCRIMINATOR FIRST -- do not start from the gap-STORE model. For
+  `a = [1, 2, 3]`, Ruby answers `a[9]` and `a[-9]` as NIL: a VALUE, not a wider type.
+  So where the receiver's length is statically known (a literal, a single-write local
+  of one, `Array.new(n)`, an ivar the gap model already types) and the index is a
+  literal integer OUTSIDE `[-len, len)`, FOLD the read to `nil` rather than emitting
+  `[]?`. A fold changes no slot type, which is the whole point: iteration 592 measured
+  that making such a read `T?` regressed four PASSes and two DIFFs, because `nil_ok` is
+  a CALL-SITE fact and only a nil-tolerant USE accepts `[]?`. Hand-patch and run three
+  shapes before writing C: `p [1,2,3][9]`; `a = [1,2,3]; p a[9]`; `p a[-9]` -- and the
+  same receiver through `Array.new(3)`.
 
-  Item 2 (only if item 1 stalls) -- re-survey AT HEAD: the sole-obstacle
-  aggregation is `/tmp`-free in one pass (`while read -r p; do ... done <
-  /tmp/corpus.txt` -- that file already holds `test/<name>.rb` PATHS, so do NOT
-  prefix it again; a program is sole-obstacle when
-  `SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal "$p" -S 2>&1 >/dev/null |
-  grep '^spinel-crystal-why:' | sed 's/^spinel-crystal-why: //' | sort -u` yields
-  exactly one line), and take a bucket whose members reach that shape as their LAST
-  blocker -- a candidate with a further seam only converts a REFUSED into a
-  BUILDFAIL.
-  Do NOT pick: a class-constant `case`/`if` dispatch on a NARROWED mixed-literal
-  element local (`test_numeric_coerce_poly_literal_relop`) -- measured twice, and
-  `cr_emit_operand_nn`'s last resort plus `cr_call_may_nil` both fail to apply, so
-  `v = [1, "s", 2.0, 3i][i]` keeps its concrete `Int64 | String | Float64 |
-  Complex` and `v.numerator` reads `Bool | Int64 | Complex | SpRational | Nil`
-  (the emitted-union-member gap; the unblock is the emitter knowing a narrowed
-  read's class test narrows the SAME local). LANDED, so do not re-do: `Rational`
-  `clamp`/`between?` (n40), the `quo`/`div`/`round`/`floor`/`ceil`/`truncate`
-  family (n41), and the array SPLICE store on a boxed carrier (n43 --
-  `cr_scan_slice_boxing` + `sp_boxed_arr`, plus the `SpValue` `sp_ivar_get`/
-  `sp_ivar_set` overloads it required). Also parked with their measurements:
-  the exception-catch mapping (n34 measured the lifted refusal at 16 PASS / 38
-  DIFF / 112 BUILDFAIL, parked in BLOCKERS with its unblock); the Complex bucket
-  (`nilclass_bool_ops_conversions`, a different value model); the parked
+  Traps already measured here, all in BLOCKERS/GOAL history -- respect them: (i) 503
+  and 504: a STORE is a different question (index == size is Ruby's append, past the
+  end PADS WITH NILS -- the nil-extension write is still parked), and the analyzer
+  lowers a masgn's index stores into `[]=` call nodes BESIDE the MultiWriteNode, so an
+  ancestor test does not exclude them; (ii) 594/596/597: any nil-use tally must be
+  keyed by READ NODE (`NilUseTally` + `miss_locals` landed at 597 -- a read sitting in
+  both a REF and an array slot of its `CallNode` parent is otherwise counted twice);
+  (iii) 605/606: the IVAR gap model emits `Array(T?).new(n) { x }` and is gated to
+  ivars -- the local form turned `test_user_eq_on_nil_slot` into a refusal; (iv) 887:
+  the ALIAS model (`cr_scan_gap_arrays` + `gap_aliases`) -- the ivar element-read arm
+  RETURNS its recursion, so generalise a local arm only as an extra ACCEPTANCE; (v)
+  607: a growth store on a PARAMETER is the caller-widening wall, not this item; (vi)
+  900: `test_float_range_index_boxed`'s `c[x] = [9]` store with an `Int | Range` index
+  needs the parked emitted-union-member model. A DYNAMIC index keeps today's path
+  unless 597's node-keyed tally says EVERY read of that node is nil-safe. Proof = the
+  manifest delta plus a corpus-harness run of EVERY program in it; a fold that moves a
+  baselined PASS is a stop, and a fold that answers nil where Ruby would raise is
+  worse than the refusal.
+
+  Item 2 -- **Ruby's `NoMethodError` at the call sites the emitter calls straight
+  through** (Ruby's call-visibility model). Measured as SIX of n44's twenty DIFFs, so
+  the witnesses are concrete: a private method reached by name
+  (`module_private_attr_reader` -- CRuby prints `private method 'secret' called for an
+  instance of Box`, we print `1`), `allocate` on a module
+  (`unreferenced_class_switch_callers`), a class method called before its `class_eval`
+  defines it (`class_eval_text_call_before_def_raises` -- we print `not reached`), plus
+  `nil_guard_post_test_loop`, `boxed_to_i_nomethod` and
+  `module_function_include_private_copy`. It is a bucket in its own right (worth PASSes
+  outside the exception family) and the SECOND prerequisite of the rescue claim; read
+  `experiments/2026-11-22-rescue-named-error-claim.md` first. Raising an error CRuby
+  would not raise is as bad as missing one, so gate each site narrowly.
+
+  Item 3 (cheap, one DIFF) -- the emitter renders Crystal's phrasing `for an instance
+  of NilClass` where CRuby writes `for nil` (witness
+  `poly_string_transform_foreign_receiver_raises`). Many baselined PASSes PRINT a
+  NoMethodError message, so the manifest delta must be run IN FULL before landing.
+
+  Item 4 (only if 1-3 stall) -- re-survey AT HEAD: `while read -r p; do ... done <
+  /tmp/corpus.txt` (that file already holds `test/<name>.rb` PATHS -- prefixing it
+  again makes every `[ -f ]` fail and the survey silently reports ZERO programs); a
+  program is sole-obstacle when `SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal
+  "$p" -S 2>&1 >/dev/null | grep '^spinel-crystal-why:' | sort -u` yields exactly one
+  line; take a bucket whose members reach that shape as their LAST blocker.
+
+  Do NOT pick: ANY rescue-catch spelling (five measurements agree -- 964, iteration 4,
+  2026-11-21, n44 V1, n44 V2; the patch is saved, re-measure it only AFTER item 1);
+  `&local` / `&proc` / a conditional proc VALUE (the analyzer types an untied proc
+  literal's parameters `Int64` -- BLOCKERS row with its unblock probe); a
+  class-constant dispatch on a NARROWED mixed-literal element local
+  (`test_numeric_coerce_poly_literal_relop`, measured twice); the parked
   boxed-container model (`test_coerce_factory_and_explicit_call`,
-  `test_range_sum_empty_float_seed`, whose first error is `Float64#+` against an
-  SpValue) and the parked emitted-union-member gap (`test_issue_2934`); the parked
-  step/enumerator VALUE model (`test_int_step_rational`,
-  `test_int_step_blockless_enumerator`); `Hash#flatten(-1)`, `Hash#update` with a
-  block, `method(:m)` values, `test_ruby_version_value` (RUBY_VERSION is an
-  oracle-drift DIFF -- the local oracle's patch level differs), and the parked
-  nil-extension / class-value rungs named in BLOCKERS.md. Do not grow
-  `SpValue.raw`, and do not add an arm to the UNCONDITIONAL prelude (it re-emits
-  all 2,329 programs and puts a full re-baseline in the debt column).
+  `test_range_sum_empty_float_seed`); the parked emitted-union-member gap
+  (`test_issue_2934`); the step/enumerator VALUE model (`test_int_step_rational`,
+  `test_int_step_blockless_enumerator`, and n44's `poly_step_blockless` /
+  `poly_step_int_and_float`); `Hash#flatten(-1)`; `Hash#update` with a block;
+  `method(:m)` values; `test_ruby_version_value` (oracle drift); the Complex bucket.
+  LANDED, do not re-do: `Rational` `clamp`/`between?` (n40), the
+  `quo`/`div`/`round`/`floor`/`ceil`/`truncate` family (n41), the array SPLICE store on
+  a boxed carrier (n43). Do not grow `SpValue.raw`, and do not add an arm to the
+  UNCONDITIONAL prelude (it re-emits all 2,329 programs and puts a full re-baseline in
+  the debt column).
 
-  Environment caveats for the next turns' tooling: emit with
-  `bin/spinel --target crystal -S prog.rb > out.cr 2>/dev/null` (never `-o`; the
-  `[spinel-crystal] classes=...` banner goes to stderr and merging it into the
-  file makes Crystal die on `unexpected token: "classes"`). `crystal build
-  --no-codegen out.cr` names the same FIRST error ~5x faster than `--release` but
-  NOT a wrong ANSWER, so still build and RUN. **`test/crystal_emission_manifest.txt`
-  lists ALL 9,159 programs with `-` for a refusal, so `cut -f2` over it is the
-  FULL corpus, not the emitted set** -- the emitted keys are `grep -v '^-'` (a
-  n42 turn fed `cut -f2 | grep '^test_'` to `crystal_corpus.sh` and re-ran the
-  whole corpus for 15 minutes before killing it: no results.txt, no baseline
-  touched). The manifest key for `test/foo.rb` is `test_foo`, so a key list
-  becomes file paths with `sed 's|^test_|test/|; s|$|.rb|'`. Manifest-vs-source
-  joins need `sort` on BOTH sides. `scripts/crystal_corpus.sh` takes repo-relative
-  FILE PATHS and `ls test/*FOO*.rb` also matches `test/promote_*.rb`, which the
-  corpus list EXCLUDES (they need `--int-overflow=promote`), so those rows are not
-  corpus rows. To read the ledgers: `test/crystal_corpus_baseline.txt` is
-  `STATUS     KEY` (`awk -v K=key '$2==K{print $1}'`). A BUILDFAIL that becomes a
-  RUNTIME CRASH is a DIFF step, so always RUN the hand-patched program. A subset
-  run (`bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/subset 4`) plus the
-  manifest delta is the no-regression proof outside the delta, because the delta
-  cache key is the emitted `.cr` hash + test source + toolchain fingerprint.
-  Scratch dirs under `/tmp/opencode` get cleaned between turns -- one vanished
-  MID-turn here -- so keep notes in `~/.cache/<rung>/` and commit early. And
-  `/tmp/corpus.txt` (when the driver leaves one) already holds `test/<name>.rb`
-  PATHS: prefixing it with `test/` again makes every `[ -f ]` test fail, which is
-  how a frontier survey silently reports ZERO programs.
+  Environment caveats: emit with `bin/spinel --target crystal prog.rb -S > out.cr
+  2>/dev/null` (never merge stderr: the `[spinel-crystal] classes=...` banner becomes
+  line 1 and Crystal dies on `unexpected token: "classes"`; and a REFUSED program emits
+  an EMPTY `.cr`, which builds into a do-nothing binary -- exit 0, no output -- so
+  check the emit status before trusting a "silent DIFF"). `crystal build --no-codegen
+  out.cr` names the same FIRST error ~5x faster but NOT a wrong ANSWER, so still build
+  AND run. `test/crystal_emission_manifest.txt` lists ALL 9,159 programs with `-` for
+  a refusal: the emitted keys are `grep -v '^-'`. Key -> path is `sed
+  's|^test_|test/|; s|$|.rb|'`; manifest-vs-source joins need `sort` on BOTH sides.
+  `scripts/crystal_corpus.sh` takes repo-relative FILE PATHS and `ls test/*FOO*.rb`
+  also matches `test/promote_*.rb`, which the corpus list EXCLUDES.
+  `test/crystal_corpus_baseline.txt` is `STATUS<spaces>KEY` (`awk -v K=key
+  '$2==K{print $1}'`). A BUILDFAIL that becomes a RUNTIME CRASH is a DIFF step. A
+  subset run (`bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/subset 4`) plus the
+  manifest delta is the no-regression proof outside the delta cache. Scratch dirs under
+  `/tmp/opencode` get cleaned between turns -- one vanished MID-turn -- so keep notes
+  in `~/.cache/<rung>/` and commit early.
