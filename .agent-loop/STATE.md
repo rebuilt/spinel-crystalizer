@@ -4894,82 +4894,61 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- phase n46 LANDED (NoMethodError now renders Ruby's RECEIVER
-  VALUE, not Crystal's class name: `sp_nmethod_recv_name` is a `case` giving `nil`
-  and `true`/`false` for the immediate kinds and `an instance of <RubyClass>`
-  otherwise, opening an `SpValue` so the boxed and typed spellings answer the same
-  text; 72 raise sites now emit `for #{sp_nmethod_recv_name(...)}` where 40 emitted
-  the Crystal rendering. **Manifest delta exactly the 391 programs that emit the
-  helper** (0 new emits, 0 now-refused) and **PASS delta 0**: no corpus program
-  prints that message -- the oracle compares stdout and exit only -- so this closes
-  a LATENT divergence, now pinned by `expect_agree
-  "nometh_receiver_value_rendering"` (`rescue Exception => e; puts e.message` is NOT
-  refused, so the text is observable). The 391-program subset reports 355 PASS / 2
-  DIFF / 34 BUILDFAIL, whose eight transitions are all BUILDFAIL->PASS that a
-  rebuilt PRE-change compiler reproduces (the uncredited Rational rung), so 0
-  regressions and 0 new DIFF. Gate green `agree=131 refuse=17 diverge=0`, inventory
-  clean at 34 rows. **HEAD measures PASS 2,200 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94
-  / REFUSED 6,830**; the claim line still names the adopted delta `20261122-142215`
-  at PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,830, and the FULL
-  backstop is due by 2026-11-28 (last full `20261121-030624`). Two proof disciplines
-  that paid off and are worth repeating: an all-program emit sweep (`bin/spinel
-  --target crystal` over all 9,159 sources, comparing uses of a helper against its
-  definition) finds the true manifest delta BEFORE the manifest check and caught 16
-  gated blocks that used the helper without defining it; and re-running every
-  "gained" program against a rebuilt PRE-change compiler is how a subset run's
-  PASSes are attributed -- the eight here are not this change's.
+  Status: RUNNING -- phase n48 LANDED (a top-level call that runs before its `def`
+  now raises Ruby's `NoMethodError` for `main`: **+1 PASS**, 0 regressions, manifest
+  delta exactly 1 program -- `test/top_level_call_before_def_raises` DIFF->PASS, the
+  ONLY program in all 9,159 that reaches the arm). **HEAD measures PASS 2,201 /
+  DIFF 32 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,830**; the claim line still names the
+  adopted delta `20261122-142215` (PASS 2,189 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 /
+  REFUSED 6,830) because no new run has reproduced HEAD yet.
+  `crystal_status.sh --check` counts **9 emitter commits** since that run (limit 10):
+  one more emitter commit fits, and the turn after that must be an adoption. Gate green
+  `agree=131 refuse=17 diverge=0`; manifest 2,329 emitted / 9,159; inventory clean at
+  34 rows (0 fixable, 28 structural, 6 environmental).
 
-  Item 1 -- **re-survey is DONE (n47); the next rung is Item 2's.** The frontier was
-  rebuilt at HEAD with the repo's own tools: 94 BUILDFAIL, **92 of them
-  singletons, largest cluster 2** (`Pointer#copy_from`), every one a
-  boxed-container / emitted-union / value-model shape -- no cheap BUILDFAIL cluster
-  is left there. Sole-obstacle refusal buckets, names verbatim: ~90 `rescue
-  NoMethodError`, ~46 `rescue TypeError` (both are Item 2's wall), 169
-  poly/unknown-typed ivar, 82 lambda/proc, 79 pattern matching, 65
-  immutable-String `<<`, 63 class-body statement, 62 64-bit overflow, 51
-  keyword-argument hash, 39 `method`, 38 `proc`. Do **not** re-attempt the boxed
-  `Hash#key?` bucket (the tempting one): measured at n47 over the full corpus it is
-  **+1 PASS for 8 REFUSED->DIFF**, because those ten programs' real blocker is the
-  dynamic-index out-of-range read of Item 3 -- the numbers are in
-  `experiments/2026-11-23-boxed-hash-key-p.md` and the working code in
-  `2026-11-23-boxed-hash-key-p.patch`, to land WITH that rung, not before it.
-  Re-baselining is owed: HEAD measures **PASS 2,200 / DIFF 33 / EXITDIFF 2 /
-  BUILDFAIL 94 / REFUSED 6,830** (11 attributed gains over the adopted 2,189, 0
-  regressions), so the next delta run that reproduces it is an adoption turn -- and
-  the FULL backstop is due by 2026-11-28, which a full run satisfies for both.
-  Proof discipline n47 added: **after a revert, rebuild `bin/spinel` before
-  measuring anything** -- a `git stash` revert leaves the proof binary carrying the
-  reverted arm (that is how n47's first delta run measured the arm, not HEAD);
-  prove the rebuild with `strings bin/spinel | grep -c <helper-the-arm-added>`.
+  Item 1 -- **the adoption**, when a run reproduces HEAD. The driver's next delta run at
+  this HEAD should read **PASS 2,201 / DIFF 32 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED
+  6,830** -- 12 attributed gains over the adopted 2,189, 0 regressions. The adoption
+  re-baselines `test/crystal_corpus_baseline.txt` in place, moves the claim line to the
+  new run, and DROPS the now-PASS `test_top_level_call_before_def_raises` inventory row
+  (33 rows left); that row is deliberately still here because the committed baseline
+  carries its DIFF verdict. The FULL backstop is due by 2026-11-28 (last full
+  `20261121-030624`) and a full run satisfies both obligations.
 
-  Item 2 -- **Ruby's NoMethodError at the emitter's own call sites** (6 pure-form
-  programs in n44's DIFF set): CRuby raises (a private method called by name,
-  `allocate` on a module, a class method defined after the call) while the emitter
-  calls straight through, so the parked `rescue NoMethodError` claim has nothing to
-  catch. Landing it re-opens `experiments/2026-11-22-rescue-named-error-claim.patch`
-  (re-apply it over the same 114-list to re-measure). Bigger than Item 1: it needs the
-  emitter's raise to carry Ruby's class AND name the method.
-
-  Item 3 -- what n45's fold could NOT reach, measured per program, so nobody re-derives
-  it: `array_concat_typed_nil_operand` (the receiver is built by a call, so the length
-  is not static; after the hand-fold the next seam is Ruby's `concat(nil)` TypeError),
+  Item 2 -- **the nil-extension rung**, one representation change and ~+8 PASS, which is
+  what n45's static fold could NOT reach, measured per program so nobody re-derives it:
+  `array_concat_typed_nil_operand` (the receiver is built by a call, so the length is not
+  static; after the hand-fold the next seam is Ruby's `concat(nil)` TypeError),
   `hoisted_arg_keeps_nil` (the nil is an argument at `x : Int64` -- the parked
-  nil-tolerant-parameter model), `call_plan_target_view` (its second seam is `p(nil ===
-  nil)`: the emitter raises `undefined method '===' for nil` where CRuby prints `true`),
-  `loop_bounded_index_read` / `nested_while_shared_header` /
-  `array_nil_bit_after_shift_and_backtrack` (a DYNAMIC index, or a past-the-end STORE:
-  the nil-extension WRITE, iterations 503/504/513/887), and the nine boxed/ptr-array
-  `nil_elem_read`/`nil_elem_store` programs (the nil-extension ELEMENT model). All of
-  those are one representation rung, not a fold.
+  nil-tolerant-parameter model), `call_plan_target_view` (its second seam is
+  `p(nil === nil)`: the emitter raises `undefined method '===' for nil` where CRuby prints
+  `true`), `loop_bounded_index_read` / `nested_while_shared_header` /
+  `array_nil_bit_after_shift_and_backtrack` (a DYNAMIC index, or a past-the-end STORE: the
+  nil-extension WRITE, iterations 503/504/513/887), and the nine boxed/ptr-array
+  `nil_elem_read`/`nil_elem_store` programs (the nil-extension ELEMENT model). Landing it
+  also carries `experiments/2026-11-23-boxed-hash-key-p.patch`: the boxed `Hash#key?`
+  refusal is load-bearing TODAY (+1 PASS for 8 REFUSED->DIFF, because those programs' real
+  blocker is this rung) and lands WITH it, never before it.
 
-  Item 4 -- the two receiver-text residuals phase n46 measured and left alone, both
-  corpus-unreachable today and each needing its own probe before any code: a CLASS or
-  MODULE receiver renders Ruby's `for class Integer` and `for module Comparable` (a
-  `Metaclass`-typed helper cannot be reached by those values, so this wants a
-  site-level fold at the raise), and `private method 'x' called for ...` prints the
-  receiver's INSPECT -- `42`, `"s"`, `nil`, `Foo:Class`, `#<K:0x...>` -- which is the
-  parked inspect-rendering rung. n46 deliberately left that site rendering
-  `an instance of <Class>`, which is already better than Crystal's own text.
+  Item 3 -- the two receiver-text residuals phase n46 left, both corpus-unreachable today
+  and each needing its own probe before any code: a CLASS or MODULE receiver renders
+  Ruby's `for class Integer` and `for module Comparable` (a `Metaclass`-typed helper
+  cannot be reached by those values, so this wants a site-level fold at the raise), and
+  `private method 'x' called for ...` prints the receiver's INSPECT -- `42`, `"s"`,
+  `nil`, `Foo:Class`, `#<K:0x...>` -- which is the parked inspect-rendering rung. n46
+  deliberately left that site rendering `an instance of <Class>`, already better than
+  Crystal's own text.
+
+  Item 4 -- the n44 `rescue NoMethodError` / `NameError` CLAIM, which n48's raise is the
+  first real thing for it to catch: measured at 8 PASS for 20 DIFF + 66 exposures, so
+  re-measure `experiments/2026-11-22-rescue-named-error-claim.patch` over the same 114
+  list only to check whether Item 2 changed that ratio; do not land the ratio. The
+  sibling divergences of n48 (a use of a name before its declaration) were surveyed and
+  the source-text scan is MOSTLY false positives -- a use inside a `def` body runs later,
+  and `Float`/`Array`/`Enumerable`/`Date` are builtins -- so measure any candidate at
+  the EMISSION level (`/tmp/exp/n48/fired_scan.py` is the pattern: emit every program,
+  grep the emitted shape, bucket by baseline status).
+
   Do NOT touch, in any item: the rescue-catch spelling, `&local`/proc values, the
   boxed-container model, the emitted-union-member model, the step/enumerator VALUE
   model, `Hash#flatten(-1)`, `Hash#update`'s block, `method(:m)`, Complex,
