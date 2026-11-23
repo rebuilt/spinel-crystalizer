@@ -341,6 +341,11 @@ typedef struct {
   NameSet nilable_params;/* "scope@name" keys for user-method parameters that a
                             call site passes a literal nil to; emitted as T? so
                             the call compiles (Ruby accepts nil there). */
+  NameSet rat_params;   /* "scope@name" keys for user-method parameters a call
+                           site passes a Rational to. The analyzer collapses a
+                           parameter whose call sites disagree to POLY, so a read
+                           of it does not say "may be a Rational"; the `/`
+                           dispatch asks this set (cr_may_rational). */
   NameSet spstr_returns;/* "scope@name" keys for user methods whose value is an SpStr
                            (a parameter pass-through or a `+`/dup of one). */
   NameSet spstr_maybe; /* locals/block params that may hold an SpStr in a union
@@ -949,6 +954,11 @@ typedef struct {
   int uses_sub_any;     /* `-` on a poly/union receiver went through
                            sp_sub_any (numeric difference, Array difference,
                            Ruby's NoMethodError for a receiver with no `-`). */
+  int uses_div_any;     /* `/` on a poly/union receiver with a Rational possible
+                           on either side went through sp_div_any (Ruby's
+                           Mixed-number rule: an Integer pair with a Rational
+                           answers a Rational, either side a Float answers a
+                           Float, the Integer pair Ruby's floor division). */
   int uses_rel_any;     /* `<`/`>`/`<=`/`>=` on a poly/union value went through
                            sp_rel_any (per-kind runtime dispatch: numbers and
                            strings compare, a program class answers its own
@@ -5617,6 +5627,61 @@ static void cr_scan_nilable_params(CrGen *g) {
       cr_ns_add_key(&g->nilable_params, ck, NULL);
     }
   }
+}
+
+/* Mark every user-method parameter a call site passes a RATIONAL value to. The
+   analyzer collapses a parameter whose call sites disagree (`dv(5, 2)`,
+   `dv(5, 2r)`) to POLY, so a read of it inside the body cannot be asked whether
+   it may be a Rational -- the type says poly. The `/` dispatch (which Crystal
+   cannot answer for an SpRational operand at all) asks this set instead, so it
+   claims exactly the sites a Rational can reach and no other program's `/`
+   text moves. */
+static void cr_scan_rat_params(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || (nm[0] == '_' && nm[1] == '_')) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (!argv || argc <= 0) continue;
+    int any_rat = 0;
+    for (int a = 0; a < argc && !any_rat; a++)
+      if (comp_ntype(g->c, argv[a]) == TY_RATIONAL) any_rat = 1;
+    if (!any_rat) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+    Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
+    if (!callee) callee = cr_constructor_scope(g, nm, recv);
+    if (!callee || !callee->pnames) continue;
+    for (int a = 0; a < argc && a < callee->nparams; a++) {
+      const char *pn = callee->pnames[a];
+      if (!pn || comp_ntype(g->c, argv[a]) != TY_RATIONAL) continue;
+      char ck[192];
+      cr_pin_scope_key(ck, sizeof ck, callee, pn);
+      cr_ns_add_key(&g->rat_params, ck, NULL);
+    }
+  }
+}
+
+/* Whether the value a node answers may be a Rational at run time: the analyzer
+   typed it one, or it is a read of a user-method parameter a call site feeds one
+   (cr_scan_rat_params). The read may sit in a block, so the parameter's OWNER
+   scope is asked too. */
+static int cr_may_rational(CrGen *g, int nd) {
+  if (nd < 0) return 0;
+  if (comp_ntype(g->c, nd) == TY_RATIONAL) return 1;
+  if (nt_kind(g->nt, nd) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, nd, "name");
+  Scope *sc = comp_scope_of(g->c, nd);
+  if (!n || !sc) return 0;
+  char ck[192];
+  cr_pin_scope_key(ck, sizeof ck, sc, n);
+  if (nameset_has(&g->rat_params, ck)) return 1;
+  LocalVar *lv = scope_local(sc, n);
+  if (!lv || !lv->is_param || lv->owner < 1 || lv->owner >= g->c->nscopes)
+    return 0;
+  Scope *os = &g->c->scopes[lv->owner];
+  cr_pin_scope_key(ck, sizeof ck, os, n);
+  return nameset_has(&g->rat_params, ck);
 }
 
 /* A Ruby optional parameter whose DEFAULT is literally `nil` accepts nil:
@@ -22614,6 +22679,37 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       g->uses_mul_any = 1;
       g->uses_no_method_error = 1;
       buf_puts(b, "sp_mul_any(");
+      cr_emit_operand(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_operand(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    /* `/` on a POLY/UNION receiver that a Rational can reach: Crystal's
+       `Int64#/` refuses an SpRational argument at COMPILE time, and Ruby's
+       Mixed-number rule answers an Integer pair with a Rational a Rational, a
+       pair with a Float Ruby's Float, and the Integer pair Ruby's FLOOR
+       division (Crystal's truncates). `sp_div_any` dispatches the pairs at run
+       time. Claimed only when an operand may be a Rational -- a value the
+       analyzer typed one, or a parameter a call site feeds one -- so no other
+       program's `/` text moves. A program-defined `/` keeps the call path, and
+       a container or nil operand does too (Ruby's Array difference and nil's
+       NoMethodError are not this helper's). */
+    if (sp_streq(name, "/") && argc == 1 && block < 0 && recv >= 0 &&
+        (comp_ntype(g->c, recv) == TY_POLY || cr_value_emitted_union(g, recv)) &&
+        (cr_may_rational(g, recv) || cr_may_rational(g, argv[0])) &&
+        !cr_program_defines_method(g, "/") &&
+        nt_kind(g->nt, recv) != NK_OrNode &&
+        !cr_node_is_spvalue(g, recv) && !cr_node_is_spvalue(g, argv[0]) &&
+        !ty_is_array(comp_ntype(g->c, recv)) &&
+        !ty_is_hash(comp_ntype(g->c, recv)) &&
+        comp_ntype(g->c, argv[0]) != TY_NIL &&
+        !ty_is_array(comp_ntype(g->c, argv[0])) &&
+        !ty_is_hash(comp_ntype(g->c, argv[0]))) {
+      g->uses_div_any = 1;
+      g->uses_rational = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "sp_div_any(");
       cr_emit_operand(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_operand(g, argv[0], b);
@@ -50250,6 +50346,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "end\n\n");
   }
   cr_scan_nilable_params(&g);
+  cr_scan_rat_params(&g);
   cr_scan_nilable_ivar_writes(&g);
   cr_scan_nil_default_params(&g);
   cr_scan_str_iter_block_risk(&g);
@@ -50823,6 +50920,63 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_sub_any(x : Float, y : SpRational) : Float64\n"
     "  x - y.to_f\n"
+    "end\n\n");
+
+  /* `/` on a poly/union value whose operand a Rational can reach. Crystal's
+     `Int64#/` refuses an SpRational argument at COMPILE time and TRUNCATES an
+     Integer pair, while Ruby's Mixed-number rule answers an Integer pair with
+     its FLOOR division, a pair with a Rational with an exact Rational, a pair
+     with a Float with Ruby's Float, and a zero Integer divisor with
+     ZeroDivisionError. The receiver's own kind then decides the error: one
+     with no `/` at all (String, Array, Hash, Symbol, nil, true) answers
+     NoMethodError, one that has it but cannot coerce the operand the coercion
+     TypeError. Appended only when such a call is emitted. */
+  if (g.uses_div_any) buf_puts(&b,
+    "def sp_div_any(x : Int, y : Int) : Int64\n"
+    "  raise DivisionByZeroError.new(\"divided by 0\") if y == 0\n"
+    "  x.to_i64 // y.to_i64\n"
+    "end\n"
+    "def sp_div_any(x : Float, y : Int) : Float64\n"
+    "  x / y.to_f\n"
+    "end\n"
+    "def sp_div_any(x : Int, y : Float) : Float64\n"
+    "  x.to_f / y\n"
+    "end\n"
+    "def sp_div_any(x : Float, y : Float) : Float64\n"
+    "  x / y\n"
+    "end\n"
+    "def sp_div_any(x : SpRational, y : SpRational) : SpRational\n"
+    "  x / y\n"
+    "end\n"
+    "def sp_div_any(x : SpRational, y : Int) : SpRational\n"
+    "  x / y.to_i64\n"
+    "end\n"
+    "def sp_div_any(x : Int, y : SpRational) : SpRational\n"
+    "  sp_rat_i(x) / y\n"
+    "end\n"
+    "def sp_div_any(x : SpRational, y : Float) : Float64\n"
+    "  x / y\n"
+    "end\n"
+    "def sp_div_any(x : Float, y : SpRational) : Float64\n"
+    "  x / y.to_f\n"
+    "end\n"
+    "def sp_div_recv_name(x) : String\n"
+    "  return \"Rational\" if x.is_a?(SpRational)\n"
+    "  sp_ruby_class_name(x)\n"
+    "end\n"
+    "def sp_div_arg_name(y) : String\n"
+    "  return \"nil\" if y.nil?\n"
+    "  return (y ? \"true\" : \"false\") if y.is_a?(Bool)\n"
+    "  return \":#{y}\" if y.is_a?(Symbol)\n"
+    "  return \"Rational\" if y.is_a?(SpRational)\n"
+    "  sp_ruby_class_name(y)\n"
+    "end\n"
+    "def sp_div_any(x, y) : NoReturn\n"
+    "  known = x.is_a?(Int) || x.is_a?(Float) || x.is_a?(SpRational)\n"
+    "  rn = x.nil? ? \"nil\" : \"an instance of #{sp_div_recv_name(x)}\"\n"
+    "  raise NoMethodError.new(\"undefined method '/' for #{rn}\") unless known\n"
+    "  an = sp_div_arg_name(y)\n"
+    "  raise TypeError.new(\"#{an} can't be coerced into #{sp_div_recv_name(x)}\")\n"
     "end\n\n");
 
   /* `<`/`>`/`<=`/`>=` on a poly/union value: Crystal cannot resolve an ordered

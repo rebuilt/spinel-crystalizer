@@ -27054,3 +27054,55 @@ under `crystal build --no-codegen` as in n37's table. HEAD expects **PASS 2,193
 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 100 / REFUSED 6,830** (manifest 2,329
 emitted, unchanged). No DIFF moves, so the inventory is clean at its 34 rows.
 See `experiments/2026-11-22-rational-one-line-seams.md`.
+
+## Phase n39 (2026-11-22): the Rational operand of a native operator — `/` (+1 PASS)
+
+The Rational bucket's remaining BUILDFAILs split by *where* the `SpRational`
+lands. The operator-operand seam is the case Crystal cannot answer at all: a
+native `Integer#/` refuses an `SpRational` argument at compile time, so
+`poly_rational_arithmetic`'s `a / b` (both poly, a Rational reaching each) never
+reached a dispatch. `crystal build --no-codegen` named it —
+`expected argument #1 to 'Int64#/' … not SpRational` — and the same command
+disqualified the bucket's other member: `int_step_rational`'s error sits inside
+Crystal's own `steppable.cr:76` (`self + (step - step)`), which no emitter
+operator arm can reach, so it belongs to the parked step-VALUE model with
+`test_int_step_blockless_enumerator`.
+
+Ruby's rule was probed first (ruby 4.0.9): the Integer pair is FLOOR division —
+Crystal's `/` truncates, so `//` is required; a pair with a Rational is the
+exact Rational (`6 / 2r` → `(3/1)`); a pair with a Float is Ruby's Float; a zero
+Integer divisor is `ZeroDivisionError: divided by 0`; and the receiver's kind
+decides the error — String/Array/Hash/nil/Symbol have no `/` and answer
+NoMethodError, while Integer/Float/Rational coerce and answer
+`<arg> can't be coerced into <recv>` with nil as `nil`, a boolean as `true`, a
+Symbol as `:a`. That last split is why the helper does NOT reuse
+`sp_binop_bad`: the shared `sp_binop_knows` table answers "knows `/`" for a
+String and an Array (it is keyed `op != "-"`), which would print a coercion
+TypeError where Ruby prints NoMethodError. `sp_div_any` therefore carries its
+own three-kind knowledge test and its own `Rational` class-name render
+(`sp_ruby_class_name` answers `SpRational`, and it sits in the unconditional
+prelude, so an arm there would re-emit all 2,329 programs for one gain).
+
+The gate is the delicate part: a POLY receiver alone is not enough (n636/n670
+both regressed PASSes that way), and the analyzer collapses a parameter whose
+call sites disagree (`dv(5, 2)`, `dv(5, 2r)`) to POLY, so "this operand may be a
+Rational" is not answerable from the type. `cr_scan_rat_params` marks every
+user-method parameter a call site passes a `TY_RATIONAL` to, and
+`cr_may_rational` asks the node's own type or that set (through the local's
+owner scope, because the read may sit in a block). The arm additionally stands
+down for a program-defined `/`, an `SpValue` node, an `||`-shaped receiver, and
+a container or nil operand, whose Ruby answers (Array difference, nil's
+NoMethodError) are not this helper's.
+
+Measured first, as the handoff requires, by hand-patching the emitted `.cr`:
+byte-identical to CRuby and to the pinned `.expected`. Landed, the manifest delta
+is exactly **one program** — `test_poly_rational_arithmetic`,
+**BUILDFAIL→PASS** — so no other program's `/` text moves; the 73-program
+`*rational*` subset through the corpus harness moves that plus n38's two
+already-credited gains and nothing else, 0 PASS regressions, no new DIFF, gate
+green (`agree=130 refuse=17 diverge=0`, inventory clean at 34 rows, 2,329
+emitted / 6,830 refused). HEAD expects **PASS 2,194 / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 99 / REFUSED 6,830**. `%` on a literal Rational is the same latent
+build error and is recorded, not landed: no corpus program reaches it, and
+neither `**` nor `%` is in `cr_rat_binop`. See
+`experiments/2026-11-22-rational-div-operand.md`.
