@@ -1271,7 +1271,7 @@ REFUSED     test_case_arm_ivar_op_assign_line
 REFUSED     test_case_array_range_arm
 REFUSED     test_casecmp_boxed_recv_block
 REFUSED     test_casecmp_p_binary_bytes
-REFUSED     test_casecmp_p_fold
+PASS        test_casecmp_p_fold
 PASS        test_case_container_arm_dispatch
 PASS        test_case_empty_literal_branch
 PASS        test_case_eq_array_hash_value
@@ -1609,7 +1609,7 @@ REFUSED     test_class_value_new_kwsplat_other_ctor_default
 REFUSED     test_class_value_new_kwsplat_skips_other_ctors
 REFUSED     test_class_value_new_leading_optional
 REFUSED     test_class_value_new_module_with_initialize
-BUILDFAIL   test_class_value_new_optional_param
+PASS        test_class_value_new_optional_param
 REFUSED     test_class_value_new_positional_ctor_param
 REFUSED     test_class_value_new_proc_into_yielding_init
 REFUSED     test_class_value_new_rest_posts
@@ -1960,7 +1960,7 @@ PASS        test_crystal_block_auto_splat
 PASS        test_crystal_keyword_local_names
 PASS        test_crystal_regex_literal
 PASS        test_crystal_stdlib_remaps
-BUILDFAIL   test_ctor_block_return_spliced_caller
+PASS        test_ctor_block_return_spliced_caller
 REFUSED     test_ctor_default_reads_self
 REFUSED     test_ctor_forward_block_arms
 REFUSED     test_ctor_forward_block_bare_new
@@ -3227,7 +3227,7 @@ REFUSED     test_hash_each_with_index_answers_hash
 REFUSED     test_hash_each_with_object
 REFUSED     test_hash_element_push_each_bang
 PASS        test_hash_empty_block_methods
-REFUSED     test_hash_empty_literal_alias_key
+PASS        test_hash_empty_literal_alias_key
 PASS        test_hash_empty_literal_alias_mixed_keys
 REFUSED     test_hash_empty_literal_and_map
 REFUSED     test_hash_enum_boxed_cmethod_namesake
@@ -3839,7 +3839,7 @@ PASS        test_integer_step_no_limit
 PASS        test_integer_times_as_expr
 PASS        test_int_element_alias_not_string
 REFUSED     test_int_element_op_assign_floors
-REFUSED     test_int_elem_operand_order
+PASS        test_int_elem_operand_order
 PASS        test_interp_adjacent_concat
 PASS        test_interp_array_container
 PASS        test_interp_call_arg_root
@@ -4707,7 +4707,7 @@ REFUSED     test_lambda_local_beside_later_outer_local
 REFUSED     test_lambda_named_param_type
 REFUSED     test_lambda_nested_emit
 REFUSED     test_lambda_nested_numbered_params
-REFUSED     test_lambda_param_written_int
+PASS        test_lambda_param_written_int
 REFUSED     test_lambda_returned_from_lambda
 REFUSED     test_lambda_strict_arity
 PASS        test_last_match_named_group
@@ -6501,7 +6501,7 @@ REFUSED     test_proc_poly_call_boxed_result
 REFUSED     test_proc_poly_param
 REFUSED     test_proc_poly_slot_object_arg
 REFUSED     test_proc_poly_slot_object_arg_user_call
-REFUSED     test_proc_poly_value_return
+PASS        test_proc_poly_value_return
 REFUSED     test_proc_positional_hash_not_keywords
 REFUSED     test_proc_positional_hash_user_call
 REFUSED     test_proc_post_param_typed
@@ -6532,7 +6532,7 @@ REFUSED     test_proc_source_location_var
 REFUSED     test_proc_tms_param
 REFUSED     test_proc_to_proc_self
 REFUSED     test_proc_universal_return
-BUILDFAIL   test_proc_unknown_tail_raise
+PASS        test_proc_unknown_tail_raise
 REFUSED     test_proc_writes_block_param
 REFUSED     test_proc_yield_untyped_arg
 REFUSED     test_product_block_splat
@@ -7776,7 +7776,7 @@ REFUSED     test_string_append_as_bytes_no_args
 PASS        test_string_append_binary_safe
 PASS        test_string_append_boxed_integer
 REFUSED     test_string_append_boxed_integer_stmt
-REFUSED     test_string_append_call_receiver_order
+PASS        test_string_append_call_receiver_order
 PASS        test_string_append_chain_long
 PASS        test_string_append_chain_prepend
 REFUSED     test_string_append_grows_in_place
@@ -7827,7 +7827,7 @@ REFUSED     test_string_byte_mutators_call_receiver
 REFUSED     test_string_bytes_final_size
 PASS        test_string_byteslice
 PASS        test_string_callee_reader_store
-REFUSED     test_string_casecmp
+PASS        test_string_casecmp
 PASS        test_string_case_delete_affix
 PASS        test_string_case_map_default_i
 REFUSED     test_string_case_map_options_ascii_text
@@ -7919,7 +7919,7 @@ PASS        test_string_frozen_mutation_raises
 REFUSED     test_string_gather_optional_post
 REFUSED     test_string_gather_short_splat_lead
 PASS        test_string_global_after_mutations
-REFUSED     test_string_global_alias_mutation
+PASS        test_string_global_alias_mutation
 PASS        test_string_global_array_each_mutation
 REFUSED     test_string_global_cvar_shared
 PASS        test_string_global_handle_param
@@ -8485,7 +8485,7 @@ REFUSED     test_super_yield_nil_result
 REFUSED     test_surplus_arg_refusal
 PASS        test_symbol_block_arg_spellings
 REFUSED     test_symbol_block_two_values
-REFUSED     test_symbol_casecmp
+PASS        test_symbol_casecmp
 REFUSED     test_symbol_case_setbyte_chr_toc
 PASS        test_symbol_clamp
 REFUSED     test_symbol_cmp_boxed

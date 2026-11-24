@@ -28648,3 +28648,41 @@ spelled `&block : String | SpStr ->`, proven by hand-patch but not landed:
 `.agent-loop/experiments/2026-11-24-append-chain-reader-receiver.md`. Gate green
 (agree=131 refuse=17 diverge=0, inventory 27 rows); HEAD reads **2,226 PASS / DIFF
 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,821** for the next run to confirm.
+
+## Adoption: corpus run 20261124-052001 (2,226 PASS, 2026-11-24)
+
+No emitter change. `test/crystal_corpus_baseline.txt` is re-baselined in place from
+the loop-owned run `20261124-052001` (`kind=delta`, head `49dc2f1ca`, `dirty=0`,
+9,159 programs, Crystal 1.19.1, ruby 4.0.9): **PASS 2,226 / DIFF 27 / EXITDIFF 2 /
+BUILDFAIL 83 / REFUSED 6,821**. Same keys, same order, **12** status rows changed,
+0 PASS regressions (`crystal-corpus-gate: PASS (2226 PASS baselined, 0
+regressions)`); the delta re-ran 92 programs and reused 9,067, whose verdicts carry
+the toolchain fingerprint in the cache key. The full backstop stays due 2026-11-28
+(last full `20261121-030624`).
+
+Three BUILDFAIL→PASS are phase n60 (`test_ctor_block_return_spliced_caller`, the
+`with` keyword rename), n61 (`test_proc_unknown_tail_raise`) and n62
+(`test_class_value_new_optional_param`); nine REFUSED→PASS are n65
+(`test_int_elem_operand_order`), n67 (`test_proc_poly_value_return`,
+`test_lambda_param_written_int`), n69 (`test_casecmp_p_fold`,
+`test_string_casecmp`, `test_symbol_casecmp`), n70
+(`test_hash_empty_literal_alias_key`), n71 (`test_string_global_alias_mutation`)
+and n72 (`test_string_append_call_receiver_order`). The arithmetic is exact —
+2,214 + 12, 86 − 3, 6,830 − 9, DIFF and EXITDIFF unmoved — so, unlike the two
+preceding adoptions, **no inventory row is stale and none is owed**: every
+transition landed on PASS. The inventory closes at **27 rows: 0 fixable, 21
+structural, 6 environmental** and `crystal-diff-inventory: PASS (27 DIFF programs
+classified)`. Set arithmetic and commands:
+`.agent-loop/experiments/2026-11-24-adoption-20261124-052001.md`.
+
+Measured the same turn, no source change: the refusal text the `## NEXT` block
+carried for the `<<` bucket's yield slice — "append to a mutable String inside a
+block yields a copy, not the shared handle" — is **gone from the emitter** (no
+source match, no log in the run names it). Its six programs now refuse at the
+block's own append with the generic immutable-String `<<` reason, at
+`yield_string_param_block_append.rb:15`, `string_lent_global_rebound_block.rb:8`
+and `string_yield_poly_param_global.rb:7` among them. That keeps the item and
+sharpens it: the fact to teach is "this block's first parameter IS the yielded
+mutable String", asked where n71 and n72 already ask the equivalent question, and
+the bucket now counts **96** REFUSED programs whose first obstacle names that
+reason, 12 of them with that reason as their only one.

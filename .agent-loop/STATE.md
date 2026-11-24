@@ -1,8 +1,22 @@
 # Loop state
 
-claim: pass=2214 diff=27 exitdiff=2 buildfail=86 refused=6830 measured=20261123-135349
+claim: pass=2226 diff=27 exitdiff=2 buildfail=83 refused=6821 measured=20261124-052001
 
-Last updated: 2026-11-24 (**iteration 39 -- phase n72, the `<<` bucket's CHAIN
+Last updated: 2026-11-24 (**ADOPTION TURN: the driver's run `20261124-052001`
+(`kind=delta`, head `49dc2f1ca`, dirty=0) is the baseline -- PASS 2,226 / DIFF 27 /
+EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,821, 0 regressions, 12 status rows moved (3
+BUILDFAIL->PASS from n60/n61/n62, 9 REFUSED->PASS from n65/n67x2/n69x3/n70/n71/n72),
+inventory unchanged at 27 rows (0 fixable, 21 structural, 6 environmental) because
+every transition landed on PASS -- no row owed, none stale. `crystal_corpus_gate.sh`
+PASS (2226 baselined, 0 regressions), `crystal_diff_inventory.sh <run>/results.txt`
+PASS (27 classified). No emitter change. Measured here: the `<<` bucket's yield
+slice refuses with the GENERIC immutable-String `<<` reason, not the "block yields
+a copy" text this file carried (that string is gone from the emitter and from every
+log in the run); the bucket is 96 REFUSED programs whose first obstacle names it,
+12 of them with that as their only obstacle:
+`experiments/2026-11-24-adoption-20261124-052001.md`.)
+
+Previous entry: 2026-11-24 (**iteration 39 -- phase n72, the `<<` bucket's CHAIN
 slice and the frozen append it exposed: +1 PASS, 0 regressions, gate green
 (agree=131 refuse=17 diverge=0, inventory 27 rows, manifest ok for 9,159 at 2,338
 emitted / 6,821 refused).  `pick(b).buf << "x" << "!"` appends left-to-right, so
@@ -5077,10 +5091,17 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: IDLE -- **iteration 39 (2026-11-24) landed the `<<` bucket's CHAIN
-  slice plus the frozen-dispatch gap it exposed (1 REFUSED->PASS, 0 regressions,
-  gate green: agree=131 refuse=17 diverge=0, inventory 27 rows, manifest ok for
-  9,159 at 2,338 emitted / 6,821 refused)**: `pick(b).buf << "x" << "!"` appends
+  Status: IDLE -- **ADOPTION DONE (iteration 39's turn, 2026-11-24): run
+  `20261124-052001` (`kind=delta`, head `49dc2f1ca`, dirty=0) is the baseline at
+  PASS 2,226 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,821, 0 regressions,
+  12 rows moved (n60/n61/n62 BUILDFAIL->PASS, n65/n67/n69/n70/n71/n72
+  REFUSED->PASS), inventory unchanged at 27 rows -- nothing owed, nothing stale.
+  HEAD EQUALS the adopted run, so the next gain needs a fresh measurement.  CHOSEN
+  ITEM UNCHANGED: the YIELD slice below.**  Iteration 39's feature commit landed
+  the `<<` bucket's CHAIN slice plus the frozen-dispatch gap it exposed (1
+  REFUSED->PASS, 0 regressions, gate green: agree=131 refuse=17 diverge=0,
+  inventory 27 rows, manifest ok for 9,159 at 2,338 emitted / 6,821 refused):
+  `pick(b).buf << "x" << "!"` appends
   LEFT-TO-RIGHT, so the OUTER `<<`'s receiver is the INNER `<<` call -- which the
   value-position arm had already folded to the receiver of its own chain,
   `cr_fold_shovel_arg` answering `cr_value_is_spstr(...)==2` for it (a reader over
@@ -5114,8 +5135,15 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   **Chosen item for the next turn: the YIELD slice of the same `<<` bucket -- 6 of
   the 9 call-receiver programs, all refused at one missing fact**: a method that
   hands its mutable String to a block.  `def fill(b); b << "m"; yield(b); b end`
-  with `fill(buf) { |s| s << "y" }` refuses "append to a mutable String inside a
-  block yields a copy, not the shared handle".  The needed fact is "the block's
+  with `fill(buf) { |s| s << "y" }` refuses, AT THE BLOCK'S OWN APPEND
+  (`yield_string_param_block_append.rb:15`), the GENERIC reason: "method '<<' is
+  not available on this receiver (Crystal's String is immutable and has no <<; a
+  Ruby append-in-place needs a mutable buffer)".  CORRECTION measured at this
+  adoption: the text this block used to quote -- "append to a mutable String inside
+  a block yields a copy, not the shared handle" -- no longer exists in the emitter
+  nor in any log of `20261124-052001`, so the arms to widen are the same
+  immutable-`<<` arms n71/n72 widened, asked of a block parameter.  The needed fact
+  is "the block's
   FIRST PARAMETER is the yielded value" -- the same single-write question
   `cr_local_glob_spstr_bind` (iteration 38) and `cr_call_may_spstr_value` (this
   one) ask, one scope over: walk the enclosing def's `yield` nodes, ask
@@ -5167,10 +5195,12 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   `SpFrz` (which keys a Reference by `object_id`).  No corpus program does it; the
   fix wants a `SpStr`-keyed frozen set, i.e. a representation decision.
 
-  NOTE on the ledger: this commit is the 10th emitter commit since the measured
-  run `20261123-135349` (`crystal_status.sh --check` allows 10), so the next turn
-  should expect the driver's run to adopt -- HEAD reads **PASS 2,226 / DIFF 27 /
-  EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,821** (2,338 emitted).
+  NOTE on the ledger: the adoption is IN -- `test/crystal_corpus_baseline.txt` and
+  the `claim:` line both name `20261124-052001` (**PASS 2,226 / DIFF 27 / EXITDIFF
+  2 / BUILDFAIL 83 / REFUSED 6,821**, 2,338 emitted) and HEAD equals it, so
+  `crystal_status.sh --check` sits at 0 emitter commits since the measured run.
+  The FULL backstop is due by 2026-11-28 (last full run `20261121-030624`); the
+  next adoption therefore needs a run measured AFTER the next feature commit.
 
   ---- ARCHIVE BELOW: stale `## NEXT` fragments from earlier iterations, kept
   ---- verbatim for their measurements. The live block is the one above. ----
