@@ -31464,6 +31464,12 @@ static int cr_split_recv_unionish(CrGen *g, int recv) {
   if (cr_value_emitted_union(g, recv)) return 1;
   TyKind t = comp_ntype(g->c, recv);
   if (t == TY_POLY || t == TY_UNKNOWN) return 1;
+  /* A reader over a mutable-String slot (`attr_reader :log` over
+     `@log = String.new`) is emitted as `String | SpStr`, so the `case`
+     dispatch resolves the split on each arm; a snapshot is Ruby's answer,
+     since a split never mutates its subject. */
+  if (cr_call_may_spstr_value(g, recv) || cr_ivar_read_is_spstr(g, recv) ||
+      cr_read_may_spstr(g, recv)) return 1;
   if (nt_kind(g->nt, recv) == NK_CallNode) {
     const char *n = nt_str(g->nt, recv, "name");
     int r = nt_ref(g->nt, recv, "receiver");

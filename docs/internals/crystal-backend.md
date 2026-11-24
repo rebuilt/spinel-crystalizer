@@ -28782,3 +28782,44 @@ program that uses it. Gate green (agree=131 refuse=17 diverge=0, inventory 27
 rows, manifest ok for 9,159 at 2,346 emitted / 6,813 refused); HEAD reads **2,232
 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 85 / REFUSED 6,813** for the next run to
 confirm. `.agent-loop/experiments/2026-11-24-append-chain-annotated-slot.md`.
+
+### Phase n75 (iteration 42, 2026-11-24): `split` on a `String | SpStr` receiver takes the union route (+1 PASS)
+
+Phase n74's recorded exposure, closed. `test/byref_string_param_instance_method`
+appends into `@log` correctly and then calls `b.log.split("\n")`: `log` is
+`attr_reader` over `@log = String.new`, so the reader's emitted return type is
+`SpStr | String`, and `cr_split_recv_unionish` answered 0 for a `NK_CallNode`
+receiver (it only walks `not_nil!`), so the typed arm emitted that union straight
+into `sp_ruby_split(s : String, …)` — `expected argument #1 to 'sp_ruby_split' to
+be String, not (SpStr | String)`.
+
+The planned fix was to widen the helper's annotation and take `s.to_s` inside it.
+Rejected on cost and on faithfulness: the `sp_ws_char?` / `sp_split_*` /
+`sp_ruby_split` block is emitted by an UNGATED `buf_puts` in the prelude, so a
+signature change re-emits all 2,346 emitted programs for one PASS; and a `.to_s`
+subject would answer `["7"]` where Ruby raises `undefined method 'split' for 7`,
+because `.to_s` exists on everything. The landed fix instead tells the emitter
+what the receiver's emitted type already is: `cr_split_recv_unionish` also
+answers 1 when the receiver may hold the mutable-String handle — the same three
+predicates the mutator dispatch uses (`cr_call_may_spstr_value`,
+`cr_ivar_read_is_spstr`, `cr_read_may_spstr`) — and the call takes the `case`
+dispatch iteration 757 landed, which the target's emission shows binding the
+receiver, the separator and the limit once each in Ruby's order, splitting
+`when String` directly and `when SpStr` through `.to_s` (a split never mutates
+its subject, so the snapshot is Ruby's answer), with Ruby's `NoMethodError` in
+the `else`. A probe first confirmed the shape is legal for every spelling the
+marking produces: Crystal compiles a `when String` arm whose subject is a
+definite `SpStr` and simply never takes it.
+
+1 BUILDFAIL→PASS, 0 regressions, no new DIFF. Manifest delta is EXACTLY two rows:
+the target, and the baselined PASS `test_invalid_utf8_split_one_and_setbyte`,
+whose `s` is a marked local (`cr_read_may_spstr`) and whose `s.split(",", 1)` now
+carries the limit through the same `case`. All 170 programs that mention `.split`
+were re-run through the corpus harness: 52 PASS / 2 BUILDFAIL / 116 REFUSED
+against the baseline's 51 / 2 / 117, the single transition being the target. Gate
+green (agree=131 refuse=17 diverge=0, inventory 27 rows, manifest ok for 9,159 at
+2,346 emitted / 6,813 refused); HEAD reads **2,233 PASS / DIFF 27 / EXITDIFF 2 /
+BUILDFAIL 84 / REFUSED 6,813** for the next run to confirm.
+`.agent-loop/experiments/2026-11-24-split-spstr-union-receiver.md` — which also
+records the measurement hazard: stashing and rebuilding to diff an emission while
+a subset run is in flight swaps `bin/spinel` under the harness and voids it.
