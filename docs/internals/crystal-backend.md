@@ -28605,3 +28605,46 @@ diverge=0, inventory 27 rows); HEAD reads **2,225 PASS / DIFF 27 / EXITDIFF 2 /
 BUILDFAIL 83 / REFUSED 6,822** for the next run to confirm. The bucket census,
 the fresh-copy probe and the neutral-broad-scan measurement:
 `.agent-loop/experiments/2026-11-24-global-alias-shovel.md`.
+
+### Phase n72 (iteration 39, 2026-11-24): a chained `<<` asks the same question once — and Ruby checks the frozen bit on every append (+1 PASS)
+
+The `<<` bucket's call-receiver slice: `pick(b).buf << "x" << "!"`. Ruby
+evaluates left-to-right, so the OUTER `<<`'s receiver is the INNER `<<` call. The
+value-position arm had already learned that chain — `cr_fold_shovel_arg` answers
+`cr_value_is_spstr(inner) == 2` for `pick(b).buf` — but the chain predicate
+`cr_str_append_chain_recv_d` asked the fold about the whole inner call, which is
+`0`: nothing says a `<<` call returns a mutable String. One fact, one place: the
+three call predicates the may-SpStr mutator arm had been asking in sequence
+(`cr_scan_call_returns_spstr_ivar` on the resolved callee, else
+`cr_scan_ivar_written_spstr` on every scope that defines the name, and the
+one-level recursion) are now `cr_call_may_spstr_value`, and the chain predicate
+asks it too. `test/string_append_call_receiver_order` prints `seef` and both
+`FrozenError` lines like CRuby.
+
+Claiming the chain then exposed a divergence the refusal had been hiding, which is
+why it lands in the same commit: `e()` answers the program's `e = +"x"` (the scan
+proves it from the single write) and the same program freezes it, so the chain
+appended to a FROZEN String where CRuby raises. The single-`<<` arm was safe only
+because `cr_arg_pure_read`'s no-freeze condition kept freezing programs out of it.
+Ruby's `String#<<` and `#concat` check the frozen bit on EVERY call, so the mutator
+arms now emit gated twins beside `sp_str_shovel_frz` — `sp_mut_shovel_frz`,
+`sp_mut_concat_frz`, `sp_concat_n_frz`, each `SpFrz.check(x) if x.is_a?(String)` —
+selected by `has_freeze_call` and `cr_recv_is_frozen_string`. The gate matters:
+`cr_scan_is_spstr` is only evidence a receiver MIGHT be an SpStr, so without it the
+immediate, Symbol, Hash and user-object arms of `sp_str_shovel_frz` would start
+raising `FrozenError` where they answer normally today. `SpFrz.check` (not
+`raise_frz`) because both spellings of `SpFrz` have it and it raises with the
+receiver's own `inspect`, which is Ruby's message.
+
+1 REFUSED→PASS, 0 regressions, no new DIFF. Manifest delta 69 programs — the
+target plus 66 baselined PASSes that merely gain the two helper lines and 2
+BUILDFAILs — and all 69 re-ran **67 PASS / 2 BUILDFAIL**, the target the only
+transition (9,159 programs, 2,338 emitted / 6,821 refused). Left open, and
+measured: Ruby's frozen bit on the `SpStr` SIDE is still not modelled (`s = +"a";
+s.freeze; s << "b"` appends) because the `SpStr` overloads do not ask `SpFrz`,
+which keys a Reference by `object_id` — a representation decision, not a dispatch
+gap. The yield slice of the same bucket (6 programs) needs the block parameter
+spelled `&block : String | SpStr ->`, proven by hand-patch but not landed:
+`.agent-loop/experiments/2026-11-24-append-chain-reader-receiver.md`. Gate green
+(agree=131 refuse=17 diverge=0, inventory 27 rows); HEAD reads **2,226 PASS / DIFF
+27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,821** for the next run to confirm.

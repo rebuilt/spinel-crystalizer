@@ -3526,6 +3526,17 @@ static int cr_local_write_is_spstr_reader(CrGen *g, int id) {
   return seen == 1 && ok;
 }
 
+/* The three ways a CALL answers the mutable handle: a reader over a
+   mutable-string ivar, the same through a polymorphic receiver, or a local bound
+   to such a call. Its emitted Crystal type is `String | SpStr`, so a mutator on
+   it is the run-time dispatch and a chained append reads that answer. The
+   mutator arm and the chain predicate ask the one question here. */
+static int cr_call_may_spstr_value(CrGen *g, int id) {
+  return cr_call_returns_spstr_ivar(g, id) ||
+         cr_poly_recv_call_is_spstr(g, id) ||
+         cr_local_write_is_spstr_reader(g, id);
+}
+
 /* Like cr_value_may_spstr, but an if/unless expression may answer an SpStr
    when either arm may. Kept separate from cr_value_may_spstr so that only the
    scan receiver test (where the emitted type is what matters) widens for a
@@ -6121,7 +6132,8 @@ static int cr_str_append_chain_recv_d(CrGen *g, int recv, int depth) {
   int inner = nt_ref(g->nt, recv, "receiver");
   if (inner < 0) return 0;
   if (cr_spstr_mutator_recv(g, inner)) return 1;
-  if (cr_read_may_spstr(g, inner) || cr_value_may_spstr(g, inner)) return 1;
+  if (cr_read_may_spstr(g, inner) || cr_value_may_spstr(g, inner) ||
+      cr_call_may_spstr_value(g, inner)) return 1;
   return cr_str_append_chain_recv_d(g, inner, depth + 1);
 }
 
@@ -37564,8 +37576,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
        element is SpValue, so a concrete argument's elements must be boxed. */
     int pinned = cr_recv_pin_kind(g, recv) == 1 ||
                  cr_recv_is_self_hold_boxed(g, recv);
+    /* A program that can freeze asks the frozen-aware twin of the helper:
+       Ruby's `concat` raises FrozenError for a frozen String before it appends,
+       where the plain one's non-SpStr arm changes nothing. */
+    int frz = !pinned && g->has_freeze_call;
     if (pinned) g->uses_concat_n_any = 1;
-    else g->uses_concat_n = 1;
+    else if (!frz) g->uses_concat_n = 1;
     /* Crystal 1.21 removed String#concat, and the generic helper spells the
        append through it. A receiver that is a plain (immutable) Crystal
        String -- statically, or because a nilable ivar slot holds one -- takes
@@ -37577,9 +37593,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                            cr_recv_nilable_reader(g, recv) ||
                            (nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
                             cr_local_write_may_nil(g, recv)));
-    if (!pinned && (rnil || comp_ntype(g->c, recv) == TY_STRING))
+    if (!pinned && !frz && (rnil || comp_ntype(g->c, recv) == TY_STRING))
       g->uses_concat_n_str = 1;
-    buf_puts(b, pinned ? "sp_concat_n_any(" : "sp_concat_n(");
+    buf_puts(b, pinned ? "sp_concat_n_any("
+                       : (frz ? "sp_concat_n_frz(" : "sp_concat_n("));
     if (rnil) {
       g->uses_nil_recv = 1;
       g->uses_no_method_error = 1;
@@ -37738,7 +37755,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     g->uses_nil_recv = 1;
     g->uses_no_method_error = 1;
     buf_printf(b, "%s(sp_nil_recv(",
-               sp_streq(name, "<<") ? "sp_mut_shovel" : "sp_mut_concat");
+               (sp_streq(name, "<<") ? (g->has_freeze_call ? "sp_mut_shovel_frz"
+                                               : "sp_mut_shovel")
+                                     : (g->has_freeze_call ? "sp_mut_concat_frz"
+                                               : "sp_mut_concat")));
     cr_emit_recv(g, recv, b);
     buf_printf(b, ", \"%s\"), ", name);
     cr_emit_str_append_arg(g, argv[0], b);
@@ -38071,11 +38091,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      these mutators; a plain array/poly receiver must not take this path. */
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
       (cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv) ||
-       cr_call_returns_spstr_ivar(g, recv) ||
-       cr_poly_recv_call_is_spstr(g, recv) ||
-       cr_local_write_is_spstr_reader(g, recv))) {
+       cr_call_may_spstr_value(g, recv))) {
     if (sp_streq(name, "<<") && argc == 1 && block < 0) {
-      buf_puts(b, "sp_mut_shovel(");
+      buf_puts(b, g->has_freeze_call ? "sp_mut_shovel_frz(" : "sp_mut_shovel(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_str_append_arg(g, argv[0], b);
@@ -38083,7 +38101,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       return 1;
     }
     if (sp_streq(name, "concat") && argc == 1 && block < 0) {
-      buf_puts(b, "sp_mut_concat(");
+      buf_puts(b, g->has_freeze_call ? "sp_mut_concat_frz(" : "sp_mut_concat(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_str_append_arg(g, argv[0], b);
@@ -52814,6 +52832,42 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "    SpFrz.check(s)\n"
       "    s + x.to_s\n"
       "  end\n"
+      "end\n"
+      "\n"
+      /* The same rule for the mutator dispatch a value that MAY be the handle
+         takes (a reader over a `String | SpStr` slot, a chained append): Ruby
+         raises FrozenError for the frozen String, where the plain helper's
+         non-SpStr arm silently changes nothing. SpFrz.check answers Ruby's
+         message; an unregistered Crystal String is this model's mutable one
+         and keeps today's answer. */
+      "def sp_mut_shovel_frz(s : SpStr, x) : SpStr; s << x; end\n"
+      "def sp_mut_shovel_frz(x, y) : SpStr?\n"
+      "  return x << y if x.is_a?(SpStr)\n"
+      "  SpFrz.check(x) if x.is_a?(String)\n"
+      "  nil\n"
+      "end\n"
+      "def sp_mut_concat_frz(s : SpStr, x) : SpStr; s.concat(x); end\n"
+      "def sp_mut_concat_frz(x, y) : SpStr?\n"
+      "  return x.concat(y) if x.is_a?(SpStr)\n"
+      "  SpFrz.check(x) if x.is_a?(String)\n"
+      "  nil\n"
+      "end\n"
+      "def sp_concat_n_frz(r : String | SpStr, *args) : String | SpStr\n"
+      "  d = args.map { |x| x.dup }\n"
+      "  if r.is_a?(SpStr)\n"
+      "    d.each { |x| r.concat(x) }\n"
+      "    r\n"
+      "  else\n"
+      "    SpFrz.check(r) if r.is_a?(String)\n"
+      "    s = r\n"
+      "    d.each { |x| s = s + x.to_s }\n"
+      "    s\n"
+      "  end\n"
+      "end\n"
+      "def sp_concat_n_frz(r, *args)\n"
+      "  d = args.map { |x| x.dup }\n"
+      "  d.each { |x| r.concat(x) }\n"
+      "  r\n"
       "end\n\n");
   }
   cr_scan_nilable_params(&g);
