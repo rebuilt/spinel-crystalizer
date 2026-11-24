@@ -28361,3 +28361,55 @@ regressions, full gate green (agree=131 refuse=17 diverge=0, manifest ok for
 surviving BUILDFAILs are all singletons, and the largest `only`-bucket not
 already parked is the `proc` value family (118). Detail and veto census:
 `.agent-loop/experiments/2026-11-23-container-freeze-ceiling.md`.
+
+### Phase n67 (iteration 34, 2026-11-24): a proc-literal parameter takes the type union its `.call` sites hand it (+2 PASS)
+
+The `proc` bucket was surveyed gate-by-gate before writing anything, exactly as
+the handoff demanded: with one `cr_mark_unsupported` reason per gate, the 118
+programs histogram as `polyparam` 53, `jump` 24, `nobinding` 23, `paramshape` 15,
+`use_escape` 14, already-claimed 11, `use_arity` 5, `mutates` 4, `use_rebind` 3,
+`lit` 2, `use_recurs` 1. `polyparam` — a parameter the analyzer never types —
+dominates, and it is the one gate whose answer the emitter can compute itself:
+`cr_proc_local_uses_ok` only ever claims a proc local as a `.call` receiver, so
+the `.call` sites ARE the complete set of values the parameter can hold.
+`cr_proc_param_spell` therefore spells the parameter as the UNION of those
+argument types (deduplicated, first-appearance order, one spelling per parameter)
+and keeps the existing all-literals pin when the call sites agree:
+
+```crystal
+pair = ->(a__bp74 : (String | Int64), b__bp74 : (String | Int64)) { "#{a__bp74}=#{b__bp74}" }
+mk   = ->(a__bp104 : Int64, b__bp104 : String) { [a__bp104, b__bp104] }
+```
+
+A parameter its own body WRITES takes the same union, which is Ruby's binding
+too (`->(q) { q = 5; p q }` called with `Pt.new(1)` is `Pt | Int64`), and a
+non-literal argument keeps the refusal because the emitter cannot enumerate what
+it will receive. `cr_proc_arg_hands_handle` is the matching tighten: a `.call`
+argument that hands the MUTABLE String handle (`+"s"`, `s.dup`, a read of a
+mutable-String local or ivar) refuses the literal, because the parameter's
+`String` arm copies while its `SpStr` arm keeps the shared handle — which one
+Crystal picks is not Ruby's answer, and closing it is the parked shared-handle
+model's job, not the parameter spelling's.
+
+The bucket's shape, not its size, decided the slice: with the union spelling and
+the handle gate the whole 118 emit exactly TWO programs, both REFUSED→PASS
+byte-identical to CRuby (`test_proc_poly_value_return`,
+`test_lambda_param_written_int`), so `polyparam` is a 2-program rung and not a
+53-program one — the measured precedent the handoff named, again. The reason is
+not a second proc gate: 35 of the 53 are `polyparam`-only per the instrument and
+still refuse, each on an unrelated construct `SPINEL_CRYSTAL_WHYS=1` names
+(`&b` block parameters, `Complex`, `freeze`, a second `proc` site, `Proc#curry`).
+Two nil-gap
+pieces ride along and the manifest proves them corpus-neutral:
+`cr_callee_param_takes_nil_array` now admits reads from the parameter's DECLARING
+class (`Scope.class_id`, because Crystal binds a block to the scope where the
+method is declared, so an included module's `each` body is not the parameter's
+scope), and `cr_register_local_alias` records a block-local bound to a splat
+parameter (`g = e` inside the block that receives the pair) so
+`cr_recv_gap_array` treats the alias like the parameter.
+
+Manifest delta is exactly the two rows (empty hash → real hash); 0 regressions,
+full gate green (agree=131 refuse=17 diverge=0, manifest ok for 9,159, inventory
+27 rows); HEAD reads **2,220 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED
+6,827** for the next run to confirm. Gate census, ceiling and residuals:
+`.agent-loop/experiments/2026-11-24-proc-param-call-site-union.md`.

@@ -280,6 +280,11 @@ typedef struct {
   NameSet splat_params;  /* block parameters bound by the auto-splat destructure
                          (`|a, b|` over a one-value iterator): their emitted
                          type is the yielded element's union. */
+  NameSet splat_alias;   /* a LOCAL bound to one of those parameters (the alias
+                         `g` of a one-parameter pair block): the same union, and
+                         a size/length read on it needs sp_len_any too. Kept
+                         across the per-block reset because the walk that asks
+                         runs after the blocks are emitted. */
   NameSet box_write_locals; /* locals with a MIXED set of writes (a boxed
                            container read and a direct object value): every
                            direct write is boxed, so the local is one SpValue
@@ -6843,10 +6848,17 @@ static int cr_callee_param_takes_nil_array(CrGen *g, Scope *cs, int pos) {
   int conc = cr_array_elem_type(g, pt, &el);
   free(el.p);
   if (!conc) return 0;
+  /* The parameter's OWN class, for the same reason as the literal arm: Crystal
+     binds a block to the scope where the method is DECLARED, so a read in an
+     included module's `each` body belongs to that module's scope, not to the
+     parameter's, and a walk keyed on the parameter's scope never sees it. */
+  int pcid = cs->class_id;
   for (int x = 0; x < g->nt->count; x++) {
     if (nt_kind(g->nt, x) != NK_LocalVariableReadNode) continue;
     const char *rn = nt_str(g->nt, x, "name");
-    if (!rn || !sp_streq(rn, pn) || comp_scope_of(g->c, x) != cs) continue;
+    if (!rn || !sp_streq(rn, pn)) continue;
+    Scope *rsc = comp_scope_of(g->c, x);
+    if (!rsc || (rsc != cs && !(pcid >= 0 && rsc->class_id == pcid))) continue;
     if (!cr_node_live(g, g->parent, x)) continue;
     if (!cr_gap_read_ok(g, g->parent, x)) return 0;
   }
@@ -9064,7 +9076,15 @@ static int cr_recv_gap_array(CrGen *g, int recv) {
     return sc && sc->class_id >= 0 && cr_ivar_gap_pinned(g, sc->class_id, n);
   }
   if (cr_recv_gap_param(g, lr)) return 1;  /* the callee's own growth store */
-  return cr_pin_has(g, &g->gap_arrays, lr, n);
+  if (cr_pin_has(g, &g->gap_arrays, lr, n)) return 1;
+  /* The BLOCK-PARAMETER alias (`g = arg`): the slot was widened in the
+     callee's own scope and the parameter's declaration carries the nil arm, so
+     the read takes the nil-tolerant `[]?` form. */
+  if (nt_str(g->nt, lr, "name") &&
+      nameset_has(&g->splat_alias, nt_str(g->nt, lr, "name")) &&
+      cr_recv_gap_param(g, lr))
+    return 1;
+  return 0;
 }
 
 /* The analyzer type of the parameter a call hands back unchanged: an identity
@@ -13177,10 +13197,28 @@ static int cr_name_uses_next(CrGen *g, Scope *sc, const char *name) {
 /* A block parameter the auto-splat destructure bound (`|a, b|` over a
    one-value iterator): the emitter's element type is the yielded value's
    union, so `size`/`length` needs the union dispatch. */
+/* `g = e` written inside the block whose parameter is `e`: the local holds the
+   same union the parameter was bound to, so it answers the same question. */
+static void cr_register_local_alias(CrGen *g, int block, const char *pname) {
+  if (block < 0 || !pname) return;
+  Scope *bsc = comp_scope_of(g->c, block);
+  if (!bsc) return;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != bsc) continue;
+    int val = nt_ref(g->nt, x, "value");
+    if (val < 0 || nt_kind(g->nt, val) != NK_LocalVariableReadNode) continue;
+    const char *vn = nt_str(g->nt, val, "name");
+    if (!vn || !sp_streq(vn, pname)) continue;
+    const char *ln = nt_str(g->nt, x, "name");
+    if (ln && !sp_streq(ln, pname)) nameset_add(&g->splat_alias, ln);
+  }
+}
 static int cr_local_is_splat_param(CrGen *g, int recv) {
   if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
   const char *n = nt_str(g->nt, recv, "name");
-  return n && nameset_has(&g->splat_params, n);
+  return n && (nameset_has(&g->splat_params, n) ||
+               nameset_has(&g->splat_alias, n));
 }
 
 static int cr_value_emitted_union(CrGen *g, int id) {
@@ -21644,6 +21682,10 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
        size/length read needs the union dispatch (cr_local_is_splat_param). */
     for (int i = 0; i < pn; i++)
       nameset_add(&g->splat_params, nt_str(g->nt, preqs[i], "name"));
+    /* `arg = e; arg.size` inside the same block: the local is that same union,
+       so it answers the same question and takes the same dispatch. */
+    for (int i = 0; i < pn; i++)
+      cr_register_local_alias(g, block, nt_str(g->nt, preqs[i], "name"));
     /* Ruby nil-fills a block parameter the yielded value does not carry -- the
        SHORT TAIL of each_slice(n) is the case that exists at run time (every
        other splat row yields a fixed arity: each_cons always yields n). Crystal's
@@ -24235,10 +24277,79 @@ static TyKind cr_proc_param_ty(CrGen *g, int blk, int par) {
   return lv ? lv->type : comp_ntype(g->c, par);
 }
 
+/* Spell proc-literal parameter `pi` into `b`. The analyzer's own type comes
+   first; when it left the parameter POLY -- what happens whenever the literal's
+   call sites do not agree on one kind, which is exactly the shape a Proc value
+   handed to a method or a `&`-pass arrives in -- the parameter takes the UNION
+   of the argument types at the literal's `.call` sites. That set is not a
+   guess: cr_proc_local_uses_ok admits a literal only when EVERY read of its
+   local is the receiver of a `.call` with the literal's own arity, so the sites
+   the emitter can see are everything Ruby can bind. A site whose argument has
+   no Crystal type of its own, and a literal with no binding, keep the refusal.
+   `b` may be NULL to ask whether the parameter is spellable at all. */
+#define CR_PROC_ALTS 8
+static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
+                               Buf *b) {
+  const NodeTable *nt = g->nt;
+  Buf t; memset(&t, 0, sizeof t);
+  if (cr_map_type(g, cr_proc_param_ty(g, blk, par), &t)) {
+    if (b) buf_puts(b, t.p);
+    free(t.p);
+    return 1;
+  }
+  free(t.p);
+  if (wid < 0 || !g->parent) return 0;
+  const char *name = nt_str(nt, wid, "name");
+  Scope *sc = comp_scope_of(g->c, wid);
+  if (!name || !sc) return 0;
+  char *alts[CR_PROC_ALTS];
+  int n = 0, bad = 0;
+  for (int x = 0; x < nt->count && !bad; x++) {
+    if (nt_kind(nt, x) != NK_LocalVariableReadNode) continue;
+    const char *xn = nt_str(nt, x, "name");
+    if (!xn || !sp_streq(xn, name)) continue;
+    Scope *xsc = comp_scope_of(g->c, x);
+    if (xsc != sc && scope_local(xsc, name)) continue;   /* another local */
+    int p = g->parent[x];
+    if (p < 0 || nt_kind(nt, p) != NK_CallNode) continue;
+    const char *pn = nt_str(nt, p, "name");
+    if (!pn || !sp_streq(pn, "call") || nt_ref(nt, p, "receiver") != x) continue;
+    int ac = 0;
+    const int *av = call_args(nt, p, &ac);
+    if (ac <= pi) continue;
+    Buf a; memset(&a, 0, sizeof a);
+    if (!cr_map_type(g, comp_ntype(g->c, av[pi]), &a)) { free(a.p); bad = 1; break; }
+    int dup = 0;
+    for (int i = 0; i < n; i++)
+      if (sp_streq(alts[i], a.p)) dup = 1;
+    if (dup) free(a.p);
+    else if (n < CR_PROC_ALTS) alts[n++] = a.p;
+    else { free(a.p); bad = 1; }
+  }
+  if (bad || n == 0) {
+    for (int i = 0; i < n; i++) free(alts[i]);
+    return 0;
+  }
+  if (b) {
+    if (n == 1) {
+      buf_puts(b, alts[0]);
+    } else {
+      buf_puts(b, "(");
+      for (int i = 0; i < n; i++) {
+        if (i) buf_puts(b, " | ");
+        buf_puts(b, alts[i]);
+      }
+      buf_puts(b, ")");
+    }
+  }
+  for (int i = 0; i < n; i++) free(alts[i]);
+  return 1;
+}
+
 /* The required parameters of a proc literal's block, or -1 when the block has
    a parameter shape or type a Crystal Proc literal cannot spell. *preqs is the
-   parameter node array (the caller maps the types with cr_proc_param_ty). */
-static int cr_proc_params(CrGen *g, int blk, const int **preqs) {
+   parameter node array (the caller spells them with cr_proc_param_spell). */
+static int cr_proc_params(CrGen *g, int blk, const int **preqs, int wid) {
   int params = nt_ref(g->nt, blk, "parameters");
   if (params < 0) { *preqs = NULL; return 0; }
   const char *pty = nt_type(g->nt, params);
@@ -24262,8 +24373,15 @@ static int cr_proc_params(CrGen *g, int blk, const int **preqs) {
   int pn = 0;
   const int *reqs = nt_arr(g->nt, inner, "requireds", &pn);
   for (int i = 0; i < pn; i++) {
+    TyKind k = cr_proc_param_ty(g, blk, reqs[i]);
     Buf t; memset(&t, 0, sizeof t);
-    int ok = cr_map_type(g, cr_proc_param_ty(g, blk, reqs[i]), &t);
+    /* An untied parameter is left POLY/UNKNOWN by the analyzer: this literal's
+       own `.call` sites are the only place its type is decided, so the
+       parameter is spelled with the union of the arguments they pass. */
+    if ((k == TY_UNKNOWN || k == TY_POLY) && wid >= 0 &&
+        cr_proc_param_spell(g, blk, reqs[i], i, wid, NULL))
+      continue;
+    int ok = cr_map_type(g, k, &t);
     free(t.p);
     if (!ok) return -1;
   }
@@ -24345,9 +24463,39 @@ static int cr_proc_body_mutates_outer(CrGen *g, int body, int blk,
 
 /* True when `name` declared in `sc` has exactly one write, `val`, and every
    read of it is the receiver of a `.call` with `nparams` arguments. */
+/* Does the argument at a `.call` site hand the MUTABLE String handle — Ruby's
+   shared String? Mirrors the question cr_scan_spstr_params asks of a call site:
+   a read resolves through EVERY write of that local, whose value is asked with
+   the PRE-PASS predicates, because the emitter's own `spstr_locals` set is still
+   empty while the pinning runs. */
+static int cr_proc_arg_hands_handle(CrGen *g, int id, NameSet *ls) {
+  const NodeTable *nt = g->nt;
+  if (id < 0) return 0;
+  if (cr_value_is_spstr(g, id) || cr_value_may_spstr(g, id) ||
+      cr_scan_is_spstr(g, id, ls))
+    return 1;
+  if (nt_kind(nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!n) return 0;
+  for (int w = 0; w < nt->count; w++) {
+    if (nt_kind(nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(nt, w, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    Scope *wsc = comp_scope_of(g->c, w);
+    if (wsc != sc && scope_local(wsc, n)) continue;   /* another local */
+    int v = nt_ref(nt, w, "value");
+    if (cr_scan_is_spstr(g, v, ls) || cr_local_write_is_mut_str(g, w, v) ||
+        cr_local_write_is_fresh_str_build(g, w, v))
+      return 1;
+  }
+  return 0;
+}
+
 static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
                                  int nparams, int blk) {
   const NodeTable *nt = g->nt;
+  NameSet sargs; memset(&sargs, 0, sizeof sargs);
   int writes = 0;
   for (int x = 0; x < nt->count; x++) {
     if (nt_kind(nt, x) != NK_LocalVariableWriteNode) continue;
@@ -24372,10 +24520,27 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
     int ac = 0;
     const int *av = call_args(nt, p, &ac);
     if (ac != nparams) return 0;
+    /* A mutable String argument rides the parameter as its SpStr HANDLE, and the
+       body's mutators then need the shared-handle model (the parked rung), so
+       such a site keeps the refusal. The set `cr_value_is_spstr` reads is only
+       filled as the emitter walks the declarations, so at pin time the PRE-PASS
+       version is the one that knows. */
     for (int i = 0; i < ac; i++)
-      if (cr_value_is_spstr(g, av[i]) || cr_value_may_spstr(g, av[i])) return 0;
+      if (cr_proc_arg_hands_handle(g, av[i], &sargs)) return 0;
   }
   return 1;
+}
+
+/* The write node that bound the literal whose block is `blk` (the scan pinned
+   it through the same helper), or -1. */
+static int cr_proc_write_for(CrGen *g, int blk) {
+  const NodeTable *nt = g->nt;
+  for (int x = 0; x < nt->count; x++) {
+    if (nt_kind(nt, x) != NK_LocalVariableWriteNode) continue;
+    int val = nt_ref(nt, x, "value");
+    if (val >= 0 && cr_proc_lit_block(g, val) == blk) return x;
+  }
+  return -1;
 }
 
 static void cr_scan_proc_literals(CrGen *g) {
@@ -24392,7 +24557,7 @@ static void cr_scan_proc_literals(CrGen *g) {
     Scope *sc = comp_scope_of(g->c, id);
     if (!sc) continue;
     const int *reqs = NULL;
-    int pn = cr_proc_params(g, blk, &reqs);
+    int pn = cr_proc_params(g, blk, &reqs, id);
     if (pn < 0) continue;
     if (cr_proc_body_mutates_outer(g, nt_ref(nt, blk, "body"), blk, reqs, pn, sc))
       continue;
@@ -24416,14 +24581,15 @@ static void cr_emit_proc_literal(CrGen *g, int id, Buf *b) {
   if (nt_kind(g->nt, id) == NK_CallNode) blk = nt_ref(g->nt, id, "block");
   int body = nt_ref(g->nt, blk, "body");
   const int *reqs = NULL;
-  int pn = cr_proc_params(g, blk, &reqs);
+  int wid = cr_proc_write_for(g, blk);
+  int pn = cr_proc_params(g, blk, &reqs, wid);
   if (pn < 0) { buf_puts(b, "nil"); return; }
   ScopeMark saved = cr_push_scope(g);
   buf_puts(b, "->(");
   for (int i = 0; i < pn; i++) {
     const char *rn = nt_str(g->nt, reqs[i], "name");
     Buf t; memset(&t, 0, sizeof t);
-    cr_map_type(g, cr_proc_param_ty(g, blk, reqs[i]), &t);
+    cr_proc_param_spell(g, blk, reqs[i], i, wid, &t);
     if (i) buf_puts(b, ", ");
     /* Crystal reads `_` as a discard and refuses to type one in a Proc. */
     if (rn && sp_streq(rn, "_")) buf_printf(b, "__spup%d : %s", i, t.p);

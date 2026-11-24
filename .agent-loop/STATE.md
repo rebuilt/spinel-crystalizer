@@ -2,42 +2,27 @@
 
 claim: pass=2214 diff=27 exitdiff=2 buildfail=86 refused=6830 measured=20261123-135349
 
-Last updated: 2026-11-23 (**iteration 33 -- the assigned container `freeze` /
-`frozen?` item measured DEAD, NO source change; 0 PASS, 0 regressions, full gate
-green (agree=131 refuse=17 diverge=0, manifest ok for 9,159, inventory 27 rows).
-The handoff's premise was FALSE: the container rung is not missing. `cr_scan_container_freeze`
-(~8754), the `SpFrz` identity registry, the container `freeze` arm (~33301) and
-four mutation-check models (`cr_frz_hash_mutator`, `cr_frz_index_store`,
-`cr_frz_static_array_mutator`, `cr_frz_checked_mutator`, ~8482-8700) are all in
-the tree, and `test_array_literal_freeze` and `test_issue_2018` already PASS.
-What refuses the bucket is a VETO: `freeze`/`frozen?` is claimed only while no
-mutation of a frozen container can be reached, and all 20 corpus programs mutate
-the one they freeze (the census: `concat` x14, `flatten` x4, `[]=` x2,
-`rassoc` x2, `merge!` x2, and one each of `<<`, `values`, `to_h`,
-`transform_values`, plus
-`hash_dup_recursive_poly_param` vetoed by its own poly `frozen?`).  The ceiling
-was measured with EVERY veto dropped AND the container kinds admitted to the
-`obj` predicate: **0 PASS / 5 BUILDFAIL / 3 DIFF / 12 REFUSED** over the 20
-(baseline 20 REFUSED) -- the BUILDFAILs are three PARKED rungs (`Array(Int64 |
-String)#concat` = the emitted-union member list, `Array(Int64)#[]=` given
-`(Int64 | Nil)` = nil-extension, `expected block to return Array(Int64)` = the
-boxed container), and the 3 DIFFs are SILENT WRONG ANSWERS, so no subset of the
-admission can be shipped either.  Two durable facts the census produced: Ruby's
-in-place Array/Hash methods outside `cr_container_mutator_name` are lowered to a
-REBINDING (`b.flatten!` emits `(b = b.flatten)`), so a frozen receiver would lose
-both the raise and the write; and `cr_scan_container_freeze` walks statements
-only, so a freeze in EXPRESSION position is never recorded.  Both are honesty
-debt, neither is a PASS rung. `test_string_concat_multi_handle` is not this rung
-(it freezes `+"d"`, the n58/n59 mutable-String line) and `struct_block_constant_init`
-is excluded by `cr_inside_struct_new_block`.  Veto census, ceiling table,
-discriminating probes and the ordered three-step unblock:
-`experiments/2026-11-23-container-freeze-ceiling.md`; parked in BLOCKERS.md.
-The same turn re-surveyed both frontiers: all 86 baseline BUILDFAILs re-run at
-HEAD give 83 SINGLETON clusters (no family left there), and the largest
-`sole`-obstacle bucket that is not already parked is the `proc` VALUE bucket, now
-the chosen item.  HEAD reads **PASS 2,218 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 /
-REFUSED 6,829 expected**; the claim line stays at the measured run
-`20261123-135349**).
+Last updated: 2026-11-24 (**iteration 34 -- the `proc` bucket's `polyparam` gate:
+the call-site type union, +2 PASS, 0 regressions, gate green (agree=131
+refuse=17 diverge=0, manifest ok for 9,159 at 2,332 emitted / 6,827 refused,
+inventory 27 rows).  `cr_proc_param_spell` spells a proc/lambda parameter the
+analyzer never types as the UNION of the argument types its `.call` sites hand
+it (`->(a : (String | Int64), b : (String | Int64))`), keeping the all-literals
+pin when the sites agree; `cr_proc_arg_hands_handle` refuses a `.call` argument
+that hands the mutable-String handle.  Manifest delta exactly two rows, both
+REFUSED->PASS: `test_proc_poly_value_return`, `test_lambda_param_written_int`.
+The gate census that chose it (118 programs: polyparam 53, jump 24, nobinding
+23, paramshape 15, use_escape 14, claimed 11, arity 5, mutates 4, rebind 3, lit
+2, recurs 1) is in `experiments/2026-11-24-proc-param-call-site-union.md`, with
+`experiments/raw-proc-whys.txt` giving every bucket program's full refusal list
+from the shipped binary; the ceiling (3 emit with the handle gate off, 2 of them
+BUILDFAIL at `s.<<("!")`) and the conclusion that
+`polyparam` is a 2-program slice are in
+`experiments/2026-11-24-proc-param-call-site-union.md`.  Two nil-gap pieces rode
+along corpus-neutral: `cr_callee_param_takes_nil_array` reads the parameter's
+DECLARING class scope (`Scope.class_id`) and `cr_register_local_alias` records a
+block-local bound to a splat parameter.  HEAD expects **PASS 2,220 / DIFF 27 /
+EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,827**.)
 
 Previous entry: 2026-11-23 (**iteration 32 -- Ruby's `ZeroDivisionError` for
 integer `/`/`%` and Ruby's `NoMethodError` for a nil Array element at an
@@ -5055,66 +5040,42 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: IDLE -- **iteration 33 (2026-11-23) measured the assigned container
-  `freeze` / `frozen?` rung DEAD and landed NO source change** (0 PASS gained, 0
-  regressions, gate green: agree=131 refuse=17 diverge=0, manifest ok for 9,159,
-  inventory 27 rows). The rung already exists and works (`cr_scan_container_freeze`
-  ~8754, `SpFrz` ~52440, the container `freeze` arm ~33301, four mutation-check
-  models ~8482-8700; `test_array_literal_freeze` and `test_issue_2018` PASS); what
-  refuses its 20 programs is the mutation VETO, and every one of the 20 mutates
-  the container it freezes. Ceiling, measured with every veto dropped and the
-  container kinds admitted to the `obj` predicate: **0 PASS / 5 BUILDFAIL / 3 DIFF
-  / 12 REFUSED** -- the BUILDFAILs are the parked emitted-union member list,
-  nil-extension and boxed-container rungs, and the 3 DIFFs are silent wrong
-  answers, so no partial admission is shippable either. Veto census, probes and
-  the ordered unblock: `experiments/2026-11-23-container-freeze-ceiling.md`;
-  parked in BLOCKERS.md. HEAD expects **PASS 2,218 / DIFF 27 / EXITDIFF 2 /
-  BUILDFAIL 83 / REFUSED 6,829**; the `claim:` line stays on `20261123-135349`
-  (2,214 / DIFF 27 / BUILDFAIL 86 / REFUSED 6,830) because
-  `crystal_status.sh --check` compares it with that ledger.
+  Status: IDLE -- **iteration 34 (2026-11-24) landed the proc-literal
+  call-site parameter union (+2 PASS, 0 regressions)**: `cr_proc_param_spell`
+  spells a proc/lambda parameter the analyzer never types as the UNION of the
+  argument types its `.call` sites hand it (deduplicated, first-appearance
+  order), keeping the existing all-literals pin when the sites agree, and
+  `cr_proc_arg_hands_handle` refuses a `.call` argument that hands the mutable
+  String handle.  Manifest delta is exactly two rows (empty hash -> real hash):
+  `test_proc_poly_value_return` and `test_lambda_param_written_int`, both
+  REFUSED->PASS byte-identical to CRuby.  Full gate green (agree=131 refuse=17
+  diverge=0, manifest ok for 9,159 -- 2,332 emitted / 6,827 refused, inventory
+  27 rows).  HEAD expects **PASS 2,220 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 /
+  REFUSED 6,827**; the `claim:` line stays on `20261123-135349` (2,214 / DIFF 27
+  / BUILDFAIL 86 / REFUSED 6,830) because `crystal_status.sh --check` compares it
+  with that ledger.  Gate census, ceiling and the handle-gate measurement:
+  `experiments/2026-11-24-proc-param-call-site-union.md` (+ the raw per-node
+  lines in `experiments/raw-proc-census.txt`, 118 programs).
 
-  **Chosen item for the next turn: the `proc` VALUE bucket -- 118 programs whose
-  SOLE obstacle is `method 'proc' is not in the Crystal subset`.**  That is the
-  largest `sole`-obstacle bucket not already parked (next: 59 `method`, 46 `class`,
-  36 `b`, 19 `encoding`, 17 `define_method`, 13 `lazy`, 12 `hash`; the 189
-  exception-catch, 169 poly/unknown-ivar, 82 lambda/proc and 79 pattern-matching
-  buckets are all parked with measured blockers). Names:
-  `grep -l "method 'proc' is not in the Crystal subset"
-  .agent-loop/corpus/20261123-135349/logs/*.emit | sed 's#.*/##; s/\.emit//';
-  strip the leading `test_` for `test/<name>.rb`.
-
-  It is NOT one gate: `proc { }` / `Proc.new { }` / `lambda { }` / `->() { }` is
-  ALREADY claimed as a first-class value. Read `cr_proc_lit_block` (~24175,
-  `grep -n 'first-class VALUE' src/codegen_crystal.c`) and its USE-side check
-  first. The refusal comes from one of these gates: (a) the `proc` call carries
-  arguments; (b) the program defines a method of the name
-  (`cr_any_method_named`); (c) the body holds a non-local jump
-  (`return`/`break`/`next`/`yield`/`super`/`redo`/`retry`); (d) a
-  numbered-parameter `-> { _1 }`; (e) a parameter the analyzer left poly; (f) a
-  mutable-String argument at `.call`; (g) LENIENT ARITY at the call; (h) a value
-  that ESCAPES (an ivar/slot store, a container, `&pr`, a bare use).
-  CHEAPEST EXPERIMENT FIRST: instrument each gate with its own
-  `cr_mark_unsupported` reason (or an env-guarded switch), re-emit the 118 with
-  `bash scripts/crystal_corpus.sh <list> <dir> 4`, and histogram WHICH gate
-  rejects them; only then pick the largest single gate. Do not write a rung before
-  that census -- the bucket's shape, not its size, is what decides.
-  Rules and traps:
-  - MEASURED PRECEDENT: the lambda slice (2026-11-18) landed 12 REFUSED→PASS from
-    the wider surface, while a sweep of 26 sole-obstacle `->` programs gave 0
-    PASS -- each hid a second, unrelated defect. Expect the same shape here.
-  - Ruby's `proc` is NOT lambda-flavoured, and those are exactly the two
-    semantics the emitter cannot spell (the header comment names them): LENIENT
-    ARITY at the call (a short call binds nil, a long one drops the extras) and
-    the non-local `return` that leaves the defining method. Both keep the named
-    refusal. Shipping a Crystal Proc for either is a wrong answer, not a gain.
-  - `Proc#curry`, `#parameters`, `#arity`, `#source_location`, `#call` on a BOXED
-    value and `&pr` are separate surfaces -- `test_boxed_proc_curry_count` and
-    `test_boxed_proc_parameters_lambda` sit in this bucket and show it. Never
-    answer them with a typed Crystal Proc's own answers.
-  - A proc value stored in a slot or container is the parked boxed-container /
-    class-value dispatch: do not widen a carrier to carry a `Proc`.
-  - Re-run every manifest-delta program, and `bash
-    scripts/crystal_reject_test.sh` pins the lambda/proc refusals by name.
+  **Chosen item for the next turn: `nobinding` -- 23 of the 118 `proc` bucket
+  programs are refused because their block carries a NUMBERED parameter
+  (`-> { _1 + 1 }`) or a DESTRUCTURED one (`->((a, b)) { }`, `proc { |(a, b)| }`).**
+  That is the largest remaining gate in the bucket after `jump` (24, parked
+  below).  Measured bound for the whole bucket: 52 of the 118 rows in
+  `experiments/raw-proc-whys.txt` list ONLY the two proc reasons, so their next
+  seam after the gate is whatever else the program needs -- expect a slice, not
+  23 PASS.  Start at `cr_proc_lit_block` (`grep -n "first-class VALUE"
+  src/codegen_crystal.c`) and `cr_proc_params` / `cr_proc_param_spell` just below
+  it; the census rows are `gate=nobinding` with `pn=0` (the emitter cannot name
+  the binding), and a numbered-parameter block is just an ordinary block whose
+  parameter list Prism synthesised, so the cheapest experiment is: hand-spell
+  one such block's parameter (`->(_1 : Int64) { _1 + 1 }` is invalid Crystal --
+  `_1` is not a legal identifier -- so the real question is whether the emitter
+  can rename it to `__spnp1` and rewrite every `_N` read inside the body, which
+  is the same trick `cr_emit_block` already uses for the auto-splat row).
+  Do the DESTRUCTURED form second (`proc { |(a, b)| }` over a pair): that is the
+  auto-splat/pair model this file already knows (`cr_register_local_alias`,
+  landed with this iteration's nil-gap pieces) rather than a new value model.
 
   NAMED ALTERNATIVES, all measured BUILDFAIL singletons at this HEAD (all 86
   baseline BUILDFAILs re-run at HEAD: the 83 that still fail form 83 singleton
@@ -5133,6 +5094,16 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   is the parked auto-splat-for-a-union receiver rung).
 
   MEASURED AND BLOCKED, do NOT re-attempt alone:
+  - **The `proc` bucket's `polyparam` gate is a 2-program rung, not a 53-program
+    one** (iteration 34): the call-site type union is LANDED, and the rest of the
+    53 `polyparam` rows each ALSO hit `jump` / `nobinding` / `paramshape` /
+    `use_escape`.  The handle gate is load-bearing -- with it dropped,
+    `test_poly_receiver_cmethod_arity_unbound` and
+    `test_string_handle_nil_local_tap` EMIT and both BUILDFAIL at `s.<<("!")` on
+    an immutable String (the parked mutation model), so never relax
+    `cr_proc_arg_hands_handle` to buy them.  `jump` (24: a `proc` body with a
+    non-local `return`, or a `break`/`next` whose target is the defining method)
+    stays parked: Crystal's `Proc#call` cannot spell Ruby's non-local return.
   - **The container `freeze` / `frozen?` rung** (iteration 33, above): its 20
     programs are `concat` / `[]=` / `merge!` / `flatten` / `rassoc` programs, not
     freeze programs.  Do not re-run the naive admission -- it is what produces the

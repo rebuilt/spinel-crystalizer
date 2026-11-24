@@ -1,0 +1,118 @@
+array_eq_cross_kind	method 'proc' is not in the Crystal subset
+array_new_block_argument	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+at_exit_hook_nonlocal_jump	a `throw` with no enclosing `catch` (Ruby answers UncaughtThrowError, whose class and equality surface the Crystal backend does not model)|method 'proc' is not in the Crystal subset|the exception class 'LocalJumpError' has no Crystal equivalent: Crystal 1.21 defines only Exception, ArgumentError, IndexError, KeyError, RuntimeError, DivisionByZeroError, OverflowError, NotImplementedError, TypeCastError, NilAssertionError and InvalidByteSequenceError|the exception class 'UncaughtThrowError' has no Crystal equivalent: Crystal 1.21 defines only Exception, ArgumentError, IndexError, KeyError, RuntimeError, DivisionByZeroError, OverflowError, NotImplementedError, TypeCastError, NilAssertionError and InvalidByteSequenceError
+binding_numbered_param	a block with numbered parameters (_1, _2, ...)|method 'proc' is not in the Crystal subset|the constant 'NameError' (Crystal has no NameError exception class)|the exception class 'NameError' has no Crystal equivalent to catch: the emitter builds that class at its own raise sites, but the exception a builtin operation raises is not Ruby's class at every site, so a rescue clause that mapped it would silently miss
+block_arg_eval_order	a block parameter (&b)|a block parameter (&c)|an instance variable with a poly/unknown type: Crystal requires a declared ivar type and has no untyped type|method 'proc' is not in the Crystal subset
+block_arg_paren_sequence_proc	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+boxed_proc_curry_count	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+boxed_proc_parameters_lambda	a keyword-argument hash in a positional position|method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+box_rescue_modifier_tail	method '<<' is not available on this receiver (Crystal's String is immutable and has no <<; a Ruby append-in-place needs a mutable buffer)|method 'pm' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+bundle_misc_c_17	method 'proc' is not in the Crystal subset
+catch_throw_ensure	a `throw` with no enclosing `catch` (Ruby answers UncaughtThrowError, whose class and equality surface the Crystal backend does not model)|method 'proc' is not in the Crystal subset|the exception class 'TypeError' has no Crystal equivalent to catch: the emitter builds that class at its own raise sites, but the exception a builtin operation raises is not Ruby's class at every site, so a rescue clause that mapped it would silently miss|the exception class 'UncaughtThrowError' has no Crystal equivalent: Crystal 1.21 defines only Exception, ArgumentError, IndexError, KeyError, RuntimeError, DivisionByZeroError, OverflowError, NotImplementedError, TypeCastError, NilAssertionError and InvalidByteSequenceError
+celled_op_assign_types	method 'Complex' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+const_receiver_tail_contexts	a lambda/proc (`-> {}` / `lambda` / `proc`)|ConstantPathWriteNode|method 'proc' is not in the Crystal subset|the exception class 'NameError' has no Crystal equivalent to catch: the emitter builds that class at its own raise sites, but the exception a builtin operation raises is not Ruby's class at every site, so a rescue clause that mapped it would silently miss
+count_value_block_unused	a compiler-synthesized helper call (`__enum_to_a`)|an instance variable with a poly/unknown type: Crystal requires a declared ivar type and has no untyped type|a side-effecting statement in a class/module body|keyword/rest parameters|method 'none?' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+curry_arity	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+curry_past_16_args	method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+curry_settle_string_object_args	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+curry_yield_case_eq	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+dup_in_proc_subclass	method 'proc' is not in the Crystal subset|method 'w' is not in the Crystal subset
+each_index_forwarded_proc	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+ensure_dropped_exception_no_cause	method 'proc' is not in the Crystal subset
+escaping_proc_captures_value_self	Fiber.new (Thread/Fiber are outside the Crystal subset)|method 'proc' is not in the Crystal subset|poly array: the pushed element type has no Crystal 1.21 type (it has no untyped type)
+fallback_block_argument	a compiler-synthesized helper call (`__env_to_h`)|a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+fiber_ensure_in_proc_return_method	Fiber.new (Thread/Fiber are outside the Crystal subset)|method 'proc' is not in the Crystal subset|method 'value' is not available on this receiver (Crystal's Thread has no value; join then read a shared slot)|the constant 'Enumerator' (Crystal has no Enumerator)|Thread.new (Thread/Fiber are outside the Crystal subset)
+fiber_nested_block_capture	Fiber.new (Thread/Fiber are outside the Crystal subset)|method 'proc' is not in the Crystal subset
+fiber_reassign_capture	Fiber.new (Thread/Fiber are outside the Crystal subset)|method 'proc' is not in the Crystal subset
+float_unbox_nil_sentinel	method 'nan?' is not in the Crystal subset|method 'proc' is not in the Crystal subset|the constant 'Float::NAN' (Crystal has no Float::NAN)
+force_encoding_arg_first	method 'encoding' is not in the Crystal subset|method 'force_encoding' is not in the Crystal subset|method 'freeze' is not available on this receiver (Crystal's Object has no such method)|method 'proc' is not in the Crystal subset|the exception class 'NoMethodError' has no Crystal equivalent to catch: the emitter builds that class at its own raise sites, but the exception a builtin operation raises is not Ruby's class at every site, so a rescue clause that mapped it would silently miss
+forwarded_proc_to_poly_iterator	a compiler-synthesized helper call (`__enum_each_with_index__0`)|a compiler-synthesized helper call (`__enum_find__0`)|method 'proc' is not in the Crystal subset
+frozen_hash_refuses_shift_compact_default	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'default=' is not available on this receiver (Crystal's Hash has no default= (use fetch with a block))|method 'default' is not in the Crystal subset|method 'freeze' is not available on this receiver (Crystal has no freeze; a Hash is not frozen at runtime)|method 'proc' is not in the Crystal subset
+gc_minor_byref_lent_slot	method 'proc' is not in the Crystal subset
+gc_wb_nested_cell_store	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+hash_default_proc_assign	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+hash_default_proc_gc_scan	method 'proc' is not in the Crystal subset
+hash_iter_forwarded_proc	a compiler-synthesized helper call (`__enum_all?__0`)|a compiler-synthesized helper call (`__enum_any?__0`)|a compiler-synthesized helper call (`__enum_filter_map__0`)|a compiler-synthesized helper call (`__enum_find__0`)|a compiler-synthesized helper call (`__enum_flat_map__0`)|a compiler-synthesized helper call (`__enum_group_by__0`)|a compiler-synthesized helper call (`__enum_min_by__0`)|a compiler-synthesized helper call (`__enum_partition__0`)|method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+hash_merge_block_as_proc	method 'proc' is not in the Crystal subset|method 'update' is not available on this receiver (Crystal's ENV has no update)
+hash_merge_runtime_proc_beside_user_merge	method 'proc' is not in the Crystal subset
+index_value_block_pass_runs	a block parameter (&b)|a top-level instance variable: Crystal's main has no object to hold it|method 'method' is not in the Crystal subset|method 'proc' is not in the Crystal subset|method 'public_send' is not available on this receiver (Crystal's Object has no such method)|method 'send' is not available on this receiver (Crystal's Object has no such method)
+inlined_param_cell_binding	method 'proc' is not in the Crystal subset
+instance_exec_moved_scope_shadow	method 'instance_exec' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+instance_exec_to_proc_object_builtin_recv	method 'instance_exec' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+interpolate_handles	Fiber.new (Thread/Fiber are outside the Crystal subset)|method 'proc' is not in the Crystal subset
+int_unbox_nil_ops	method 'proc' is not in the Crystal subset
+int_unbox_nil_sentinel	method 'proc' is not in the Crystal subset
+issue_3024b	method 'proc' is not in the Crystal subset|the exception class 'LocalJumpError' has no Crystal equivalent: Crystal 1.21 defines only Exception, ArgumentError, IndexError, KeyError, RuntimeError, DivisionByZeroError, OverflowError, NotImplementedError, TypeCastError, NilAssertionError and InvalidByteSequenceError
+issue_3024	method 'proc' is not in the Crystal subset|the exception class 'LocalJumpError' has no Crystal equivalent: Crystal 1.21 defines only Exception, ArgumentError, IndexError, KeyError, RuntimeError, DivisionByZeroError, OverflowError, NotImplementedError, TypeCastError, NilAssertionError and InvalidByteSequenceError
+issue_3026	method 'proc' is not in the Crystal subset
+issue_3048	method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+issue_3051	method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+issue_3054	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+lambda_strict_arity	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+lifted_block_class_method_self_cls	method 'proc' is not in the Crystal subset
+loop_value_form_break_next	a lambda/proc (`-> {}` / `lambda` / `proc`)|Fiber.new (Thread/Fiber are outside the Crystal subset)|method 'proc' is not in the Crystal subset|the exception class 'LocalJumpError' has no Crystal equivalent: Crystal 1.21 defines only Exception, ArgumentError, IndexError, KeyError, RuntimeError, DivisionByZeroError, OverflowError, NotImplementedError, TypeCastError, NilAssertionError and InvalidByteSequenceError
+massign_proc_cell_nil	method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+mutex_class_alias_reopen	method 'proc' is not in the Crystal subset
+object_spaceship_reopened_object	method 'proc' is not in the Crystal subset|the constant 'Queue' (Crystal's channel type is Channel, not Queue)
+object_spaceship_same_object	Fiber.new (Thread/Fiber are outside the Crystal subset)|method 'join' is not available on this receiver (Crystal's Thread#join takes no timeout/limit argument)|method 'method' is not in the Crystal subset|method 'new' is not available on this receiver (Crystal's Object is not instantiable with new)|method 'proc' is not in the Crystal subset|the constant 'Addrinfo' (Crystal has no Addrinfo; an address is an Addr)|the constant 'ConditionVariable' (Crystal has no ConditionVariable)|the constant 'Queue' (Crystal's channel type is Channel, not Queue)|Thread.new (Thread/Fiber are outside the Crystal subset)
+paren_arg_poly_later_growth	method 'proc' is not in the Crystal subset
+paren_arg_shared_string_poly_receiver	method 'proc' is not in the Crystal subset
+poly_channel_root_survives_other_workers_gc	method 'proc' is not in the Crystal subset|method 'value' is not available on this receiver (Crystal's Thread has no value; join then read a shared slot)|poly array: the pushed element type has no Crystal 1.21 type (it has no untyped type)|Thread.new (Thread/Fiber are outside the Crystal subset)
+poly_each_block_pass_value	a compiler-synthesized helper call (`__enum_each_with_index__0`)|method 'proc' is not in the Crystal subset
+poly_proc_aref	method 'proc' is not in the Crystal subset
+poly_receiver_cmethod_arity_unbound	method 'proc' is not in the Crystal subset
+proc_anon_dot_call	method 'proc' is not in the Crystal subset
+proc_arg_channel_released	method 'proc' is not in the Crystal subset|method 'stat' is not available on this receiver (Crystal's GC has no stat; timing is Process.monotonic_time)
+proc_arity_keywords	method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+proc_boxed_param_hash_int_key	method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+proc_call_array_autosplat	method 'proc' is not in the Crystal subset
+proc_called_from_two_scopes	method 'proc' is not in the Crystal subset
+proc_cell_capture_marked	method 'proc' is not in the Crystal subset
+proc_closure	method 'proc' is not in the Crystal subset
+proc_compose_intermediate_rooted	method 'proc' is not in the Crystal subset
+proc_float_return	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+proc_keyword_param	a keyword-argument hash in a positional position|method 'proc' is not in the Crystal subset
+proc_method_wave10	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'method' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+proc_next_in_value_begin	method 'lambda' is not in the Crystal subset|method 'locked?' is not available on this receiver (Crystal's Mutex has no locked?)|method 'proc' is not in the Crystal subset
+proc_next_runs_ensure	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'lambda' is not in the Crystal subset|method 'locked?' is not available on this receiver (Crystal's Mutex has no locked?)|method 'proc' is not in the Crystal subset
+proc_nonlocal_return	a lambda/proc (`-> {}` / `lambda` / `proc`)|Fiber.new (Thread/Fiber are outside the Crystal subset)|method 'proc' is not in the Crystal subset
+proc_optional_params	method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+proc_parameters_lambda_kw	a keyword-argument hash in a positional position|a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+proc_param_returns_of_every_call	method 'proc' is not in the Crystal subset
+proc_poly_slot_object_arg	a keyword-argument hash in a positional position|method 'proc' is not in the Crystal subset
+proc_poly_slot_object_arg_user_call	method 'proc' is not in the Crystal subset
+proc_poly_value_return	EMITS
+proc_positional_hash_user_call	method 'proc' is not in the Crystal subset
+proc_recursive	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+proc_rest_post_params	method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+proc_return_catch_no_leak	a `throw` with no enclosing `catch` (Ruby answers UncaughtThrowError, whose class and equality surface the Crystal backend does not model)|method 'proc' is not in the Crystal subset
+proc_return_ensure_raise	method 'proc' is not in the Crystal subset
+proc_return_escape_localjump	method 'proc' is not in the Crystal subset|the exception class 'LocalJumpError' has no Crystal equivalent: Crystal 1.21 defines only Exception, ArgumentError, IndexError, KeyError, RuntimeError, DivisionByZeroError, OverflowError, NotImplementedError, TypeCastError, NilAssertionError and InvalidByteSequenceError
+proc_return_fiber_isolation	Fiber.new (Thread/Fiber are outside the Crystal subset)|method 'proc' is not in the Crystal subset
+proc_return_in_yield_method	a block parameter (&__blk)|method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+proc_return_nested_ensure	method 'proc' is not in the Crystal subset
+proc_return_rescue_modifier_escape	method 'proc' is not in the Crystal subset|the exception class 'LocalJumpError' has no Crystal equivalent: Crystal 1.21 defines only Exception, ArgumentError, IndexError, KeyError, RuntimeError, DivisionByZeroError, OverflowError, NotImplementedError, TypeCastError, NilAssertionError and InvalidByteSequenceError
+proc_return_scopes	method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+rescue_binding_captured_local	method 'proc' is not in the Crystal subset
+scalar_class_test_reads_nil	method 'proc' is not in the Crystal subset
+scan_subject_case_when_param_proc	method 'proc' is not in the Crystal subset
+srange_endpoint_next_value	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+str_append_accumulator	method '<<' is not available on this receiver (Crystal's String is immutable and has no <<; a Ruby append-in-place needs a mutable buffer)|method 'proc' is not in the Crystal subset
+string_append_through_proc_keyword	a keyword-argument hash in a positional position|method 'proc' is not in the Crystal subset
+string_block_param_store_unaffected	an index compound assignment whose receiver or index shape is outside the concrete single-index form|method 'proc' is not in the Crystal subset
+string_gsub_block_arg	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+string_handle_nil_local_tap	method 'proc' is not in the Crystal subset
+string_handle_poly_slot_nil	a call on a class value ('A.instance_method'): Crystal has no class objects|method 'method' is not in the Crystal subset|method 'proc' is not in the Crystal subset
+string_param_mutate_byref	method 'proc' is not in the Crystal subset
+string_proc_param_store	method 'proc' is not in the Crystal subset
+string_yield_line_read_after	method 'proc' is not in the Crystal subset|SourceFileNode
+string_yield_line_user_each_line	method 'proc' is not in the Crystal subset
+string_yield_line_user_foreach	method 'proc' is not in the Crystal subset
+super_unrelated_proc_result	a block parameter (&block)|a `super` with a block argument|method 'proc' is not in the Crystal subset|the exception class 'LocalJumpError' has no Crystal equivalent: Crystal 1.21 defines only Exception, ArgumentError, IndexError, KeyError, RuntimeError, DivisionByZeroError, OverflowError, NotImplementedError, TypeCastError, NilAssertionError and InvalidByteSequenceError
+toplevel_proc_return	method 'proc' is not in the Crystal subset
+toplevel_proc_return_ensure	method 'proc' is not in the Crystal subset
+transform_values_block_argument	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'method' is not in the Crystal subset
+valued_break_proc	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'lambda' is not in the Crystal subset|method 'proc' is not in the Crystal subset|the exception class 'LocalJumpError' has no Crystal equivalent: Crystal 1.21 defines only Exception, ArgumentError, IndexError, KeyError, RuntimeError, DivisionByZeroError, OverflowError, NotImplementedError, TypeCastError, NilAssertionError and InvalidByteSequenceError
+while_break_value_tail	a lambda/proc (`-> {}` / `lambda` / `proc`)|method 'proc' is not in the Crystal subset
+yield_param_ivar_block_rebind	method 'proc' is not in the Crystal subset
+yield_proc_arg_in_blocked_method	a block parameter (&__anon_block)|a block parameter (&b)|a keyword-argument hash in a positional position|keyword/rest parameters|method 'instance_exec' is not in the Crystal subset|method 'proc' is not in the Crystal subset
