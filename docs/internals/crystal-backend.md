@@ -28823,3 +28823,54 @@ BUILDFAIL 84 / REFUSED 6,813** for the next run to confirm.
 `.agent-loop/experiments/2026-11-24-split-spstr-union-receiver.md` — which also
 records the measurement hazard: stashing and rebuilding to diff an emission while
 a subset run is in flight swaps `bin/spinel` under the harness and voids it.
+
+### Phase n76 (iteration 44, 2026-11-24): a String the callee BUILDS is the caller's buffer when the caller mutates it (+2 PASS)
+
+`test/share_call_past_plan_fresh` binds `s = Util.lit(o)`, with
+`def self.lit(x) = x.inspect` over a union of 73 classes: the analyzer cannot
+type the call, so the local was emitted as a Crystal `String` and `s << "!"` was
+a named refusal — and because the program reads `names[:a]` after the append, the
+hash holds the SAME object Ruby's `s` does, so a copy is not enough, the local has
+to be the one buffer. Emission is a single-evaluation temp plus a run-time test,
+`__spo0 = Util.lit(o); s = __spo0.is_a?(SpStr) ? __spo0 : SpStr.new(__spo0)` (the
+shape `sp_spstr_hold` already uses): a static `SpStr.new(...)` copy answers the
+identity-sharing `_reader` shape wrongly, and a `SpStr.wrap(String | SpStr)`
+overload would sit in the unconditional prelude and re-emit all 2,346 programs
+for one PASS. The copy is honest only when nothing else holds the String, so
+`cr_call_owned_str`/`cr_tail_owned_str` classify EVERY spelling of the answer —
+an interpolation, a non-frozen literal, `String#*`, `dup`/`clone`, `raise`
+(answers no value), an owned inner call, a slot proven to hold nothing but the
+handle, `super` into one of those, or a builtin that builds a new String for
+every receiver kind (`inspect`, `dump` — not `to_s`, which answers self) — and
+anything else, including an `attr_reader`/Struct member whose slot may hold a
+caller-held String, keeps the refusal. Every write of the local must answer an
+owned String, and a program that freezes the value keeps the refusal too (Ruby's
+frozen bit on the buffer side is unmodelled). Three gate bugs hid the shape:
+`Util` is a module constant the analyzer types `TY_ARGF` (new
+`cr_recv_is_program_class_const`), `cr_program_defines_method` skips the
+singleton scopes that `module Util; def self.lit` lives in (new
+`cr_program_defines_name_any`, plus "the name exists or is whitelisted" so a bare
+`main` method cannot hijack it), and a bare `super` is `NK_ForwardingSuperNode`
+whose parent walk re-found its own scope (both kinds handled, the walk skips
+`own`/same `def_node`). The gate that had to GO is the refusal on
+`strbuf_box`/`strbuf_handle_demand` reads: the copy becomes the local's value at
+the binding and every write was proved fresh-built, so a read that stores the
+value into a container, boxes it, or hands it to a mutator sees the one object,
+exactly as Ruby does.
+
+2 REFUSED→PASS (`share_call_past_plan_fresh`, `share_call_past_plan_held_answer`,
+both byte-identical to CRuby through `crystal build --release`), 0 regressions,
+no new DIFF; `share_call_past_plan_reader`/`_super_reader` stay refused by name
+(keeping one object through a reader's slot is the parked parameter-byref rung).
+Manifest delta is EXACTLY eight rows: the two targets and six baselined PASSes
+that re-emit (`reader_alias_takes_handle`, `reader_read_only_no_copy`,
+`self_new_pins_its_own_class`, `setbyte_handle_in_place`,
+`string_alias_from_reader_mutated`, `string_ivar_reader_alias` — including the
+two whose whole point is that a read-only reader does NOT copy); all eight were
+run through the corpus harness with the targets the only status moves, beside the
+eleven String-handle canaries. Gate green (agree=131 refuse=17 diverge=0,
+inventory 27 rows, manifest ok for 9,159 at 2,348 emitted / 6,811 refused); HEAD
+reads **2,235 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED 6,811** for
+the next run to confirm. `.agent-loop/experiments/2026-11-24-owned-string-call-binding.md`
+records the hand-patch that decided H2 over H1, the `CR_DBG_OWN` census, and the
+reverted prelude-wrap and tuple-read arms.

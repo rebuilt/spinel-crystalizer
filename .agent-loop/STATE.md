@@ -5198,71 +5198,68 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: LANDED -- **iteration 42 (phase n75) committed: `split` on a
-  `String | SpStr` receiver takes iteration 757's `case` route instead of the
-  typed helper (+1 BUILDFAIL->PASS, 0 regressions)** (measurement in the top
-  block; HEAD expects **PASS 2,233 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 /
-  REFUSED 6,813**, the `claim:` line still naming the measured
-  `20261124-052001` at 2,226 until the driver's next run). The next adoption
+  Status: LANDED -- **iteration 44 (phase n76) committed: a String the callee
+  BUILDS inside its own expression is the caller's mutable buffer when the caller
+  mutates the local it is bound to (+2 REFUSED->PASS, 0 regressions)** --
+  `cr_call_owned_str`/`cr_tail_owned_str` classify every spelling of the answer
+  and the binding emits `__spoN = <call>` then
+  `<local> = __spoN.is_a?(SpStr) ? __spoN : SpStr.new(__spoN)`; measurement in the
+  top block and `.agent-loop/experiments/2026-11-24-owned-string-call-binding.md`.
+  HEAD expects **PASS 2,235 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED
+  6,811**, the `claim:` line still naming the measured `20261124-052001` at 2,226
+  until the driver's next run (`crystal_status.sh --check` compares the claim with
+  THAT ledger, so do not move it to expect the new count). The next adoption
   therefore needs a run measured AFTER this commit; it must carry n73's +3,
-  n74's +3 and n75's +1, and the two recorded exposures --
+  n74's +3, n75's +1 and n76's +2, and the one recorded exposure still open --
   `test_scan_subject_yield_in_block` (n73: its block append is right, but it
   pushes the yielded handle into an analyzer-typed `Array(String)`, the parked
-  container-widening seam) is the only one still open, because n74's exposure
-  `test_byref_string_param_instance_method` is this iteration's PASS. The FULL
-  backstop is due by 2026-11-28 (last full `20261121-030624`).
+  container-widening seam). The FULL backstop is due by 2026-11-28 (last full
+  `20261121-030624`).
 
-  **CHOSEN ITEM for the next turn: a FRESH computed String bound to a local (or
-  a block parameter) is a mutable buffer -- the `<<` bucket's two largest
-  remaining clusters.** Both were re-confirmed at this HEAD by
-  `SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal test/<name>.rb -S`: exactly
-  ONE `spinel:` line each, the `has no <<` refusal:
-  - `test/fresh_return_cycle_ivar_exit.rb:16` (plus `_param_exit`,
-    `_param_exit_reversed`): `r = items.map { |x| x.inspect }` then
-    `r.each { |e| $all << e; e << "." }`.
-  - `test/share_call_past_plan_fresh.rb:89` (plus `_reader`, `_held_answer`,
-    `_super_reader`): `s = Util.lit(o)` with `def self.lit(x) = x.inspect`,
-    `names = { a: s, ... }`, then `s << "!"` -- and `p names[:a]` must show the
-    appended text, so the buffer is shared by IDENTITY, not copied.
-  MEASURED SUBTLETY (do not skip this -- it decides the shape of the fix): the
-  `inspect` answer is NOT always a fresh String. In `fresh_return_cycle_ivar_exit`
-  the class defines `def inspect = @nx ? @nx.inspect : @label`, and the leaf's
-  `@label` IS the caller's `lab = +"leaf"` buffer, so `e << "."` must be visible
-  through `lab`, `leaf.label` AND `r`. The slot therefore has to be the UNION
-  `String | SpStr`, and the rung needs BOTH arms:
-    (a) a call whose tail READS a mutable-String ivar answers the HANDLE.
-        `cr_call_returns_spstr_ivar` (codegen_crystal.c:3434) recognises an
-        attr_reader and a hand-written single-ivar body; a CONDITIONAL tail
-        (`@nx ? @nx.inspect : @label`) is not covered -- the conditional form is
-        what `cr_flow_may_spstr` (3545) already answers for a local write.
-    (b) a call whose tail COMPUTES a fresh String (`x.inspect` with the
-        synthesized inspect, `to_s`, `String#*`, `String#dup`) answers a FRESH
-        MUTABLE buffer, so `<<` on it mutates in place and every holder of that
-        same object sees the growth.
-  The marking already carries this fact elsewhere -- `cr_scan_is_spstr` /
-  `cr_value_is_spstr` answer for a reader (542), a sequence tail and a binding
-  (733), a receiver call (739), a boxed store (740), an escaping String-iterator
-  block parameter (881) and a chain over an annotated slot (n74). The
-  fresh-computed-value case is the missing arm. The array side of the second
-  program is the container model: `cr_value_mut_container` (3588) already tracks
-  `split`/`lines` answers (`cr_str_elems_value`) and `sort`/`reverse`/`dup` of a
-  tracked container, so a `map` whose block's tail is such a value is the
-  analogous fact, and the block parameter over it reads the handle.
-  CHEAPEST DISCRIMINATING EXPERIMENT (the standing loop, unchanged): WHYS, then
-  hand-patch the emitted `.cr` (spell the local `String | SpStr`, wrap the
-  callee's answer, make the `map` answer `Array(SpStr)`), `crystal build
-  --release`, run and `diff -u` against CRuby BEFORE touching the emitter. Then
-  require the manifest delta to name only the programs you meant, and re-run a
-  targeted subset (the `.freeze`/slice/iter family, ~360 programs, was the right
-  size for the last two rungs) with 0 PASS regressions.
-
+  **CHOSEN ITEM for the next turn: a call whose answer IS its ARGUMENT carries
+  that argument's mutable-String-ness to the binding.** Three REFUSED programs sit
+  at exactly ONE `spinel:` line each, all `<<` on the answer of an ENV store
+  (re-verified at this HEAD with `SPINEL_CRYSTAL_WHYS=1`):
+  `env_store_boxed_result.rb:12`, `env_store_key_operand.rb:11`,
+  `env_store_masgn_result.rb:10` -- each is `result = ENV.store(k, v)` or
+  `result = (ENV[k] = v)` and then `result << "!"`, with `p v, result, ENV[k]`
+  after it. (The stale note that these were blocked by the `sp_hash_store_any(ENV,
+  ...)` key kind is WRONG: that seam is closed, the `<<` is the only obstacle.)
+  MEASURED ORACLE (this host's ruby, see the probe in
+  `experiments/2026-11-24-owned-string-call-binding.md`'s follow-up note
+  /tmp/envprobe.rb):
+    v = +"ab"; r = ENV.store("P1", v); r.equal?(v)  #=> true
+    r << "!";  p v, r, ENV["P1"]                    #=> "ab!", "ab!", "ab"
+  -- Ruby's store ANSWERS ITS ARGUMENT OBJECT (so `v` grows with the append) while
+  `ENV[k]` READS a fresh copy the append does not reach. So this is NOT n76's
+  "owned" fact -- n76's arm correctly refuses it -- it is an ALIAS fact: the local
+  must bind what the argument binds. Cheapest shape: `cr_value_is_spstr` /
+  `cr_scan_is_spstr` answer for a `store`/`[]=` call on ENV by looking through to
+  ARGUMENT 1, and the emission then keeps the handle through the binding (a plain
+  `result = v`, no copy). Sites to read: the ENV store arm (`sp_streq(name,
+  "store") && argc == 2`, codegen_crystal.c:38682) and the `[]=`/`store` scans at
+  2667, 2729, 2754, 3841, 50276 -- some already treat the store as a mutation of
+  `v`'s holder, so `v` is marked; the missing half is the ANSWER. The same fact
+  serves `Hash#store`, `tap`, and an `x << y` chain. Do NOT claim `ENV[k]` READS as
+  the buffer: Ruby hands out a copy (measured). Standing loop: WHYS, hand-patch
+  the emitted `.cr`, `crystal build --release`, `diff -u` against CRuby BEFORE
+  touching the emitter; require the manifest delta to name only what you meant;
+  re-run a targeted subset with 0 PASS regressions (n76 ran the 8 changed programs
+  plus 11 canaries -- the manifest delta IS the complete set of programs that can
+  move, so a small subset is enough evidence when the delta is small).
   NAMED ALTERNATIVES, in cost order.
-  1. EMITTER BUG, not a refusal: `ENV["k"] = v` emits `sp_hash_store_any(ENV,
-     "k", "v")`, which cannot build ("expected to be Hash, not (Nil | String)")
-     while `ENV.store(k, v)` refuses honestly. `env_store_boxed_result`,
-     `env_store_key_operand`, `env_store_masgn_result` are REFUSED programs whose
-     only obstacle mentions `ENV`; fixing the emission may turn them, or a
-     currently-BUILDFAIL program, into a PASS.
+  1. The `fresh_return_cycle_*` trio (`_ivar_exit`, `_param_exit`,
+     `_param_exit_reversed`): `r = items.map { |x| x.inspect }` then
+     `r.each { |e| $all << e; e << "." }`, where the class defines
+     `def inspect = @nx ? @nx.inspect : @label` -- the leaf's `@label` IS the
+     caller's `+"leaf"` buffer, so `e << "."` must be visible through `lab`,
+     `leaf.label` AND `r`. Needs the OTHER arm of n76's question: a call whose
+     tail CONDITIONALLY reads a mutable-String ivar answers the HANDLE, so the
+     slot is the union `String | SpStr`. `cr_call_returns_spstr_ivar` covers an
+     attr_reader and a hand-written single-ivar body but not a conditional tail;
+     `cr_flow_may_spstr` already answers the conditional for a local write, and
+     n76's `cr_tail_owned_str` is the sibling classifier to widen (it must answer
+     "may be the handle", not "is owned", for this shape).
   2. The rest of the `<<` bucket is a LONG TAIL of one-program shapes (40
      sole-obstacle at n74's census; the list is regenerable -- see the caution
      below), grouped by what each needs: a Struct-member or boxed reader whose
@@ -5318,6 +5315,15 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   MEASUREMENT HAZARD (new, iteration 42): never `git stash` + `make` to diff an
   emission while a corpus/subset run is in flight -- it swaps `bin/spinel` under
   the harness and voids the run. Keep the previous binary as a file instead.
+  TECHNIQUE that paid for itself twice (iteration 44): when a finished classifier
+  does not fire, do NOT reason about the AST in prose -- add a temporary
+  `getenv`-gated `fprintf` tagging every `return 0` of the predicate, and print
+  `nt_type(g->nt, node)` for the node ids it rejects (the numeric kind alone is
+  unreadable, and the enum names lie about what Prism produced: a bare `super` is
+  `ForwardingSuperNode`, a module-constant receiver is typed `TY_ARGF`). Strip the
+  instrumentation before committing -- restoring from a `/tmp` snapshot is NOT
+  safe once several fixes have landed in the same file, so keep the debug form
+  line-identical to the clean form (one `if` per line) and delete it in place.
 
   KNOWN RESIDUAL, documented and left open: Ruby's frozen bit on the SpStr SIDE
   is not modelled -- `s = +"a"; s.freeze; s << "b"` still appends, because the
@@ -5325,7 +5331,7 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   (which keys a Reference by `object_id`). No corpus program does it; the fix
   wants an SpStr-keyed frozen set, i.e. a representation decision.
 
-  CANARIES for this family (the ledger row in brackets -- it predates n71-n75, so
+  CANARIES for this family (the ledger row in brackets -- it predates n71-n76, so
   a REFUSED row is not a failure, it is the pre-rung state; what must not happen
   is a PASS row turning into anything else, or a program that is PASS at HEAD
   turning DIFF): PASS at HEAD -- `test/iter_elem_handed_to_appender`,
@@ -5333,7 +5339,15 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   `test/string_append_grows_in_place` (n74), `test/string_param_lent_beside_symbol`
   (n74), `test/string_shift_chain` (n74), `test/byref_string_param_instance_method`
   (n75), `test/invalid_utf8_split_one_and_setbyte` (re-emitted by n75, must stay
-  PASS); the n73 trio `test/yield_string_param_block_append`,
+  PASS), `test/share_call_past_plan_fresh` + `test/share_call_past_plan_held_answer`
+  (n76's two PASSes). n76 RE-EMITS six baselined PASSes --
+  `test_reader_alias_takes_handle`, `test_reader_read_only_no_copy`,
+  `test_self_new_pins_its_own_class`, `test_setbyte_handle_in_place`,
+  `test_string_alias_from_reader_mutated`, `test_string_ivar_reader_alias` -- all
+  six were re-measured PASS; the first two are the ones that specifically check a
+  read-only reader does NOT copy, so they are the canaries for n76's relaxed
+  `strbuf_box`/`strbuf_handle_demand` gate and must be re-run with any later change
+  to that classifier. the n73 trio `test/yield_string_param_block_append`,
   `test/setter_temp_beside_block_alias`, `test/string_lent_global_rebound_block`
   (REFUSED in the ledger, PASS at HEAD -- verify with the corpus harness, not the
   ledger). Frozen-model canaries that exist in the ledger as PASS:

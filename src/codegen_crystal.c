@@ -44291,6 +44291,247 @@ static int cr_local_write_is_fresh_str_build(CrGen *g, int id, int val) {
   return 1;
 }
 
+/* ---- a call that answers a String the CALLER owns ----------------------
+   `s = Util.lit(o)` binds a local the program then appends to, and the call is
+   one the analyzer cannot type (`x.inspect` over an array of seventy classes),
+   so what the local holds is whatever the methods of that name answer. Ruby's
+   answer is a MUTABLE String and Crystal spells a plain String immutable, so
+   the local has to take the shared buffer -- which is honest only when no
+   other name holds that String. Every spelling of the answer is therefore
+   classified: a String the builtin or the callee just built, or a slot that can
+   hold nothing but the handle, is the caller's; a String another name does hold
+   (a reader's slot that may hold a plain String, a `to_s` of a String, a frozen
+   literal, a frozen answer) answers 0 and the program keeps its named refusal.
+   The emission keeps a run-time test, so an arm that does answer the live
+   handle keeps its identity through the binding. */
+static int cr_tail_owned_str(CrGen *g, int node, Scope *own, int depth);
+static int cr_call_owned_str(CrGen *g, int id, Scope *own, int depth);
+
+/* Names whose BUILTIN answer is a String nothing else names: `obj.inspect` and
+   `obj.dump` build a new String for every receiver kind. `to_s` is not one of
+   them -- String#to_s answers self -- nor is any name the builtin answers with
+   one of its own objects. */
+static int cr_builtin_answers_fresh_str(const char *nm) {
+  return nm && (sp_streq(nm, "inspect") || sp_streq(nm, "dump"));
+}
+
+/* Does ANY program scope define this name -- an instance method, a class or
+   module SINGLETON method, or a top-level def? (cr_program_defines_method skips
+   the singleton scopes, which are exactly the `module Util; def self.lit` a
+   `Util.lit(...)` call reaches.) */
+static int cr_program_defines_name_any(CrGen *g, const char *nm) {
+  if (!nm) return 0;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->name && sp_streq(sc->name, nm) && sc->def_node >= 0) return 1;
+  }
+  return 0;
+}
+
+/* Is this receiver a class or MODULE the program declares (`Util`)? The written
+   leaf is the name every use site spells, and the class table registers the
+   program's modules beside its classes. */
+static int cr_recv_is_program_class_const(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  NodeKind k = nt_kind(g->nt, recv);
+  if (k != NK_ConstantReadNode && k != NK_ConstantPathNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm || !*nm) return 0;
+  if (cr_class_named(g, nm)) return 1;
+  const char *leaf = strrchr(nm, ':');
+  return leaf && leaf[1] && cr_class_named(g, leaf + 1);
+}
+
+/* Does some program class answer `nm` with a READER or a Struct member? Such a
+   method hands out its slot, and the String in a slot that may hold a plain
+   String is one the object names as well; only a slot proven to hold nothing
+   but the mutable handle may be bound to a name the program mutates. */
+static int cr_class_reader_holds_str(CrGen *g, const char *nm) {
+  for (int c = 0; c < g->c->nclasses; c++) {
+    ClassInfo *cl = &g->c->classes[c];
+    for (int i = 0; i < cl->nreaders; i++) {
+      if (!cl->readers[i] || !sp_streq(cl->readers[i], nm)) continue;
+      char iv[256];
+      snprintf(iv, sizeof iv, "@%s", nm);
+      if (!cr_class_ivar_only_spstr(g, c, iv)) return 1;
+    }
+    char sk[192];
+    snprintf(sk, sizeof sk, "c%d:%s", c, nm);
+    if (nameset_has(&g->struct_defs, sk)) return 1;   /* a Struct member */
+  }
+  return 0;
+}
+
+/* The value a bare `super` answers: the nearest ancestor's own method of the
+ *name, or, where the chain has none, the builtin's answer for the name. */
+static int cr_super_tail_owned(CrGen *g, Scope *own, int depth) {
+  if (!own || !own->name || own->class_id < 0 ||
+      own->class_id >= g->c->nclasses) return 0;
+  for (int c = cr_emitted_parent(g, &g->c->classes[own->class_id]);
+       c >= 0 && c < g->c->nclasses && depth <= CR_SCAN_DEPTH;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *anc = &g->c->scopes[s];
+      if (anc->class_id != c || anc->is_cmethod || anc->def_node < 0 ||
+          !anc->name || !sp_streq(anc->name, own->name)) continue;
+      /* The class the loop reached is the one the EMITTER inherits from; when
+         that is the method's own class (`class Wrapped` inherits nothing the
+         emitter spells), this is the same `super` again, and following it would
+         only reach the depth cap. */
+      if (anc->def_node == own->def_node || anc == own) continue;
+      int n = 0;
+      const int *b = nt_arr(g->nt, anc->body, "body", &n);
+      int last = (b && n > 0) ? b[n - 1] : anc->body;
+      return cr_tail_owned_str(g, last, anc, depth + 1);
+    }
+  }
+  return cr_builtin_answers_fresh_str(own->name);
+}
+
+/* Every method of this name, in every class, module and singleton scope, plus
+   the readers and Struct members that answer a slot. */
+static int cr_all_defs_owned_str(CrGen *g, const char *nm, int depth) {
+  if (!nm || depth > CR_SCAN_DEPTH) return 0;
+  if (cr_class_reader_holds_str(g, nm)) return 0;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (!sc->name || !sp_streq(sc->name, nm) || sc->def_node < 0) continue;
+    if (sc->body < 0) return 0;
+    int n = 0;
+    const int *b = nt_arr(g->nt, sc->body, "body", &n);
+    int last = (b && n > 0) ? b[n - 1] : sc->body;
+    if (!cr_tail_owned_str(g, last, sc, depth + 1)) return 0;
+  }
+  return 1;
+}
+
+static int cr_tail_owned_str(CrGen *g, int node, Scope *own, int depth) {
+  if (node < 0 || depth > CR_SCAN_DEPTH) return 0;
+  NodeKind k = nt_kind(g->nt, node);
+  if (k == NK_ParenthesesNode) {
+    int inner = cr_single_expr(g->nt, nt_ref(g->nt, node, "body"));
+    return inner >= 0 ? cr_tail_owned_str(g, inner, own, depth + 1) : 0;
+  }
+  if (k == NK_StatementsNode) {
+    int n = 0;
+    const int *b = nt_arr(g->nt, node, "body", &n);
+    return (b && n > 0) ? cr_tail_owned_str(g, b[n - 1], own, depth + 1) : 0;
+  }
+  /* An interpolation builds a new String; so does a literal, which Ruby makes
+     anew for every evaluation -- unless the file freezes them, when the answer
+     is FROZEN and appending to it raises instead. */
+  if (k == NK_InterpolatedStringNode) return 1;
+  if (k == NK_StringNode) return cr_node_file_freezes_lits(g, node) ? 0 : 1;
+  /* Both `super` spellings -- with and without the forwarded arguments --
+     answer the ancestor method's value. */
+  if (k == NK_SuperNode || k == NK_ForwardingSuperNode)
+    return cr_super_tail_owned(g, own, depth);
+  /* A slot a mutator writes in place: the emitted type can hold nothing but the
+     handle, so the caller gets the object itself and the run-time test below
+     keeps its identity. */
+  if (k == NK_InstanceVariableReadNode) return cr_ivar_slot_is_spstr_only(g, node);
+  return cr_call_owned_str(g, node, own, depth);
+}
+
+static int cr_call_owned_str(CrGen *g, int id, Scope *own, int depth) {
+  if (id < 0 || depth > CR_SCAN_DEPTH) return 0;
+  if (nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (sp_streq(nm, "raise") || sp_streq(nm, "fail")) return 1; /* answers no value */
+  /* A frozen answer raises on the append, which the buffer does not model. */
+  if (sp_streq(nm, "freeze") || sp_streq(nm, "-@") || sp_streq(nm, "uminus"))
+    return 0;
+  if (cr_call_is_fresh_str_build(g, id)) return 1;
+  /* The call the classifier must decide is the one the analyzer could NOT type
+     (a call on a receiver it cannot resolve); a concrete builtin kind whose
+     answer is a String is claimed by the fresh-build arm above. */
+  {
+    TyKind ot = comp_ntype(g->c, id);
+    if (ot != TY_STRING && ot != TY_UNKNOWN && ot != TY_POLY) return 0;
+  }
+  /* The callee answers the live handle: the caller's name is another name for
+     the same buffer, which is what Ruby gives it. */
+  if (cr_value_is_spstr(g, id) || cr_call_returns_spstr_ivar(g, id)) return 1;
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  if ((sp_streq(nm, "dup") || sp_streq(nm, "clone")) && recv >= 0 &&
+      (rt == TY_STRING || rt == TY_STRBUF) &&
+      !cr_class_reopened_method(g, "String", nm))
+    return 1;   /* Ruby's copy is a fresh object nothing else names */
+  /* The name is the program's own when the receiver is one of its objects, or
+     one of its CLASSES OR MODULES: `Util.lit(o)` calls a singleton method of a
+     module, and the analyzer types that receiver with a class-value kind that
+     is not `ty_is_object`, so the definitions below would never be asked. A
+     receiver the analyzer types as a builtin, a parameter it cannot type, or a
+     bare call may instead reach the BUILTIN's answer, and only a name whose
+     builtin answer is itself a fresh String may be bound there. */
+  int prog_recv = recv >= 0 && (ty_is_object(rt) || cr_ty_is_struct_class(g, rt) ||
+                                cr_recv_is_program_class_const(g, recv));
+  if (!prog_recv && !cr_builtin_answers_fresh_str(nm)) return 0;
+  /* And the name has to exist: a call that reaches only the builtin (an object
+     whose class defines no `lit`) answers whatever the builtin answers for it,
+     which for a name outside the list above may be one of ITS objects. */
+  if (!cr_program_defines_name_any(g, nm) && !cr_builtin_answers_fresh_str(nm))
+    return 0;
+  return cr_all_defs_owned_str(g, nm, depth);
+}
+
+/* Does this local write bind a String the caller owns, which the program then
+   mutates in place? Every write to the name must answer one, or a rebind would
+   assign a Crystal String into the buffer slot. */
+static int cr_local_write_is_owned_str(CrGen *g, int id, int val) {
+  const char *name = nt_str(g->nt, id, "name");
+  Scope *sc = name ? comp_scope_of(g->c, id) : NULL;
+  if (!sc || !cr_call_owned_str(g, val, sc, 0)) return 0;
+  /* A value the emitter already spells the handle keeps its identity through
+     the ordinary assignment: no copy is needed, and none is wanted. */
+  if (cr_value_is_spstr(g, val) || cr_read_is_spstr(g, val)) return 0;
+  if (!cr_local_mutated_string(g, sc, name)) return 0;
+  /* Ruby's frozen bit on the buffer side is unmodelled: a program that freezes
+     the String it got back expects FrozenError on the append. */
+  if (g->has_freeze_call) return 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, name) || comp_scope_of(g->c, w) != sc) continue;
+    if (!cr_call_owned_str(g, nt_ref(g->nt, w, "value"), sc, 0)) return 0;
+  }
+  /* The copy is invisible to the local's READS, including the ones the analyzer
+     marked "hand out the live object" (strbuf_box / strbuf_handle_demand): the
+     object those reads must share with the local IS the copy, because the copy
+     becomes the local's value at the binding and nothing else ever holds what
+     the call returned -- every write was just proved to be a String the callee
+     built inside its own expression, which it cannot have stored anywhere. So a
+     read that stores the value into a container, boxes it, or hands it to a
+     method that mutates it sees the one object, exactly as in Ruby. */
+  for (int o = 0; o < g->nt->count; o++) {
+    if (nt_kind(g->nt, o) != NK_CallNode) continue;
+    const char *mn = nt_str(g->nt, o, "name");
+    if (!mn || !(sp_streq(mn, "freeze") || sp_streq(mn, "clone"))) continue;
+    int r = nt_ref(g->nt, o, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (rn && sp_streq(rn, name)) return 0;
+  }
+  /* A value handed to a PROGRAM method as an argument may be mutated there, and
+     the parameter widening that would keep one object is the parked byref rung,
+     so the copy this arm spells would answer silently wrong. */
+  for (int o = 0; o < g->nt->count; o++) {
+    if (nt_kind(g->nt, o) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, o, "name");
+    if (!cn || !cr_program_defines_name_any(g, cn)) continue;
+    int args = nt_ref(g->nt, o, "arguments");
+    if (args < 0 || !sp_streq(nt_type(g->nt, args), "ArgumentsNode")) continue;
+    int an = 0;
+    const int *av = nt_arr(g->nt, args, "arguments", &an);
+    for (int i = 0; i < an; i++)
+      if (cr_subtree_reads_local(g, av[i], name, 0)) return 0;
+  }
+  return 1;
+}
+
 static int cr_str_frozen_static(CrGen *g, int id, int depth) {
   if (id < 0 || depth > 6) return -1;
   NodeKind k = nt_kind(g->nt, id);
@@ -47889,6 +48130,29 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         buf_printf(b, "%s = SpStr.wrap(", cr_local(name));
         cr_emit_expr(g, val, b);
         buf_puts(b, ")\n");
+        nameset_add(&g->locals, name);
+        nameset_add(&g->spstr_locals, name);
+        return;
+      }
+      /* A call the analyzer cannot type, whose every answer is a String the
+         caller owns (a class's fresh `inspect`, a slot that can hold nothing but
+         the handle), bound to a local the program mutates: Ruby gives that name
+         a MUTABLE String, so it takes the shared buffer. The value is held in a
+         temp so the call runs once, and the run-time test keeps the object's
+         identity where the callee answered the handle itself -- the String an
+         ivar holds is one the object names too -- while a String the callee or
+         the builtin just built has no other name, so the buffer's copy IS the
+         object to every observer. */
+      if (name && cr_local_write_is_owned_str(g, id, val)) {
+        char tmp[32];
+        snprintf(tmp, sizeof tmp, "__spo%d", g->tmp_seq++);
+        cr_indent(b, indent);
+        buf_printf(b, "%s = ", tmp);
+        cr_emit_expr(g, val, b);
+        buf_puts(b, "\n");
+        cr_indent(b, indent);
+        buf_printf(b, "%s = %s.is_a?(SpStr) ? %s : SpStr.new(%s)\n",
+                   cr_local(name), tmp, tmp, tmp);
         nameset_add(&g->locals, name);
         nameset_add(&g->spstr_locals, name);
         return;
