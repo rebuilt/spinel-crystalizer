@@ -28167,3 +28167,27 @@ Manifest delta exactly one line; the three touched programs re-run as **3 PASS**
 others held). Full gate green (agree=131 refuse=17 diverge=0, inventory 27 rows),
 no regressions; HEAD reads **2,216 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 /
 REFUSED 6,830** for the next run to confirm.
+
+Phase n62 (iteration 29) (see `crystal-backend-phase-n62.md`): `k.new(x)` where
+`k` holds a class VALUE dispatches at run time. The old switch demanded
+`argc == nparams == nrequired`, so a constructor with an optional parameter
+matched NO class, the switch came out empty, and the call answered a nil seed
+with no diagnostic (#4417).
+`cr_emit_class_value_new` now lowers the call to an `if`/`elsif` chain over the
+program's classes -- one direct `Klass.new(...)` per class whose constructor
+takes the count (`nrequired <= argc <= nparams`, `cr_ctor_takes_count` reading the
+ctor `Scope` through `cr_ctor_scope_chain`) -- with Ruby's `ArgumentError: wrong
+number of arguments (given N, expected L..H)` else arm when none can take it.
+`case`/`when` cannot carry the dispatch (`Class`'s `===` is `is_a?`) and the
+analyzer's `TY_CLASS` fact on the receiver is what claims the call. It stands down
+-- emission unchanged -- for a constant-read receiver (the plain spelling works),
+a `self`/instance-variable/call receiver (a `def self.make; self.new(x); end` tail
+and a `Class.new(Base) { }` factory answer a value the chain cannot type; two
+baselined PASSes BUILDFAILed until those were excluded), a program that calls
+`Class.new`, a Struct/Data/native class, a `*rest`/`**kw`/`(...)`/keyword/post-rest
+constructor, a splat or keyword argument, a program-defined `new`, or no armless
+class beside the arms. **1 PASS** (`test_class_value_new_optional_param`
+BUILDFAIL→PASS, byte-identical to CRuby) with an emission-manifest delta of
+exactly that one program and a 6-program subset at 3 PASS / 3 REFUSED; full gate
+green, 0 regressions; HEAD reads **2,217 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL
+83 / REFUSED 6,830** for the next run to confirm.

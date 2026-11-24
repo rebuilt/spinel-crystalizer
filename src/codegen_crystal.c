@@ -32354,6 +32354,155 @@ static void cr_emit_rat_step(CrGen *g, const char *rv, int recv, int lim,
   buf_puts(b, ")");
 }
 
+/* ---- `k.new(args)` where `k` holds a CLASS as a VALUE ----
+   Ruby looks the constructor up when the call runs: `k.new(x)` calls whatever
+   `k`'s class defines, and a class whose `initialize` cannot take the count
+   raises ArgumentError. Crystal resolves a metaclass `new` at COMPILE time and
+   instantiates a non-generic def once per argument type, so the plain spelling
+   `k.new(x)` fails to build as soon as ONE class the value can hold has no
+   `initialize` of that shape. What decides it is whether `initialize` has an
+   OPTIONAL parameter: the arity test the old arm used (argc == nparams ==
+   nrequired) says NO class fits for the ordinary `def initialize(p, h = nil)`,
+   the dispatch came out empty, and the call answered a nil SEED the caller then
+   read as an object (#4417). Emit the dispatch Ruby runs instead: one branch
+   per program class whose constructor CAN take the count -- Crystal keeps its
+   own default for the omitted optional, so the arm is the plain `Cls.new(...)`
+   call -- and Ruby's ArgumentError for every other class, never a nil.
+   The arm is claimed only where the plain spelling cannot be trusted: the
+   receiver is the analyzer's TY_CLASS value (so a plain object's `new`, a poly
+   container and a builtin never reach it), there is no keyword or splat
+   argument (the count is then not statically known), and no method is named
+   `new` anywhere in the program (an object's own `new` is a real call). A
+   `*rest`, a post-rest required, a keyword
+   or a `(...)` forwarding parameter is a count this test cannot decide, and a
+   Struct or Data class takes its members by a synthesized list, so a program
+   declaring any of those stands the arm down entirely: one class the arm
+   misjudges would raise where Ruby constructs. */
+
+/* The `initialize` scope a class's constructor reaches, walked through its
+   emitted ancestor chain (a subclass with no `initialize` of its own answers
+   Ruby's inherited one). NULL when the chain defines none: the class takes
+   nothing. */
+#define CR_CLASS_VALUE_NEW_MAX 64
+static Scope *cr_ctor_scope_chain(CrGen *g, int ci) {
+  for (int c2 = ci, seen = 0; c2 >= 0 && c2 < g->c->nclasses && seen < 16;
+       seen++) {
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *sc = &g->c->scopes[s];
+      if (sc->class_id == c2 && !sc->is_cmethod && sc->def_node >= 0 &&
+          sc->name && sp_streq(sc->name, "initialize"))
+        return sc;
+    }
+    c2 = cr_emitted_parent(g, &g->c->classes[c2]);
+  }
+  return NULL;
+}
+
+/* Does the constructor `ini` take `argc` positional arguments? 1 yes, 0 no,
+   -1 when its parameter list is one this test cannot decide (the caller stands
+   the whole program down). *lo and *hi answer Ruby's `expected` range. */
+static int cr_ctor_takes_count(Scope *ini, int argc, int *lo, int *hi) {
+  if (!ini) { *lo = 0; *hi = 0; return argc == 0; }
+  if (ini->rest_idx >= 0 || ini->npost_rest > 0 || ini->kwrest_idx >= 0 ||
+      ini->fwd_target1 || (ini->ps_nt && ini->ps_nkw > 0))
+    return -1;
+  *lo = ini->nrequired;
+  *hi = ini->nparams;
+  return argc >= ini->nrequired && argc <= ini->nparams;
+}
+
+/* Does the program build a class at run time (`Class.new`, `Class.new(Super) {
+   }`)? The value such a call answers has no static identity the dispatch can
+   name a branch for, so the plain spelling -- which Crystal resolves per
+   instantiation -- is the one that still works. */
+static int cr_program_builds_class(CrGen *g) {
+  for (int i = 0; i < g->nt->count; i++) {
+    if (nt_kind(g->nt, i) != NK_CallNode) continue;
+    const char *m = nt_str(g->nt, i, "name");
+    if (!m || !sp_streq(m, "new")) continue;
+    int r = nt_ref(g->nt, i, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (rn && sp_streq(rn, "Class")) return 1;
+  }
+  return 0;
+}
+
+static int cr_emit_class_value_new(CrGen *g, const CrCall *c, Buf *b) {
+  if (!c->name || !sp_streq(c->name, "new") || c->recv < 0 || c->block >= 0)
+    return 0;
+  NodeKind rk = nt_kind(g->nt, c->recv);
+  if (rk == NK_ConstantReadNode || rk == NK_ConstantPathNode) return 0;
+  /* `self.new(x)` in a class method and `k.new(x)` whose receiver is a CALL or
+     an instance variable are left alone: what they hold is the RECEIVER CLASS of
+     a call or an anonymous class a `Class.new(Base) { }` factory built, so the
+     value is a union of instances this chain cannot type (`undefined method
+     'who' for Base`) where the plain spelling type checks. The emitter has no
+     anonymous-class identity fact to key on, so the receiver shape is the gate. */
+  if (rk == NK_SelfNode || rk == NK_InstanceVariableReadNode ||
+      rk == NK_CallNode) return 0;
+  /* The analyzer's own fact: the receiver is a Class/Module VALUE. Nothing else
+     reaches this arm -- a plain object's `new`, a poly container, a builtin --
+     so the emission change is confined to programs that hold a class. */
+  if (comp_ntype(g->c, c->recv) != TY_CLASS) return 0;
+  for (int i = 0; i < c->argc; i++)
+    if (nt_kind(g->nt, c->argv[i]) == NK_SplatNode) return 0;
+  int an = nt_ref(g->nt, c->id, "arguments");
+  if (an >= 0) {
+    int kn = 0;
+    nt_arr(g->nt, an, "keywords", &kn);
+    if (kn > 0) return 0;
+  }
+  if (cr_any_method_named(g, "new")) return 0;
+  if (cr_program_builds_class(g)) return 0;
+
+  int arms[CR_CLASS_VALUE_NEW_MAX];
+  int narms = 0, lo = -1, hi = -1;
+  for (int ci = 0; ci < g->c->nclasses; ci++) {
+    ClassInfo *cl = &g->c->classes[ci];
+    if (cl->def_node < 0) continue;
+    if (cl->is_struct || cl->is_data || cl->is_native_class) return 0;
+    if (comp_class_is_module(g->c, cl)) continue;
+    int alo = 0, ahi = 0;
+    int ok = cr_ctor_takes_count(cr_ctor_scope_chain(g, ci), c->argc, &alo, &ahi);
+    if (ok < 0) return 0;
+    if (ok) {
+      if (narms >= CR_CLASS_VALUE_NEW_MAX) return 0;
+      arms[narms++] = ci;
+      continue;
+    }
+    if (lo < 0 || alo < lo) lo = alo;
+    if (ahi > hi) hi = ahi;
+  }
+  if (narms == 0 || (lo < 0 && hi < 0)) return 0;
+  char nm[CR_CLASSNAME_CAP];
+  for (int i = 0; i < narms; i++) {
+    cr_emitted_class_name(g->c, arms[i], nm, sizeof nm);
+    if (cr_cn_overflow || !nm[0]) return 0;
+  }
+  char exp[64];
+  if (lo == hi) snprintf(exp, sizeof exp, "%d", lo);
+  else snprintf(exp, sizeof exp, "%d..%d", lo, hi);
+  char tmp[32];
+  snprintf(tmp, sizeof tmp, "__spcvn%d", g->tmp_seq++);
+  buf_puts(b, "(begin\n");
+  buf_printf(b, "%s = ", tmp);
+  cr_emit_recv(g, c->recv, b);
+  for (int i = 0; i < narms; i++) {
+    cr_emitted_class_name(g->c, arms[i], nm, sizeof nm);
+    buf_printf(b, "\n%s %s == %s\n  ", i ? "elsif" : "if", tmp, nm);
+    buf_printf(b, "%s.new(", nm);
+    for (int a = 0; a < c->argc; a++) {
+      if (a) buf_puts(b, ", ");
+      cr_emit_expr(g, c->argv[a], b);
+    }
+    buf_puts(b, ")");
+  }
+  buf_printf(b, "\nelse\n  raise ArgumentError.new(\"wrong number of arguments "
+                "(given %d, expected %s)\")\nend\nend)", c->argc, exp);
+  return 1;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
@@ -43249,6 +43398,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       }
     }
   }
+
+  /* `k.new(args)` where `k` holds a CLASS as a VALUE: the dispatch Ruby runs,
+     one branch per class whose constructor takes the count, and Ruby's
+     ArgumentError for every other class. */
+  if (cr_emit_class_value_new(g, c, b)) return 1;
 
   /* Range#exclude_end? through a POLY/union receiver (`r` holding a Range or
      an Integer): Crystal's `excludes_end?` exists only on a Range, so the

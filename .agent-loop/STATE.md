@@ -4958,46 +4958,53 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- **iteration 28 (phase n61) landed Ruby's NameError for an
-  unresolvable bare constant read**: `cr_const_never_resolved` claims the read
-  and emits `raise(SpNamedError.new("NameError", "uninitialized constant X"))`
-  only when nothing could define the name -- no constant write anywhere in the
-  program (`cr_program_writes_const`, also the flattened `Owner__NAME` leaf:
-  Ruby resolves at RUN time, so a write AFTER the read still binds), no
-  `const_set`/`const_missing`/`eval`/`*_eval`, no `require`/`load` (which leave
-  NO node, so read `g_nrequired_features`/`g_require_unread` from the loader's
-  registry), and the name is not one Ruby or this backend defines (the measured
-  `Object.constants` surface of the oracle, Math's `PI`/`E` behind an
-  `include Math` in a class body, `comp_class_index`, `g->engine_consts`, the
-  `Sp*`/remapped spellings). `defined?(X)` and `rescue NoSuchExc` keep their
-  existing named refusals, so they never reach the arm.
-  MEASURED: an emission-only sweep of all 9,159 programs with a temporary debug
-  print -- **145 programs claimed before those gates, ONE after, and it is the
-  target**; two of the 145 were baselined PASSes (`test_const_builtin_mixin_
-  presence` on `PI`, `test_flock_nonblock_held` on `SystemCallError`) and both
-  fell out of the claim set. Emission-manifest delta exactly one line, the
-  3-program subset 3 PASS, gate green (agree=131 refuse=17 diverge=0, inventory
-  27 rows). HEAD therefore expects **PASS 2,216 / DIFF 27 / EXITDIFF 2 /
-  BUILDFAIL 84 / REFUSED 6,830**; the next adoption must come from a run taken
-  at or after this commit (the adopted `20261123-135349` predates it).
+  Status: RUNNING -- **iteration 29 (phase n62) landed the class-VALUE `.new`
+  dispatch with an OPTIONAL constructor parameter**: `cr_emit_class_value_new`
+  (before `cr_emit_call_special`) answers `k.new(a0, a1)` where `k` is a CLASS
+  VALUE -- the analyzer's own `TY_CLASS` fact on the receiver, which is what made
+  the arm fire at all (a `TY_POLY`/`TY_UNKNOWN` gate matched nothing). Crystal has
+  no constructor-by-value, so the call lowers to an `if`/`elsif` chain over the
+  program classes -- one direct `Klass.new(...)` per class whose constructor takes
+  the count (`nrequired <= argc <= nparams`, `cr_ctor_takes_count` reading the
+  ctor `Scope` through `cr_ctor_scope_chain`) -- with Ruby's `ArgumentError:
+  wrong number of arguments (given N, expected L..H)` else arm when none can,
+  never the empty-switch nil seed #4417 recorded. The old `argc == nparams ==
+  nrequired` test matched no class with an optional, which is why the switch came
+  out empty. It stands DOWN (emission unchanged) when: the receiver is a constant
+  read/path (the plain spelling already works there), or `self`, an instance
+  variable or a call -- `def self.make(x); self.new(x); end` and a
+  `Class.new(Base) { }` factory answer a value the chain cannot type (the two
+  baselined PASSes `test_self_new_with_args` and `test_class_new_block_named`
+  BUILDFAILed until those shapes were excluded); the program calls `Class.new`
+  (`cr_program_builds_class`); any class is Struct/Data/native; a constructor has
+  `*rest`/post-rest/`**kw`/`(...)`/keywords; there is a splat or keyword argument;
+  a method is named `new`; or there is not BOTH an arm class and an armless class.
+  Also measured: `case`/`when` over class values CANNOT carry this (`Class#===` is
+  `is_a?`), `==` between class values does work.
+  MEASURED: the emission-manifest delta is EXACTLY ONE program,
+  `test_class_value_new_optional_param`, BUILDFAIL->PASS byte-identical to CRuby;
+  the 6-program subset (that target, the two canaries, and the three class-value
+  programs whose claim sits inside an unrelated refusal) is 3 PASS / 3 REFUSED,
+  0 regressions; gate green (agree=131 refuse=17 diverge=0, inventory 27 rows).
+  HEAD therefore expects **PASS 2,217 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 /
+  REFUSED 6,830** (n61's 2,216/84 plus this +1/-1); the next adoption must come
+  from a run taken at or after this commit -- the adopted `20261123-135349` is
+  2,214/86, and the `claim:` line stays on it because `crystal_status.sh --check`
+  compares the claim with that ledger.
 
-  **Chosen item for the next turn: the class-VALUE `.new` dispatch with an
-  OPTIONAL constructor parameter.** `test/class_value_new_optional_param.rb`
-  (BUILDFAIL; its `.expected` is CRuby's answer and it is diffed against CRuby).
-  The emitter builds a switch over the class token for `k.new(x)` where `k` is a
-  held class value, but the arm test demands `argc == nparams == nrequired`, so
-  an ordinary `def initialize(p, h = nil)` matches NO class, the switch comes out
-  empty, and the call answers the nil SEED with no diagnostic -- the file's own
-  header says this and demands a raise instead. The build error the run recorded
-  is `wrong number of arguments for 'NoArgs.new'` (that is the intentional
-  "cannot take this count" check at the end of the file). Work the two halves
-  together: an arm for every class whose `nrequired <= argc <= nparams` (an
-  omitted optional keeps Crystal's default), and a raise -- never a nil seed --
-  when no class can take the count. `docs/limitations.md` already records the
-  half the file does NOT test (a parameter typed by its DEFAULT: a class-VALUE
-  call site is invisible to inference), so do not try to widen on that. The file
-  covers a top-level class, a subclass calling `super`, a module-nested class,
-  all-optional and exact constructors, and the no-argument class.
+  **Chosen item for the next turn: RE-SURVEY -- rebuild the frontier from the
+  repo's own tools and take the largest coherent rung.** The class-VALUE item is
+  closed; the remaining named items below are all blocked, so do not pick one of
+  them blind. Run, in this order:
+  `bash scripts/crystal_buildfail_survey.sh <newest-run-dir>` (83 BUILDFAILs left
+  -- clusters, not singletons, are the unit), and if the run dir is gone, a
+  delta run the loop may own per GOAL's rules, or
+  `JOBS=$(nproc) bash scripts/crystal_obstacle_survey.sh` for the refusal
+  frontier (largest `only` wins). Note that with an arm landed, a rebuilt
+  compiler plus `crystal_emission_manifest.sh generate` names its EXACT blast
+  radius in one line per changed program; n62's earlier whole-corpus sweep with a
+  temporary `getenv` debug print over-measured it (35 hits over 14 programs)
+  because the receiver-shape gates were not yet in.
 
   NAMED ALTERNATIVES, all measured BUILDFAIL singletons at this HEAD, each with
   its first error (union-member dispatches, n58's shape -- but each needs the
