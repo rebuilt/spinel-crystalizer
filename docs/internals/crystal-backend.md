@@ -28733,3 +28733,52 @@ lands BUILDFAIL at its next seam rather than as a wrong answer. Gate green
 emitted / 6,817 refused); HEAD reads **2,229 PASS / DIFF 27 / EXITDIFF 2 /
 BUILDFAIL 84 / REFUSED 6,817** for the next run to confirm.
 `.agent-loop/experiments/2026-11-24-yield-spstr-block-param.md`.
+
+### Phase n74 (iteration 41, 2026-11-24): a `<<` chain rooted at an annotated `String | SpStr` slot (+3 PASS)
+
+The `<<` bucket's second slice, and a census correction: the bucket is 40
+sole-obstacle programs, not 61 (the earlier count matched bare `<<` in the logs
+instead of the diagnostic line, and counted the run summary). Of those 40, eight
+are a chain over a String GLOBAL — which the emitter already translates — and the
+rest is a long tail (`dup`/`clone` receivers, Struct members, container elements,
+`ENV[k] = v`). What was actually missing was the chain whose root is a slot the
+marking already spells `String | SpStr` but which is not a LOCAL: a PARAMETER.
+
+`def emit(buf, label); buf << "[" << label << "]"; end; emit(s, "ok")` refused at
+the OUTER `<<`. The inner link took the `sp_str_shovel` arm (its root read is a
+marked parameter), so the link's own analyzer type is the `String | SpStr` union,
+which is neither `TY_STRING` nor `TY_STRBUF`, and the chain arm's
+`cr_str_append_chain_recv` accepts only `TY_LOCAL` — so the outer link fell
+through to the generic immutable-String refusal. The global form of the same chain
+(`$g << "b" << "c"`) already worked, which is the proof that `sp_str_shovel`'s
+`String | SpStr` overload answers the whole chain correctly; only the gate was
+missing for a slot that is not a local. The arm sits AFTER the definite-`SpStr`
+chain arm, so a local root keeps its existing `sp_mut_shovel(sp_nil_recv(…))`
+spelling and only the union slot takes the `sp_str_shovel` one.
+
+`cr_spstr_slot_append_chain` is that gate, and it asks the SAME question the
+marking asked: `cr_spstr_mutator_recv` over the chain's root — the analyzer kind
+test `cr_str_append_chain_recv` is too narrow to express, because the slot kinds
+(`spstr_params`, `spstr_globals`, `spstr_ivars`, the yielded block parameter) are
+emitter facts, not analyzer types. It is deliberately not
+`cr_read_is_spstr_param_slot`: the inner link of a chain may sit inside a block,
+where that predicate would make the emit spell a union `<<` on the link's own
+result and the program would not type check. A program that defines `<<` itself
+keeps its refusal, as every other `sp_str_shovel` arm requires.
+
+3 REFUSED→PASS, 0 regressions, no new DIFF. Manifest delta is EXACTLY four rows,
+all `-` → hash, so no baselined PASS re-emits and none can regress:
+`test_string_append_grows_in_place` (byte-identical, including the frozen
+receiver's `FrozenError` and the `<< 0.chr` binary byte),
+`test_string_param_lent_beside_symbol` and `test_string_shift_chain` (the
+serializer's repeated tail chains, `out << op << " " << arg << "\n"`). The fourth,
+`test_byref_string_param_instance_method`, is the recorded exposure: its appends
+now land in the caller's buffer, but the program then calls
+`b.log.split("\n")` where `log` is a reader over a mutable-String ivar, so the
+receiver is `SpStr | String` and the gated `sp_ruby_split(s : String, …)` has no
+union arm — a next-seam BUILDFAIL, not a wrong answer. Widening that annotation is
+the next item; the helper sits in a gated prelude block, so it re-emits every
+program that uses it. Gate green (agree=131 refuse=17 diverge=0, inventory 27
+rows, manifest ok for 9,159 at 2,346 emitted / 6,813 refused); HEAD reads **2,232
+PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 85 / REFUSED 6,813** for the next run to
+confirm. `.agent-loop/experiments/2026-11-24-append-chain-annotated-slot.md`.

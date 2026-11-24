@@ -6205,6 +6205,30 @@ static int cr_str_append_chain_recv(CrGen *g, int recv) {
   return cr_str_append_chain_recv_d(g, recv, 0);
 }
 
+/* `buf << "<li>" << name << "</li>"` where the chain bottoms at the
+   `String | SpStr` SLOT the emitter annotated — a parameter a call site hands
+   the buffer to, or the block parameter the method yields it to. The inner
+   append is emitted as `sp_str_shovel`, which answers that same union (Ruby's
+   mutator hands its receiver back), so every outer link rides the same helper;
+   `sp_mut_shovel`'s `SpStr?` and its `sp_nil_recv` narrowing are for the
+   definite-`SpStr` local root, and would raise for a plain String the slot may
+   also hold. */
+static int cr_spstr_slot_append_chain(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 8) return 0;
+  if (nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "<<")) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  int ac = 0;
+  call_args(g->nt, id, &ac);
+  if (ac != 1) return 0;
+  int inner = nt_ref(g->nt, id, "receiver");
+  if (inner < 0) return 0;
+  if (cr_read_is_spstr_param(g, inner) || cr_read_is_yield_spstr_param(g, inner))
+    return 1;
+  return cr_spstr_slot_append_chain(g, inner, depth + 1);
+}
+
 /* An argument Ruby may hand over as NIL because it is String#slice!'s miss:
    the call itself, or a local EVERY write of which (in its own scope) is such
    a call -- `r = s.slice!(4, 0)`, which the analyzer typed a String while
@@ -37827,6 +37851,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                                                : "sp_mut_concat")));
     cr_emit_recv(g, recv, b);
     buf_printf(b, ", \"%s\"), ", name);
+    cr_emit_str_append_arg(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* `buf << "[" << label << "]"` where the chain bottoms at the annotated
+     `String | SpStr` SLOT (a parameter a call site hands the buffer to, or the
+     block parameter the method yields it to). The link below this one is the
+     arm above the slot's own append — `sp_str_shovel`, which answers that union
+     back — so the outer links ride the same helper rather than
+     `sp_mut_shovel(sp_nil_recv(...))`, whose `SpStr` narrowing would raise for
+     the plain String the slot may also hold. Placed after that arm so a
+     definite-`SpStr` local root keeps its existing spelling. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      cr_spstr_slot_append_chain(g, recv, 0)) {
+    buf_puts(b, g->has_freeze_call ? "sp_str_shovel_frz(" : "sp_str_shovel(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
     cr_emit_str_append_arg(g, argv[0], b);
     buf_puts(b, ")");
     return 1;
