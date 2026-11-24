@@ -21587,9 +21587,28 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
         cr_mark_unsupported(g, block, "a block with optional or rest parameters");
     }
   } else if (pty && sp_streq(pty, "NumberedParametersNode")) {
-    cr_mark_unsupported(g, block, "a block with numbered parameters (_1, _2, ...)");
+    /* `{ _1 * 2 }` binds as many positional parameters as the highest number
+       used. The analyzer names each one (`_1` by default, its own name when a
+       scope holds two such blocks) and rewrites the body's reads to it, so the
+       Crystal block spells the same names. */
+    int mx = (int)nt_int(g->nt, params, "maximum", 0);
+    pn = mx > 9 ? 9 : mx;
   } else if (pty && sp_streq(pty, "ParametersNode")) {
     preqs = nt_arr(g->nt, params, "requireds", &pn);
+  }
+  /* The parameter NAMES, by index: the required-parameter nodes' names, or for
+     a numbered block the name the analyzer bound for that index. Everything
+     below asks for a parameter by index and never reads the node again. A block
+     may declare any number of parameters (the corpus has a 70-parameter one),
+     so the table is heap-allocated at the block's own size. */
+  const char **pnm = NULL;
+  if (pn > 0) {
+    pnm = malloc((size_t)pn * sizeof *pnm);
+    for (int i = 0; i < pn; i++)
+      pnm[i] = preqs ? nt_str(g->nt, preqs[i], "name")
+                     : numbered_param_name(g->c, params, i);
+    for (int i = 0; i < pn; i++)
+      if (!pnm[i]) pn = i;  /* no name to bind: the block takes no more parameters */
   }
 
   TyKind recv_ty = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
@@ -21597,7 +21616,7 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
   /* The block parameter bound to a mutable-String container element is itself
      an SpStr, so its mutating reads may bypass the String-immutability gate. */
   int rmk = cr_read_mut_container(g, recv);
-  if (preqs && pn > 0) {
+  if (pn > 0) {
     int si = -1;
     if (rmk == 1) si = 0;
     else if (rmk == 2) {
@@ -21607,7 +21626,7 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
         si = 1;
     }
     if (si >= 0 && si < pn) {
-      const char *bn = nt_str(g->nt, preqs[si], "name");
+      const char *bn = pnm[si];
       if (bn) nameset_add(&g->spstr_locals, bn);
     }
     /* A mixed container can hold an SpStr in only some elements/values; the
@@ -21620,7 +21639,7 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
         mi = 1;
       else mi = 0;
       if (mi >= 0 && mi < pn) {
-        const char *bn = nt_str(g->nt, preqs[mi], "name");
+        const char *bn = pnm[mi];
         if (bn) nameset_add(&g->spstr_maybe, bn);
       }
     }
@@ -21662,7 +21681,7 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
      what the earlier blanket hash row regressed. */
   int hash_row = 0;
   if (pin_kind == 2 && pn >= 1) {
-    const char *vn = nt_str(g->nt, preqs[pn - 1], "name");
+    const char *vn = pnm[pn - 1];
     LocalVar *vl = vn ? scope_local(comp_scope_of(g->c, block), vn) : NULL;
     if (vl && ty_is_object(vl->type)) hash_row = 1;
   }
@@ -21803,7 +21822,7 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     buf_puts(b, ppp);
   } else {
     for (int i = 0; i < pn && !splat; i++) {
-      const char *rn = nt_str(g->nt, preqs[i], "name");
+      const char *rn = pnm[i];
       if (i) buf_puts(b, ", ");
       if (idx_conv && i == 1) buf_puts(b, idx_tmp);
       /* `Array.new(n) { |i| … }`: Crystal yields the index as Int32 while Ruby's
@@ -21818,23 +21837,23 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
      they must be visible to the nil-safety name set either way: the assignment is
      an ordinary write, and the body reads them exactly as before. */
   for (int i = 0; i < pn; i++)
-    nameset_add(&g->locals, nt_str(g->nt, preqs[i], "name"));
+    nameset_add(&g->locals, pnm[i]);
   if (pn > 0) buf_puts(b, "|");
   buf_puts(b, "\n");
   if (array_new_idx[0]) {
     cr_indent(b, indent + 1);
     buf_printf(b, "%s = %s.to_i64\n",
-               cr_local(nt_str(g->nt, preqs[0], "name")), array_new_idx);
+               cr_local(pnm[0]), array_new_idx);
   }
   if (splat) {
     /* The destructured parameters hold the yielded element's union: a later
        size/length read needs the union dispatch (cr_local_is_splat_param). */
     for (int i = 0; i < pn; i++)
-      nameset_add(&g->splat_params, nt_str(g->nt, preqs[i], "name"));
+      nameset_add(&g->splat_params, pnm[i]);
     /* `arg = e; arg.size` inside the same block: the local is that same union,
        so it answers the same question and takes the same dispatch. */
     for (int i = 0; i < pn; i++)
-      cr_register_local_alias(g, block, nt_str(g->nt, preqs[i], "name"));
+      cr_register_local_alias(g, block, pnm[i]);
     /* Ruby nil-fills a block parameter the yielded value does not carry -- the
        SHORT TAIL of each_slice(n) is the case that exists at run time (every
        other splat row yields a fixed arity: each_cons always yields n). Crystal's
@@ -21911,8 +21930,8 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
       if (!ok) pair_enum = 0;
     }
     if (pair_enum) {
-      const char *r0 = nt_str(g->nt, preqs[0], "name");
-      const char *r1 = nt_str(g->nt, preqs[1], "name");
+      const char *r0 = pnm[0];
+      const char *r1 = pnm[1];
       cr_indent(b, indent + 1);
       buf_printf(b, "%s = %s[0].as(%s)\n", cr_local(r0), elem, pen_elem.p);
       cr_indent(b, indent + 1);
@@ -21925,7 +21944,7 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
       g->uses_masgn_at = 1;
       Scope *bsc = comp_scope_of(g->c, body);
       for (int i = 0; i < pn; i++) {
-        const char *rn = nt_str(g->nt, preqs[i], "name");
+        const char *rn = pnm[i];
         int safe = rn ? cr_target_all_nil_safe(g, g->parent, bsc, rn) : 0;
         cr_indent(b, indent + 1);
         buf_printf(b, "%s = sp_masgn_at(%s, %d)%s\n", cr_local(rn), elem, i,
@@ -21935,14 +21954,14 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
       cr_indent(b, indent + 1);
       for (int i = 0; i < pn; i++) {
         if (i) buf_puts(b, ", ");
-        buf_puts(b, cr_local(nt_str(g->nt, preqs[i], "name")));
+        buf_puts(b, cr_local(pnm[i]));
       }
       buf_printf(b, " = %s\n", elem);
     }
   } else if (widen_block) {
     /* Unbox the single yielded SpValue to the parameter's inferred type. A
        parameter the inference itself left poly is bound as the SpValue directly. */
-    const char *rn = nt_str(g->nt, preqs[0], "name");
+    const char *rn = pnm[0];
     LocalVar *lv = rn ? scope_local(comp_scope_of(g->c, block), rn) : NULL;
     TyKind pt = lv ? lv->type : TY_UNKNOWN;
     cr_indent(b, indent + 1);
@@ -21975,20 +21994,20 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     /* The Int32 index bound above, as Ruby's Integer. */
     cr_indent(b, indent + 1);
     buf_printf(b, "%s = %s.to_i64\n",
-               cr_local(nt_str(g->nt, preqs[1], "name")), idx_tmp);
+               cr_local(pnm[1]), idx_tmp);
   }
   if (hash_pair) {
     /* Ruby's one-parameter Hash block sees the [key, value] Array. */
     cr_indent(b, indent + 1);
     buf_printf(b, "%s = [%s, %s]\n",
-               cr_local(nt_str(g->nt, preqs[0], "name")), hpk, hpv);
+               cr_local(pnm[0]), hpk, hpv);
   }
   if (poly_pair) {
     /* Ruby's one-parameter pair block sees the [key, value] Array; the yield is
        a Crystal Tuple only on the hash instantiations. */
     cr_indent(b, indent + 1);
     buf_printf(b, "%s = %s.is_a?(Tuple) ? [%s[0], %s[1]] : %s\n",
-               cr_local(nt_str(g->nt, preqs[0], "name")), ppp, ppp, ppp, ppp);
+               cr_local(pnm[0]), ppp, ppp, ppp, ppp);
   }
   int saved_tail = g->tail_value;
   g->tail_value = cr_tail_stmt(g, body);

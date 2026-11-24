@@ -2,6 +2,57 @@
 
 claim: pass=2226 diff=27 exitdiff=2 buildfail=83 refused=6821 measured=20261124-052001
 
+Last updated: 2026-11-24 (**iteration 46 -- phase n78, `{ _1 }` and `{ _1, _2 }`
+blocks bind real parameters (+2 PASS, 0 regressions, gate green: agree=131
+refuse=17 diverge=0, inventory 27 rows, manifest ok for 9,159 at 2,359 emitted /
+6,800 refused). The assigned item -- a method whose CONDITIONAL tail reads a
+mutable-String slot answers the HANDLE -- is DISPROVED as one rung and recorded:
+`cr_value_is_spstr` marks a callee *definitely*, so taking `i > 0 ? s : "other"` as
+the buffer would emit `sp_mut_shovel` on a value Ruby does not mutate when the other
+arm runs (a silent divergence), and the safe owned-value wrap needs `cr_tail_owned_str`
+to own every arm -- which cannot build a `@a = +"a"` / `@nx : Int64` pair as
+`SpStr.new(@a || @nx)`. Each of its four programs also hides a second, unrelated seam.
+A fresh full-corpus WHYS census (9,159 logs, 6,810 refused; 2,142 of them name
+one distinct obstacle construct, 913 name exactly one by the compiler's own
+`unsupported=1` counter)
+replaced the stale bucket list and killed the remaining cheap-looking buckets by
+probe: the `NoMethodError` / `TypeError` catch pair is the measurement already
+recorded at `cr_exc_declared_class`, `for ... in` has no Crystal form and leaks its
+loop variable, `Kernel#proc` is already translated (its 25 sole programs fail inside
+the proc-literal gate on `|*a, b|`, `|a, k: 1|`, `&proc { }`, `pr.class`, `pr.(4)`),
+`retry`/`Enumerator.new`/`.lazy`/`alias` are outside Crystal 1.21, and
+`Hash.new(default)` is the parked key-kind back-propagation. The rung that paid is
+the smallest sole-obstacle one: `cr_emit_block` refused `NumberedParametersNode` by
+name. `{ _1 }` binds as many positional parameters as the highest number used, and
+the analyzer already names each (`numbered_param_name`: `_1`, or `_1__b7` when a
+scope holds several such blocks) and rewrites the body's reads, so the block-emission
+body now reads its parameter names from one `pnm` table -- heap-allocated, filled
+from `requireds` **or** the numbered names -- instead of the requireds nodes, and
+every existing row (auto-splat destructure, pair-Enumerator cast, `with_index` Int32
+conversion, hash-pair row, SpStr-parameter marking) applies to a numbered block
+unchanged. Probes built `--release` are byte-identical to CRuby for two such blocks
+in one scope, for `[[1,2],[3,4]].map { _1 + _2 }`, for `[1,2].each_with_index.map`
+(`{ [_1, _2] }`), for `{ _2 }` alone (`[nil, nil]`) and for a nested block that
+restarts `_1`; `proc { _1 * 2 }` keeps its named refusal. Manifest delta EXACTLY the
+10 programs whose sole obstacle was the numbered block: **2 PASS** (`issue_3196`,
+`nilable_poly_array`), **3 DIFF** at their own pre-existing seams (`srange_step_inspect`
+-- the blockless `Range#step` Enumerator VALUE, its numbered line prints `ace`
+correctly; `each_params_literal_empty_row` -- a short-row `a, b = elem` destructure
+that must nil-fill; `issue_3148` -- `Array(SpValue)#[]` compared with the element
+object; the last two PROVED independent of the block by rebuilding the same program
+with a named parameter) and **5 BUILDFAIL** at the parked container widening, a boxed
+element destructure, a String into `Array(SpValue)#<<`, a safe-nav iterator over a
+Hash union and a nilable `step` limit. Trap fixed on the way: the first draft read
+the names into a nine-slot stack array (Ruby caps numbered parameters at `_9`), so
+`test/proc_call_wide_args.rb`, which declares a **70-parameter block**, ran off the
+stack and made the compiler **segfault** -- a refusal turned into a crash, the same
+class of defect as iteration 654's; the table is heap-allocated at the block's own
+arity now and all 9,159 programs re-emit with zero signal exits. HEAD reads
+**2,238 PASS / DIFF 30 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,800** (the claim line
+stays at the measured `20261124-052001`; the next adoption adds three DIFF rows).
+`experiments/2026-11-24-numbered-parameters.md` holds the census, the disproved item
+and the per-program table.)
+
 Last updated: 2026-11-24 (**iteration 45 -- phase n77, an ENV store ANSWERS its
 argument and carries the mutable-String handle through the binding (+1 PASS, 0
 regressions, gate green: agree=131 refuse=17 diverge=0, inventory 27 rows, manifest
@@ -5226,67 +5277,66 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: LANDED -- **iteration 45 (phase n77) committed: a call whose answer IS
-  its argument (Ruby's `ENV.store(k, v)` / `ENV[k] = v`) carries that argument's
-  mutable-String handle to the binding (+1 REFUSED->PASS, 0 regressions)** --
-  both ENV store spellings now emit the gated `sp_env_store(key, value)`, which
-  converts key and value with `sp_env_str` (Crystal's `ENV` takes only a
-  `String`), keeps Ruby's delete-on-nil arm and Ruby's `no implicit conversion
-  of X into String`, and ANSWERS the value; `cr_value_is_spstr` gained the
-  `store`-at-a-hash-receiver arm beside the existing `[]=` one, and `sp_hash_store_any(ENV, ...)`
-  stays the spelling when the value cannot hold the handle. Measurement in the
-  top block and `.agent-loop/experiments/2026-11-24-env-store-answer-argument.md`.
-  HEAD expects **PASS 2,236 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED
-  6,810**, the `claim:` line still naming the measured `20261124-052001` at 2,226
+  Status: LANDED -- **iteration 46 (phase n78) committed: `{ _1 }` / `{ _1, _2 }`
+  numbered-parameter blocks bind real positional parameters instead of being
+  refused by name (+2 REFUSED->PASS, 0 regressions)** -- measurement, the WHYS
+  census and the disproved assigned item in the top block and
+  `.agent-loop/experiments/2026-11-24-numbered-parameters.md`.
+  HEAD expects **PASS 2,238 / DIFF 30 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED
+  6,800**, the `claim:` line still naming the measured `20261124-052001` at 2,226
   until the driver's next run (`crystal_status.sh --check` compares the claim with
   THAT ledger, so do not move it to expect the new count). The next adoption
-  therefore needs a run measured AFTER this commit; it must carry n73's +3,
-  n74's +3, n75's +1, n76's +2 and n77's +1, and the one recorded exposure still
-  open -- `test_scan_subject_yield_in_block` (n73: its block append is right, but
-  it pushes the yielded handle into an analyzer-typed `Array(String)`, the parked
-  container-widening seam). The FULL backstop is due by 2026-11-28 (last full
+  therefore needs a run measured AFTER this commit; it must carry n73's +3, n74's
+  +3, n75's +1, n76's +2, n77's +1 and n78's +2, and it OWES THREE INVENTORY ROWS
+  for the three programs n78 emitted out of REFUSED that then diverged (the run
+  classifies them DIFF because their stdout differs, not merely their exit):
+    * `test_srange_step_inspect` -- structural, family `enumerator-value`: the
+      blockless `Range#step` VALUE's inspect. Its numbered line prints `ace`, right.
+    * `test_each_params_literal_empty_row` -- structural, family `nil-extension`:
+      a short-row `a, b = elem` destructure must nil-fill (PROVED independent of
+      the numbered block by rebuilding it with named parameters).
+    * `test_issue_3148` -- structural, family `boxed-slot`: `Array(SpValue)#[]`
+      compared with the element object (same proof).
+  Its five BUILDFAILs are the parked seams, recorded as exposures:
+  `test_array_fresh_frozen_push` (a frozen literal into `Array(SpValue)#push`),
+  `test_block_autosplat_collectors` (a boxed pair destructure), `test_issue_3200`
+  (a String into `Array(SpValue)#<<`), `test_safe_nav_iter_stmt` (a safe-nav
+  iterator over a Hash union), `test_step_boxed_nil_limit_endless` (a nilable
+  `step` limit). The FULL backstop is due by 2026-11-28 (last full
   `20261121-030624`).
 
-  **CHOSEN ITEM for the next turn: a method whose CONDITIONAL tail reads a
-  mutable-String slot answers the HANDLE.** Two ENV-store siblings and the
-  `fresh_return_cycle_*` trio are all of this one fact, re-verified at this HEAD
-  with `SPINEL_CRYSTAL_WHYS=1` (one `spinel:` line each, all `<<` on a String the
-  callee hands back -- n77 closed the ENV store itself, so what is left is the
-  value's marking):
-    * `env_store_masgn_result.rb:10` -- `text = pick(ARGV.size + 1, "c" * 2)`
-      with `def pick(n, s); n == 1 ? s : "other"; end` over `b = +"b"`: the taken
-      arm's value IS the caller's buffer, so `text` has to keep the handle; today
-      the local is the union `String | Int64` (the OTHER `pick` call answers an
-      Integer) and `text << "!"` is refused.
-    * `env_store_boxed_result.rb:12` -- the same `pick` reached as
-      `objects[0].value`: n76's `cr_call_owned_str` needs
-      `cr_value_is_spstr`/`cr_call_returns_spstr_ivar` to answer through a
-      zero-argument READER on a mixed-literal element, which is the parked
-      union-member family -- so check FIRST whether the conditional-tail marking
-      alone moves it, before chasing the cast.
-    * `env_store_or_write_result.rb:9` (twice) -- the same callee shape plus
-      `LocalVariableOrWriteNode` (`r ||= ENV.store(k, v)`), a second rung; expect
-      that one to stay refused.
-    * `fresh_return_cycle_ivar_exit`, `_param_exit`, `_param_exit_reversed` --
-      `r = items.map { |x| x.inspect }` and `e = r.first`, where the class
-      defines `def inspect = @nx ? @nx.inspect : @label` and the leaf's `@label`
-      IS the caller's `+"leaf"` buffer, so `e << "."` must be visible through
-      `lab`, `leaf.label` AND `r` at once.
-  Sites to read: `cr_call_returns_spstr_ivar` (covers an attr_reader and a
-  hand-written single-ivar body, NOT a conditional tail), `cr_flow_may_spstr`
-  (already answers the conditional for a LOCAL write), n76's `cr_tail_owned_str`
-  (the sibling classifier -- here it must answer "may be the handle", not "is
-  owned"), and `cr_call_may_spstr_value` (the mutator-dispatch gate that already
-  consults all three). The answer's type is the UNION `String | SpStr`, so every
-  consumer that mutates it needs the gates n72-n74 built; the risk is the ~115
-  `map`-over-user-object programs n73 measured, so the gate is "the callee's tail
-  CONDITIONALLY reads a slot the program marks mutable" and an unmarked callee's
-  emission must not change by one byte.
+  **CHOSEN ITEM for the next turn: the proc/lambda GATE GAPS -- not the literal
+  (landed at iteration 30 of the 2026-11-17 run, 12 PASS) but the shapes still
+  refused inside its gate: `proc do |*a, b|`, `proc { |a, k: 1| … }`,
+  `&proc { }`, `pr.class`, `pr.(4)`.** Those messages carry **48 sole-obstacle
+  programs** by the compiler's own `unsupported=1` counter (25 under `proc`, 23
+  under the lambda message; 82 + 38 + 8 by the distinct-message count), and the
+  measurement already on record says the gate -- not the runtime -- is what stops
+  them: "`proc { |x| … }` **is** translated already; the sole-obstacle programs
+  are each refused … for a *different* parameter shape" (the n78 note, §2). So the
+  turn's protocol is: re-census those programs BY OFFENDING SHAPE (the WHYS logs
+  give file:line; `/tmp` recipe in the n78 note), pick the ONE shape with the most
+  programs and the narrowest gate, hand-patch its emitted `.cr`, `crystal build
+  --release`, `diff -u` against CRuby, and land that shape with its own gate --
+  exactly how the lambda literal itself went in. `pr.class` (a Proc's Ruby class
+  name) and `&proc { }` (block-passing a proc literal) each look like one arm;
+  `|*a, b|` and `|a, k: 1|` are parameter-model rungs and want the parked
+  keyword/rest machinery, so leave those unless the census says otherwise.
   Standing loop: WHYS, hand-patch the emitted `.cr`, `crystal build --release`,
   `diff -u` against CRuby BEFORE touching the emitter; require the manifest delta
-  to name only what you meant; re-run a targeted subset with 0 PASS regressions
-  (n77's delta was exactly ONE program, so a small subset is enough evidence when
-  the delta is small).
+  to name only what you meant; re-run a targeted subset with 0 PASS regressions.
+  If the census shows no single shape reaching ~5 programs, take the alternative
+  instead: **the mutable-String handle through a BOXED CONTAINER STORE** (a
+  mutable String pushed into or read out of `Array(SpValue)` -- three of n78's
+  five exposures are exactly this: `array_fresh_frozen_push`, `issue_3200`,
+  `safe_nav_iter_stmt`). Two measured walls to respect there: iteration 714 (a
+  hash-literal widening from a foreign `[]=` store buys no PASS and turns three
+  programs into DIFFs because the stored value needs mutable-String IDENTITY) and
+  iteration 765 (a handle widening through the poly dispatch regressed two
+  PASSes -- mutable Strings were EXCLUDED there). `sp_box(v : SpStr)` already
+  exists (iteration 740), so the cheapest slice is the READ direction: a boxed
+  element read handing back the handle it was boxed from, with a plain `SpValue`
+  unboxing staying byte-identical.
   NAMED ALTERNATIVES, in cost order.
   1. The rest of the `<<` bucket is a LONG TAIL of one-program shapes (40
      sole-obstacle at n74's census; the list is regenerable -- see the caution
@@ -5308,13 +5358,31 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
      `share_builtin_const_path`); and a chain rooted at a VALUE -- `X.dup << "y"`
      -- where `dup` of an immutable String is not an `SpStr` buffer
      (`test_string_dup_chain_shared_handle`, `test_string_mutator_chain_identity`).
-  2. OTHER BUCKETS (`experiments/2026-11-24-frontier-n73.md` has the histogram):
-     the `method 'X' is not in the Crystal subset` catch-all is 483 sole-obstacle
-     but name-keyed -- a per-name census is the cheap next step, no fix sized;
-     pattern matching 79 (a representation rung, unsized); `Hash.new(default)` in
-     value position 25 (needs key-kind back-propagation from reads, iteration
-     718's measurement); a multi-assign with a non-local target 29 (index-target
-     form parked in BLOCKERS with the analyzer lowering).
+  2. OTHER BUCKETS (the current histogram is the 2026-11-24 full-corpus WHYS
+     census in `experiments/2026-11-24-numbered-parameters.md`: 6,810 refused,
+     2,142 of them naming one distinct obstacle construct, 913 naming exactly one
+     by the compiler's own `unsupported=1` counter). Largest first, with what
+     each is waiting for: poly/unknown ivar 170 and poly-array pushed element 14
+     (the parked boxed-container / poly-ivar model), `NoMethodError` catch 93 and
+     `TypeError` 46 and `NameError` 20 (DISPROVED -- see below), lambda/proc
+     literal 82 + `proc` 38 + `lambda` 8 (NOT the literal: its gate gaps
+     `|*a, b|`, `|a, k: 1|`, `&proc { }`, `pr.class`, `pr.(4)` -- pick one and
+     gate on it), pattern matching 79 (a representation rung, unsized),
+     class-body statement 63 (landed at iteration 525; these are at their next
+     seam), 64-bit overflow 62 (the parked integer-promotion family), immutable
+     `String#<<` 54 (the parked immutable-String mutation model), keyword-arg
+     hash 51 (measured at iteration 717: 1 PASS for ~40 exposures), `method` 39
+     (the Method VALUE model), keyword/rest params 37 (rest measured and
+     REVERTED at iteration 480), yield over a poly receiver 36 (the parked
+     union-member dispatch), masgn non-local 29 (parked with the analyzer
+     lowering), `Hash.new(default)` 25 (key-kind back-propagation, iteration
+     718), `Complex` 25, `class` 23, Thread/Fiber 49 across three messages
+     (outside the subset), `class << obj` 17, block parameters `&blk`/`&block`
+     30, `SplatNode` 16, `Enumerator` 15, `lazy` 14, top-level ivar 14 (needs
+     the order proof), `LocalVariableWriteNode` 13, **`super` in a class whose
+     superclass has no superclass 11**, `Hash#key?` on a boxed value 10 (the
+     chosen item), `define_method` 10, `retry` 11, `for ... in` 9 (DISPROVED),
+     `alias` 9, `defined?` 9, backtick 9.
 
   DISPROVED -- do not spend a turn on these as append rungs (each stops on
   another refusal, one `spinel:` line each): the memoized / lazy-init reader
@@ -5477,13 +5545,31 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
     inspect labels.
   - **Exception-catch spelling: SIXTH measurement 2026-11-23, same wall** (the
     2026-11-23 BLOCKERS row): do NOT re-measure any catch spelling -- carrier-only,
-    declared-class union, or stand-in union -- before the raise model lands.
+    declared-class union, or stand-in union -- before the raise model lands. The
+    n78 census sizes it now: `NoMethodError` 93 + `TypeError` 46 + `NameError` 20 +
+    `RangeError` 9 + `StandardError` 9 sole-obstacle, and the comment at
+    `cr_exc_declared_class` records why (42 of 201 sole programs turned into wrong
+    answers for 17 gains).
+  - **`Hash#key?` on a boxed value (10 sole): already measured, do not re-widen.**
+    The refusal comment records the experiment: the wide arm is 1 PASS against 8
+    programs that crash at the parked out-of-range index read (all eight are
+    `seen.key?(x)` under an `each_with_index`). It lands WITH that read, not before.
+  - **The n78 buckets killed by probe (do not re-probe):** `for ... in` (9 --
+    Crystal rejects `for` ... `in` outright and Ruby's loop variable escapes the
+    body, so the desugar wants a typed outer local), `retry` (11),
+    `Enumerator.new` (15 -- `undefined constant Enumerator`), `.lazy` (14),
+    `alias` (9), Thread/Fiber (49 across three messages), the backtick (9), and
+    `Kernel#proc`'s 38 as a *bucket* (it is a grab-bag of gate gaps -- take one
+    shape, see the chosen item).
+  - **The conditional-tail mutable-String handle (n78's assigned item): disproved as
+    one rung**, reason in the top block; it needs `cr_tail_owned_str` over every arm
+    or a MAY-marking that `cr_value_is_spstr` cannot express.
   - **The gap READ half on a plain local, and any carrier widening from a USE
     site: iteration 31's measurement, same wall** -- the pad WRITE is only
     faithful together with nil-tolerant reads and Ruby's answer at them, and the
     empty/pinned literal and container-element shapes cannot widen at all.
 
-  THEN, from the 83 BUILDFAILs that survive at HEAD (re-survey after each rung:
+  THEN, from the 89 BUILDFAILs that survive at HEAD (re-survey after each rung:
   `bash scripts/crystal_buildfail_survey.sh <run-dir>` -- they are all SINGLETONS,
   so the unit of work stays a rung that moves a family): the `sp_box` "cannot box"
   group and the `'m'/'a' for SpValue` sites (the parked `sp_box_send` dispatch),
@@ -5519,3 +5605,12 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   n61's constant-claim canaries: `test/const_builtin_mixin_presence` (`PI`
   through `include Math`) and `test/flock_nonblock_held` (`SystemCallError`) --
   both PASS, and both would turn DIFF the moment the never-claim list narrows.
+  n78's crash canary: `test/proc_call_wide_args` declares a **70-parameter block**
+  (far past Ruby's own `_9` numbered-parameter cap). It is REFUSED by the proc
+  gate and MUST stay a clean refusal -- the first numbered-parameter draft read
+  its names into a nine-slot stack array and this program made the compiler
+  SEGFAULT. Any per-parameter table in the emitter must be sized from the block's
+  own arity. Sweep after an emitter change with a signal check, not just a
+  manifest diff: `xargs -P 16 -I{} bash -c 'bin/spinel --target crystal "$1" -S
+  >/dev/null 2>/tmp/e || { rc=$?; [ $rc -gt 128 ] && echo "SIGNAL $rc $1"; }' _ {}`
+  over the corpus list.

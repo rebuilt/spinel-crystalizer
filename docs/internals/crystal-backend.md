@@ -28915,3 +28915,65 @@ reads **2,236 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED 6,810** for
 the next run to confirm. `.agent-loop/experiments/2026-11-24-env-store-answer-argument.md`
 records the CRuby/Crystal probes (`r.equal?(v)`, the delete and TypeError arms),
 the hand-patch that preceded the emitter change, and the three sibling seams.
+
+### Phase n78 (iteration 46, 2026-11-24): `{ _1 }` and `{ _1, _2 }` blocks bind real parameters (+2 PASS)
+
+The assigned item — a method whose CONDITIONAL tail reads a mutable-String slot
+answers the handle — was **disproved as one rung** and recorded instead:
+`cr_value_is_spstr` marks a callee *definitely*, so taking
+`i > 0 ? s : "other"` as the buffer would emit `sp_mut_shovel` on a value Ruby
+does not mutate when the other arm runs (a silent divergence), and the safe
+owned-value wrap needs `cr_tail_owned_str` to own every arm — which cannot build
+a `@a = +"a"` / `@nx : Int64` pair as `SpStr.new(@a || @nx)`. Each of its four
+programs also hides a second, unrelated seam. A fresh full-corpus WHYS census
+(9,159 logs, 6,810 refused; 913 of them name exactly one construct outside the
+subset, 2,142 have one distinct obstacle line) replaced the stale bucket list
+and killed the remaining cheap-looking buckets by probe: the `NoMethodError` /
+`TypeError` catch pair is the measurement already recorded at
+`cr_exc_declared_class`, `for ... in` has no Crystal form and leaks its loop
+variable, `Kernel#proc` is already translated (its 25 sole programs fail inside
+the proc-literal gate on `|*a, b|`, `|a, k: 1|`, `&proc { }`, `pr.class`,
+`pr.(4)`), `retry`/`Enumerator.new`/`.lazy`/`alias` are outside Crystal 1.21,
+and `Hash.new(default)` is the parked key-kind back-propagation.
+
+The rung that paid is the smallest sole-obstacle one: `cr_emit_block` refused
+`NumberedParametersNode` by name. `{ _1 }` binds as many positional parameters
+as the highest number used, and the analyzer already names each
+(`numbered_param_name`: `_1`, or `_1__b7` when a scope holds several such
+blocks) and rewrites the body's reads, so the block-emission body now reads its
+parameter names from one `pnm` table — filled from `requireds` **or** from the
+numbered names — instead of the requireds nodes, and every existing row (the
+auto-splat destructure, the pair-Enumerator cast, the `with_index` Int32
+conversion, the hash-pair row, the SpStr-parameter marking) applies to a
+numbered block unchanged. Probes built `--release` are byte-identical to CRuby
+for `[1,2].map { _1 * 10 }` beside a second such block in one scope, for
+`[[1,2],[3,4]].map { _1 + _2 }` (auto-splat), for `[1,2].each_with_index.map`
+(`{ [_1, _2] }`), for `{ _2 }` alone (`[nil, nil]`) and for a nested block that
+restarts `_1`; `proc { _1 * 2 }` keeps its named refusal, so no shape the gate
+does not claim is emitted.
+
+**2 REFUSED→PASS** (`issue_3196`, `nilable_poly_array`), 0 PASS regressions. Of
+the ten programs whose sole obstacle was the numbered block, eight land on their
+own pre-existing seam: three DIFFs — `srange_step_inspect` (the blockless
+`Range#step` Enumerator VALUE; its numbered line prints `ace`, correct),
+`each_params_literal_empty_row` (a short-row `a, b = elem` destructure raises
+where Ruby nil-fills) and `issue_3148` (`Array(SpValue)#[]` compared with the
+element object) — the last two **proved independent of the block** by rebuilding
+the same program with a named parameter, or with the numbered line removed; and
+five BUILDFAILs at the parked container widening, a boxed element destructure,
+a String into `Array(SpValue)#<<`, a safe-nav iterator over a Hash union, and a
+nilable `step` limit. The three DIFFs owe an inventory row to the next adoption.
+
+Trap fixed on the way: the first draft read the names into a nine-slot stack
+array (Ruby caps numbered parameters at `_9`), so
+`test/proc_call_wide_args.rb`, which declares a **70-parameter block**, ran off
+the stack and made the compiler **segfault** — a refusal turned into a crash,
+the same class of defect as iteration 654's. The table is heap-allocated at the
+block's own arity now, and all 9,159 programs re-emit with zero signal exits.
+
+Gate green (agree=131 refuse=17 diverge=0, inventory 27 rows, manifest ok for
+9,159 at **2,359 emitted / 6,800 refused**, delta exactly the ten programs);
+HEAD reads **2,238 PASS / DIFF 30 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,800**
+for the next run to confirm.
+`.agent-loop/experiments/2026-11-24-numbered-parameters.md` holds the census,
+the disproved item and the per-program table.
