@@ -1,0 +1,99 @@
+# 2026-11-24 (iteration 35): the proc-literal gate census, trimmed.
+# Full per-node lines: 1,517 lines over the 118 programs whose first obstacle is
+# a lambda/proc reason, from a temporary instrumented build (cr_pg at every gate
+# of cr_proc_lit_block / cr_proc_params / cr_proc_param_spell /
+# cr_scan_proc_literals, SPINEL_PROC_GATE=1), reverted before the commit.
+# Kept here: the gate histogram, every gate=PARAMS line, and every line whose
+# gate names a Prism parameters-node kind (the shape the emitter could not read).
+
+## histogram (gate -> count)
+   1134 gate=LITBLOCK
+     70 gate=PARAMS
+     68 gate=USES
+     60 gate=JUMP-block
+     54 gate=POLYTYPE
+     49 gate=USES-escape
+     30 gate=PINNED
+     16 gate=SHAPE
+      9 gate=MUTATES
+      8 gate=USES-arity
+      7 gate=JUMP-lambda
+      6 gate=USES-rebind
+      3 gate=USES-handle
+      2 gate=USES-recurs
+      1 gate=NumberedParametersNode
+
+## every gate=PARAMS line
+array_eq_cross_kind	gate=PARAMS n=2
+block_arg_paren_sequence_proc	gate=PARAMS n=2927
+block_arg_paren_sequence_proc	gate=PARAMS n=2935
+block_arg_paren_sequence_proc	gate=PARAMS n=2943
+block_arg_paren_sequence_proc	gate=PARAMS n=2949
+block_arg_paren_sequence_proc	gate=PARAMS n=2957
+block_arg_paren_sequence_proc	gate=PARAMS n=2977
+block_arg_paren_sequence_proc	gate=PARAMS n=2985
+boxed_proc_curry_count	gate=PARAMS n=2
+celled_op_assign_types	gate=PARAMS n=10
+count_value_block_unused	gate=PARAMS n=2349
+curry_past_16_args	gate=PARAMS n=2
+curry_past_16_args	gate=PARAMS n=91
+curry_past_16_args	gate=PARAMS n=333
+curry_past_16_args	gate=PARAMS n=1015
+curry_settle_string_object_args	gate=PARAMS n=19
+curry_settle_string_object_args	gate=PARAMS n=116
+fallback_block_argument	gate=PARAMS n=2
+fallback_block_argument	gate=PARAMS n=230
+forwarded_proc_to_poly_iterator	gate=PARAMS n=2138
+forwarded_proc_to_poly_iterator	gate=PARAMS n=2171
+forwarded_proc_to_poly_iterator	gate=PARAMS n=2224
+forwarded_proc_to_poly_iterator	gate=PARAMS n=2269
+forwarded_proc_to_poly_iterator	gate=PARAMS n=2288
+forwarded_proc_to_poly_iterator	gate=PARAMS n=2362
+forwarded_proc_to_poly_iterator	gate=PARAMS n=2402
+forwarded_proc_to_poly_iterator	gate=PARAMS n=2421
+frozen_hash_refuses_shift_compact_default	gate=PARAMS n=21
+hash_default_proc_assign	gate=PARAMS n=43
+hash_iter_forwarded_proc	gate=PARAMS n=2144
+hash_merge_block_as_proc	gate=PARAMS n=2161
+hash_merge_block_as_proc	gate=PARAMS n=2243
+hash_merge_runtime_proc_beside_user_merge	gate=PARAMS n=52
+index_value_block_pass_runs	gate=PARAMS n=2283
+issue_3048	gate=PARAMS n=2
+issue_3051	gate=PARAMS n=2
+issue_3051	gate=PARAMS n=13
+issue_3051	gate=PARAMS n=24
+issue_3051	gate=PARAMS n=81
+mutex_class_alias_reopen	gate=PARAMS n=47
+poly_each_block_pass_value	gate=PARAMS n=2120
+proc_arg_channel_released	gate=PARAMS n=28
+proc_arg_channel_released	gate=PARAMS n=80
+proc_arg_channel_released	gate=PARAMS n=167
+proc_boxed_param_hash_int_key	gate=PARAMS n=11
+proc_boxed_param_hash_int_key	gate=PARAMS n=44
+proc_boxed_param_hash_int_key	gate=PARAMS n=77
+proc_boxed_param_hash_int_key	gate=PARAMS n=119
+proc_call_array_autosplat	gate=PARAMS n=87
+proc_cell_capture_marked	gate=PARAMS n=2
+proc_cell_capture_marked	gate=PARAMS n=13
+proc_cell_capture_marked	gate=PARAMS n=113
+proc_keyword_param	gate=PARAMS n=2
+proc_keyword_param	gate=PARAMS n=26
+proc_keyword_param	gate=PARAMS n=59
+proc_method_wave10	gate=PARAMS n=2
+proc_optional_params	gate=PARAMS n=2
+proc_optional_params	gate=PARAMS n=37
+proc_optional_params	gate=PARAMS n=62
+proc_poly_slot_object_arg	gate=PARAMS n=21
+proc_poly_slot_object_arg_user_call	gate=PARAMS n=34
+proc_positional_hash_user_call	gate=PARAMS n=15
+proc_rest_post_params	gate=PARAMS n=2
+proc_rest_post_params	gate=PARAMS n=31
+proc_rest_post_params	gate=PARAMS n=61
+scan_subject_case_when_param_proc	gate=PARAMS n=5
+string_append_through_proc_keyword	gate=PARAMS n=2
+string_yield_line_read_after	gate=PARAMS n=30
+string_yield_line_user_each_line	gate=PARAMS n=36
+string_yield_line_user_foreach	gate=PARAMS n=41
+
+## every line whose gate is a parameters-node kind
+proc_method_wave10	gate=NumberedParametersNode n=182

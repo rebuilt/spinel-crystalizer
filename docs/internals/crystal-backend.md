@@ -28413,3 +28413,60 @@ full gate green (agree=131 refuse=17 diverge=0, manifest ok for 9,159, inventory
 27 rows); HEAD reads **2,220 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED
 6,827** for the next run to confirm. Gate census, ceiling and residuals:
 `.agent-loop/experiments/2026-11-24-proc-param-call-site-union.md`.
+
+### Phase n68 (iteration 35, 2026-11-24): the proc-literal `nobinding` rung, counted — dead; a numbered-parameter `proc` is refused by name, and Ruby's ASCII-fold `casecmp` lands (no PASS change)
+
+Iteration 34's handoff put 23 programs on the numbered- and destructured-parameter
+blocks. A temporary instrumented build (`cr_pg()` at every proc-literal gate,
+`SPINEL_PROC_GATE=1`, reverted before the commit) over the bucket's 118 programs
+counts **one** block with a synthesized numbered-parameter node —
+`test/proc_method_wave10.rb`, refused for `method 'method'` anyway — and **zero**
+with a destructured one, because the analyzer lowers `proc { |(a, b)| }` into an
+ordinary required parameter (`->(__destr_131_0 : Array(Int64))`) long before the
+emitter looks. The bucket's refusals are `uses` (68+49), `jump` (60), `polytype`
+(54), `shape` (16) and `mutates` (9), every one of them parked with its own model.
+Raw lines: `.agent-loop/experiments/raw-proc-gate-census-n68.txt` (the histogram,
+every `gate=PARAMS` row, and the single row whose gate names a Prism parameters
+node — `proc_method_wave10  gate=NumberedParametersNode`).
+
+What the census found instead is a placeholder. `cr_proc_params` answered *zero
+parameters* — a claim, not a refusal — for any parameters node that is not a
+`ParametersNode`, so `p = proc { _1 }` emitted `->() { _1 }`: a zero-argument
+Crystal Proc whose body reads a variable Crystal never binds, which builds as
+`undefined _1` where CRuby answers `nil`. It now answers `-1`, the emission
+fallback names the construct, and the program is refused instead of mis-built.
+Corpus effect zero — the one numbered-parameter program is refused earlier — which
+the unchanged manifest proves.
+
+Ruby's `String#casecmp` / `Symbol#casecmp` was a plain name-map gap: Crystal's
+String has no `casecmp`, and its `downcase` applies full *case mapping* where
+Ruby's `casecmp` folds `A-Z` only, so borrowing it inverts the answer in both
+directions (`"É"` vs `"é"` is `-1` for Ruby — bytes C3 89 against C3 A9 — and 0
+after a full fold; `"ß"` vs `"ss"` is `1`, while Ruby's `casecmp?` says they are
+equal). `sp_casecmp` folds ASCII by hand and compares bytes; a poly/union receiver
+takes `sp_casecmp_any`, whose non-string arms raise Ruby's `NoMethodError` because
+Array, Hash, nil and a user object have no `casecmp` at all. A numeric receiver
+stays refused: `Comparable`'s `casecmp` coerces (`1.casecmp("1")` is `0`,
+`1.casecmp("a")` is `nil`), and Ruby's own answer for `String#casecmp(Integer)`
+reads the integer's bits as a string (`"abc".casecmp(1)` is `1`, `"1".casecmp(1)`
+is `-1`) — nothing to reproduce there. All 7 `casecmp`-mentioning programs are
+`REFUSED` and every one of them also calls `casecmp?`, so this lands 0 PASS
+today; it is the half of that rung whose answer is already probe-verified, and
+Crystal has no case folding at all (`"ß".downcase` is `"ß"`, no `:fold` option,
+no `Char::CaseMap`), so the other half wants a CaseFolding table generated with
+the oracle's `downcase(:fold)`.
+
+Frontier, recounted rather than guessed: 6,834 refusers, 2,364 with one obstacle,
+and the two largest single-obstacle buckets are both measured-and-parked — 189
+programs on the exception-catch clause (iteration 964: 17 gains for 42 wrong
+answers) and 489 on `method 'X'`, whose per-name split is all parked value models.
+A lead for a future turn: 91 programs mention the `Enumerator` constant and 15
+are refused for it alone, while `cr_missing_const` still says Crystal has no
+`Enumerator` — but the five read closely build a generator and drive it with
+`#next`/`#with_index`, which is the fiber-backed generator model, not a name.
+
+Manifest unchanged for all 9,159 programs (2,332 emitted / 6,827 refused); 0
+regressions, no new DIFF, full gate green (agree=131 refuse=17 diverge=0,
+inventory 27 rows); HEAD reads **2,220 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83
+/ REFUSED 6,827**, unchanged. Census, probes and the fold measurement:
+`.agent-loop/experiments/2026-11-24-proc-nobinding-census.md`.

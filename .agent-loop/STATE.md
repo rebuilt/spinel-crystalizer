@@ -2,7 +2,21 @@
 
 claim: pass=2214 diff=27 exitdiff=2 buildfail=86 refused=6830 measured=20261123-135349
 
-Last updated: 2026-11-24 (**iteration 34 -- the `proc` bucket's `polyparam` gate:
+Last updated: 2026-11-24 (**iteration 35 -- the handoff's `nobinding` item
+measured DEAD (1 numbered-parameter program corpus-wide), and landed its named
+refusal plus Ruby's ASCII-fold `String#`/`Symbol#casecmp`; 0 PASS, 0 regressions,
+manifest byte-identical for all 9,159 programs.  `cr_proc_params` answers -1 for
+a block whose parameter list is not a plain `ParametersNode` -- a numbered
+parameter survives to emission as `NK_NumberedParameterNode` and Crystal has no
+`_1`; the destructured form the analyzer leaves in the tree emits an empty
+binding.  `strcasecmp` now emits the gated `sp_casecmp` / `sp_casecmp_any` over
+`cr_fold_ascii` (probed byte-faithful), refused where a numeric operand is
+involved (CRuby reads the Integer's raw bits) and for `strcasecmp?`, which needs
+the full Unicode fold Crystal does not have.  All 7 corpus `casecmp` programs are
+refused for `strcasecmp?` and one also for the parked catch rung, so no status
+moves: `experiments/2026-11-24-proc-nobinding-census.md`.)
+
+Previous entry: 2026-11-24 (**iteration 34 -- the `proc` bucket's `polyparam` gate:
 the call-site type union, +2 PASS, 0 regressions, gate green (agree=131
 refuse=17 diverge=0, manifest ok for 9,159 at 2,332 emitted / 6,827 refused,
 inventory 27 rows).  `cr_proc_param_spell` spells a proc/lambda parameter the
@@ -24,7 +38,7 @@ DECLARING class scope (`Scope.class_id`) and `cr_register_local_alias` records a
 block-local bound to a splat parameter.  HEAD expects **PASS 2,220 / DIFF 27 /
 EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,827**.)
 
-Previous entry: 2026-11-23 (**iteration 32 -- Ruby's `ZeroDivisionError` for
+Earlier entry: 2026-11-23 (**iteration 32 -- Ruby's `ZeroDivisionError` for
 integer `/`/`%` and Ruby's `NoMethodError` for a nil Array element at an
 arithmetic operand, LANDED as phase n65: +1 PASS, 0 regressions, full gate green
 (agree=131 refuse=17 diverge=0, manifest ok for 9,159, inventory 27 rows).  The
@@ -5040,8 +5054,69 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: IDLE -- **iteration 34 (2026-11-24) landed the proc-literal
-  call-site parameter union (+2 PASS, 0 regressions)**: `cr_proc_param_spell`
+  Status: IDLE -- **iteration 35 (2026-11-24) measured the `nobinding` item DEAD
+  and landed a named refusal plus the ASCII-fold `casecmp` (0 PASS, 0
+  regressions)**: (a) numbered (`-> { _1 }`) and destructured (`proc { |(a, b)| }`)
+  proc parameters are refused BY NAME (`cr_proc_params` answers -1 for a block
+  whose `parameters` child is not a `ParametersNode`; a numbered parameter
+  survives to emission as `NK_NumberedParameterNode` and Crystal has no `_1`, and
+  the destructured form the analyzer leaves in the tree emits an empty binding),
+  so no build-error placeholder is emitted any more; (b) `String#casecmp` /
+  `Symbol#casecmp` are Ruby's ASCII-fold compare -- `cr_fold_ascii` + the gated
+  `sp_casecmp_fold` / `sp_casecmp_str_of` / `sp_casecmp` / `sp_casecmp_any` --
+  probed byte-faithful (CRuby `a`, `a`, `-1`, `0`, `1`, `-1`, nil, nil).
+  The measurement: **exactly one program in the corpus uses a numbered proc
+  parameter** (`test/proc_method_wave10.rb`, refused for `method 'method'`
+  anyway), the 5 destructured rows are all `proc {|(a,(b,c))|}` with a nested
+  tuple Crystal's block parameter cannot spell, and `proc { |(a, b)| }` /
+  `->((a, b)) { }` are already lowered by the analyzer and emit correctly -- so
+  the item's true yield is 0 PASS, not the 23 the `nobinding` tally counted
+  (`experiments/2026-11-24-proc-nobinding-census.md`, with the whole-corpus
+  casecmp census and the frontier recount).
+  All 7 corpus programs that call `strcasecmp`/`casecmp` are REFUSED for
+  `casecmp?` (and one also for the parked `rescue` catch), so the emission
+  manifest is BYTE-IDENTICAL for all 9,159 programs and no status moves.
+  Full gate green (agree=131 refuse=17 diverge=0, manifest ok for 9,159 -- 2,332
+  emitted / 6,827 refused, inventory 27 rows).  HEAD stays at **PASS 2,220 /
+  DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,827**; the `claim:` line stays
+  on `20261123-135349` (2,214 / DIFF 27 / BUILDFAIL 86 / REFUSED 6,830) because
+  `crystal_status.sh --check` compares it with that ledger.
+
+  **Chosen item for the next turn: `casecmp?` -- Ruby's FULL Unicode case fold
+  (4 programs, measured).**  Crystal has no fold at all (`"ß".downcase` is
+  `"ß"`, `"ﬀ".downcase` is `"ﬀ"`, there is no `Char::CaseMap` and no
+  `String#downcase(:fold)`), so `sp_casecmp` cannot answer it; the refusal names
+  the construct.  The targets are `test/casecmp_p_fold.rb`,
+  `test/casecmp_p_binary_bytes.rb`, `test/string_casecmp.rb`,
+  `test/symbol_casecmp.rb` (the first two are sole-obstacle `strcasecmp?`; the
+  latter two reach a further seam -- probe before claiming).  Cheapest
+  discriminating experiment: generate the fold table FROM THE ORACLE -- for every
+  codepoint, `cp.chr.downcase(:fold).bytes` -- and emit only the entries whose
+  fold differs from the codepoint itself and whose codepoint is >= 0x80 (the ASCII
+  part is `cr_fold_ascii`, already landed).  If that table is too large for the
+  prelude, restrict it to the codepoints the two tests actually use and keep the
+  refusal for the rest.  `test/casecmp_p_fold.rb` is the hand-patch oracle: it
+  must print CRuby's answer byte-identically before the emitter is touched.
+
+  NAMED ALTERNATIVES, all measured at this HEAD:
+  - the four programs this turn's `casecmp` rung left at their NEXT seam --
+    `test_boxed_symbol_casecmp` (needs the parked builtin-`rescue` catch rung),
+    `test_casecmp_boxed_recv_block` (optional/rest block parameters),
+    `test_string_slice_casecmp_succ` (`Symbol#succ`);
+  - the BUILDFAIL singletons (all 86 baseline BUILDFAILs were re-run at this
+    HEAD; the 83 that still fail are 83 singleton clusters -- there is NO family
+    left in `crystal_buildfail_survey.sh`), each needing the "is the union arm
+    its LAST seam?" probe first: `test_poly_call_unanswered_unrelated_class`
+    (`build` on `(Array(Item) | Rel)`), `test_anon_superclass_user_reflection_method`
+    (`ancestors` on `(Mod | String | Nil)`) -- both need the emitted-union MEMBER
+    LIST (`src/compiler.h` exposes no union-member API, so no gate can be built) --
+    and `test_hash_chunk_pair_params` (the parked auto-splat-for-a-union rung).
+  - **do NOT re-attempt**: numbered/destructured proc parameters (measured 0
+    programs this turn), `casecmp` on a NUMERIC receiver or argument (CRuby reads
+    the Integer's raw bits -- `"abc".casecmp(1)` is 1 while `"1".casecmp(1)` is
+    -1 -- unreproducible without the Bignum model), and the
+    `method 'X'` / exception-catch buckets in the list below.
+
   spells a proc/lambda parameter the analyzer never types as the UNION of the
   argument types its `.call` sites hand it (deduplicated, first-appearance
   order), keeping the existing all-literals pin when the sites agree, and

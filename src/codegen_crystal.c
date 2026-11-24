@@ -778,6 +778,10 @@ typedef struct {
                            backwards over a snapshot). */
   int uses_to_str_any;  /* `to_str` on a receiver that may be a String went
                            through sp_to_str_any (Ruby answers the receiver). */
+  int uses_casecmp;     /* `casecmp` on a string-ish receiver went through
+                           sp_casecmp (Ruby folds ASCII only and answers -1/0/1;
+                           Crystal's `downcase` folds full Unicode, whose answer
+                           differs, and its String has no `casecmp` at all). */
   int uses_class_new;   /* `.new(msg)` on a class VALUE: SpClassName gains a
                            constructor-by-name (the union arms dispatch). */
   int uses_set_backtrace; /* `set_backtrace` on an exception: the Exception
@@ -24361,7 +24365,11 @@ static int cr_proc_params(CrGen *g, int blk, const int **preqs, int wid) {
     pty = nt_type(g->nt, inner);
     if (!pty) return -1;
   }
-  if (!sp_streq(pty, "ParametersNode")) return 0;   /* numbered params: no */
+  /* Anything but a plain parameter list -- numbered parameters (`proc { _1 }`),
+     which name no parameter to spell -- is not translatable: answering 0 here
+     emitted a ZERO-argument Proc whose body still read `_1`, which Crystal
+     rejects, so the program built as a build error instead of a refusal. */
+  if (!sp_streq(pty, "ParametersNode")) return -1;   /* numbered params: no */
   int on = 0, posts = 0, kw = 0;
   nt_arr(g->nt, inner, "optionals", &on);
   nt_arr(g->nt, inner, "posts", &posts);
@@ -24583,7 +24591,13 @@ static void cr_emit_proc_literal(CrGen *g, int id, Buf *b) {
   const int *reqs = NULL;
   int wid = cr_proc_write_for(g, blk);
   int pn = cr_proc_params(g, blk, &reqs, wid);
-  if (pn < 0) { buf_puts(b, "nil"); return; }
+  /* Unreachable through cr_scan_proc_literals' pin, and named rather than
+     guessed: an emitted placeholder here would be a build error, not Ruby. */
+  if (pn < 0) {
+    cr_mark_unsupported(g, id, "proc/lambda parameters (only a plain required-parameter list is translatable)");
+    buf_puts(b, "nil");
+    return;
+  }
   ScopeMark saved = cr_push_scope(g);
   buf_puts(b, "->(");
   for (int i = 0; i < pn; i++) {
@@ -33784,6 +33798,45 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
     return 1;
+  }
+  /* Ruby's `String#casecmp` and `Symbol#casecmp` compare the ASCII-FOLDED bytes
+     and answer -1, 0 or 1. Crystal's String has no `casecmp`, and its `downcase`
+     applies FULL Unicode case mapping where Ruby folds A-Z only, so the fold has
+     to be spelled: "É" vs "é" is -1 for Ruby (its UTF-8 bytes C3 89 vs C3 A9)
+     and 0 after a full fold, and "ß" vs "ss" is 1, not 0. A numeric or Time
+     receiver's `casecmp` is Comparable's, which COERCES a String argument with
+     `Integer()` (so `1.casecmp("1")` is 0 and `1.casecmp("a")` is nil) — those
+     receivers and a non-string argument keep their refusal. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "casecmp") &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    TyKind at = comp_ntype(g->c, argv[0]);
+    int arg_str = at == TY_STRING || at == TY_SYMBOL;
+    int recv_str = srt == TY_STRING || srt == TY_SYMBOL ||
+                   cr_read_may_spstr(g, recv) || cr_ivar_read_is_spstr(g, recv);
+    int recv_poly = !recv_str && !ty_is_object(srt) &&
+                    (srt == TY_POLY || srt == TY_UNKNOWN ||
+                     cr_value_emitted_union(g, recv));
+    if (arg_str && recv_str) {
+      g->uses_casecmp = 1;
+      buf_puts(b, "sp_casecmp((");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").to_s, (");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_s)");
+      return 1;
+    }
+    if (arg_str && recv_poly) {
+      /* The union has no `casecmp` and may hold a kind Ruby gives none either
+         (an Array, a Hash, nil): the helper's string arms fold, the rest raise
+         Ruby's NoMethodError. */
+      g->uses_casecmp = 1;
+      buf_puts(b, "sp_casecmp_any((");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, "), (");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_s)");
+      return 1;
+    }
   }
   /* String transforms on a POLY/UNION receiver (`options.fetch(:protocol,
      "http")` beside an Integer value): the union has no single Crystal
@@ -55774,6 +55827,38 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_mut_prepend_n(s, *args)\n"
     "  raise NoMethodError.new(\"undefined method 'prepend' for #{sp_nmethod_recv_name(s)}\")\n"
     "end\n\n");
+
+  /* Ruby's `String#casecmp` / `Symbol#casecmp`: fold A-Z to a-z (ASCII only —
+     a full Unicode fold answers 0 where Ruby answers -1 or 1), then compare the
+     bytes; the answer is -1, 0 or 1. A receiver the union may complete with a
+     kind Ruby gives no `casecmp` (Array, Hash, nil, a user object) raises its
+     NoMethodError. Appended only when used. */
+  if (g.uses_casecmp) {
+    cr_prelude_recv_name_def(&g, &b); /* the missing-method arm names its receiver */
+    buf_puts(&b,
+    "def sp_casecmp_fold(s : String) : String\n"
+    "  String.build(s.bytesize) do |io|\n"
+    "    s.each_byte do |by|\n"
+    "      io.write_byte(by >= 65 && by <= 90 ? (by + 32).to_u8 : by.to_u8)\n"
+    "    end\n"
+    "  end\n"
+    "end\n"
+    "def sp_casecmp(x : String, y : String) : Int32\n"
+    "  sp_casecmp_fold(x) <=> sp_casecmp_fold(y)\n"
+    "end\n"
+    "def sp_casecmp_str_of(v) : String?\n"
+    "  return v if v.is_a?(String)\n"
+    "  return v.to_s if v.is_a?(SpStr)\n"
+    "  return v.to_s if v.is_a?(Symbol)\n"
+    "  return sp_casecmp_str_of(v.raw) if v.is_a?(SpValue)\n"
+    "  nil\n"
+    "end\n"
+    "def sp_casecmp_any(x, y : String) : Int32\n"
+    "  a = sp_casecmp_str_of(x)\n"
+    "  raise NoMethodError.new(\"undefined method 'casecmp' for #{sp_nmethod_recv_name(x)}\") if a.nil?\n"
+    "  sp_casecmp(a, y)\n"
+    "end\n\n");
+  }
 
   /* Ruby's `String#to_str` is the receiver itself. Appended only when used. */
   if (g.uses_to_str_any) buf_puts(&b,
