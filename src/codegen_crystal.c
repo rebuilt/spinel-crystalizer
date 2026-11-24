@@ -34176,9 +34176,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   /* `key?` on a BOXED value: Crystal spells Hash#key? as has_key? and defines
      `key?` on nothing, and the dispatch seam has no arm for it, so the call
      shipped a build error (`g = options[group]; g.key?(key)`). Refused by name;
-     a typed (unboxed) hash still takes the has_key? remap. */
+     a typed (unboxed) hash still takes the has_key? remap. The one boxed
+     receiver that is not a boxed VALUE is a hash pinned to the boxed KEY kind:
+     it emits as a real Crystal Hash, and that Hash's `has_key?` compares through
+     SpValue's Ruby-faithful `==`/`hash` -- probed byte-identical for a Symbol,
+     Integer, String and nil key stored the same way, `p h.key?(k)` true/true for
+     the boxed and the raw spelling. So a LITERAL key on that receiver takes the
+     remap. The VARIABLE-key shape stays named: all eight corpus programs that
+     ask it (`seen.key?(x)` under an `each_with_index`) stop on their next seam,
+     the parked out-of-range index read, so shipping the wide arm measured 1 PASS
+     for 8 programs that crash where CRuby answers: the refusal is the honest
+     answer for those until that read lands. A FLOAT key stays refused too: Ruby's Hash compares
+     keys with `eql?`, so `{1 => 1}.key?(1.0)` is false, where the boxed carrier's
+     own key protocol says 1 == 1.0; and that merge is already how `[]=` keys a
+     boxed hash, so the difference is the carrier's, not this arm's, and it is
+     recorded rather than widened here. */
   if (recv >= 0 && sp_streq(name, "key?") && argc == 1 &&
-      cr_node_is_spvalue(g, recv) && !cr_user_method_ok(g, name, TY_POLY, 0)) {
+      cr_node_is_spvalue(g, recv) && !cr_user_method_ok(g, name, TY_POLY, 0) &&
+      !(cr_recv_pin_kind(g, recv) == 2 && cr_node_is_literal(g, argv[0]) &&
+        nt_kind(g->nt, argv[0]) != NK_FloatNode)) {
     cr_mark_unsupported(g, id, "Hash#key? on a boxed value (Crystal defines only "
                               "has_key?, and the dispatch seam has no arm for it)");
     buf_puts(b, "nil");

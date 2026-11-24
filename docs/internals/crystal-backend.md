@@ -28526,3 +28526,35 @@ receiver). Gate green (agree=131 refuse=17 diverge=0 — the ledger runs
 reads **2,223 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,824** for
 the next run to confirm. Probes, the fold-table measurement and the residuals:
 `.agent-loop/experiments/2026-11-24-casecmp-p-unicode-fold.md`.
+
+### Phase n70 (iteration 37, 2026-11-24): `Hash#key?` on a boxed-KEY hash — the receiver was never a boxed value (1 PASS, 8 exposures measured and refused)
+
+The refusal blamed the dispatch seam for want of a `key?` arm, but the guard
+keyed on `cr_node_is_spvalue`, which is also true of a local the emitter pinned
+to the boxed KEY kind — and that receiver emits as a real Crystal
+`Hash(SpValue, SpValue)`, whose `has_key?` `cr_call_renames` already supplies. The
+probe separates the two: a boxed-key hash built through `[]=` answers
+`h.key?(k)`, `h.include?(k)` and `h.has_key?(k)` byte-identically to CRuby for a
+Symbol, String, Integer, nil and a poly parameter key, because the lookup runs on
+SpValue's Ruby-faithful `==`/`hash` and finds the `sp_box(key)` the store put in.
+
+Ungating it was measured before it was narrowed: 1 PASS and **8 DIFFs**, because
+every `*_key_method_answer_*` program is `ints = [5, 6]` indexed at
+`ARGV.size + 7` — Ruby answers nil for `ints[7]`, the emitted `ints[i]` raises
+`IndexError`, and the parked dynamic out-of-range index read (the nil-extension
+family) is their blocker, not this call. A refusal that stays is the honest
+answer for those; the arm fires only on `cr_recv_pin_kind(g, recv) == 2` with a
+`cr_node_is_literal` key, and the Float key is refused too: Ruby's Hash compares
+keys with `eql?`, so `{1 => "a"}.key?(1.0)` is false where the boxed carrier's `==`
+says true. That difference is older than this arm — the boxed-key `[]=` already
+merges `1` and `1.0` into one entry (`{1 => "a", 1.0 => "b"}` is `{1 => "b"}`), so
+`SpValue`'s hash-key protocol wanting Ruby's `eql?` is recorded as its own rung
+(it moves every boxed-hash lookup in the corpus and wants a full run).
+
+1 REFUSED→PASS (`test/hash_empty_literal_alias_key`, byte-identical), 0
+regressions, no new DIFF. Manifest delta exactly that one program (9,159 programs,
+2,336 emitted / 6,823 refused); the 137-program `key?` subset re-ran 34→36 PASS
+with zero regressions. Gate green (agree=131 refuse=17 diverge=0, inventory 27
+rows); HEAD reads **2,224 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED
+6,823** for the next run to confirm. The ungated measurement, the two probes and
+the `eql?` finding: `.agent-loop/experiments/2026-11-24-hash-key-boxed-literal.md`.

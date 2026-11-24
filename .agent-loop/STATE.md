@@ -5054,82 +5054,85 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: IDLE -- **iteration 36 (2026-11-24) landed `strcasecmp?` with Ruby's
-  Unicode case fold (3 REFUSED->PASS, 0 regressions, gate green)**: Crystal has no
-  case folding at all, so `tools/gen_unicode_case_fold.rb` generates the fold from
-  THE ORACLE and the emitter ships `src/unicode_case_fold.inc` -- the 298
-  characters whose `downcase(:fold)` disagrees with Crystal 1.19.1's
-  `Char#downcase` (the multi-char expansions and the 86 characters that fold to
-  themselves: `ß`, `ẛ`, `İ`, `ı`, Cherokee, Georgian), the rest going through
-  `Char#downcase`. The oracle settles the model: over 400,000 random UTF-8 pairs
-  `a.casecmp?(b) == (a.downcase(:fold) == b.downcase(:fold))` with zero
-  mismatches, so `sp_casecmp_p_fold` + `==` IS Ruby's answer; a byte-wise ASCII
-  fold runs when the operand is not `valid_encoding?` (that is the BINARY case).
-  The full 1,559-row table was built and measured too (38,786 chars, 42,405
-  emitted bytes vs 8,767, same 1.4 s build) and rejected: it buys no measured
-  answer, and `sp_str_swapcase` already trades the same way. Two probes caught
-  their own bugs -- `Char#value` does not exist (`ord` does), and `String#char_at`
-  counts CHARACTERS while the loop advanced by `bytesize`, so the second
-  multibyte character raised IndexError; the fold walks `each_char`.
-  `test/casecmp_p_fold`, `test/string_casecmp`, `test/symbol_casecmp` are PASS,
-  byte-identical. A Symbol-vs-String pair, a non-text argument and a non-text
-  receiver stay NAMED refusals (Ruby answers nil; a fold through `to_s` would
-  answer true). Manifest delta is exactly those three programs (9,159 programs,
-  2,335 emitted / 6,824 refused); full gate green (agree=131 refuse=17 diverge=0
-  -- the ledger runs `test/crystal_*.rb`, inventory 27 rows). HEAD reads **PASS
-  2,223 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,824**; the `claim:` line
-  stays on `20261123-135349` because `crystal_status.sh --check` compares against
-  that ledger -- the next ADOPTION turn re-baselines. Probes, the table
-  measurement and the residuals: `experiments/2026-11-24-casecmp-p-unicode-fold.md`.
+  Status: IDLE -- **iteration 37 (2026-11-24) narrowed the boxed `Hash#key?` refusal
+  to the shape that is translatable (1 REFUSED->PASS, 0 regressions, gate green)**:
+  the guard keyed on `cr_node_is_spvalue`, which is ALSO true of a local pinned to
+  the boxed KEY kind -- and that receiver emits as a real Crystal
+  `Hash(SpValue, SpValue)`, whose `has_key?` (`cr_call_renames` already maps
+  `key?`/`member?`/`include?` to it) compares through SpValue's Ruby-faithful
+  `==`/`hash` and finds the `sp_box(key)` the store put in.  Probed byte-identical
+  for a Symbol/String/Integer/nil/poly-parameter key.  The arm now fires only on
+  `cr_recv_pin_kind(g, recv) == 2` with a `cr_node_is_literal` key, and a FLOAT key
+  stays refused: Ruby's Hash compares keys with `eql?` (`{1 => "a"}.key?(1.0)` is
+  FALSE) where the boxed carrier's `==` says true.
+  THE MEASURED TRAP, which is why the arm is narrow: dropping the refusal outright
+  buys **1 PASS for 8 DIFFs** -- every `test_hash_nil_key_method_answer_*` program
+  is `ints = [5, 6]` indexed at `ARGV.size + 7`, and `ints[7]` answers nil in Ruby
+  while the emitted `ints[i]` raises `IndexError`; their blocker is the parked
+  dynamic OUT-OF-RANGE INDEX READ, not this call (the `key?` answer is never
+  reached).  A second, older finding came out of the same probe and is recorded,
+  not touched: the boxed-key `[]=` ALREADY merges `1` and `1.0` into one entry
+  (`{1 => "a", 1.0 => "b"}` prints `{1 => "b"}`, size 1), i.e. `SpValue`'s
+  boxed-hash KEY protocol is Ruby's `==` where Ruby's Hash uses `eql?` -- changing
+  `SpValue#hash`/`==` moves every boxed-hash lookup in the corpus and wants a full
+  run.  Manifest delta is exactly one program (9,159 programs, 2,336 emitted /
+  6,823 refused); the 137-program `key?` subset re-ran 34->36 PASS, 0 regressions;
+  full gate green (agree=131 refuse=17 diverge=0, inventory 27 rows).  HEAD reads
+  **PASS 2,224 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,823**; the `claim:`
+  line stays on `20261123-135349` -- the next ADOPTION turn re-baselines.
+  Probes and the ungated measurement:
+  `experiments/2026-11-24-hash-key-boxed-literal.md`.
 
-  **Chosen item for the next turn: `Hash#key?` on a BOXED value -- 10
-  sole-obstacle programs, one named site (measured).**  The refusal is
-  `src/codegen_crystal.c:34180` ("Hash#key? on a boxed value (Crystal defines only
-  has_key?, and the dispatch seam has no arm for it)"), and the 20261123-135349
-  emission logs say it is the ONLY obstacle in 10 programs:
-  `test_empty_hash_param_default`, `test_hash_empty_literal_alias_key`,
-  `test_hash_nil_key_caller_local`, `test_hash_nil_key_method_answer_begin` and 6
-  more (`grep -l "Hash#key? on a boxed value" <run>/logs/*.emit | xargs grep -l
-  "unsupported=1"`). Iteration 775 already gave the per-class boxed dispatch its
-  ONE-ARGUMENT arms (`sp_send_any`'s 1-arg path, `sp_unbox_as` for user classes
-  and poly containers, a per-arm arity check), so the rung is the `has_key?` arm
-  of that seam plus dropping the refusal -- and Ruby's `key?`/`has_key?`/
-  `include?`/`member?` are the SAME answer, which iteration 692 already maps for
-  the typed path. Cheapest discriminating experiment: hand-patch
-  `test/hash_empty_literal_alias_key`'s emitted `.cr` to the dispatch form, build,
-  diff against CRuby BEFORE touching the emitter; keep the
-  `!cr_user_method_ok(g, name, TY_POLY, 0)` guard so a program's own `key?` keeps
-  its dispatch. Expect a slice, not 10: probe each program's NEXT seam first.
+  **Chosen item for the next turn: the mutable-String `<<` bucket -- 43 programs
+  whose ONLY obstacle is `method '<<' is not available on this receiver`
+  (measured against the 20261123-135349 emission logs; 2 more say "Ruby's String
+  mutators have no Crystal form").**  Three shapes, each a slice of the
+  mutable-String SHARED-HANDLE model this loop has been landing in pieces (881 the
+  `each_line` block parameter, 918 the frozen bit and the container element):
+  (a) a local bound from a STRING GLOBAL -- `$g = +"a"; t = $g; t << "!"` then
+  `p $g` (`test/string_global_alias_mutation`);
+  (b) **a local bound from a FRESH COPY** -- `buf = src.byteslice(0, 3); buf << "x"`
+  (`test/hash_key_from_appended_copy`), the same from `dup`/`slice`/`chomp`;
+  (c) a Struct-member reader on a BOXED receiver (`test/string_boxed_reader_mutation`).
+  **(b) is the one to take**: a fresh copy IS mutable in Ruby, the emitter already
+  spells a `dup` as `SpStr.new(recv)` / `SpStr.wrap(...)` (iterations 740, 815) and
+  `sp_str_shovel` exists (780), and `cr_scan_is_spstr` already answers for a local
+  whose single write is a READER of a mutable-string ivar (539, 542, 739) -- the
+  missing fact is "this builtin call answers a FRESH String", which is a short list
+  of names (`byteslice`, `dup`, `clone`, `slice`, `[]` with a range/index, `chomp`,
+  `chop`, `strip`, `sub`, `gsub`, `*`).  Cheapest discriminating experiment:
+  hand-patch `test/hash_key_from_appended_copy`'s emitted `.cr` so the `byteslice`
+  result is an `SpStr` and the append goes through `sp_str_shovel`, build, and diff
+  against CRuby BEFORE touching the emitter; then check the whole-corpus manifest
+  delta stays small (the gate's own `cr_scan_is_spstr` call graph is the risk --
+  iteration 654 had to bound its recursion).
 
-  NAMED ALTERNATIVES, all measured at this HEAD against the 20261123-135349 logs:
-  - **43 programs whose ONLY obstacle is `method '<<' is not available on this
-    receiver`** (Crystal's String is immutable). Three shapes, each a rung of the
-    mutable-String SHARED-HANDLE model, which this loop has been landing in
-    pieces (881 the `each_line` block param, 918 the frozen bit and the container
-    element): (a) a local bound from a STRING GLOBAL (`$g = +"a"; t = $g; t << "!"`
-    -- `test/string_global_alias_mutation`), (b) a local bound from a FRESH COPY
-    (`buf = src.byteslice(0, 3); buf << "x"`, and the same from `dup`/`slice`:
-    `test/hash_key_from_appended_copy`), (c) a Struct-member reader on a BOXED
-    receiver (`test/string_boxed_reader_return`-family, needs the boxed dispatch
-    to hand the handle, not a copy). (b) is the most self-contained: a fresh copy
-    IS mutable in Ruby, and `SpStr.wrap` / `sp_str_shovel` already exist (815,
-    780). 2 more are "Ruby's String mutators have no Crystal form".
-  - the largest bucket, and parked: **100 sole-obstacle / 820 total "an instance
-    variable with a poly/unknown type"** (Crystal requires a declared ivar type).
-    That is the boxed-ivar-slot model, not a dispatch fix.
-  - this rung's own residuals, each refused by name on its own first obstacle:
-    `test/casecmp_p_binary_bytes` (`method 'b'`, line 4),
-    `test/string_slice_casecmp_succ` (`Symbol#succ`),
-    `test/boxed_symbol_casecmp` and `test/casecmp_boxed_recv_block`.
-  - **do NOT re-attempt**: numbered/destructured proc parameters (measured 0
-    programs, iteration 35), `casecmp`/`casecmp?` on a NUMERIC receiver or
-    argument (CRuby reads the Integer's raw bits -- `"abc".casecmp(1)` is 1 while
-    `"1".casecmp(1)` is -1), keyword/rest parameters (iteration 480: 2 PASS for
-    11 exposures), the exception-catch clause bucket (iteration 964: 17 gains for
-    42 wrong answers), and the boxed-container / emitted-union-MEMBER-LIST /
+  NAMED ALTERNATIVES, all measured at this HEAD:
+  - the dynamic OUT-OF-RANGE INDEX READ (Ruby nil, Crystal `IndexError`), which
+    iteration 37 measured as the blocker of 8 `key?` programs and which is also
+    the crash behind the parked `Index out of bounds` cluster (503/528/592/604
+    measured it; 597's per-READ-NODE `NilUseTally` + `miss_locals` is the machinery
+    -- re-measure with it before writing anything, because 592's regression
+    measurement predates 597);
+  - `SpValue`'s boxed-hash KEY protocol wants Ruby's `eql?` (see above): 0 PASS
+    today, but it removes a latent wrong answer in every boxed hash; needs a FULL
+    run to prove, and `test/hash_key_from_appended_copy`-style programs may move;
+  - this family's remaining `key?` refusals: 8 `test_hash_nil_key_method_answer_*`
+    (the out-of-range read), `test_empty_hash_param_default` and
+    `test_hash_nil_key_caller_local` (BUILDFAIL at their next seam once ungated),
+    `test_tools_bisect_search` (23 obstacles);
+  - **do NOT re-attempt**: numbered/destructured proc parameters (0 programs,
+    iteration 35), `casecmp`/`casecmp?` on a NUMERIC receiver or argument,
+    keyword/rest parameters (iteration 480: 2 PASS for 11 exposures), the
+    exception-catch clause bucket (iteration 964: 17 gains for 42 wrong answers),
+    the 100-program "instance variable with a poly/unknown type" bucket (the boxed
+    ivar slot model), and the boxed-container / emitted-union-MEMBER-LIST /
     class-value rungs (`src/compiler.h` exposes no union-member API).
 
-  spells a proc/lambda parameter the analyzer never types as the UNION of the
+  ---- ARCHIVE BELOW: stale `## NEXT` fragments from earlier iterations, kept
+  ---- verbatim for their measurements. The live block is the one above. ----
+
+  (iteration 34) spells a proc/lambda parameter the analyzer never types as the UNION of the
   argument types its `.call` sites hand it (deduplicated, first-appearance
   order), keeping the existing all-literals pin when the sites agree, and
   `cr_proc_arg_hands_handle` refuses a `.call` argument that hands the mutable
