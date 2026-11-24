@@ -28470,3 +28470,59 @@ regressions, no new DIFF, full gate green (agree=131 refuse=17 diverge=0,
 inventory 27 rows); HEAD reads **2,220 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83
 / REFUSED 6,827**, unchanged. Census, probes and the fold measurement:
 `.agent-loop/experiments/2026-11-24-proc-nobinding-census.md`.
+
+### Phase n69 (iteration 36, 2026-11-24): `casecmp?` is a Unicode case fold, not a comparison (3 PASS)
+
+`String#casecmp` is a byte comparison; `String#casecmp?` is not a comparison at
+all. Ruby folds both operands with the CaseFolding property and asks whether the
+results are equal, which is why `"ß".casecmp?("ss")` is `true` where
+`"ß".casecmp("ss")` is `1`, why `"É".casecmp?("é")` is `true` where
+`"É".casecmp("é")` is `-1`, and why a mismatched pair of kinds answers `nil`
+instead of comparing (`:sym.casecmp?("sym")`, `1.casecmp?("a")`,
+`"a".casecmp?(1)`). Phase n68 left that second half undone because Crystal has no
+case folding — no `downcase(:fold)`, no `Char::CaseMap`, and `"ß".downcase` is
+still `"ß"`.
+
+The oracle decides the model. Over 400,000 random pairs drawn from a pool mixing
+ASCII case, `ß`, `ẛ`, `İ`, `ı`, Turkish `i`/`İ`, Greek `Σ`/`σ`/`ς`, Cherokee and
+Georgian letters, `a.casecmp?(b) == (a.downcase(:fold) == b.downcase(:fold))`
+holds with zero mismatches, so one fold and a string equality is Ruby's answer.
+`tools/gen_unicode_case_fold.rb` runs the oracle's `downcase(:fold)` over every
+code point and compares against Crystal 1.19.1's `Char#downcase`: 1,559
+characters disagree, 297 of them only in the multi-character expansions and the
+86 characters whose fold is themselves (`ß`, `ẛ`, `İ`, `ı`, Cherokee, Georgian).
+Compiling both spellings of the emitted table measures the trade — full 1,559
+rows is 38,786 characters, 42,405 emitted bytes, 1.42 s to build; exceptions-only
+is 6,942 characters, 8,767 emitted bytes, 1.43 s. The exceptions table is what
+lands: the per-character answer is `EX[ch.ord]? // ch.downcase`, which is the
+same bargain `sp_str_swapcase` already strikes with Crystal's `Char` mapping (and
+inherits the same `Lt` title-case residual, recorded there). A byte-wise ASCII
+fold runs when the operand `!valid_encoding?`, which is what makes a BINARY
+String behave as the test asks — `"\xC3".b.casecmp?("Ã")` is `false`, because the
+two high bytes are not characters, while `"É".b.casecmp?("é".b)` is `true`.
+
+Two probes caught their own bugs: `Char#value` is not a thing in Crystal 1.19.1
+(`ord` is), and `String#char_at` counts **characters** while the loop advanced by
+`bytesize`, so a two-character multibyte operand raised `IndexError` on the
+second. The fold walks `each_char` now.
+
+The emitter arm is gated on `uses_casecmp_p`: a definite string-ish receiver
+(`TY_STRING`, the mutable `SpStr`, `TY_SYMBOL`, `TY_UNKNOWN`) takes
+`sp_casecmp_p(recv.to_s, arg.to_s)`; a POLY receiver takes `sp_casecmp_p_any`,
+which does **not** stringify the argument, so a user object or an Integer operand
+answers Ruby's `nil` rather than its `inspect`. A Symbol compared with a String, a
+non-text argument and a non-text receiver are named refusals — the alternative is
+a fold that answers `true` where Ruby answers `nil`, and the two Symbol/String
+programs in the family keep their honest refusals.
+
+3 REFUSED→PASS (`test/casecmp_p_fold`, `test/string_casecmp`,
+`test/symbol_casecmp`), 0 regressions, no new DIFF. Manifest delta is exactly
+those three programs (9,159 programs, 2,335 emitted / 6,824 refused).
+`test/casecmp_p_binary_bytes` stays refused on `method 'b'` (its line 4), and
+`test/boxed_symbol_casecmp`, `test/casecmp_boxed_recv_block` and
+`test/string_slice_casecmp_succ` on theirs (`succ`, and the boxed Symbol
+receiver). Gate green (agree=131 refuse=17 diverge=0 — the ledger runs
+`test/crystal_*.rb`, which this construct is not in — inventory 27 rows); HEAD
+reads **2,223 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,824** for
+the next run to confirm. Probes, the fold-table measurement and the residuals:
+`.agent-loop/experiments/2026-11-24-casecmp-p-unicode-fold.md`.

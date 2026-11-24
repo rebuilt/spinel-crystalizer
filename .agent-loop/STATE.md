@@ -5054,68 +5054,80 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: IDLE -- **iteration 35 (2026-11-24) measured the `nobinding` item DEAD
-  and landed a named refusal plus the ASCII-fold `casecmp` (0 PASS, 0
-  regressions)**: (a) numbered (`-> { _1 }`) and destructured (`proc { |(a, b)| }`)
-  proc parameters are refused BY NAME (`cr_proc_params` answers -1 for a block
-  whose `parameters` child is not a `ParametersNode`; a numbered parameter
-  survives to emission as `NK_NumberedParameterNode` and Crystal has no `_1`, and
-  the destructured form the analyzer leaves in the tree emits an empty binding),
-  so no build-error placeholder is emitted any more; (b) `String#casecmp` /
-  `Symbol#casecmp` are Ruby's ASCII-fold compare -- `cr_fold_ascii` + the gated
-  `sp_casecmp_fold` / `sp_casecmp_str_of` / `sp_casecmp` / `sp_casecmp_any` --
-  probed byte-faithful (CRuby `a`, `a`, `-1`, `0`, `1`, `-1`, nil, nil).
-  The measurement: **exactly one program in the corpus uses a numbered proc
-  parameter** (`test/proc_method_wave10.rb`, refused for `method 'method'`
-  anyway), the 5 destructured rows are all `proc {|(a,(b,c))|}` with a nested
-  tuple Crystal's block parameter cannot spell, and `proc { |(a, b)| }` /
-  `->((a, b)) { }` are already lowered by the analyzer and emit correctly -- so
-  the item's true yield is 0 PASS, not the 23 the `nobinding` tally counted
-  (`experiments/2026-11-24-proc-nobinding-census.md`, with the whole-corpus
-  casecmp census and the frontier recount).
-  All 7 corpus programs that call `strcasecmp`/`casecmp` are REFUSED for
-  `casecmp?` (and one also for the parked `rescue` catch), so the emission
-  manifest is BYTE-IDENTICAL for all 9,159 programs and no status moves.
-  Full gate green (agree=131 refuse=17 diverge=0, manifest ok for 9,159 -- 2,332
-  emitted / 6,827 refused, inventory 27 rows).  HEAD stays at **PASS 2,220 /
-  DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,827**; the `claim:` line stays
-  on `20261123-135349` (2,214 / DIFF 27 / BUILDFAIL 86 / REFUSED 6,830) because
-  `crystal_status.sh --check` compares it with that ledger.
+  Status: IDLE -- **iteration 36 (2026-11-24) landed `strcasecmp?` with Ruby's
+  Unicode case fold (3 REFUSED->PASS, 0 regressions, gate green)**: Crystal has no
+  case folding at all, so `tools/gen_unicode_case_fold.rb` generates the fold from
+  THE ORACLE and the emitter ships `src/unicode_case_fold.inc` -- the 298
+  characters whose `downcase(:fold)` disagrees with Crystal 1.19.1's
+  `Char#downcase` (the multi-char expansions and the 86 characters that fold to
+  themselves: `ß`, `ẛ`, `İ`, `ı`, Cherokee, Georgian), the rest going through
+  `Char#downcase`. The oracle settles the model: over 400,000 random UTF-8 pairs
+  `a.casecmp?(b) == (a.downcase(:fold) == b.downcase(:fold))` with zero
+  mismatches, so `sp_casecmp_p_fold` + `==` IS Ruby's answer; a byte-wise ASCII
+  fold runs when the operand is not `valid_encoding?` (that is the BINARY case).
+  The full 1,559-row table was built and measured too (38,786 chars, 42,405
+  emitted bytes vs 8,767, same 1.4 s build) and rejected: it buys no measured
+  answer, and `sp_str_swapcase` already trades the same way. Two probes caught
+  their own bugs -- `Char#value` does not exist (`ord` does), and `String#char_at`
+  counts CHARACTERS while the loop advanced by `bytesize`, so the second
+  multibyte character raised IndexError; the fold walks `each_char`.
+  `test/casecmp_p_fold`, `test/string_casecmp`, `test/symbol_casecmp` are PASS,
+  byte-identical. A Symbol-vs-String pair, a non-text argument and a non-text
+  receiver stay NAMED refusals (Ruby answers nil; a fold through `to_s` would
+  answer true). Manifest delta is exactly those three programs (9,159 programs,
+  2,335 emitted / 6,824 refused); full gate green (agree=131 refuse=17 diverge=0
+  -- the ledger runs `test/crystal_*.rb`, inventory 27 rows). HEAD reads **PASS
+  2,223 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,824**; the `claim:` line
+  stays on `20261123-135349` because `crystal_status.sh --check` compares against
+  that ledger -- the next ADOPTION turn re-baselines. Probes, the table
+  measurement and the residuals: `experiments/2026-11-24-casecmp-p-unicode-fold.md`.
 
-  **Chosen item for the next turn: `casecmp?` -- Ruby's FULL Unicode case fold
-  (4 programs, measured).**  Crystal has no fold at all (`"ß".downcase` is
-  `"ß"`, `"ﬀ".downcase` is `"ﬀ"`, there is no `Char::CaseMap` and no
-  `String#downcase(:fold)`), so `sp_casecmp` cannot answer it; the refusal names
-  the construct.  The targets are `test/casecmp_p_fold.rb`,
-  `test/casecmp_p_binary_bytes.rb`, `test/string_casecmp.rb`,
-  `test/symbol_casecmp.rb` (the first two are sole-obstacle `strcasecmp?`; the
-  latter two reach a further seam -- probe before claiming).  Cheapest
-  discriminating experiment: generate the fold table FROM THE ORACLE -- for every
-  codepoint, `cp.chr.downcase(:fold).bytes` -- and emit only the entries whose
-  fold differs from the codepoint itself and whose codepoint is >= 0x80 (the ASCII
-  part is `cr_fold_ascii`, already landed).  If that table is too large for the
-  prelude, restrict it to the codepoints the two tests actually use and keep the
-  refusal for the rest.  `test/casecmp_p_fold.rb` is the hand-patch oracle: it
-  must print CRuby's answer byte-identically before the emitter is touched.
+  **Chosen item for the next turn: `Hash#key?` on a BOXED value -- 10
+  sole-obstacle programs, one named site (measured).**  The refusal is
+  `src/codegen_crystal.c:34180` ("Hash#key? on a boxed value (Crystal defines only
+  has_key?, and the dispatch seam has no arm for it)"), and the 20261123-135349
+  emission logs say it is the ONLY obstacle in 10 programs:
+  `test_empty_hash_param_default`, `test_hash_empty_literal_alias_key`,
+  `test_hash_nil_key_caller_local`, `test_hash_nil_key_method_answer_begin` and 6
+  more (`grep -l "Hash#key? on a boxed value" <run>/logs/*.emit | xargs grep -l
+  "unsupported=1"`). Iteration 775 already gave the per-class boxed dispatch its
+  ONE-ARGUMENT arms (`sp_send_any`'s 1-arg path, `sp_unbox_as` for user classes
+  and poly containers, a per-arm arity check), so the rung is the `has_key?` arm
+  of that seam plus dropping the refusal -- and Ruby's `key?`/`has_key?`/
+  `include?`/`member?` are the SAME answer, which iteration 692 already maps for
+  the typed path. Cheapest discriminating experiment: hand-patch
+  `test/hash_empty_literal_alias_key`'s emitted `.cr` to the dispatch form, build,
+  diff against CRuby BEFORE touching the emitter; keep the
+  `!cr_user_method_ok(g, name, TY_POLY, 0)` guard so a program's own `key?` keeps
+  its dispatch. Expect a slice, not 10: probe each program's NEXT seam first.
 
-  NAMED ALTERNATIVES, all measured at this HEAD:
-  - the four programs this turn's `casecmp` rung left at their NEXT seam --
-    `test_boxed_symbol_casecmp` (needs the parked builtin-`rescue` catch rung),
-    `test_casecmp_boxed_recv_block` (optional/rest block parameters),
-    `test_string_slice_casecmp_succ` (`Symbol#succ`);
-  - the BUILDFAIL singletons (all 86 baseline BUILDFAILs were re-run at this
-    HEAD; the 83 that still fail are 83 singleton clusters -- there is NO family
-    left in `crystal_buildfail_survey.sh`), each needing the "is the union arm
-    its LAST seam?" probe first: `test_poly_call_unanswered_unrelated_class`
-    (`build` on `(Array(Item) | Rel)`), `test_anon_superclass_user_reflection_method`
-    (`ancestors` on `(Mod | String | Nil)`) -- both need the emitted-union MEMBER
-    LIST (`src/compiler.h` exposes no union-member API, so no gate can be built) --
-    and `test_hash_chunk_pair_params` (the parked auto-splat-for-a-union rung).
+  NAMED ALTERNATIVES, all measured at this HEAD against the 20261123-135349 logs:
+  - **43 programs whose ONLY obstacle is `method '<<' is not available on this
+    receiver`** (Crystal's String is immutable). Three shapes, each a rung of the
+    mutable-String SHARED-HANDLE model, which this loop has been landing in
+    pieces (881 the `each_line` block param, 918 the frozen bit and the container
+    element): (a) a local bound from a STRING GLOBAL (`$g = +"a"; t = $g; t << "!"`
+    -- `test/string_global_alias_mutation`), (b) a local bound from a FRESH COPY
+    (`buf = src.byteslice(0, 3); buf << "x"`, and the same from `dup`/`slice`:
+    `test/hash_key_from_appended_copy`), (c) a Struct-member reader on a BOXED
+    receiver (`test/string_boxed_reader_return`-family, needs the boxed dispatch
+    to hand the handle, not a copy). (b) is the most self-contained: a fresh copy
+    IS mutable in Ruby, and `SpStr.wrap` / `sp_str_shovel` already exist (815,
+    780). 2 more are "Ruby's String mutators have no Crystal form".
+  - the largest bucket, and parked: **100 sole-obstacle / 820 total "an instance
+    variable with a poly/unknown type"** (Crystal requires a declared ivar type).
+    That is the boxed-ivar-slot model, not a dispatch fix.
+  - this rung's own residuals, each refused by name on its own first obstacle:
+    `test/casecmp_p_binary_bytes` (`method 'b'`, line 4),
+    `test/string_slice_casecmp_succ` (`Symbol#succ`),
+    `test/boxed_symbol_casecmp` and `test/casecmp_boxed_recv_block`.
   - **do NOT re-attempt**: numbered/destructured proc parameters (measured 0
-    programs this turn), `casecmp` on a NUMERIC receiver or argument (CRuby reads
-    the Integer's raw bits -- `"abc".casecmp(1)` is 1 while `"1".casecmp(1)` is
-    -1 -- unreproducible without the Bignum model), and the
-    `method 'X'` / exception-catch buckets in the list below.
+    programs, iteration 35), `casecmp`/`casecmp?` on a NUMERIC receiver or
+    argument (CRuby reads the Integer's raw bits -- `"abc".casecmp(1)` is 1 while
+    `"1".casecmp(1)` is -1), keyword/rest parameters (iteration 480: 2 PASS for
+    11 exposures), the exception-catch clause bucket (iteration 964: 17 gains for
+    42 wrong answers), and the boxed-container / emitted-union-MEMBER-LIST /
+    class-value rungs (`src/compiler.h` exposes no union-member API).
 
   spells a proc/lambda parameter the analyzer never types as the UNION of the
   argument types its `.call` sites hand it (deduplicated, first-appearance
