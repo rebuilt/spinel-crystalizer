@@ -2,18 +2,50 @@
 
 claim: pass=2226 diff=27 exitdiff=2 buildfail=83 refused=6821 measured=20261124-052001
 
-Last updated: 2026-11-24 (**ADOPTION TURN: the driver's run `20261124-052001`
+Last updated: 2026-11-24 (**iteration 40 -- phase n73, the `<<` bucket's YIELD
+slice: +3 PASS, 0 regressions, gate green (agree=131 refuse=17 diverge=0,
+inventory 27 rows, manifest ok for 9,159 at 2,342 emitted / 6,817 refused).
+Ruby hands the SAME String object to the block a method yields it to, so in
+`s = +"a"; def fill(b); b << "-fill"; end; fill(s)` the callee's parameter IS the
+caller's mutable `SpStr`. The marking already carried that fact into the yielded
+def's slot (`fill(b : String | SpStr, &)`), and `cr_read_is_spstr_param` already
+answered for a read of that slot INSIDE the callee; what was missing was the
+caller's block parameter over `fill(s)`, which fell through to `s + x` -- Ruby's
+answer, not Ruby's handle. Two predicates close it: `cr_yield_val_is_spstr`
+requires EVERY one-argument YIELD of the callee (not its method tail, which is
+the caller's block value) to be a string literal or a read of a marked slot -- a
+second yield of another kind would make a block-parameter union `sp_str_shovel`
+has no arm for, and a callee yielding only immutable Strings would answer `s + x`
+where Ruby mutates -- and `cr_read_is_yield_spstr_param` reaches that callee from
+the block parameter with the same `g->parent` climb `cr_read_is_spstr_elem_param`
+uses, stopping at `NK_DefNode` so a nested def's same-named parameter cannot be
+claimed. NO signature change was needed (iteration 39's note said one was): a
+yielding def is already emitted with the widened slot and Crystal binds the block
+parameter to the yielded type. Measured: manifest delta exactly 4 programs, all
+previously REFUSED -- `test_yield_string_param_block_append`,
+`test_setter_temp_beside_block_alias` and `test_string_lent_global_rebound_block`
+PASS byte-identical to CRuby, and `test_scan_subject_yield_in_block` a
+REFUSED->BUILDFAIL exposure whose next seam is the parked container-widening
+model (a yielded handle pushed into an analyzer-typed `Array(String)`). No
+baselined PASS re-emitted, no new DIFF. `experiments/2026-11-24-yield-spstr-
+block-param.md`. HEAD expects **PASS 2,229 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84
+/ REFUSED 6,817** (claim line stays at the measured 2,226 until the next run).
+The FULL corpus backstop is due by 2026-11-28 (last full `20261121-030624`).)
+
+Previous entry: 2026-11-24 (**ADOPTION TURN: the driver's run `20261124-052001`
 (`kind=delta`, head `49dc2f1ca`, dirty=0) is the baseline -- PASS 2,226 / DIFF 27 /
 EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,821, 0 regressions, 12 status rows moved (3
 BUILDFAIL->PASS from n60/n61/n62, 9 REFUSED->PASS from n65/n67x2/n69x3/n70/n71/n72),
 inventory unchanged at 27 rows (0 fixable, 21 structural, 6 environmental) because
 every transition landed on PASS -- no row owed, none stale. `crystal_corpus_gate.sh`
 PASS (2226 baselined, 0 regressions), `crystal_diff_inventory.sh <run>/results.txt`
-PASS (27 classified). No emitter change. Measured here: the `<<` bucket's yield
+PASS (27 classified). No emitter change. Measured there: the `<<` bucket's yield
 slice refuses with the GENERIC immutable-String `<<` reason, not the "block yields
 a copy" text this file carried (that string is gone from the emitter and from every
 log in the run); the bucket is 96 REFUSED programs whose first obstacle names it,
-12 of them with that as their only obstacle:
+12 of them with that as their only obstacle -- 4 of those 12 are what iteration 40
+closed (3 PASS, 1 exposure at its next seam), and the emission manifest now emits
+exactly those 4 more programs than the adoption's did:
 `experiments/2026-11-24-adoption-20261124-052001.md`.)
 
 Previous entry: 2026-11-24 (**iteration 39 -- phase n72, the `<<` bucket's CHAIN
@@ -5091,103 +5123,76 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: IDLE -- **ADOPTION DONE (iteration 39's turn, 2026-11-24): run
-  `20261124-052001` (`kind=delta`, head `49dc2f1ca`, dirty=0) is the baseline at
-  PASS 2,226 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,821, 0 regressions,
-  12 rows moved (n60/n61/n62 BUILDFAIL->PASS, n65/n67/n69/n70/n71/n72
-  REFUSED->PASS), inventory unchanged at 27 rows -- nothing owed, nothing stale.
-  HEAD EQUALS the adopted run, so the next gain needs a fresh measurement.  CHOSEN
-  ITEM UNCHANGED: the YIELD slice below.**  Iteration 39's feature commit landed
-  the `<<` bucket's CHAIN slice plus the frozen-dispatch gap it exposed (1
-  REFUSED->PASS, 0 regressions, gate green: agree=131 refuse=17 diverge=0,
-  inventory 27 rows, manifest ok for 9,159 at 2,338 emitted / 6,821 refused):
-  `pick(b).buf << "x" << "!"` appends
-  LEFT-TO-RIGHT, so the OUTER `<<`'s receiver is the INNER `<<` call -- which the
-  value-position arm had already folded to the receiver of its own chain,
-  `cr_fold_shovel_arg` answering `cr_value_is_spstr(...)==2` for it (a reader over
-  a mutable-String slot, phase 739).  The chain predicate only ever asked
-  `cr_value_is_spstr(recv)` directly.  Fix = one shared predicate:
-  `cr_call_may_spstr_value` (a call whose resolved-or-every-scope callee tail
-  reads a spstr-written ivar, or whose receiver is itself a claimed chain) is now
-  the single place the fact lives, asked by the may-SpStr mutator arm AND by
-  `cr_str_append_chain_recv_d`.  `test/string_append_call_receiver_order` is
-  byte-identical to CRuby; manifest delta 69 programs (the target + 66 baselined
-  PASSes that gain a helper line + 2 BUILDFAILs), and all 69 re-ran 67 PASS / 2
-  BUILDFAIL -- the target is the only transition.
+  Status: LANDED -- **iteration 40 (phase n73) committed: the YIELD slice of the
+  `<<` bucket, +3 PASS** (see the top block for the measurement; HEAD expects
+  **PASS 2,229 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED 6,817**, the `claim:`
+  line still names the measured `20261124-052001` at 2,226 until the driver's next
+  run). The next adoption therefore needs a run measured AFTER this commit; the
+  FULL backstop is due by 2026-11-28 (last full `20261121-030624`).
 
-  **WHY THE FROZEN TWIN LANDED IN THE SAME COMMIT (do not "simplify" it away)**:
-  claiming the chain exposed a divergence the refusal had been hiding.  `e()`
-  returns the program's `e = +"x"` (the scan proves it by its SINGLE write), and
-  the same program freezes it, so the chain I emitted appended to a frozen String
-  where CRuby raises -- a REFUSED->DIFF, which the gate forbids.  The old
-  single-`<<` arm was safe only because `cr_arg_pure_read`'s NO-FREEZE condition
-  kept a freezing program out of it.  Ruby checks the receiver's frozen bit on
-  EVERY append, so the mutator arms now emit gated twins of the same helpers next
-  to `sp_str_shovel_frz` -- `sp_mut_shovel_frz` / `sp_mut_concat_frz` /
-  `sp_concat_n_frz`, each `SpFrz.check(x) if x.is_a?(String)` -- selected by
-  `has_freeze_call` + `cr_recv_is_frozen_string`.  The check stays on the
-  CRYSTAL-String side: an immediate, a Symbol, a Hash and a user object answer
-  exactly what they answer today (that is what `cr_recv_is_frozen_string` gates;
-  `cr_scan_is_spstr` is only evidence of a possible SpStr, not of a String).
-  `SpFrz.check` (not `raise_frz`) because the minimal `SpFrz` spelling has no
-  `raise_frz`.
+  **Chosen item for the next turn: the immutable-String `<<` bucket -- still the
+  largest coherent representation-adjacent refusal at HEAD: 61 programs whose ONLY
+  obstacle is it (87 by the raw `WHYS=1` sole-reason count), and the family this
+  loop has been closing rung by rung (n71 pure-read argument, n72 the `<<` chain +
+  the frozen check, n73 the yielded value, n72's twin the boxed/`String | SpStr`
+  append).** A fresh frontier census is committed at
+  `experiments/2026-11-24-frontier-n73.md`: the obstacle survey's sole-obstacle
+  histogram at this HEAD, the 87 program names, and the shapes visible from them.
+  **First slice to measure: the memoized / lazy-init mutable-String reader** --
+  `test/memo_reader_string_mutation.rb` (`def s = (@s ||= +"")`),
+  `test/strbuf_ivar_value_write_copy.rb`, `test/issue_3227_ivar_shared.rb`
+  (`@log = +"start"`), `test/paren_nil_string_slot.rb`. Iteration 798 landed the
+  BOXED (`Array`) twin of exactly this shape (`test/
+  ivar_lazy_init_push_via_inherited_getter`): a bare getter whose body is
+  `if @x.nil?; @x = ...; end; @x` gets a non-nil assertion, a boxed push and the
+  container-holder treatment in the poly-dispatch seam. The String twin needs the
+  getter's tail read to answer `String | SpStr` through
+  `cr_scan_ivar_written_spstr` / `cr_call_returns_spstr_ivar` (phase 542/742) so a
+  call on its ANSWER (`s << "x"`) reaches `sp_str_shovel` instead of the refusal.
+  CHEAPEST DISCRIMINATING EXPERIMENT, unchanged:
+  `SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal test/<name>.rb -S`, hand-patch
+  the `.cr`, `crystal build --release`, diff against CRuby -- then touch the
+  emitter, re-generate the manifest, and confirm the delta is only the programs you
+  meant. When you census the bucket, take the line number from the reason line that
+  CONTAINS `has no <<` (not the first `spinel:` line) -- see the caution in the
+  frontier note.
 
-  **Chosen item for the next turn: the YIELD slice of the same `<<` bucket -- 6 of
-  the 9 call-receiver programs, all refused at one missing fact**: a method that
-  hands its mutable String to a block.  `def fill(b); b << "m"; yield(b); b end`
-  with `fill(buf) { |s| s << "y" }` refuses, AT THE BLOCK'S OWN APPEND
-  (`yield_string_param_block_append.rb:15`), the GENERIC reason: "method '<<' is
-  not available on this receiver (Crystal's String is immutable and has no <<; a
-  Ruby append-in-place needs a mutable buffer)".  CORRECTION measured at this
-  adoption: the text this block used to quote -- "append to a mutable String inside
-  a block yields a copy, not the shared handle" -- no longer exists in the emitter
-  nor in any log of `20261124-052001`, so the arms to widen are the same
-  immutable-`<<` arms n71/n72 widened, asked of a block parameter.  The needed fact
-  is "the block's
-  FIRST PARAMETER is the yielded value" -- the same single-write question
-  `cr_local_glob_spstr_bind` (iteration 38) and `cr_call_may_spstr_value` (this
-  one) ask, one scope over: walk the enclosing def's `yield` nodes, ask
-  `cr_value_is_spstr`/`cr_call_may_spstr_value` of the yielded argument, and mark
-  that block's parameter.  HAND-PATCH PROVEN, byte-identical to CRuby
-  (`/tmp/opencode/exp/n72/y2p.cr`, and `t8.rb` = the same shape with the reader
-  receiver this iteration landed): the parameter is spelled through the SHARED
-  helper in the body (`sp_str_shovel(s, "y")`) and the def's signature becomes
-  `def fill(b : String | SpStr, &block : String | SpStr ->)`.  TWO TRAPS measured:
-  (a) annotating only the VALUE parameter leaves Crystal's `&block : (String ->
-  Nil) | (SpStr -> Nil)` union and every `yield` then fails with "wrong number of
-  block parameters (given 1, expected 0)" -- the block parameter must be spelled
-  too, so the def's own call sites must pin `b` first (the phase-404/738
-  `String | SpStr` pin machinery);  (b) `string_lent_global_rebound_block` stays
-  refused -- its `$z = $g` ALIAS is `cr_glob_spstr_recv`'s parked multi-write
-  case (two writes of one buffer), and `string_yield_poly_param_global` stays
-  refused because a POLY-typed parameter is emitted UNANNOTATED and monomorphizes
-  from its call sites (the parked caller-widening wall, iterations 590/592/607).
-  CHEAPEST DISCRIMINATING EXPERIMENT as ever: `SPINEL_CRYSTAL_WHYS=1 bin/spinel
-  --target crystal test/yield_string_param_block_append.rb -S`, hand-patch the
-  `.cr`, `crystal build`, diff against CRuby, then touch the emitter and
-  re-generate the manifest to confirm the delta.
-
-  NAMED ALTERNATIVES, all measured at this HEAD:
-  - shape (c) of this family: a Struct-member reader on a BOXED receiver
+  NAMED ALTERNATIVES in the same bucket (all measured to refuse on the `<<` alone):
+  - the builder/literal-through-calls family: `share_builder_local_block_default`,
+    `share_builder_local_fresh`, `share_builder_local_lambda_default`,
+    `share_builder_local_lambda_return`, `share_literal_answer_through_calls`,
+    `share_literal_return_chain` (`x << "!" unless x.frozen?`),
+    `shared_handle_nonunique_callee` (`def each = @xs.each { |x| yield x }` -- n73's
+    yield rung one scope deeper), `string_handed_on_down_a_chain`;
+  - a callee/builtin ANSWER that is then appended to:
+    `string_returned_arg_plain_mutator(_caller)`, `string_tail_builtin_answers_receiver`,
+    `string_plain_mutator_result_toplevel_ivar`, `str_mutator_chain_writeback`;
+  - shape (c): a Struct-member reader on a BOXED receiver
     (`test/string_boxed_reader_mutation`);
   - the 4 `sp_str_shovel(s : SpStr, ...)` CALL SITES that still hand a
     `(String | SpStr | Nil)` value (iteration 654's family): a nil guard +
-    `dup`-in-a-copy model, not a dispatch gap;
-  - the dynamic OUT-OF-RANGE INDEX READ (Ruby nil, Crystal `IndexError`) is a
-    PREREQUISITE, not a gain: only ONE program's stderr names `Index out of
-    bounds` and none of the 27 DIFFs / 2 EXITDIFFs do; 592's regression
-    measurement predates 597's per-READ-NODE `NilUseTally` -- re-measure first;
-  - `SpValue`'s boxed-hash KEY protocol wants Ruby's `eql?` (`{1 => "a"}.key?(1.0)`
-    is FALSE; the boxed carrier merges `1` and `1.0` into one entry TODAY): 0 PASS
-    but it removes a latent wrong answer in every boxed hash, and it moves every
-    boxed-hash lookup in the corpus -- wants a FULL run;
+    `dup`-in-a-copy model, not a dispatch gap.
+  SKIP these bucket members -- they are not append-model gaps:
+  `argv_strings_frozen`, `frozen_chilled_builtin_strings` (a `RUBY_VERSION`
+  literal: the deliberate oracle-drift DIFF), `file_string_consts_frozen`
+  (`File::SEPARATOR`), `object_display_equal_ivdefined` (`clone(freeze: false)`).
+
+  OTHER BUCKETS at HEAD, with their status (`experiments/2026-11-24-frontier-n73.md`
+  carries the full histogram): the `method 'X' is not in the Crystal subset`
+  catch-all is 483 sole-obstacle but name-keyed -- a per-name census is the cheap
+  next step there and no fix is sized; pattern matching is 79 sole-obstacle (a
+  representation rung, unsized); `Hash.new(default)` in value position 25 (needs
+  key-kind back-propagation from reads, iteration 718's measurement); a
+  multi-assign with a non-local target 29 (iteration 502 landed all-local nested
+  leaves; the index-target form is parked in BLOCKERS with the analyzer lowering).
   - **do NOT re-attempt**: numbered/destructured proc parameters (0 programs,
     iteration 35), `casecmp`/`casecmp?` on a NUMERIC receiver or argument,
     keyword/rest parameters (iteration 480: 2 PASS for 11 exposures), the
-    exception-catch clause bucket (iteration 964: 17 gains for 42 wrong answers),
-    the 100-program "instance variable with a poly/unknown type" bucket (the boxed
-    ivar slot model), and the boxed-container / emitted-union-MEMBER-LIST /
-    class-value rungs (`src/compiler.h` exposes no union-member API).
+    exception-catch clause bucket (188 sole-obstacle; iteration 964: 17 gains for
+    42 wrong answers), the 169-program "instance variable with a poly/unknown type"
+    bucket (the boxed ivar slot model), and the boxed-container /
+    emitted-union-MEMBER-LIST / class-value rungs (`src/compiler.h` exposes no
+    union-member API).
 
   KNOWN RESIDUAL, documented in the phase note and left open: Ruby's frozen bit on
   the SpStr SIDE is not modelled -- `s = +"a"; s.freeze; s << "b"` still appends,
@@ -5195,12 +5200,16 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   `SpFrz` (which keys a Reference by `object_id`).  No corpus program does it; the
   fix wants a `SpStr`-keyed frozen set, i.e. a representation decision.
 
-  NOTE on the ledger: the adoption is IN -- `test/crystal_corpus_baseline.txt` and
-  the `claim:` line both name `20261124-052001` (**PASS 2,226 / DIFF 27 / EXITDIFF
-  2 / BUILDFAIL 83 / REFUSED 6,821**, 2,338 emitted) and HEAD equals it, so
-  `crystal_status.sh --check` sits at 0 emitter commits since the measured run.
-  The FULL backstop is due by 2026-11-28 (last full run `20261121-030624`); the
-  next adoption therefore needs a run measured AFTER the next feature commit.
+  NOTE on the ledger: `test/crystal_corpus_baseline.txt` and the `claim:` line both
+  name `20261124-052001` (**PASS 2,226 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 /
+  REFUSED 6,821**, 2,338 emitted); n73's three gains and one exposure are NOT in
+  that ledger, so `crystal_status.sh --check` is satisfied by the claim matching the
+  archived run and the next run must re-baseline. Canaries that must stay green in
+  this family: `test/yield_string_param_block_append`,
+  `test/setter_temp_beside_block_alias`, `test/string_lent_global_rebound_block`,
+  `test/iter_elem_handed_to_appender`, `test/string_concat_value_snapshot`,
+  `test/string_append_call_receiver_order`, `test/array_literal_freeze`,
+  `test/issue_2018`, plus the gap/pin canaries listed in the archive below.
 
   ---- ARCHIVE BELOW: stale `## NEXT` fragments from earlier iterations, kept
   ---- verbatim for their measurements. The live block is the one above. ----

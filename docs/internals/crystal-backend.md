@@ -28686,3 +28686,50 @@ sharpens it: the fact to teach is "this block's first parameter IS the yielded
 mutable String", asked where n71 and n72 already ask the equivalent question, and
 the bucket now counts **96** REFUSED programs whose first obstacle names that
 reason, 12 of them with that reason as their only one.
+
+### Phase n73 (iteration 40, 2026-11-24): the block parameter a method yields its mutable String to appends through the shared handle (+3 PASS)
+
+The `<<` bucket's yield slice. `def fill(b); yield b; b end` with
+`fill(buf) { |s| s << "z" }` refused AT THE BLOCK'S OWN APPEND, with the generic
+immutable-`String` reason: the emitter never asked whether a block's first
+parameter is the value the enclosing method yields.
+
+The one thing n72's note named as the missing piece — "the block parameter
+spelled `&block : String | SpStr ->`" — turned out to be unnecessary, and the
+hand-patch that proved the rung says so: a yielding def is already emitted
+`def fill(b : String | SpStr, &)` (the anonymous capture, because a NAMED
+`&block` is refused by name in `cr_emit_method`), and Crystal binds the block
+parameter to the type of what `yield` hands it. `sp_str_shovel` has `SpStr`,
+`String` and `String | SpStr` arms — exactly that type — so the whole rung is the
+question, not the signature.
+
+`cr_read_is_yield_spstr_param` asks it: climb `g->parent` from the read to the
+enclosing `BlockNode` (stopping at a `DefNode`, so a nested def's own parameter of
+the same name cannot be claimed), require the read's name to be that block's first
+required parameter, resolve the block's call to its callee scope, and require
+EVERY `YieldNode` of that scope to hand exactly one argument the emitter spells as
+the handle or a `String | SpStr` slot (`cr_value_is_spstr` / `cr_read_is_spstr` /
+`cr_call_may_spstr_value` / `cr_read_is_spstr_param_slot` /
+`cr_ivar_read_is_spstr`). Both halves of that condition are load-bearing: a second
+yield of another kind would give the block parameter a union `sp_str_shovel` has
+no arm for, and a callee that yields only an immutable String would make the
+append answer `s + x` where Ruby mutates in place — a REFUSED→DIFF, which the gate
+forbids. The arm at the immutable-`<<` gate is the only call site; nothing else
+asks the new predicate.
+
+3 REFUSED→PASS, 0 regressions, no new DIFF. Manifest delta is EXACTLY four rows,
+all `-` → hash, so no baselined PASS re-emits and none can regress:
+`test_yield_string_param_block_append` (byte-identical to CRuby, including the
+`render2` rebind case where the callee reassigns its parameter after the caller's
+append), `test_setter_temp_beside_block_alias` and
+`test_string_lent_global_rebound_block` — the last one which the iteration-39 note
+expected to stay refused on its `$z = $g` alias; that alias never reaches this arm,
+because the callee's parameter is marked from its own call site and the append sits
+on the block parameter. The fourth, `test_scan_subject_yield_in_block`, is the
+recorded exposure: its block append is right, but it also pushes the yielded handle
+into an analyzer-typed `Array(String)`, the parked container-widening seam, so it
+lands BUILDFAIL at its next seam rather than as a wrong answer. Gate green
+(agree=131 refuse=17 diverge=0, inventory 27 rows, manifest ok for 9,159 at 2,342
+emitted / 6,817 refused); HEAD reads **2,229 PASS / DIFF 27 / EXITDIFF 2 /
+BUILDFAIL 84 / REFUSED 6,817** for the next run to confirm.
+`.agent-loop/experiments/2026-11-24-yield-spstr-block-param.md`.

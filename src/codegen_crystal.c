@@ -5994,6 +5994,70 @@ static int cr_read_is_spstr_param_slot(CrGen *g, int recv) {
   return cr_param_is_spstr(g, &g->c->scopes[lv->owner], n);
 }
 
+/* A `yield` argument the emitter spells as the mutable String, or as the
+   `String | SpStr` slot that holds one: the handle itself, a local bound to it,
+   a reader over a mutable-string ivar, or a parameter already annotated with
+   the union. */
+static int cr_yield_val_is_spstr(CrGen *g, int v) {
+  if (v < 0) return 0;
+  return cr_value_is_spstr(g, v) || cr_read_is_spstr(g, v) ||
+         cr_call_may_spstr_value(g, v) || cr_read_is_spstr_param_slot(g, v) ||
+         cr_ivar_read_is_spstr(g, v);
+}
+
+/* Is this local read the FIRST PARAMETER of a block the enclosing method hands
+   a mutable String to (`def fill(b); yield b; end` with
+   `fill(buf) { |s| s << "z" }`)? Ruby yields the object itself, so the block's
+   append reaches the caller's String; the block parameter's emitted Crystal type
+   is the `String | SpStr` the yielded value has, and that union has no Crystal
+   `<<`, so the append goes through the same dispatch the parameter itself uses.
+   EVERY `yield` of the callee must hand over one mutable String: a second yield
+   of another kind would make the block parameter a union `sp_str_shovel` has no
+   arm for. The walk mirrors cr_read_is_spstr_elem_param's, with the method's own
+   `yield` in place of the container's element. */
+static int cr_read_is_yield_spstr_param(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *name = nt_str(g->nt, recv, "name");
+  if (!name || !g->parent) return 0;
+  int p = g->parent[recv], blk = -1;
+  for (int guard = 0; guard < 256 && p >= 0; guard++) {
+    if (nt_kind(g->nt, p) == NK_BlockNode) { blk = p; break; }
+    /* A def in between owns the name: its own parameter is not this block's. */
+    if (nt_kind(g->nt, p) == NK_DefNode) return 0;
+    p = g->parent[p];
+  }
+  if (blk < 0) return 0;
+  int bps = nt_ref(g->nt, blk, "parameters");
+  int inner = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+  int pn = 0;
+  const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+  if (!preq || pn < 1) return 0;
+  const char *pname = nt_str(g->nt, preq[0], "name");
+  if (!pname || !sp_streq(pname, name)) return 0;
+  int call = g->parent[blk];
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode ||
+      nt_ref(g->nt, call, "block") != blk) return 0;
+  const char *cm = nt_str(g->nt, call, "name");
+  if (!cm) return 0;
+  int crecv = nt_ref(g->nt, call, "receiver");
+  Scope *cs = cr_callee_scope(g, cm,
+                              crecv >= 0 ? comp_ntype(g->c, crecv) : TY_UNKNOWN,
+                              crecv < 0);
+  if (!cs || !cs->yields || cs->body < 0) return 0;
+  int seen = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_YieldNode) continue;
+    if (comp_scope_of(g->c, id) != cs) continue;
+    int yc = 0;
+    const int *yav = call_args(g->nt, id, &yc);
+    if (yc != 1 || !yav ||
+        !cr_yield_val_is_spstr(g, cr_yield_arg_expr(g, yav[0])))
+      return 0;
+    seen++;
+  }
+  return seen > 0;
+}
+
 /* The receiver of the `slice!` this emitter translates as the mutable-String
    cut: the shared handle itself, the analyzer's mutable-String kind, and the
    ivar or `String | SpStr` parameter slot that only ever holds one. */
@@ -37696,9 +37760,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
   /* A String|SpStr parameter's append, or one on a local bound from a global's
-     shared buffer, dispatches on the runtime arm. */
+     shared buffer, or one on the block parameter the method yields that buffer
+     to, dispatches on the runtime arm. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
-      (cr_read_is_spstr_param(g, recv) || cr_local_glob_spstr_bind(g, recv))) {
+      (cr_read_is_spstr_param(g, recv) || cr_local_glob_spstr_bind(g, recv) ||
+       cr_read_is_yield_spstr_param(g, recv))) {
     buf_puts(b, g->has_freeze_call ? "sp_str_shovel_frz(" : "sp_str_shovel(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
