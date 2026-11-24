@@ -24453,7 +24453,9 @@ static TyKind cr_proc_param_ty(CrGen *g, int blk, int par) {
    guess: cr_proc_local_uses_ok admits a literal only when EVERY read of its
    local is the receiver of a `.call` with the literal's own arity, so the sites
    the emitter can see are everything Ruby can bind. A site whose argument has
-   no Crystal type of its own, and a literal with no binding, keep the refusal.
+   no Crystal type of its own keeps the refusal. A literal with no binding is
+   spelled from the one `.call` written on it, which is the only site Ruby ever
+   binds it from (cr_scan_proc_literals claims the literal only for that shape).
    `b` may be NULL to ask whether the parameter is spellable at all. */
 #define CR_PROC_ALTS 8
 static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
@@ -24466,7 +24468,26 @@ static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
     return 1;
   }
   free(t.p);
-  if (wid < 0 || !g->parent) return 0;
+  if (!g->parent) return 0;
+  if (wid < 0) {
+    /* A literal with no binding -- `->(x) { x * 2 }.call(21)`, called where it
+       stands. Its own `.call` is the only site Ruby ever binds the parameter
+       from (cr_scan_proc_literals claims such a literal only for that shape),
+       so the one argument's type is the whole answer. */
+    int lit = g->parent[blk];
+    int cp = lit >= 0 ? g->parent[lit] : -1;
+    if (cp < 0 || nt_kind(nt, cp) != NK_CallNode) return 0;
+    const char *cn = nt_str(nt, cp, "name");
+    if (!cn || !sp_streq(cn, "call") || nt_ref(nt, cp, "receiver") != lit) return 0;
+    int cc = 0;
+    const int *cav = call_args(nt, cp, &cc);
+    if (cc <= pi) return 0;
+    Buf a; memset(&a, 0, sizeof a);
+    if (!cr_map_type(g, comp_ntype(g->c, cav[pi]), &a)) { free(a.p); return 0; }
+    if (b) buf_puts(b, a.p);
+    free(a.p);
+    return 1;
+  }
   const char *name = nt_str(nt, wid, "name");
   Scope *sc = comp_scope_of(g->c, wid);
   if (!name || !sc) return 0;
@@ -24550,7 +24571,7 @@ static int cr_proc_params(CrGen *g, int blk, const int **preqs, int wid) {
     /* An untied parameter is left POLY/UNKNOWN by the analyzer: this literal's
        own `.call` sites are the only place its type is decided, so the
        parameter is spelled with the union of the arguments they pass. */
-    if ((k == TY_UNKNOWN || k == TY_POLY) && wid >= 0 &&
+    if ((k == TY_UNKNOWN || k == TY_POLY) &&
         cr_proc_param_spell(g, blk, reqs[i], i, wid, NULL))
       continue;
     int ok = cr_map_type(g, k, &t);
@@ -24736,6 +24757,45 @@ static void cr_scan_proc_literals(CrGen *g) {
     if (!cr_proc_local_uses_ok(g, sc, name, id, pn, blk)) continue;
     char k[24];
     snprintf(k, sizeof k, "n%d", val);
+    nameset_add_copy(&g->proc_lits, k);
+  }
+  /* A proc/lambda literal with NO local binding, called where it stands
+     (`->(x) { x * 2 }.call(21)`, `proc { ... }.()`). Ruby builds the Proc and
+     calls it in one step, so the `.call` written on the literal is the only
+     place its parameters are ever bound from: the same three questions the
+     binding path asks of a local's reads -- every use is a `.call` at the
+     literal's own arity, no argument hands the mutable String handle, the body
+     mutates nothing it captures -- are asked of that single node. Anything else
+     (the literal stored, passed, or called elsewhere) keeps the refusal, because
+     then the value itself needs Ruby's Proc. */
+  for (int id = 0; id < nt->count; id++) {
+    int blk = cr_proc_lit_block(g, id);
+    if (blk < 0) continue;
+    if (cr_proc_write_for(g, blk) >= 0) continue;   /* the binding path decides */
+    int cp = g->parent ? g->parent[id] : -1;
+    if (cp < 0 || nt_kind(nt, cp) != NK_CallNode || cr_proc_inside(g, cp, blk))
+      continue;
+    const char *cn = nt_str(nt, cp, "name");
+    if (!cn || !sp_streq(cn, "call") || nt_ref(nt, cp, "receiver") != id ||
+        nt_ref(nt, cp, "block") >= 0 || nt_safe_nav(nt, cp))
+      continue;
+    Scope *sc = comp_scope_of(g->c, id);
+    if (!sc) continue;
+    const int *reqs = NULL;
+    int pn = cr_proc_params(g, blk, &reqs, -1);
+    if (pn < 0) continue;
+    int ac = 0;
+    const int *av = call_args(nt, cp, &ac);
+    if (ac != pn) continue;
+    NameSet sargs; memset(&sargs, 0, sizeof sargs);
+    int hands = 0;
+    for (int i = 0; i < ac; i++)
+      if (cr_proc_arg_hands_handle(g, av[i], &sargs)) hands = 1;
+    if (hands) continue;
+    if (cr_proc_body_mutates_outer(g, nt_ref(nt, blk, "body"), blk, reqs, pn, sc))
+      continue;
+    char k[24];
+    snprintf(k, sizeof k, "n%d", id);
     nameset_add_copy(&g->proc_lits, k);
   }
 }

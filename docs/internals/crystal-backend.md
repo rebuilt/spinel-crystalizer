@@ -28977,3 +28977,44 @@ HEAD reads **2,238 PASS / DIFF 30 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,800**
 for the next run to confirm.
 `.agent-loop/experiments/2026-11-24-numbered-parameters.md` holds the census,
 the disproved item and the per-program table.
+
+### Phase n79 (iteration 47, 2026-11-24): a proc/lambda literal called where it stands (+4 PASS)
+
+The assigned item was the proc/lambda gate's remaining shapes. A temporary
+`SPINEL_PROC_TRACE` census inside `cr_scan_proc_literals` (deleted before
+commit) named, for every literal in the 682 proc-mentioning programs, the gate
+stage that refused it — `lit` 239, `nobinding` 1497, `params` 485, `mutates` 38,
+`claimed` 222 sites — and, for the read stage, the method each read sits under
+(`call` 319, `===` 12, `parameters` 11, `curry` 9, `to_proc` 8, `>>` 7,
+`arity` 6). That re-census killed the driver's four named shapes as one rung:
+`|*a, b|` / `|a, k: 1|` / `&proc { }` / `pr.class` / `pr.(4)` all need Ruby's
+Proc VALUE (saturation, keyword parameters, `&`-passing, introspection), and the
+largest single stage — 326 sites in 181 programs whose block has a PLAIN
+parameter list — fails because a parameter's type is unmappable, which is the
+boxed-argument case, not a gate the emitter can widen.
+
+The shape that is a rung is the one the gate refused only for want of a binding:
+`->(x) { x * 2 }.call(21)` and `proc { … }.()`, a literal **called where it
+stands**. Ruby builds the Proc and calls it in one step, so the `.call` written
+on the literal is the only site its parameters are ever bound from, and each
+question `cr_proc_local_uses_ok` asks of a local's reads is answerable of that
+one node: `cr_scan_proc_literals` claims the literal when it has no write node,
+its parent is a `call` whose receiver is the literal (no block, no safe-nav, not
+inside the block), the call passes the literal's own arity, no argument hands the
+mutable String handle, and the body mutates nothing it captures. The second piece
+lets `cr_proc_param_spell` spell an analyzer-untied parameter for `wid < 0` from
+that one site's argument type (`cr_proc_params` no longer demands `wid >= 0` to
+ask), which is also the whole answer because the pin proved there is only one
+site. Every other shape — the literal stored, passed, curried, introspected, or
+called at a second arity, and a captured mutable String the body appends to —
+keeps its named refusal.
+
+**4 REFUSED→PASS** (`index_opassign_value_prelude_rhs`, `lambda_nested_emit`,
+`proc_float_return`, `rescue_bind_in_lambda_proc_body`), 0 PASS regressions: the
+manifest delta is EXACTLY those four programs (2,359 → **2,363 emitted / 6,796
+refused**), so every other program's emitted Crystal is byte-identical and the
+delta is the whole blast radius. Gate green (agree=131 refuse=17 diverge=0,
+inventory 27 rows, manifest ok for 9,159); HEAD reads **2,242 PASS / DIFF 30 /
+EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,796** for the next run to confirm.
+`.agent-loop/experiments/2026-11-24-proc-inline-call-literal.md` holds the
+census, the rejected shapes and the per-program measurement.
