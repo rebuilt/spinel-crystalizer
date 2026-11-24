@@ -1402,6 +1402,11 @@ typedef struct {
                              (an `include`/`prepend`/`extend`, or an
                              `eval`/`*_eval`/`define_method` call), or 2 when it
                              has none and every method's `def` line is known. */
+  int const_dyn_defs;    /* 0 until scanned, then 1 when the program has some
+                             source of a constant the emitter cannot see (a
+                             `require`, `load`, `autoload`, `const_set`, a
+                             `const_missing` hook, or an `eval`/`*_eval`), or 2
+                             when it has none (see cr_const_dyn_defs). */
 } CrGen;
 
 /* A CallNode's shape, bundled so the call handlers take (g, c, b) instead of
@@ -1618,6 +1623,12 @@ static int cr_ivar_gets_nilable_param(CrGen *g, ClassInfo *ci, const char *name)
 static const char *cr_single_ivar_body(CrGen *g, Scope *sc);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_any_method_named(CrGen *g, const char *n);
+/* A bare constant read of a name nothing can define: Ruby's NameError (see the
+   definitions near cr_emit_const_missing). */
+static int cr_const_dyn_defs(CrGen *g);
+static int cr_program_writes_const(CrGen *g, const char *n);
+static int cr_const_never_resolved(CrGen *g, const char *n);
+static void cr_emit_const_name_error(CrGen *g, Buf *b, const char *n);
 static int cr_program_object_method(CrGen *g, const char *name);
 static int cr_reopened_builtin_method(CrGen *g, const char *name);
 static int cr_class_reopened_method(CrGen *g, const char *cname, const char *name);
@@ -18962,6 +18973,8 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
           char cbuf[CR_CLASSNAME_CAP];
           cr_class_type_name(n, 1, cbuf, sizeof cbuf);
           buf_puts(b, cbuf);
+        } else if (cr_const_never_resolved(g, n)) {
+          cr_emit_const_name_error(g, b, n);
         } else buf_puts(b, n);
       } else buf_puts(b, "");
       return;
@@ -30769,6 +30782,153 @@ static void cr_emit_const_missing(CrGen *g, const char *recv_ruby,
   const char *cn = cr_exception_name(g, "NameError");
   buf_printf(b, "raise(%s.new(\"", cn ? cn : "NameError");
   cr_emit_escaped(b, msg, strlen(msg));
+  buf_puts(b, "\"))");
+}
+
+/* Ruby looks a constant up when the READ RUNS, so a read of a name nothing has
+   defined raises NameError at that moment -- while Crystal resolves the same
+   spelling at compile time and rejects the program with "undefined constant".
+   The raise below stands down for anything that could define the name later or
+   elsewhere: a `require` (the library defines it), `load`/`autoload`,
+   `const_set`, a program `const_missing` hook, or an `eval`/`*_eval` whose text
+   is not in the node table. Cached like cr_main_scope_dynamic. */
+static int cr_const_dyn_defs(CrGen *g) {
+  if (g->const_dyn_defs) return g->const_dyn_defs == 1;
+  g->const_dyn_defs = 2;
+  /* A `require`/`require_relative`/`load` leaves no node in the table (the
+     loader splices the file in), so the features it wrote come from the
+     loader's own registry: every written require with a known path is
+     recorded there, and one whose path the program computes or that the
+     loader could not read leaves `g_require_unread` set. */
+  if (g_nrequired_features > 0 || g_require_unread) {
+    g->const_dyn_defs = 1;
+    return 1;
+  }
+  static const char *const names[] = {
+    "require", "require_relative", "load", "autoload", "const_set",
+    "const_missing", "eval", "class_eval", "module_eval", "class_exec",
+    "module_exec", "instance_eval", "instance_exec", NULL };
+  for (int i = 0; i < g->nt->count; i++) {
+    if (nt_kind(g->nt, i) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, i, "name");
+    if (!n) continue;
+    for (int k = 0; names[k]; k++)
+      if (sp_streq(n, names[k])) { g->const_dyn_defs = 1; return 1; }
+  }
+  if (cr_any_method_named(g, "const_missing")) {
+    g->const_dyn_defs = 1;
+    return 1;
+  }
+  return 0;
+}
+
+/* Does the program define a constant of name -- or of leaf name, for a
+   class-body constant the qualify pass flattened to `Owner__NAME` -- anywhere?
+   The answer has to cover EVERY scope and every statement, not just what
+   precedes the read: a block or method body resolves its constant when it RUNS,
+   so `f = -> { Late }; Late = 1; f.call` is 1 in Ruby, not a NameError. */
+static int cr_program_writes_const(CrGen *g, const char *n) {
+  if (!n) return 0;
+  for (int c = 0; c < g->c->nclasses; c++) {
+    const char *cn = g->c->classes[c].name;
+    if (!cn) continue;
+    const char *leaf = cn;
+    for (const char *q = cn; (q = strstr(q, "__")) != NULL; q += 2) leaf = q + 2;
+    if (sp_streq(cn, n) || sp_streq(leaf, n)) return 1;
+  }
+  for (int i = 0; i < g->nt->count; i++) {
+    switch (nt_kind(g->nt, i)) {
+      case NK_ConstantWriteNode:
+      case NK_ConstantPathWriteNode:
+      case NK_ConstantOrWriteNode:
+      case NK_ConstantAndWriteNode:
+      case NK_ConstantOperatorWriteNode:
+      case NK_ClassNode:
+      case NK_ModuleNode: {
+        const char *wn = nt_str(g->nt, i, "name");
+        if (!wn) {
+          int cp = nt_ref(g->nt, i, "constant_path");
+          wn = cp >= 0 ? nt_str(g->nt, cp, "name") : NULL;
+        }
+        if (!wn) continue;
+        const char *leaf = wn;
+        for (const char *q = wn; (q = strstr(q, "__")) != NULL; q += 2)
+          leaf = q + 2;
+        if (sp_streq(wn, n) || sp_streq(leaf, n)) return 1;
+        continue;
+      }
+      default: break;
+    }
+  }
+  return 0;
+}
+
+/* The names that are never Ruby's NameError: every global constant this
+   corpus's Ruby oracle answers on Object (generated from `ruby -e
+   'p Object.constants.map(&:to_s).sort'`, over-broad by the default gems that
+   ship with it, which is the safe direction), the spellings this backend or
+   Crystal's stdlib defines for a value it builds itself, and the RUBY_* engine
+   constants the prelude emits for a program that reads them. Math's PI and E
+   are here too: `include Math` puts them in scope, which the emitter cannot
+   prove site by site. */
+static const char *const CR_CONST_OWNED[] = {
+  "ARGF", "ARGV", "ArgumentError", "Array", "Base64", "BasicObject", "Channel",
+  "Comparable", "Complex", "Data", "Date", "DateTime", "DecodeErrors",
+  "DidYouMean", "Dir", "DomainError", "ENV", "ERB", "EOFError", "Encoding",
+  "Enumerable", "Enumerator", "Errno", "Exception", "Fiber", "File", "FileTest",
+  "Float", "FloatDomain", "FrozenError", "GC", "Hash", "IO", "IPAddr",
+  "Integer", "Interrupt", "IOError", "JSON", "KeyError", "LoadError",
+  "LocalJumpError", "Marshal", "Math", "Method", "Module", "Monitor",
+  "MonitorMixin", "Mutex", "NameError", "NoMemoryError", "NoMethodError",
+  "NotImplementedError", "Numeric", "Object", "ObjectSpace", "OpenStruct",
+  "OptionParser", "Proc", "Process", "Queue", "RBS", "Random", "Range",
+  "RangeError", "Rational", "Regexp", "RegexpError", "RuntimeError",
+  "ScriptError", "SecurityError", "Set", "Signal", "StandardError",
+  "StopIteration", "String", "StringIO", "Struct", "Symbol", "SyntaxError",
+  "SystemCallError", "SystemExit", "SystemStackError", "Tempfile", "Thread",
+  "ThreadError", "Time", "Timeout", "TypeError", "URI", "UnboundMethod",
+  "Unknown", "Vector", "Warning", "YAML", "ZeroDivisionError", "cl",
+  "closed_set", "E", "PI", "RUBY_DESCRIPTION", "RUBY_ENGINE", "RUBY_COPYRIGHT",
+  "RUBY_INTERACTIVE", "RUBY_PLATFORM", "RUBY_RELEASE_DATE", "RUBY_VERSION",
+  "RUBY_REVISION", "RUBY_PATCHLEVEL", "RUBY_ENGINE_VERSION",
+  /* this backend's and Crystal's own spellings, including the builtin names
+     the emitter remaps to a Crystal type or to a Sp-prefixed user class. */
+  "NIL", "TRUE", "FALSE", "AUTOLOAD", "TOPLEVEL_BINDING", "STDIN", "STDOUT",
+  "STDERR", "Class", "Kernel", "BasicObject", "Bool", "Bytes", "Char", "Enum",
+  "Number", "Nil", "NoReturn", "Pointer", "Reference", "Slice", "Tuple",
+  "NamedTuple", "Value", "Box", "SpStr", "SpValue", "SpBox", NULL };
+
+/* A bare read of `n` that Ruby would answer with NameError: no program class or
+   constant holds the name, nothing could define one at run time, and it is not
+   a name the emitter itself spells or the prelude defines. */
+static int cr_const_never_resolved(CrGen *g, const char *n) {
+  if (!n || !n[0]) return 0;
+  const char *leaf = n[0] == ':' && n[1] == ':' ? n + 2 : n;
+  if (!(leaf[0] >= 'A' && leaf[0] <= 'Z')) return 0;
+  for (int i = 0; CR_CONST_OWNED[i]; i++)
+    if (sp_streq(CR_CONST_OWNED[i], leaf)) return 0;
+  if (is_engine_string_const(leaf)) return 0;
+  if (cr_is_builtin_class_name(g, leaf)) return 0;
+  /* A name the analyzer registered as a builtin class or module is one Ruby
+     defines without a require (Monitor, SizedQueue, Warning, ObjectSpace,
+     NotImplementedError, ...), so the read is never a NameError there. */
+  if (comp_class_index(g->c, leaf) >= 0) return 0;
+  if (g->engine_consts.n && nameset_has(&g->engine_consts, leaf)) return 0;
+  if (cr_program_writes_const(g, leaf)) return 0;
+  if (cr_const_dyn_defs(g)) return 0;
+  return 1;
+}
+
+/* Ruby's `raise NameError, "uninitialized constant X"` for the read of `n`,
+   spelled through the gated SpNamedError so `e.class` renders Ruby's name (the
+   same carrier the per-name exception rung emits). `raise` is NoReturn, so the
+   value still fits whatever the read feeds -- including a call on it, which is
+   how Ruby's own rescue path sees `Foo.bar`. */
+static void cr_emit_const_name_error(CrGen *g, Buf *b, const char *n) {
+  const char *leaf = (n[0] == ':' && n[1] == ':') ? n + 2 : n;
+  g->uses_named_error = 1;
+  buf_puts(b, "raise(SpNamedError.new(\"NameError\", \"uninitialized constant ");
+  cr_emit_escaped(b, leaf, strlen(leaf));
   buf_puts(b, "\"))");
 }
 

@@ -28123,3 +28123,47 @@ NoSuchConst`. Hand-patching that one line to
 `const_get` helper `cr_emit_const_missing` already builds — makes
 `test_proc_unknown_tail_raise` build and print **byte-identical to CRuby**
 (`NoMethodError`, `NameError`, `done`), so the NameError raise is its last seam.
+
+### Phase n61 (iteration 28, 2026-11-23): a bare constant read nothing can define is Ruby's `NameError`, not Crystal's compile error (+1 PASS)
+
+Ruby looks a constant up when the READ RUNS; Crystal resolves the same spelling at
+COMPILE time. `h = -> { NoSuchConst }` therefore emits a program Crystal refuses
+with `undefined constant: NoSuchConst`, where Ruby answers
+`NameError: uninitialized constant NoSuchConst` at the moment the block runs. The
+read now emits `raise(SpNamedError.new("NameError", "uninitialized constant X"))`
+— the class and the Ruby-name rendering `uses_named_error` already carries for the
+per-name exception rung, and `raise` is `NoReturn`, so the value still fits whatever
+the read feeds (a probe shows `raise(...).deep(1_i64)` builds and answers Ruby's
+rescue path).
+
+The claim is only safe if NOTHING could define the name, so
+`cr_const_never_resolved` stands down for:
+
+- any constant write ANYWHERE in the program (`cr_program_writes_const`, also the
+  `Owner__NAME` leaf a class-body constant is flattened to), because
+  `f = -> { Late }; Late = 1; f.call` is `1` in Ruby — the write need not precede
+  the read and need not share its scope;
+- any source of a constant the emitter cannot see (`cr_const_dyn_defs`):
+  `const_set`, a `const_missing` hook, `eval`/`*_eval`, and the loader — a
+  `require` leaves NO node in the table (the loader splices the file in), so it is
+  read from `g_nrequired_features`/`g_require_unread`, the registry iteration 44
+  introduced for the same reason;
+- every name Ruby defines and this backend spells: the measured
+  `Object.constants` surface of the corpus's own oracle (over-broad by the default
+  gems that ship with it, which is the safe direction), Math's `PI`/`E` (an
+  `include Math` in a class body puts them in scope, which `includes_math`, a
+  top-level-only fact, cannot see), the analyzer's builtin-class census, and the
+  `Sp*`/remapped spellings the emitter itself emits.
+
+An emission-only sweep of all 9,159 programs with a temporary debug print measured
+the rung: **145 programs claimed before these gates, one after — the target.** Two
+of the 145 were baselined PASSes (`test_const_builtin_mixin_presence` on `PI`,
+`test_flock_nonblock_held` on `SystemCallError`) and both fell out of the claim
+set, which is what the never-claim list is for. `defined?(NoSuch)` and
+`rescue NoSuchExc` keep their existing named refusals, so neither reaches the arm.
+
+Manifest delta exactly one line; the three touched programs re-run as **3 PASS**
+(`test_proc_unknown_tail_raise` BUILDFAIL→PASS, byte-identical to CRuby, the two
+others held). Full gate green (agree=131 refuse=17 diverge=0, inventory 27 rows),
+no regressions; HEAD reads **2,216 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 /
+REFUSED 6,830** for the next run to confirm.
