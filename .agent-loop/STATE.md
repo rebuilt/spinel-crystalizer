@@ -5299,28 +5299,45 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   `step` limit). The FULL backstop is due by 2026-11-28 (last full
   `20261121-030624`).
 
-  **CHOSEN ITEM for the next turn: the proc gate's BIGGEST remaining sub-shape,
-  measured by n79's census -- a proc/lambda block with a PLAIN required-parameter
-  list whose parameter type the emitter cannot map: 326 sites in 181 programs, 32
-  of them SOLE-obstacle** (`/tmp/exp/n80/polyparam_sole.txt`, regenerable with
-  the recipe in the n79 note; the census code itself was deleted). `pty` is a
-  plain `ParametersNode`, `on=/posts=/kw=/rest=/kwrest=/blk=` are all 0, so the
-  refusal is `cr_proc_params`' LAST arm: `cr_map_type(cr_proc_param_ty(...))`
-  fails, i.e. the analyzer left the parameter `TY_POLY`/`TY_UNKNOWN`. Two causes,
-  and the turn must first tell them apart on three programs, because they need
-  different rungs: (a) the `.call` site passes a BOXED value (`SpValue`), so the
-  honest spelling is a boxed parameter the body unboxes -- the parked boxed-value
-  model, the same wall as n78's five exposures; or (b) the literal's `.call` sites
-  genuinely disagree (or there is none), where Ruby binds anything. Discriminate
-  with `cr_proc_param_spell`'s existing alt-gathering loop: print, per failing
-  parameter, `comp_ntype` of each `.call` argument. If (a) wins, the cheapest
-  slice is the one n78's alternative already names -- **the mutable-String handle
-  through a BOXED CONTAINER STORE** and its read direction (a boxed element read
-  handing back the handle it was boxed from; `sp_box(v : SpStr)` exists since
-  iteration 740). Respect the two measured walls: iteration 714 (a hash-literal
-  widening from a foreign `[]=` store buys no PASS and turns three programs into
-  DIFFs -- the stored value needs mutable-String IDENTITY) and iteration 765 (the
-  handle widening through the poly dispatch regressed two PASSes).
+  Status of THIS handoff: the n80 turn landed NO emitter change. HEAD is n79 and
+  the gate is green on it (build, refusal, manifest 2,363 emitted / 6,796 refused,
+  inventory 27 rows, ledger agree=131 refuse=17 diverge=0).
+  **CHOSEN ITEM for the next turn: `Range#overlap?(other)`** -- 4 sole-obstacle
+  programs (`test_range_overlap_array_flatten_depth`, `test_int_float_exact_compare`,
+  `test_range_overlap_empty_boxed`, `test_string_range_overlap_bsearch`), refused
+  today at `src/codegen_crystal.c` ("Crystal 1.21 has no Range overlap predicate").
+  n80 MEASURED this rung and lost it before commit (the environment note in
+  `.agent-loop/BLOCKERS.md`, plus `experiments/2026-11-24-proc-polyparam-discrimination.md`):
+  a `cr_range_overlap` helper inserted just before `cr_emit_call_special` gives
+  Ruby's rule -- read off range.c's `range_overlapping_p` and probed -- both
+  endpoint tests ANDed with the `first == last` case gated on either side excluding
+  its endpoint; the receiver and BOTH bounds evaluated before any compare; `false`
+  for statically incomparable kinds (`(1..5).overlap?("a".."c")`); `TypeError:
+  wrong argument type Integer (expected Range)` for a non-Range argument; `true`
+  for two empty ranges and for beginless/endless pairs; `false` for an empty range
+  against a non-empty one. Measured then: `test_range_overlap_array_flatten_depth`
+  BUILDFAIL->PASS byte-identical to CRuby, manifest delta exactly those 4 programs,
+  no new DIFF, no exposure once the `bsearch` arm was narrowed away (`test_range_bsearch`
+  was an exposure before that). RE-DERIVE it against THIS snapshot's API: `nt_int`
+  takes FOUR args (`nt_int(nt, n, "excluded", 0)`), the mutable String kind is
+  `TY_STRBUF` (this file has no `Sp_Str_Lit` / `Sp_Strbuf`), and it has no
+  `cr_lit_bool`, `cr_lit_int_exact`, `cr_node_is_str_kind`, `cr_call_involves_recv`
+  or `sp_cmp_any` -- so spell the compare operands through `cr_map_type` plus
+  literals, or land the runtime comparator first. `test_int_float_exact_compare`
+  additionally wants `(2.5..7.0).include?(3.5)` and the parked class-value
+  `is_a?(Float)`; `test_range_overlap_empty_boxed` and
+  `test_string_range_overlap_bsearch` want a boxed receiver and `bsearch`'s
+  TypeErrors, so expect them to move to their next seam, not to PASS.
+  The proc `polyparam` bucket the previous handoff named is now MEASURED and
+  PARKED: the cause is (a), boxed `.call` arguments -- 130 of 163 sites with an
+  argument pass `poly_array` / `poly` / `poly_poly_hash` / `proc` / `nil` / `io` /
+  `range`, and 241 of 352 sites have NO `.call` argument at all (`&pr`, the parked
+  Proc VALUE model). `CR_POLY_LOCALS` is 0, so a `Proc(SpValue)` spelling needs the
+  boxed-body dispatch: the same wall as n78's five exposures. Do not re-attempt it
+  alone. The poly/unknown-IVAR bucket measured the same way (171 sole programs:
+  206 `poly` with unsafe reads, 121 `poly_array`, 51 `poly_poly_hash`, 21
+  `int_array_array`), and 47 of the 171 are refused ONLY by a poly-element
+  container -- also the parked boxed-container model.
   NAMED ALTERNATIVES, in cost order.
   1. `pr.class` on a Proc (Ruby's `Proc` name) and `pr.source_location`: one arm
      each IF the value already exists -- both need the literal's bound value, so

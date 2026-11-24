@@ -65,21 +65,44 @@ Nothing here is a bounded rung either.
 of which 2,152 have exactly one first-obstacle line. Largest buckets:
 immutable-`String` mutation 129, `Array#pack` 40, `IO#external_encoding` 36,
 `Struct` constant 24, `String#b` 9, `method 'min'` 9, the exception-catch
-spellings 9 + 8 + 8, `Thread`/`Fiber`/`Queue` 32. The only coherent small family among the
-non-parked buckets was `Range#overlap?` (4 sole programs), and that is what this
-turn landed (see the phase-n80 entry in `docs/internals/crystal-backend.md`):
-`cr_range_overlap` gives Ruby's answer for a definite-Range receiver with a
-definite-Range argument (Ruby's own rule, read off `range.c:range_overlapping_p`
-and confirmed by a CRuby probe — `true` for both empty, `false` for an empty
-beginless end, `false` for a string range whose bounds are not `String#<=>`
-comparable, `TypeError: wrong argument type Integer (expected Range)` for a
-non-Range argument, all three bounds evaluated before the check). It turns
-`test_range_overlap_array_flatten_depth` BUILDFAIL→PASS; the other three programs
-move to their next seam (`test_int_float_exact_compare` also needs a
-`(2.5..7.0).include?(3.5)` arm and the parked class-value `is_a?(Float)`, the two
-others a boxed receiver and `bsearch`'s TypeErrors), so the turn is +1 PASS with
-no new DIFF and no exposure — the census first measured `test_range_bsearch` as
-an exposure and that arm was narrowed away before landing.
+The only coherent small family among the
+non-parked buckets was `Range#overlap?` (4 sole programs). It was built and
+measured during this turn but it is NOT in the committed tree: the working tree
+was reset to the committed emitter snapshot part-way through (see the
+environment note below), which discarded the uncommitted emitter change together
+with the earlier iteration's uncommitted files, and this snapshot's emitter API
+differs enough that the validated patch does not compile here. `Range//overlap?`
+therefore stays a NAMED REFUSAL at this HEAD and no PASS count moves.
+
+What was measured, and what the next turn needs to re-derive it (also named in
+`STATE.md`'s `## NEXT`): Ruby's rule, read off `range.c:range_overlapping_p` and
+confirmed by a CRuby probe -- `true` for two empty ranges, `false` for an empty
+range against a non-empty one, `false` for a string range whose bounds are not
+`String#<=>` comparable (`(1..5).overlap?("a".."c")`), `TypeError: wrong argument
+type Integer (expected Range)` for a non-Range argument, all three bounds
+evaluated before any compare, and the `first == last` case gated on either side
+excluding its endpoint. Measured against that tree: manifest delta exactly the 4
+overlap programs, `test_range_overlap_array_flatten_depth` byte-identical to
+CRuby, the other three moving to their next seam (`test_int_float_exact_compare`
+also needs `(2.5..7.0).include?(3.5)` and the parked class-value `is_a?(Float)`;
+`test_range_overlap_empty_boxed` and `test_string_range_overlap_bsearch` a boxed
+receiver and `bsearch`'s TypeErrors), no new DIFF; `test_range_bsearch` appeared
+as an exposure in the first draft and the arm was narrowed until it did not.
+This snapshot's API: `nt_int(nt, n, key, dflt)` takes four arguments, the mutable
+String kind is `TY_STRBUF` (no `Sp_Str_Lit`/`Sp_Strbuf`), and there is no
+`cr_lit_bool`, `cr_lit_int_exact`, `cr_node_is_str_kind`, `cr_call_involves_recv`
+or `sp_cmp_any` -- the compare operands must be spelled through `cr_map_type` and
+literals, or with a runtime comparator landed first.
+
+## Environment note
+
+`src/codegen_crystal.c`, `test/proc_inline_call_literal.rb` and
+`test/proc_inline_call_hash_binding.rb` were present-but-uncommitted in the tree
+this turn started from (the previous iteration's work); mid-turn the tree
+presented the committed snapshot instead, and a `git checkout --` of the emitter
+- which then legitimately meant "drop my census traces" - discarded that work
+with them. Recorded so no future turn trusts an uncommitted tree state: verify
+what HEAD actually contains before crediting or reverting anything.
 
 ## Conclusion
 
