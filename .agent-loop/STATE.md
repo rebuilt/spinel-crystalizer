@@ -2,6 +2,34 @@
 
 claim: pass=2226 diff=27 exitdiff=2 buildfail=83 refused=6821 measured=20261124-052001
 
+Last updated: 2026-11-24 (**iteration 45 -- phase n77, an ENV store ANSWERS its
+argument and carries the mutable-String handle through the binding (+1 PASS, 0
+regressions, gate green: agree=131 refuse=17 diverge=0, inventory 27 rows, manifest
+ok for 9,159 at 2,349 emitted / 6,810 refused). `test/env_store_key_operand` binds
+`r = ENV.store(val, val)` over `val = +"k"` and then appends to `r`. The `## NEXT`
+note that blamed `sp_hash_store_any(ENV, ...)`'s key kind was STALE: the program
+refused on `store` (Crystal's `ENV` has no `store` at all) and `[]=` was already
+its own route. Both spellings now emit the gated `sp_env_store(key, value)`, which
+converts key and value with `sp_env_str` -- CRuby measured: the store ANSWERS its
+argument object (`r.equal?(v) #=> true`) while `ENV[k]` READS a converted copy, so
+the handle belongs to the binding and never to the environment -- keeps Ruby's
+delete-on-nil arm and Ruby's `no implicit conversion of X into String` (through
+`SpNamedError`), and answers the value; `cr_value_is_spstr` gained the
+`store`-at-a-hash-receiver arm beside the existing `[]=` one. `sp_hash_store_any(ENV,
+...)` stays the spelling when the value cannot hold the handle
+(`cr_value_or_scan_is_spstr`), so the two baselined ENV PASSes keep their exact
+emission; `store` is claimed unconditionally because the old form could not compile.
+The pre-emission SCAN was deliberately NOT widened (it decides every `String#dup`
+and mutator route program-wide, a whole-corpus risk for no gain here). ENV reads and
+`ENV.delete` keys gained the same `sp_env_str` conversion (`cr_env_key_needs_conv`);
+a read is never claimed as the buffer because Ruby hands out a copy (measured).
+Manifest delta EXACTLY one row, the target; 4 ENV-store programs + 12 mutable-String
+and ENV canaries give PASS 12 / REFUSED 4, the target the only status move and
+byte-identical to CRuby. HEAD reads **2,236 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL
+84 / REFUSED 6,810** (the claim line stays at the measured `20261124-052001` until
+the driver's next run). `experiments/2026-11-24-env-store-answer-argument.md` records
+the probes and the three sibling seams still refused.)
+
 Last updated: 2026-11-24 (**iteration 42 -- phase n75, `split` on a `String |
 SpStr` RECEIVER: the exposure phase n74 recorded, closed as an EMITTER gate, not a
 prelude change (+1 PASS, 0 regressions, gate green: agree=131 refuse=17 diverge=0,
@@ -5198,69 +5226,69 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: LANDED -- **iteration 44 (phase n76) committed: a String the callee
-  BUILDS inside its own expression is the caller's mutable buffer when the caller
-  mutates the local it is bound to (+2 REFUSED->PASS, 0 regressions)** --
-  `cr_call_owned_str`/`cr_tail_owned_str` classify every spelling of the answer
-  and the binding emits `__spoN = <call>` then
-  `<local> = __spoN.is_a?(SpStr) ? __spoN : SpStr.new(__spoN)`; measurement in the
-  top block and `.agent-loop/experiments/2026-11-24-owned-string-call-binding.md`.
-  HEAD expects **PASS 2,235 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED
-  6,811**, the `claim:` line still naming the measured `20261124-052001` at 2,226
+  Status: LANDED -- **iteration 45 (phase n77) committed: a call whose answer IS
+  its argument (Ruby's `ENV.store(k, v)` / `ENV[k] = v`) carries that argument's
+  mutable-String handle to the binding (+1 REFUSED->PASS, 0 regressions)** --
+  both ENV store spellings now emit the gated `sp_env_store(key, value)`, which
+  converts key and value with `sp_env_str` (Crystal's `ENV` takes only a
+  `String`), keeps Ruby's delete-on-nil arm and Ruby's `no implicit conversion
+  of X into String`, and ANSWERS the value; `cr_value_is_spstr` gained the
+  `store`-at-a-hash-receiver arm beside the existing `[]=` one, and `sp_hash_store_any(ENV, ...)`
+  stays the spelling when the value cannot hold the handle. Measurement in the
+  top block and `.agent-loop/experiments/2026-11-24-env-store-answer-argument.md`.
+  HEAD expects **PASS 2,236 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED
+  6,810**, the `claim:` line still naming the measured `20261124-052001` at 2,226
   until the driver's next run (`crystal_status.sh --check` compares the claim with
   THAT ledger, so do not move it to expect the new count). The next adoption
   therefore needs a run measured AFTER this commit; it must carry n73's +3,
-  n74's +3, n75's +1 and n76's +2, and the one recorded exposure still open --
-  `test_scan_subject_yield_in_block` (n73: its block append is right, but it
-  pushes the yielded handle into an analyzer-typed `Array(String)`, the parked
+  n74's +3, n75's +1, n76's +2 and n77's +1, and the one recorded exposure still
+  open -- `test_scan_subject_yield_in_block` (n73: its block append is right, but
+  it pushes the yielded handle into an analyzer-typed `Array(String)`, the parked
   container-widening seam). The FULL backstop is due by 2026-11-28 (last full
   `20261121-030624`).
 
-  **CHOSEN ITEM for the next turn: a call whose answer IS its ARGUMENT carries
-  that argument's mutable-String-ness to the binding.** Three REFUSED programs sit
-  at exactly ONE `spinel:` line each, all `<<` on the answer of an ENV store
-  (re-verified at this HEAD with `SPINEL_CRYSTAL_WHYS=1`):
-  `env_store_boxed_result.rb:12`, `env_store_key_operand.rb:11`,
-  `env_store_masgn_result.rb:10` -- each is `result = ENV.store(k, v)` or
-  `result = (ENV[k] = v)` and then `result << "!"`, with `p v, result, ENV[k]`
-  after it. (The stale note that these were blocked by the `sp_hash_store_any(ENV,
-  ...)` key kind is WRONG: that seam is closed, the `<<` is the only obstacle.)
-  MEASURED ORACLE (this host's ruby, see the probe in
-  `experiments/2026-11-24-owned-string-call-binding.md`'s follow-up note
-  /tmp/envprobe.rb):
-    v = +"ab"; r = ENV.store("P1", v); r.equal?(v)  #=> true
-    r << "!";  p v, r, ENV["P1"]                    #=> "ab!", "ab!", "ab"
-  -- Ruby's store ANSWERS ITS ARGUMENT OBJECT (so `v` grows with the append) while
-  `ENV[k]` READS a fresh copy the append does not reach. So this is NOT n76's
-  "owned" fact -- n76's arm correctly refuses it -- it is an ALIAS fact: the local
-  must bind what the argument binds. Cheapest shape: `cr_value_is_spstr` /
-  `cr_scan_is_spstr` answer for a `store`/`[]=` call on ENV by looking through to
-  ARGUMENT 1, and the emission then keeps the handle through the binding (a plain
-  `result = v`, no copy). Sites to read: the ENV store arm (`sp_streq(name,
-  "store") && argc == 2`, codegen_crystal.c:38682) and the `[]=`/`store` scans at
-  2667, 2729, 2754, 3841, 50276 -- some already treat the store as a mutation of
-  `v`'s holder, so `v` is marked; the missing half is the ANSWER. The same fact
-  serves `Hash#store`, `tap`, and an `x << y` chain. Do NOT claim `ENV[k]` READS as
-  the buffer: Ruby hands out a copy (measured). Standing loop: WHYS, hand-patch
-  the emitted `.cr`, `crystal build --release`, `diff -u` against CRuby BEFORE
-  touching the emitter; require the manifest delta to name only what you meant;
-  re-run a targeted subset with 0 PASS regressions (n76 ran the 8 changed programs
-  plus 11 canaries -- the manifest delta IS the complete set of programs that can
-  move, so a small subset is enough evidence when the delta is small).
+  **CHOSEN ITEM for the next turn: a method whose CONDITIONAL tail reads a
+  mutable-String slot answers the HANDLE.** Two ENV-store siblings and the
+  `fresh_return_cycle_*` trio are all of this one fact, re-verified at this HEAD
+  with `SPINEL_CRYSTAL_WHYS=1` (one `spinel:` line each, all `<<` on a String the
+  callee hands back -- n77 closed the ENV store itself, so what is left is the
+  value's marking):
+    * `env_store_masgn_result.rb:10` -- `text = pick(ARGV.size + 1, "c" * 2)`
+      with `def pick(n, s); n == 1 ? s : "other"; end` over `b = +"b"`: the taken
+      arm's value IS the caller's buffer, so `text` has to keep the handle; today
+      the local is the union `String | Int64` (the OTHER `pick` call answers an
+      Integer) and `text << "!"` is refused.
+    * `env_store_boxed_result.rb:12` -- the same `pick` reached as
+      `objects[0].value`: n76's `cr_call_owned_str` needs
+      `cr_value_is_spstr`/`cr_call_returns_spstr_ivar` to answer through a
+      zero-argument READER on a mixed-literal element, which is the parked
+      union-member family -- so check FIRST whether the conditional-tail marking
+      alone moves it, before chasing the cast.
+    * `env_store_or_write_result.rb:9` (twice) -- the same callee shape plus
+      `LocalVariableOrWriteNode` (`r ||= ENV.store(k, v)`), a second rung; expect
+      that one to stay refused.
+    * `fresh_return_cycle_ivar_exit`, `_param_exit`, `_param_exit_reversed` --
+      `r = items.map { |x| x.inspect }` and `e = r.first`, where the class
+      defines `def inspect = @nx ? @nx.inspect : @label` and the leaf's `@label`
+      IS the caller's `+"leaf"` buffer, so `e << "."` must be visible through
+      `lab`, `leaf.label` AND `r` at once.
+  Sites to read: `cr_call_returns_spstr_ivar` (covers an attr_reader and a
+  hand-written single-ivar body, NOT a conditional tail), `cr_flow_may_spstr`
+  (already answers the conditional for a LOCAL write), n76's `cr_tail_owned_str`
+  (the sibling classifier -- here it must answer "may be the handle", not "is
+  owned"), and `cr_call_may_spstr_value` (the mutator-dispatch gate that already
+  consults all three). The answer's type is the UNION `String | SpStr`, so every
+  consumer that mutates it needs the gates n72-n74 built; the risk is the ~115
+  `map`-over-user-object programs n73 measured, so the gate is "the callee's tail
+  CONDITIONALLY reads a slot the program marks mutable" and an unmarked callee's
+  emission must not change by one byte.
+  Standing loop: WHYS, hand-patch the emitted `.cr`, `crystal build --release`,
+  `diff -u` against CRuby BEFORE touching the emitter; require the manifest delta
+  to name only what you meant; re-run a targeted subset with 0 PASS regressions
+  (n77's delta was exactly ONE program, so a small subset is enough evidence when
+  the delta is small).
   NAMED ALTERNATIVES, in cost order.
-  1. The `fresh_return_cycle_*` trio (`_ivar_exit`, `_param_exit`,
-     `_param_exit_reversed`): `r = items.map { |x| x.inspect }` then
-     `r.each { |e| $all << e; e << "." }`, where the class defines
-     `def inspect = @nx ? @nx.inspect : @label` -- the leaf's `@label` IS the
-     caller's `+"leaf"` buffer, so `e << "."` must be visible through `lab`,
-     `leaf.label` AND `r`. Needs the OTHER arm of n76's question: a call whose
-     tail CONDITIONALLY reads a mutable-String ivar answers the HANDLE, so the
-     slot is the union `String | SpStr`. `cr_call_returns_spstr_ivar` covers an
-     attr_reader and a hand-written single-ivar body but not a conditional tail;
-     `cr_flow_may_spstr` already answers the conditional for a local write, and
-     n76's `cr_tail_owned_str` is the sibling classifier to widen (it must answer
-     "may be the handle", not "is owned", for this shape).
-  2. The rest of the `<<` bucket is a LONG TAIL of one-program shapes (40
+  1. The rest of the `<<` bucket is a LONG TAIL of one-program shapes (40
      sole-obstacle at n74's census; the list is regenerable -- see the caution
      below), grouped by what each needs: a Struct-member or boxed reader whose
      answer is appended to (`string_boxed_reader_mutation`,
@@ -5280,7 +5308,7 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
      `share_builtin_const_path`); and a chain rooted at a VALUE -- `X.dup << "y"`
      -- where `dup` of an immutable String is not an `SpStr` buffer
      (`test_string_dup_chain_shared_handle`, `test_string_mutator_chain_identity`).
-  3. OTHER BUCKETS (`experiments/2026-11-24-frontier-n73.md` has the histogram):
+  2. OTHER BUCKETS (`experiments/2026-11-24-frontier-n73.md` has the histogram):
      the `method 'X' is not in the Crystal subset` catch-all is 483 sole-obstacle
      but name-keyed -- a per-name census is the cheap next step, no fix sized;
      pattern matching 79 (a representation rung, unsized); `Hash.new(default)` in

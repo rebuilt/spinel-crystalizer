@@ -28874,3 +28874,44 @@ reads **2,235 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED 6,811** for
 the next run to confirm. `.agent-loop/experiments/2026-11-24-owned-string-call-binding.md`
 records the hand-patch that decided H2 over H1, the `CR_DBG_OWN` census, and the
 reverted prelude-wrap and tuple-read arms.
+
+### Phase n77 (iteration 45, 2026-11-24): an ENV store answers its argument, handle included (+1 PASS)
+
+`test/env_store_key_operand` binds `r = ENV.store(val, val)` over `val = +"k"`
+and then appends to `r`, so the binding has to keep the mutable-String handle —
+and Ruby's `ENV.store` (like `Hash#store`) answers the VALUE object, which is
+exactly the "a call whose answer is its argument" shape the previous phases built
+the marking for. The `## NEXT` note blamed the `sp_hash_store_any(ENV, …)` key
+kind; that was stale: the program refused on `store` (Crystal's `ENV` has no
+`store` at all) and the `[]=` route was already its own line. Both spellings now
+go through the gated `sp_env_store(key, value)`, which converts key and value
+with `sp_env_str` — Ruby converts an ENV key and value, and stores a converted
+COPY, so `ENV[k]` answers `"k!"` after `r << "!"` while `val` stays `"k"`: the
+handle belongs to the binding, never to the environment — keeps Ruby's
+delete-on-nil arm, and raises Ruby's `no implicit conversion of X into String`
+through `SpNamedError`, and **answers the value** so the marking
+(`cr_value_is_spstr`'s new `store`-at-a-hash-receiver arm, beside the existing
+`[]=` arm) carries the handle to `r`. `sp_hash_store_any(ENV, …)` stays the
+spelling when the value cannot hold the handle — `cr_value_or_scan_is_spstr`
+gates the route — so the two baselined ENV PASSes keep their exact emission;
+`store` is claimed unconditionally because the old spelling could not compile.
+The pre-emission *scan* was deliberately not widened (it decides every
+`String#dup` and mutator route in a program, so it is a whole-corpus risk for no
+gain here). ENV reads and `ENV.delete` keys gained the same `sp_env_str`
+conversion (`cr_env_key_needs_conv`) since Crystal's `ENV` takes only a
+`String`; a read is never claimed as the buffer, because Ruby answers a fresh
+copy.
+
+1 REFUSED→PASS (`env_store_key_operand`, byte-identical to CRuby through
+`crystal build --release`), 0 regressions, no new DIFF; `env_store_boxed_result`
+(a reader call on a mixed-literal element — the parked union-member family),
+`env_store_masgn_result` (a callee whose CONDITIONAL tail answers the handle) and
+`env_store_or_write_result` (that plus `LocalVariableOrWriteNode`) keep their
+named refusals. Manifest delta is EXACTLY one row, the target; the four ENV-store
+programs beside twelve mutable-String/ENV canaries give PASS 12 / REFUSED 4 with
+the target the only status move. Gate green (agree=131 refuse=17 diverge=0,
+inventory 27 rows, manifest ok for 9,159 at 2,349 emitted / 6,810 refused); HEAD
+reads **2,236 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED 6,810** for
+the next run to confirm. `.agent-loop/experiments/2026-11-24-env-store-answer-argument.md`
+records the CRuby/Crystal probes (`r.equal?(v)`, the delete and TypeError arms),
+the hand-patch that preceded the emitter change, and the three sibling seams.

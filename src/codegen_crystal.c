@@ -682,6 +682,9 @@ typedef struct {
                            `.next`ed) went through sp_step1_i/sp_step2_i. */
   int uses_rat_step;    /* a `step` on the emitted Rational walked sp_rat_step,
                            the materialized sequence of exact values. */
+  int uses_env_store;   /* an ENV store went through sp_env_store, which keeps
+                           Ruby's answer (the VALUE object) and its copy of the
+                           string; appended only then. */
   int uses_key_error_key; /* a one-argument Hash#fetch was emitted through
                              sp_hash_fetch, which carries Ruby's KeyError#key;
                              the KeyError reopen is appended only then. */
@@ -3321,6 +3324,19 @@ static int cr_value_is_spstr(CrGen *g, int id) {
         if (sav && sac == 2 && sp_streq(nm, "[]="))
           return cr_value_is_spstr(g, sav[1]);
       }
+    }
+
+    /* Ruby's store -- `ENV.store(k, v)`, `h.store(k, v)` -- ANSWERS THE VALUE
+       OBJECT it was given, so the answer keeps the argument's mutable handle:
+       `r = ENV.store(k, s); r << "!"` appends to `s` itself (while ENV[k] reads
+       the copy the store made). A program's own `store` may answer anything, so
+       only ENV and a hash receiver are claimed. */
+    if (nm && sp_streq(nm, "store") && recv >= 0 &&
+        (ty_is_hash(comp_ntype(g->c, recv)) ||
+         (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+          sp_streq(nt_str(g->nt, recv, "name"), "ENV")))) {
+      int sac = 0; const int *sav = call_args(g->nt, id, &sac);
+      if (sav && sac == 2) return cr_value_is_spstr(g, sav[1]);
     }
 
     /* A Struct member read: the synthesized reader answers the member slot, so
@@ -27894,6 +27910,19 @@ static int cr_fold_nil_at_definite_param(CrGen *g, int id) {
   return blocked;
 }
 
+/* The `ENV` constant as a call receiver. Ruby's ENV store answers the VALUE
+   object it was given (`r = ENV.store(k, v); r << "!"` grows `v` and every other
+   name of it, while `ENV[k]` reads the copy the store made); Crystal's ENV
+   answers its own copy, accepts only a String -- Ruby's mutable String is the
+   SpStr buffer here -- and defines no `store` at all. Both spellings therefore
+   go through sp_env_store, which keeps Ruby's nil arm (the entry is deleted) and
+   Ruby's TypeError for a value the string conversion refuses. */
+static int cr_recv_is_env_const(CrGen *g, int recv) {
+  const char *n = recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode
+                      ? nt_str(g->nt, recv, "name") : NULL;
+  return n && sp_streq(n, "ENV");
+}
+
 static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
 
   int id = c->id; const char *name = c->name; int recv = c->recv;
@@ -28630,6 +28659,11 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     int str_key = !box_key && argc == 1 &&
                   cr_str_keyed_hash(comp_ntype(g->c, recv)) &&
                   cr_value_is_spstr(g, argv[0]);
+    /* ENV is the other String-keyed reader: Crystal's `ENV.[]?` declares a
+       String key, and Ruby converts the key there too, so the handle is
+       converted rather than passed. */
+    int env_key = !box_key && argc == 1 && cr_recv_is_env_const(g, recv) &&
+                  cr_value_or_scan_is_spstr(g, argv[0]);
     /* A key that MAY be a mutable SpStr (`attr_reader :name` over a
        mutable-string ivar, typed String but emitted String | SpStr) on a hash
        whose emitted keys are Strings: Crystal's untyped `Hash#[]?` hashes the
@@ -28691,6 +28725,12 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, "sp_box(");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")");
+    } else if (env_key) {
+      /* Ruby converts ENV's key, so the mutable-String handle is passed as its
+         content; Crystal's `ENV.[]?` declares a String key. */
+      buf_puts(b, "(sp_env_str(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "))");
     } else if (str_key) {
       buf_puts(b, "(");
       cr_emit_expr(g, argv[0], b);
@@ -28758,6 +28798,22 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       "a Hash store whose key or value kind differs from the receiver's typed "
       "Hash (Ruby widens the hash; Crystal's Hash(K, V) rejects the pair)");
     buf_puts(b, "nil");
+    return 1;
+  }
+
+  /* An ENV store whose value may hold the mutable-String handle: Crystal's
+     `ENV.[]=` takes only a String and answers its own copy, where Ruby answers
+     the object it was given. The helper does the conversion and keeps Ruby's
+     answer; the value is bound once in Ruby's order (key first, then value). */
+  if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 && block < 0 &&
+      cr_recv_is_env_const(g, recv) && cr_value_or_scan_is_spstr(g, argv[1])) {
+    g->uses_env_store = 1;
+    g->uses_named_error = 1;
+    buf_puts(b, "sp_env_store(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
     return 1;
   }
 
@@ -38676,6 +38732,37 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_printf(b, ".%s((", name);
     cr_emit_expr(g, argv[0], b);
     buf_printf(b, ").%s.to_i)", sp_streq(name, "upto") ? "floor" : "ceil");
+    return 1;
+  }
+
+  /* Ruby's ENV store copies the string it is given and ANSWERS THE OBJECT IT
+     WAS GIVEN: `r = ENV.store(k, v); r << "!"` grows `v` and every other name of
+     it, while `ENV[k]` reads the copy the store made. Crystal's ENV takes only a
+     String (Ruby's mutable String is the SpStr buffer here), answers its own
+     copy, and defines no `store` at all, so the call goes through sp_env_store,
+     which keeps Ruby's nil arm (the entry is deleted) and Ruby's TypeError for a
+     value the string conversion refuses. */
+  if (block < 0 && argc == 2 && sp_streq(name, "store") &&
+      cr_recv_is_env_const(g, recv)) {
+    g->uses_env_store = 1;
+    g->uses_named_error = 1;
+    buf_puts(b, "sp_env_store(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
+  /* ENV.delete converts its key like every other ENV access, and Crystal's
+     `ENV.delete` declares a String. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "delete") &&
+      cr_recv_is_env_const(g, recv) && cr_value_or_scan_is_spstr(g, argv[0])) {
+    g->uses_env_store = 1;
+    g->uses_named_error = 1;
+    buf_puts(b, "ENV.delete(sp_env_str(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, "))");
     return 1;
   }
 
@@ -55030,6 +55117,28 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  end\n"
       "end\n\n");
   }
+
+  /* Ruby's ENV store copies the string it is given and ANSWERS THE OBJECT IT
+     WAS GIVEN, so a later mutation of the value shows through every other name
+     of it and NOT through ENV[key]. Crystal's ENV takes only a String (Ruby's
+     mutable String is the SpStr buffer here), answers its own copy, and defines
+     no `store`; a nil value deletes the entry, as Ruby's does, and anything else
+     the string conversion refuses raises Ruby's TypeError. Appended only when
+     used. */
+  if (g.uses_env_store) buf_puts(&b,
+    "def sp_env_store(key, value)\n"
+    "  ENV[sp_env_str(key)] = value.nil? ? nil : sp_env_str(value)\n"
+    "  value\n"
+    "end\n"
+    "\n"
+    "def sp_env_str(v) : String\n"
+    "  case vv = v\n"
+    "  when String then vv\n"
+    "  when SpStr then vv.to_s\n"
+    "  else raise SpNamedError.new(\"TypeError\", \"no implicit conversion of \" +\n"
+    "    \"#{sp_ruby_class_name(v)} into String\")\n"
+    "  end\n"
+    "end\n\n");
 
   /* Ruby's Hash#fetch(key, default) for a key a typed Crystal Hash rejects at
      compile time (nil, or another kind): the present key answers its value and
