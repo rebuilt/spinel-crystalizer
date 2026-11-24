@@ -28262,3 +28262,54 @@ HEAD unchanged at **2,217 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED
 6,830**, 0 regressions, full gate green after the revert (agree=131 refuse=17
 diverge=0, manifest ok, inventory 27 rows). Detail:
 `.agent-loop/experiments/2026-11-23-gap-local-pad-write.md`.
+
+### Phase n65 (iteration 32, 2026-11-23): Ruby's `ZeroDivisionError` for integer `/` and `%`, and Ruby's `NoMethodError` for a nil Array element at an arithmetic operand (+1 PASS)
+
+Ruby's integer `/` and `%` raise `ZeroDivisionError: divided by 0`; Crystal's
+`//` and `%` raise the same class (the emitter's shim already renders it as
+Ruby's name) with its own `Division by 0` text. The values need no change --
+Crystal's `//` and `%` follow Ruby's FLOOR rule (probed: `-7 // 3` is `-3`,
+`-7 % 3` is `2`, `-7 % -3` is `-1`) -- so the gated `sp_int_div`/`sp_int_mod`
+helpers add only the message. They are UNRESTRICTED defs, which Crystal
+instantiates per call signature (probed: `Int64/Int64` answers `Int64`,
+`Int32/Int32` answers `Int32`), so the result keeps the inline expression's own
+type; an inline ternary would union the raise's type into it.
+`cr_emit_binop_call` claims the pair when both operands are Integer (the
+analyzer's kind, or the two-level literal read whose emitted element is one), the
+operator is not a program method, and the divisor is not a literal known to be
+non-zero -- which keeps the blast radius at 12 of 9,159 programs.
+
+The gap model's read half, same item: a `[]` read of an array the nil-gap
+widening carries is Ruby's `nil` at a hole or past the end, and at an arithmetic
+operand Ruby reads the element, evaluates the operand, and only then dispatches,
+so nil answers `NoMethodError: undefined method '+' for nil` while Crystal
+refuses to compile `Int64 | Nil # +` at all. `sp_nilint_op(<read>?, <operand>,
+"op")` answers both, and Crystal's left-to-right argument order is exactly
+Ruby's "the operand raises first" -- the rule `test_int_elem_operand_order`
+exists to check (`a[1] + j % z` with `z = 0` gives ZeroDivisionError, `a[1] +
+j % 3` gives NoMethodError). Its `/` and `%` arms delegate to the new helpers so
+the nil test lands before the zero-divisor check. `cr_gap_read_ok` admits that
+consumption form, which is what the widening was refusing, and because the read
+walk runs INSIDE `cr_scan_gap_arrays` -- before the `gap_arrays` pin exists -- it
+asks `cr_recv_gap_candidate` (one write, an array-literal value, a store past
+that length) beside the pinned question. The operator arm sits BEFORE the
+ZeroDivisionError arm on purpose: `a[1] / z` is NoMethodError, not
+ZeroDivisionError.
+
+Two prelude bookkeeping rules the gates need, both found by regressing baselined
+PASSes in the first subset run: a program that emits `sp_nilint_op` also emits
+`sp_int_div`/`sp_int_mod` (its body names both -- `undefined method 'sp_int_div'
+for top-level` was `test_nested_while_shared_header` and
+`test_nil_free_method_version`), and it declares Ruby's `NoMethodError` and
+`TypeError`, classes Crystal 1.21 defines and a helper-only program never asked
+for.
+
+Manifest delta 13 rows (the target plus those 12, all of them baselined PASS);
+the 13 re-run as **13 PASS** -- 12 held, `test_int_elem_operand_order`
+REFUSED→PASS byte-identical to CRuby on all six lines -- and the 18-program
+gap/String-handle canary set holds (its one BUILDFAIL,
+`test_embedded_nul_promoted_handle`, is its baseline row, the parked `Packed`
+rename). Full gate green (agree=131 refuse=17 diverge=0, manifest ok for 9,159,
+inventory 27 rows), 0 regressions; HEAD reads **2,218 PASS / DIFF 27 / EXITDIFF 2
+/ BUILDFAIL 83 / REFUSED 6,829** for the next run to confirm. Detail:
+`.agent-loop/experiments/2026-11-23-int-zero-div-nil-operand.md`.

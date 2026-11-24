@@ -2,26 +2,31 @@
 
 claim: pass=2214 diff=27 exitdiff=2 buildfail=86 refused=6830 measured=20261123-135349
 
-Last updated: 2026-11-23 (**iteration 31 -- the nil-extension gap rung's LOCAL
-pad-WRITE half, BUILT and MEASURED and REVERTED: no source change, 0
-regressions, full gate green (agree=131 refuse=17 diverge=0, manifest ok for
-9,159, inventory 27 rows).  A local twin of the parameter read-walk
-`cr_gap_param_read_ok` plus an emit-side `[]?`/`.not_nil!` for a read of a
-widened local leaves the 45-program gap/pin subset byte-for-byte identical (33
-PASS / 2 DIFF / 10 REFUSED), and its 4-program manifest delta costs two
-baselined PASSes -- `sp_arr_gap_store`'s `Int32` index against a widened `[] of
-Int64?`, and `Array(Array(Int64)?)` refusing `alphas << [n]`, i.e. a CONTAINER
-element type cannot carry Ruby's gap nil -- while `test_int_elem_operand_order`
-turns its honest named refusal into a DIFF because `.not_nil!` raises
-`NilAssertionError` where CRuby raises `NoMethodError: undefined method '+' for
-nil`.  `test_loop_bounded_index_read` moves (both pad-WRITE sections become
-byte-faithful) and stops at `late[r]`, the READ half.  The measurement is worth
-a hand-patch that reaches CRuby on 5 of 6 lines: `sp_nilint_op(<read>?, <other>,
-"op")` at an arithmetic operand plus Ruby's `divided by 0` for integer `/` and
-`%` -- that pair is the next turn's item, with the frozen-container rung as its
-alternate.  HEAD reads **PASS 2,217 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 /
-REFUSED 6,830 expected**; the claim line stays at the measured run
-`20261123-135349`.  See experiments/2026-11-23-gap-local-pad-write.md**).
+Last updated: 2026-11-23 (**iteration 32 -- Ruby's `ZeroDivisionError` for
+integer `/`/`%` and Ruby's `NoMethodError` for a nil Array element at an
+arithmetic operand, LANDED as phase n65: +1 PASS, 0 regressions, full gate green
+(agree=131 refuse=17 diverge=0, manifest ok for 9,159, inventory 27 rows).  The
+gated `sp_int_div`/`sp_int_mod` carry Ruby's `divided by 0` text (Crystal's `//`
+and `%` already answer Ruby's FLOOR values, and an UNRESTRICTED def is
+instantiated per call signature so the result keeps the inline expression's own
+type -- an inline ternary would not), claimed for an Integer pair whose divisor
+is not a literal known to be non-zero; and `sp_nilint_op(<read>?, <operand>,
+"op")` stands at an arithmetic operand whose receiver is a gap-widened `[]` read
+(its `/` and `%` arms delegate, so the nil test precedes the zero-divisor check,
+and Crystal's argument order is Ruby's "the operand raises first").
+`cr_gap_read_ok` admits that consumption form -- which is what the gap widening
+was refusing -- and since the read walk runs INSIDE `cr_scan_gap_arrays`, before
+the pin exists, the receiver question also goes to a new `cr_recv_gap_candidate`.
+Manifest delta 13 rows of 9,159 (the target plus 12 baselined PASSes piece 1
+moved); the 13 re-run as 13 PASS and the 18-program gap/String canary set holds.
+Two traps: emitting `sp_nilint_op` must emit BOTH integer helpers (its body names
+both -- the first subset run regressed `test_nested_while_shared_header` and
+`test_nil_free_method_version`) and must declare Ruby's `NoMethodError`/
+`TypeError`, and `cr_recv_gap_array` cannot answer inside its own scan.
+`test_int_elem_operand_order` REFUSED→PASS, byte-identical on all six lines.
+HEAD reads **PASS 2,218 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,829
+expected**; the claim line stays at the measured run `20261123-135349`.  See
+experiments/2026-11-23-int-zero-div-nil-operand.md**).
 
 Previous entry: 2026-11-23 (**iteration 30 -- RE-SURVEY, then the exception-catch
 rung measured a SIXTH time and REVERTED: no source change, 0 regressions, full
@@ -5013,79 +5018,81 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: IDLE -- **iteration 31 (2026-11-23) landed the nil-extension READ
-  rung's LOCAL pad-WRITE half and REVERTED it after measurement: no source
-  change, the tree is byte-identical to `4da465e76`.**  The emitter now has a
-  local twin of `cr_gap_param_read_ok` in `cr_gap_read_ok` (a widened local's
-  `<<`/`push`/`unshift` value, nil/equality predicate, self-returning iterator
-  receiver, and its element read's own consumption, mirroring the parameter
-  walk at 6874) plus an emit-side assert arm in `cr_emit_index_call`; both are
-  in `.agent-loop/experiments/2026-11-23-gap-local-pad-write.md`.  Measurement:
-  the whole 45-program gap/pin subset is byte-for-byte identical before and
-  after (33 PASS / 2 DIFF / 10 REFUSED), and the manifest delta is exactly four
-  programs -- `test_empty_array_index_store_object` and `test_int_array_array`
-  (both baselined PASS) go BUILDFAIL on a `sp_arr_gap_store` `Int64`-vs-`Int32`
-  index and on `Array(Array(Int64))#<<` refusing the nil an append through the
-  widened carrier needs (a container element type cannot hold Ruby's gap nil),
-  and `test_int_elem_operand_order` turns its honest REFUSED into a DIFF
-  because a read-site `.not_nil!` is `NilAssertionError` where CRuby answers
-  `NoMethodError` (its rescue picks the arm).  `test_loop_bounded_index_read`
-  stays DIFF: its two pad-WRITE sections become byte-faithful, and it then
-  stops at `late[r]` -- the READ half on a receiver the gap model does not
-  widen.  Gate green after the revert (agree=131 refuse=17 diverge=0, manifest
-  ok for 9,159 programs, inventory 27 rows).  HEAD still expects
-  **PASS 2,217 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,830** (three
-  PASSes pending a run: n61's `test_proc_unknown_tail_raise`, n62's
-  `test_class_value_new_optional_param`, the latent `test_class_eval_string_static`);
-  the `claim:` line stays on `20261123-135349` (2,214 / DIFF 27 / BUILDFAIL 86 /
-  REFUSED 6,830) because `crystal_status.sh --check` compares it with that ledger.
+  Status: IDLE -- **iteration 32 (2026-11-23) landed phase n65: Ruby's
+  `ZeroDivisionError: divided by 0` for integer `/` and `%`, and Ruby's
+  `NoMethodError` for a nil INTEGER arithmetic operand.**  Two gated prelude
+  helpers `sp_int_div`/`sp_int_mod` (Crystal's `//`/`%` already floor-divide
+  exactly like Ruby for every sign; only the error differed) are claimed on an
+  INTEGER pair whose divisor is not a literal known non-zero, and a gap-widened
+  `[]` element read in the RECEIVER position of `+ - * / % &` with an Integer
+  peer goes through `sp_nilint_op`, which raises `NoMethodError: undefined
+  method '+' for nil` after evaluating both operands -- Ruby's order.  Admitting
+  that consumption form in `cr_gap_read_ok` is what let the gap model widen the
+  local at all, so `a = [1]` now emits `Array(Int64?)`.  `test/int_elem_operand_order`
+  REFUSED→PASS byte-identically; manifest delta exactly 13 programs (the target
+  plus 12), all 13 re-ran PASS, 18 canaries 17 PASS (the 18th is its baseline
+  row).  Gate green: agree=131 refuse=17 diverge=0, inventory 27 rows, manifest
+  ok for 9,159.  Details: `experiments/2026-11-23-int-zero-div-nil-operand.md`.
+  HEAD expects **PASS 2,218 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED
+  6,829** (four PASSes pending a run: n61's `test_proc_unknown_tail_raise`,
+  n62's `test_class_value_new_optional_param`, the latent
+  `test_class_eval_string_static`, this turn's target); the `claim:` line stays
+  on `20261123-135349` (2,214 / DIFF 27 / BUILDFAIL 86 / REFUSED 6,830) because
+  `crystal_status.sh --check` compares it with that ledger.
 
-  **Chosen item for the next turn: integer `/` and `%` answer Ruby's
-  `ZeroDivisionError: divided by 0`, and a maybe-nil INTEGER operand answers
-  Ruby's `NoMethodError` -- land the two together.**  Both halves are measured,
-  in `/tmp/opencode/it31/op/patched.cr` (a hand-patch of
-  `test/int_elem_operand_order`'s emitted `.cr`, byte-identical to CRuby on 5
-  of its 6 lines with ONLY the ZeroDivisionError text left) and in that
-  experiment note.  Piece 1: Ruby's integer `/` and `%` with a zero divisor
-  raise `ZeroDivisionError: divided by 0`; the emitted Crystal raises its own
-  `Division by zero` text.  Spell it like the C backend does
-  (`sp_raise_cls("ZeroDivisionError", "divided by 0")`) -- a
-  `SpNamedError.new("ZeroDivisionError", "divided by 0")` already maps through
-  `sp_class_of_exc` and is rescued as `ZeroDivisionError` by the exception
-  model.  Gate to INTEGER operands (Float keeps `Infinity`/`NaN`, which Crystal
-  agrees with) and leave a program that defines its own `/` or `%` on the
-  current path.  Nothing in the corpus prints the text today, so this half also
-  closes a latent divergence.  Piece 2: an ARRAY element read standing in an
-  ARITHMETIC operand position currently emits `.not_nil!` (that is what made
-  iteration 31's REFUSED program a DIFF); emit
-  `sp_nilint_op(<read>?, <other operand>, "op")` instead -- the prelude helper
-  (used today for the nilable-ivar compound assignment, `cr_emit_op_write`'s
-  `TY_NILABLE_IVAR` arm) raises `NoMethodError: undefined method '+' for nil`
-  and Crystal evaluates the arguments first, which is exactly CRuby's
-  "the operand raises before the operation" order that program tests.  Both
-  pieces together take `test/int_elem_operand_order` REFUSED→PASS, which is why
-  they are one item; piece 1 alone leaves it DIFF, which the honesty rule will
-  not accept.
-  The gate lesson from iteration 31, to keep: do NOT widen the receiver's array
-  carrier from the USE site (that regressed two PASSes), do NOT apply the arm
-  to a container element type, and start from a literal or single-write-local
-  array of SCALAR elements.  `a.__send__(:[], i)` is not Ruby's `[]` -- the
-  emitter may refuse that shape by name rather than run the method.  Measure
-  with a scoped manifest diff and re-run every changed program.
-
-  ALTERNATIVE if that gate cannot be made narrow enough: the frozen/`frozen?`
-  CONTAINER rung, 20 sole-obstacle programs whose only obstacle is that
-  frozen?/freeze on a container is not modelled (list
-  `/tmp/opencode/it30-freeze.txt`: `test_container_freeze_predicates`,
-  `test_frozen_predicates`, `test_hash_array_freeze_predicate`,
-  `test_freeze_nested_container`, `test_freeze_predicate_control_flow`,
-  `test_freeze_object_id_and_hash_stable`, ...).  Iteration 916 landed
-  freeze/`frozen?` for user objects and 918 the frozen bit for a String and for
-  a container ELEMENT (the `SpFrz` registry), so what is left is the container
-  level: `frozen?` answering false for Array/Hash/Range/Random/Time values and
-  `freeze` answering the receiver, with Ruby's
-  `FrozenError: can't modify frozen <Class>: <inspect>` at the mutation sites
-  that a frozen container makes illegal.
+  **Chosen item for the next turn: Ruby's `freeze` / `frozen?` on a CONTAINER
+  receiver (Array / Hash, and a local or constant bound to one).**  This is the
+  largest `only`-bucket still open: **20 programs whose SOLE obstacle is that
+  call**, re-verified at this HEAD with their call sites and reason texts in
+  `.agent-loop/experiments/2026-11-23-freeze-frontier-resurvey.md`
+  (`/tmp/opencode/it30-freeze.txt` holds the names; strip the leading `test_` to
+  get `test/<name>.rb`).  Ten are Array/Hash literal shapes.
+  The refusal sits behind ONE gate: in `cr_emit_call`, the `freeze`/`frozen?` arm
+  (`grep -n "Ruby's per-object frozen state has no Crystal counterpart"
+  src/codegen_crystal.c`, ~line 45570) claims only `ty_is_object(frt2) ||
+  frt2 == TY_POLY || frt2 == TY_UNKNOWN`, so a container falls through to
+  `method 'freeze' is not available on this receiver` (~45674) and, for a Hash,
+  to the reason at ~16530.  Read `cr_recv_is_frozen_string` (~10164) and the
+  mutation-side wrappers (`SpFrz.check(...)` around a mutator call, ~46253-46280;
+  the `SpFrz` module and `raise_frz`, ~8356-8560) first.
+  CHEAPEST EXPERIMENT FIRST: iteration 918 already keys `SpFrz` by `object_id`
+  for a `Reference` and a container store is already wrapped in `SpFrz.check`
+  when the program has a `freeze` call, so the first probe is ONE line -- admit
+  the container kinds to that `obj` predicate -- then run the 20 programs through
+  the corpus harness.  If `SpFrz.freeze` does not ANSWER its argument with the
+  container's own type, `z = [1].freeze` still fails and `SpFrz.freeze` needs a
+  generic (`def self.freeze(v) ...; v; end`) or a per-shape spelling.
+  Rules and traps:
+  - Ruby's `freeze` answers the RECEIVER and the flag is per IDENTITY:
+    `f = {...}.freeze; p cl(f).frozen?` must read the same object's flag.  A copy
+    where an identity is required is a wrong answer, not a refusal.
+  - Every mutation site the program can reach must answer Ruby's `FrozenError:
+    can't modify frozen Array: [1]` / `... Hash: {...}` (the message renders the
+    receiver's `inspect`).  If a reachable mutator cannot be checked, the program
+    keeps its named refusal -- never emit a `freeze` that lets a mutation through
+    silently.  `test_begin_rescue_array_body` (`[1].freeze << 2` rescued twice)
+    is the exact program for that half.
+  - Do NOT widen any carrier: the boxed hash/array spellings a `freeze` could
+    introduce are the parked boxed-container model.
+  - Out of the rung (each is its own parked model): `frozen?` on a BOXED value,
+    on a CLASS value (`test_issue_2953`), on top-level `self`
+    (`test_toplevel_self_main`), and on a non-literal String
+    (`test_frozen_string_literal_pragma`, `test_share_strings_*` -- iteration
+    685's static arm covers a literal only).
+  - Gate notes from phase n65 that still apply to a mutation-site change: the
+    String canaries (`string_index_write_boxed`, `handle_shape_r11_poly_mutate_
+    alloc_arg`, `setbyte_handle_in_place`, `embedded_nul_promoted_handle`,
+    `string_enum_arg_forms`) and the gap canaries (`user_eq_on_nil_slot`,
+    `or_default_never_nil`, `nil_narrowing_flag_window`,
+    `iter_bound_evaluated_once`, `array_pad_through_sequence_receiver`,
+    `hoisted_store_clears_nil_bit`, `nested_while_shared_header`,
+    `array_nil_bit_after_shift_and_backtrack`, `array_literal_range_past_end`,
+    `empty_array_index_store_object`, `int_array_array`) must stay green, and so
+    must iteration 916's user-object frozen programs; re-run every manifest-delta
+    program, and `bash scripts/crystal_reject_test.sh` pins frozen texts.
+  - Do NOT widen the receiver's array carrier from the USE site (that regressed
+    two PASSes in iteration 31), do NOT apply a mutation-site arm to a container
+    ELEMENT type, and remember `a.__send__(:[], i)` is not Ruby's `[]`.
 
   NAMED ALTERNATIVES, all measured BUILDFAIL singletons at this HEAD, each with
   its first error (union-member dispatches, n58's shape -- but each needs the

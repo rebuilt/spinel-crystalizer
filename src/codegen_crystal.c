@@ -727,6 +727,9 @@ typedef struct {
   int uses_range_pct;   /* Range#% (Ruby's step alias) went through sp_range_pct. */
   int uses_nilint_op;   /* an arithmetic op-assign on a NILABLE Integer ivar went
                            through sp_nilint_op (Ruby's NoMethodError on nil). */
+  int uses_int_div;     /* an Integer `/` went through sp_int_div: Ruby's
+                           ZeroDivisionError text at a zero divisor. */
+  int uses_int_mod;     /* an Integer `%` went through sp_int_mod (the same). */
   int uses_sleep_ret;   /* sleep/Kernel.sleep went through sp_sleep (Ruby answers
                            the Integer seconds slept; Crystal's returns Nil). */
   int uses_open_mode;  /* a File.open/File.new mode the program does not write as
@@ -1570,6 +1573,15 @@ static int cr_param_is_poly_array(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_poly_hash(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_nilable(CrGen *g, Scope *s, const char *name);
 static int cr_param_is_gap_array(CrGen *g, Scope *s, const char *name);
+/* Whether an index-read RECEIVER is an array the nil-gap model widened, and
+   whether a `[]` element read of one is an operand of an integer arithmetic
+   operator the emitter routes through sp_nilint_op. Both are asked by the read
+   walk (cr_gap_read_ok) and by the operator emitter, which must agree. */
+static int cr_recv_gap_array(CrGen *g, int recv);
+static int cr_peek(CrGen *g, int id);
+static const char *cr_nilint_op_name(const char *n);
+static int cr_read_is_gap_elem(CrGen *g, int id);
+static int cr_nilint_operand_call(CrGen *g, const int *par, int read);
 static int cr_emit_gap_literal(CrGen *g, int val, TyKind hint, Buf *b);
 static int cr_array_index_may_miss(CrGen *g, int id);
 static TyKind cr_arg_param_type(CrGen *g, int id);
@@ -6932,6 +6944,87 @@ static int cr_read_nil_array_callee(CrGen *g, const int *par, int read) {
   return cr_callee_param_takes_nil_array(g, cs, pos);
 }
 
+/* Ruby's arithmetic operators sp_nilint_op answers when the receiver is nil. */
+static const char *cr_nilint_op_name(const char *n) {
+  if (!n) return 0;
+  if (sp_streq(n, "+") || sp_streq(n, "-") || sp_streq(n, "*") ||
+      sp_streq(n, "/") || sp_streq(n, "%") || sp_streq(n, "&"))
+    return n;
+  return 0;
+}
+
+/* The local is the array a store past its literal length will hole -- the same
+   question cr_scan_gap_arrays asks before pinning it. The read walk runs inside
+   that scan, BEFORE the pin exists, so it asks without it. */
+static int cr_recv_gap_candidate(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  int lr = recv;
+  if (nt_kind(g->nt, recv) != NK_LocalVariableReadNode) {
+    lr = cr_seq_local_read(g, recv);      /* `(stmts; a)[i]` */
+    if (lr < 0) return 0;
+  }
+  const char *n = nt_str(g->nt, lr, "name");
+  if (!n) return 0;
+  Scope *sc = comp_scope_of(g->c, lr);
+  if (!sc) return 0;
+  int writes = 0, val = -1;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, n) || comp_scope_of(g->c, x) != sc) continue;
+    writes++; val = nt_ref(g->nt, x, "value");
+  }
+  if (writes != 1 || nt_kind(g->nt, val) != NK_ArrayNode) return 0;
+  int en = 0; nt_arr(g->nt, val, "elements", &en);
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, x, "name");
+    if (!cn || !sp_streq(cn, "[]=")) continue;
+    int r = nt_ref(g->nt, x, "receiver");
+    if (r < 0) continue;
+    if (nt_kind(g->nt, r) != NK_LocalVariableReadNode) {
+      r = cr_seq_local_read(g, r);
+      if (r < 0) continue;
+    }
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, n) || comp_scope_of(g->c, r) != sc) continue;
+    int an = 0; const int *av = call_args(g->nt, x, &an);
+    if (an != 2 || !av) continue;
+    if (nt_kind(g->nt, av[0]) == NK_IntegerNode &&
+        nt_int(g->nt, av[0], "value", 0) > en) return 1;
+    if (comp_ntype(g->c, av[0]) == TY_INT) return 1;
+  }
+  return 0;
+}
+
+/* `read` is an index read of an array the gap model widened (a[5]). */
+static int cr_read_is_gap_elem(CrGen *g, int read) {
+  if (nt_kind(g->nt, read) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, read, "name");
+  if (!n || !sp_streq(n, "[]")) return 0;
+  int argc = 0; const int *av = call_args(g->nt, read, &argc);
+  if (!av || argc != 1) return 0;
+  int ar = nt_ref(g->nt, read, "receiver");
+  return cr_recv_gap_array(g, ar) || cr_recv_gap_candidate(g, ar);
+}
+
+/* The maybe-missing element read is the RECEIVER of an arithmetic operator with
+   an Integer operand: Ruby raises NoMethodError for nil there, so the read is
+   nil-tolerant and the operator answers through sp_nilint_op. */
+static int cr_nilint_operand_call(CrGen *g, const int *par, int read) {
+  int p1 = par ? par[read] : -1;
+  if (p1 < 0 || nt_kind(g->nt, p1) != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, p1, "name");
+  if (!n || !cr_nilint_op_name(n)) return 0;
+  if (nt_safe_nav(g->nt, p1) || nt_ref(g->nt, p1, "block") >= 0) return 0;
+  if (nt_ref(g->nt, p1, "receiver") != read) return 0;
+  int argc = 0; const int *av = call_args(g->nt, p1, &argc);
+  if (!av || argc != 1) return 0;
+  TyKind pk = comp_ntype(g->c, cr_peek(g, av[0]));
+  if (pk != TY_INT && pk != TY_BIGINT) return 0;
+  return comp_ntype(g->c, read) == TY_INT;
+}
+
 /* True when every use of a local bound to a literal array tolerates a nil
    element: the value goes to p/puts/print/inspect, or it is the receiver of a
    collection method whose answer is not fed to a concrete operation. Used by
@@ -7078,6 +7171,10 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
   if (k1 != NK_CallNode) return 0;
   const char *n = nt_str(nt, p1, "name");
   if (!n) return 0;
+  /* An arithmetic operator whose receiver is the element read answers Ruby's
+     NoMethodError for a nil (sp_nilint_op), so the read carries the gap nil. */
+  if (cr_read_is_gap_elem(g, read) && cr_nilint_operand_call(g, par, read))
+    return 1;
   int recv = nt_ref(nt, p1, "receiver");
   if (recv == read) {
     /* `pop`/`shift` answer AN ELEMENT (Ruby's nil for a hole, and nil for the
@@ -23196,6 +23293,58 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
         buf_puts(b, "raise ArgumentError.new(\"negative argument\")");
         return 1;
       }
+    }
+    /* A maybe-missing element read as the RECEIVER of an arithmetic operator:
+       Ruby reads the element, runs the right operand, and only then calls the
+       operator -- which for nil is `NoMethodError: undefined method '+' for
+       nil`. Crystal refuses to compile `Int64 | Nil # +`, so the read is emitted
+       nil-tolerantly and the operator answers through sp_nilint_op, whose nil
+       arm carries Ruby's message. Claimed only for the read of an array the gap
+       model widened, with an Integer operand: every other shape keeps the
+       native operator. */
+    if (argc == 1 && block < 0 && recv >= 0 && cr_nilint_op_name(name) &&
+        cr_read_is_gap_elem(g, recv) &&
+        cr_nilint_operand_call(g, g->parent, recv) &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+      g->uses_nilint_op = 1;
+      if (sp_streq(name, "/")) g->uses_int_div = 1;
+      if (sp_streq(name, "%")) g->uses_int_mod = 1;
+      buf_puts(b, "sp_nilint_op(");
+      int savn = g->nil_ok; g->nil_ok = 1;
+      cr_emit_expr(g, recv, b);
+      g->nil_ok = savn;
+      buf_puts(b, ", ");
+      cr_emit_operand_nn_arg(g, argv[0], b, name, TY_INT);
+      buf_printf(b, ", \"%s\")", name);
+      return 1;
+    }
+    /* Ruby's integer `/` and `%` raise `ZeroDivisionError: divided by 0`;
+       Crystal's raise their own "Division by 0". The pair answers the SAME
+       values (Crystal's `//` and `%` follow Ruby's floor rule), so the gated
+       helper adds only Ruby's text. A divisor literal known to be non-zero
+       cannot raise, so that shape keeps the inline operator. */
+    if (argc == 1 && block < 0 && recv >= 0 &&
+        (sp_streq(name, "/") || sp_streq(name, "%")) &&
+        !cr_program_defines_method(g, name) &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+        (comp_ntype(g->c, recv) == TY_INT || comp_ntype(g->c, recv) == TY_BIGINT ||
+         cr_nested_lit_read_is_int(g, recv)) &&
+        (comp_ntype(g->c, cr_peek(g, argv[0])) == TY_INT ||
+         comp_ntype(g->c, cr_peek(g, argv[0])) == TY_BIGINT) &&
+        !(nt_kind(g->nt, cr_peek(g, argv[0])) == NK_IntegerNode &&
+          nt_int(g->nt, cr_peek(g, argv[0]), "value", 0) != 0)) {
+      if (sp_streq(name, "/")) {
+        g->uses_int_div = 1;
+        buf_puts(b, "sp_int_div(");
+      } else {
+        g->uses_int_mod = 1;
+        buf_puts(b, "sp_int_mod(");
+      }
+      cr_emit_operand_nn_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_operand_nn_arg(g, argv[0], b, name, comp_ntype(g->c, recv));
+      buf_puts(b, ")");
+      return 1;
     }
     /* Ruby's `/` on two integers is truncating integer division; Crystal's `/`
        always yields a Float, so the integer case must use `//`. The analyzer
@@ -48046,6 +48195,10 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
                      sp_streq(op, "/") || sp_streq(op, "%") || sp_streq(op, "&");
         if (nilable && vt == TY_INT && iarith) {
           g->uses_nilint_op = 1;
+          /* sp_nilint_op's `/` and `%` arms answer Ruby's ZeroDivisionError
+             through the same two helpers the operators take. */
+          if (sp_streq(op, "/")) g->uses_int_div = 1;
+          if (sp_streq(op, "%")) g->uses_int_mod = 1;
           g->uses_no_method_error = 1;
           g->uses_class_render_type_error = 1;
           buf_printf(b, "%s = sp_nilint_op(%s, ", name, name);
@@ -55078,11 +55231,32 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when \"+\" then x.to_i64 + y.to_i64\n"
     "  when \"-\" then x.to_i64 - y.to_i64\n"
     "  when \"*\" then x.to_i64 * y.to_i64\n"
-    "  when \"/\" then x.to_i64 // y.to_i64\n"
-    "  when \"%\" then x.to_i64 % y.to_i64\n"
+    "  when \"/\" then sp_int_div(x.to_i64, y.to_i64)\n"
+    "  when \"%\" then sp_int_mod(x.to_i64, y.to_i64)\n"
     "  when \"&\" then x.to_i64 & y.to_i64\n"
     "  else raise ArgumentError.new(\"bad operator\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* Ruby's integer `/` and `%` raise `ZeroDivisionError: divided by 0` at a zero
+     divisor; Crystal's `//` and `%` raise their own "Division by 0" text (the
+     class already renders as ZeroDivisionError through the exception-name
+     shim). The pair answers the SAME values -- Crystal's `//` and `%` follow
+     Ruby's floor rule (probed: -7 // 3 is -3 and -7 % 3 is 2) -- and Crystal
+     instantiates an unrestricted def per call signature, so `a // b` keeps the
+     inline expression's own type (probed: Int64/Int64 is Int64, Int32/Int32 is
+     Int32). Appended only when such a call is emitted -- and whenever
+     sp_nilint_op is, whose `/` and `%` arms answer through them. */
+  if (g.uses_int_div || g.uses_nilint_op) buf_puts(&b,
+    "def sp_int_div(a, b)\n"
+    "  raise DivisionByZeroError.new(\"divided by 0\") if b == 0\n"
+    "  a // b\n"
+    "end\n\n");
+
+  if (g.uses_int_mod || g.uses_nilint_op) buf_puts(&b,
+    "def sp_int_mod(a, b)\n"
+    "  raise DivisionByZeroError.new(\"divided by 0\") if b == 0\n"
+    "  a % b\n"
     "end\n\n");
 
   /* Ruby's Range#% is Range#step: Crystal's Range#step answers the same
@@ -56781,6 +56955,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  a\n"
     "end\n\n");
+
+  /* sp_nilint_op raises Ruby's NoMethodError and TypeError, classes Crystal
+     1.21 does not define, so a program that uses the helper declares them (a
+     program class of the same name still wins, as for every raise site). */
+  if (g.uses_nilint_op) { g.rb_exc_no_method = 1; g.rb_exc_type = 1; }
 
   /* Ruby's own exception classes that the emitter declares because its raise
      sites build them (Crystal 1.21 has none of them): a program that merely
