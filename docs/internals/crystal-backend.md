@@ -28224,3 +28224,41 @@ this loop's next item. **0 PASS** gained, HEAD unchanged at **2,217 PASS / DIFF
 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,830**, 0 regressions, full gate green
 after the revert (agree=131 refuse=17 diverge=0, inventory 27 rows). Detail:
 `.agent-loop/experiments/2026-11-23-exception-rescue-catch.md`.
+
+### Phase n64 (iteration 31, 2026-11-23): the nil-extension gap rung's LOCAL pad-WRITE half — measured, reverted (no source change)
+
+Ruby grows an Array on `a[i] = v` with `i > a.length` and pads the hole with
+`nil`; Crystal's `Array(T)#[]=` raises `IndexError`. The WRITE side already
+exists for a literal receiver and for an ivar (iterations 513, 527, 528, 605,
+887: the widened `Array(T?)` carrier, `sp_arr_gap_store`, and the read-tolerance
+tally), and the handoff named the LOCAL half. Two pieces were built: a local
+twin of the parameter read-walk `cr_gap_param_read_ok` inside `cr_gap_read_ok`
+(a `<<`/`push`/`unshift` value, the nil and `==` predicate, a self-returning
+iterator receiver, an explicit `nil?`/`&&`/`||`, mirroring the walk at
+`src/codegen_crystal.c:6874`, driven by a `CR_GAP_WIDEN_LOCALS` side table), and
+an emit-side arm in `cr_emit_index_call` that spells a read of a widened local
+`[i]?` and appends `.not_nil!` when the use is not nil-tolerant — which is
+CRuby's `nil` at `i >= length`, without widening the carrier on every read.
+Both compile; the refusal gate stays 199/199; the manifest delta is exactly four
+programs out of 9,159; and the 45-program gap/pin subset is byte-for-byte
+identical before and after (33 PASS / 2 DIFF / 10 REFUSED), so the shape the
+pre-pass recognises is not where the PASS is. The four are the lesson:
+`test_empty_array_index_store_object` and `test_int_array_array` (both baselined
+PASS) go BUILDFAIL — the first on `sp_arr_gap_store`'s `Int32` index against the
+literal's `Int64` size, the second because `Array(Array(Int64)?)` then refuses
+`alphas << [n]`: a container element type cannot carry Ruby's gap nil at all —
+and `test_int_elem_operand_order` turns its honest named refusal into a DIFF,
+because a `.not_nil!` raise is `NilAssertionError` where CRuby raises
+`NoMethodError: undefined method '+' for nil` and the program rescues the
+difference. `test_loop_bounded_index_read` stays DIFF but moves: its two
+pad-WRITE sections become byte-faithful and it then stops at `late[r]`, the READ
+half on a receiver the gap model does not widen. What the measurement buys is a
+hand-patch that reaches CRuby — `sp_nilint_op(<read>?, <other>, "op")` at the
+arithmetic operand plus Ruby's `ZeroDivisionError: divided by 0` for integer `/`
+and `%` — 5 of that program's 6 lines byte-identical with only the message left,
+and Crystal's left-to-right argument evaluation preserving Ruby's
+"the operand raises first" order the test exists to check. **0 PASS** gained,
+HEAD unchanged at **2,217 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED
+6,830**, 0 regressions, full gate green after the revert (agree=131 refuse=17
+diverge=0, manifest ok, inventory 27 rows). Detail:
+`.agent-loop/experiments/2026-11-23-gap-local-pad-write.md`.
