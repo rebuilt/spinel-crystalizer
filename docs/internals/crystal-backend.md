@@ -28313,3 +28313,51 @@ rename). Full gate green (agree=131 refuse=17 diverge=0, manifest ok for 9,159,
 inventory 27 rows), 0 regressions; HEAD reads **2,218 PASS / DIFF 27 / EXITDIFF 2
 / BUILDFAIL 83 / REFUSED 6,829** for the next run to confirm. Detail:
 `.agent-loop/experiments/2026-11-23-int-zero-div-nil-operand.md`.
+
+### Phase n66 (iteration 33, 2026-11-23): Ruby's `freeze` / `frozen?` on a container receiver — measured dead (no source change)
+
+The handoff named the largest open `only`-bucket: 20 programs whose SOLE
+obstacle is a `freeze` or `frozen?` on an Array/Hash. Its premise — that the
+container `freeze` arm is missing — is false. The model is complete and works:
+`cr_scan_container_freeze` records a frozen receiver and the four mutation-side
+checks `cr_frz_hash_mutator`, `cr_frz_index_store`, `cr_frz_static_array_mutator`
+and `cr_frz_checked_mutator` guard the writes, and `test_array_literal_freeze`
+plus iteration 916's `test_issue_2018` PASS. What refuses the bucket is the
+VETO: a `frozen?` anywhere, or any mutation of a frozen container the four
+models do not cover, sets `g->cr_frz.unchecked` and every `freeze`/`frozen?`
+becomes a named refusal. The per-program veto census explains all 20: `concat`
+×14 (over two programs), `flatten` ×4, `[]=` ×2, `rassoc` ×2, `merge!` ×2 and
+one each of `<<`, `values`, `to_h`, `transform_values`;
+`hash_dup_recursive_poly_param` is vetoed by its own `frozen?` on a POLY
+receiver, `struct_block_constant_init` is excluded from the scan by
+`cr_inside_struct_new_block`, and `begin_rescue_array_body` records no freeze at
+all (see below).
+
+The ceiling was then measured twice, dropping every veto and then also admitting
+the container kinds to the `obj` predicate that claims `freeze`:
+
+    PASS 0   BUILDFAIL 5   DIFF 3   REFUSED 12      (baseline: 20 REFUSED)
+
+The five BUILDFAILs are not this rung's failures — they are the parked rungs
+behind it (`Array(Int64 | String)#concat`, i.e. the emitted-union member list;
+`Array(Int64)#[]=` given `(Int64 | Nil)`, i.e. nil-extension; `expected block to
+return Array(Int64), not Int64`, i.e. the boxed container). The three DIFFs are
+the real finding: `test_array_freeze_literal_frozen` prints `can't modify frozen
+Array` where CRuby raises `can't modify frozen Array: [1, 2]` (the `flatten!`
+text drops Ruby's `inspect`), and `test_hash_pattern_merge_block_dup` and
+`test_hash_pattern_rassoc` keep MUTATING a frozen Hash through a `merge!` and a
+`replace` the four models do not see, answering `d` and `["a", 1]` where CRuby
+raises `RuntimeError: can't mutate on tag: :d` / `:r`. So the veto is
+load-bearing and the naive admission
+cannot ship in any subset. Two honesty facts came out of the census, both
+recorded as debt rather than landed: `flatten!` and every other in-place
+Array/Hash method outside `cr_container_mutator_name` is lowered to a REBINDING,
+so it neither raises nor writes in place; and `cr_scan_container_freeze` walks
+statements, so a freeze in EXPRESSION position (`r = (begin; a = [1].freeze; a
+<< 2; rescue FrozenError => e; …`) is never recorded. **0 PASS**, HEAD unchanged
+at **2,218 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,829**, 0
+regressions, full gate green (agree=131 refuse=17 diverge=0, manifest ok for
+9,159, inventory 27 rows). Both frontiers were re-surveyed the same turn: the 83
+surviving BUILDFAILs are all singletons, and the largest `only`-bucket not
+already parked is the `proc` value family (118). Detail and veto census:
+`.agent-loop/experiments/2026-11-23-container-freeze-ceiling.md`.

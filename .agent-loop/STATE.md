@@ -2,7 +2,44 @@
 
 claim: pass=2214 diff=27 exitdiff=2 buildfail=86 refused=6830 measured=20261123-135349
 
-Last updated: 2026-11-23 (**iteration 32 -- Ruby's `ZeroDivisionError` for
+Last updated: 2026-11-23 (**iteration 33 -- the assigned container `freeze` /
+`frozen?` item measured DEAD, NO source change; 0 PASS, 0 regressions, full gate
+green (agree=131 refuse=17 diverge=0, manifest ok for 9,159, inventory 27 rows).
+The handoff's premise was FALSE: the container rung is not missing. `cr_scan_container_freeze`
+(~8754), the `SpFrz` identity registry, the container `freeze` arm (~33301) and
+four mutation-check models (`cr_frz_hash_mutator`, `cr_frz_index_store`,
+`cr_frz_static_array_mutator`, `cr_frz_checked_mutator`, ~8482-8700) are all in
+the tree, and `test_array_literal_freeze` and `test_issue_2018` already PASS.
+What refuses the bucket is a VETO: `freeze`/`frozen?` is claimed only while no
+mutation of a frozen container can be reached, and all 20 corpus programs mutate
+the one they freeze (the census: `concat` x14, `flatten` x4, `[]=` x2,
+`rassoc` x2, `merge!` x2, and one each of `<<`, `values`, `to_h`,
+`transform_values`, plus
+`hash_dup_recursive_poly_param` vetoed by its own poly `frozen?`).  The ceiling
+was measured with EVERY veto dropped AND the container kinds admitted to the
+`obj` predicate: **0 PASS / 5 BUILDFAIL / 3 DIFF / 12 REFUSED** over the 20
+(baseline 20 REFUSED) -- the BUILDFAILs are three PARKED rungs (`Array(Int64 |
+String)#concat` = the emitted-union member list, `Array(Int64)#[]=` given
+`(Int64 | Nil)` = nil-extension, `expected block to return Array(Int64)` = the
+boxed container), and the 3 DIFFs are SILENT WRONG ANSWERS, so no subset of the
+admission can be shipped either.  Two durable facts the census produced: Ruby's
+in-place Array/Hash methods outside `cr_container_mutator_name` are lowered to a
+REBINDING (`b.flatten!` emits `(b = b.flatten)`), so a frozen receiver would lose
+both the raise and the write; and `cr_scan_container_freeze` walks statements
+only, so a freeze in EXPRESSION position is never recorded.  Both are honesty
+debt, neither is a PASS rung. `test_string_concat_multi_handle` is not this rung
+(it freezes `+"d"`, the n58/n59 mutable-String line) and `struct_block_constant_init`
+is excluded by `cr_inside_struct_new_block`.  Veto census, ceiling table,
+discriminating probes and the ordered three-step unblock:
+`experiments/2026-11-23-container-freeze-ceiling.md`; parked in BLOCKERS.md.
+The same turn re-surveyed both frontiers: all 86 baseline BUILDFAILs re-run at
+HEAD give 83 SINGLETON clusters (no family left there), and the largest
+`sole`-obstacle bucket that is not already parked is the `proc` VALUE bucket, now
+the chosen item.  HEAD reads **PASS 2,218 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 /
+REFUSED 6,829 expected**; the claim line stays at the measured run
+`20261123-135349**).
+
+Previous entry: 2026-11-23 (**iteration 32 -- Ruby's `ZeroDivisionError` for
 integer `/`/`%` and Ruby's `NoMethodError` for a nil Array element at an
 arithmetic operand, LANDED as phase n65: +1 PASS, 0 regressions, full gate green
 (agree=131 refuse=17 diverge=0, manifest ok for 9,159, inventory 27 rows).  The
@@ -5018,83 +5055,70 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: IDLE -- **iteration 32 (2026-11-23) landed phase n65: Ruby's
-  `ZeroDivisionError: divided by 0` for integer `/` and `%`, and Ruby's
-  `NoMethodError` for a nil INTEGER arithmetic operand.**  Two gated prelude
-  helpers `sp_int_div`/`sp_int_mod` (Crystal's `//`/`%` already floor-divide
-  exactly like Ruby for every sign; only the error differed) are claimed on an
-  INTEGER pair whose divisor is not a literal known non-zero, and a gap-widened
-  `[]` element read in the RECEIVER position of `+ - * / % &` with an Integer
-  peer goes through `sp_nilint_op`, which raises `NoMethodError: undefined
-  method '+' for nil` after evaluating both operands -- Ruby's order.  Admitting
-  that consumption form in `cr_gap_read_ok` is what let the gap model widen the
-  local at all, so `a = [1]` now emits `Array(Int64?)`.  `test/int_elem_operand_order`
-  REFUSED→PASS byte-identically; manifest delta exactly 13 programs (the target
-  plus 12), all 13 re-ran PASS, 18 canaries 17 PASS (the 18th is its baseline
-  row).  Gate green: agree=131 refuse=17 diverge=0, inventory 27 rows, manifest
-  ok for 9,159.  Details: `experiments/2026-11-23-int-zero-div-nil-operand.md`.
-  HEAD expects **PASS 2,218 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED
-  6,829** (four PASSes pending a run: n61's `test_proc_unknown_tail_raise`,
-  n62's `test_class_value_new_optional_param`, the latent
-  `test_class_eval_string_static`, this turn's target); the `claim:` line stays
-  on `20261123-135349` (2,214 / DIFF 27 / BUILDFAIL 86 / REFUSED 6,830) because
+  Status: IDLE -- **iteration 33 (2026-11-23) measured the assigned container
+  `freeze` / `frozen?` rung DEAD and landed NO source change** (0 PASS gained, 0
+  regressions, gate green: agree=131 refuse=17 diverge=0, manifest ok for 9,159,
+  inventory 27 rows). The rung already exists and works (`cr_scan_container_freeze`
+  ~8754, `SpFrz` ~52440, the container `freeze` arm ~33301, four mutation-check
+  models ~8482-8700; `test_array_literal_freeze` and `test_issue_2018` PASS); what
+  refuses its 20 programs is the mutation VETO, and every one of the 20 mutates
+  the container it freezes. Ceiling, measured with every veto dropped and the
+  container kinds admitted to the `obj` predicate: **0 PASS / 5 BUILDFAIL / 3 DIFF
+  / 12 REFUSED** -- the BUILDFAILs are the parked emitted-union member list,
+  nil-extension and boxed-container rungs, and the 3 DIFFs are silent wrong
+  answers, so no partial admission is shippable either. Veto census, probes and
+  the ordered unblock: `experiments/2026-11-23-container-freeze-ceiling.md`;
+  parked in BLOCKERS.md. HEAD expects **PASS 2,218 / DIFF 27 / EXITDIFF 2 /
+  BUILDFAIL 83 / REFUSED 6,829**; the `claim:` line stays on `20261123-135349`
+  (2,214 / DIFF 27 / BUILDFAIL 86 / REFUSED 6,830) because
   `crystal_status.sh --check` compares it with that ledger.
 
-  **Chosen item for the next turn: Ruby's `freeze` / `frozen?` on a CONTAINER
-  receiver (Array / Hash, and a local or constant bound to one).**  This is the
-  largest `only`-bucket still open: **20 programs whose SOLE obstacle is that
-  call**, re-verified at this HEAD with their call sites and reason texts in
-  `.agent-loop/experiments/2026-11-23-freeze-frontier-resurvey.md`
-  (`/tmp/opencode/it30-freeze.txt` holds the names; strip the leading `test_` to
-  get `test/<name>.rb`).  Ten are Array/Hash literal shapes.
-  The refusal sits behind ONE gate: in `cr_emit_call`, the `freeze`/`frozen?` arm
-  (`grep -n "Ruby's per-object frozen state has no Crystal counterpart"
-  src/codegen_crystal.c`, ~line 45570) claims only `ty_is_object(frt2) ||
-  frt2 == TY_POLY || frt2 == TY_UNKNOWN`, so a container falls through to
-  `method 'freeze' is not available on this receiver` (~45674) and, for a Hash,
-  to the reason at ~16530.  Read `cr_recv_is_frozen_string` (~10164) and the
-  mutation-side wrappers (`SpFrz.check(...)` around a mutator call, ~46253-46280;
-  the `SpFrz` module and `raise_frz`, ~8356-8560) first.
-  CHEAPEST EXPERIMENT FIRST: iteration 918 already keys `SpFrz` by `object_id`
-  for a `Reference` and a container store is already wrapped in `SpFrz.check`
-  when the program has a `freeze` call, so the first probe is ONE line -- admit
-  the container kinds to that `obj` predicate -- then run the 20 programs through
-  the corpus harness.  If `SpFrz.freeze` does not ANSWER its argument with the
-  container's own type, `z = [1].freeze` still fails and `SpFrz.freeze` needs a
-  generic (`def self.freeze(v) ...; v; end`) or a per-shape spelling.
-  Rules and traps:
-  - Ruby's `freeze` answers the RECEIVER and the flag is per IDENTITY:
-    `f = {...}.freeze; p cl(f).frozen?` must read the same object's flag.  A copy
-    where an identity is required is a wrong answer, not a refusal.
-  - Every mutation site the program can reach must answer Ruby's `FrozenError:
-    can't modify frozen Array: [1]` / `... Hash: {...}` (the message renders the
-    receiver's `inspect`).  If a reachable mutator cannot be checked, the program
-    keeps its named refusal -- never emit a `freeze` that lets a mutation through
-    silently.  `test_begin_rescue_array_body` (`[1].freeze << 2` rescued twice)
-    is the exact program for that half.
-  - Do NOT widen any carrier: the boxed hash/array spellings a `freeze` could
-    introduce are the parked boxed-container model.
-  - Out of the rung (each is its own parked model): `frozen?` on a BOXED value,
-    on a CLASS value (`test_issue_2953`), on top-level `self`
-    (`test_toplevel_self_main`), and on a non-literal String
-    (`test_frozen_string_literal_pragma`, `test_share_strings_*` -- iteration
-    685's static arm covers a literal only).
-  - Gate notes from phase n65 that still apply to a mutation-site change: the
-    String canaries (`string_index_write_boxed`, `handle_shape_r11_poly_mutate_
-    alloc_arg`, `setbyte_handle_in_place`, `embedded_nul_promoted_handle`,
-    `string_enum_arg_forms`) and the gap canaries (`user_eq_on_nil_slot`,
-    `or_default_never_nil`, `nil_narrowing_flag_window`,
-    `iter_bound_evaluated_once`, `array_pad_through_sequence_receiver`,
-    `hoisted_store_clears_nil_bit`, `nested_while_shared_header`,
-    `array_nil_bit_after_shift_and_backtrack`, `array_literal_range_past_end`,
-    `empty_array_index_store_object`, `int_array_array`) must stay green, and so
-    must iteration 916's user-object frozen programs; re-run every manifest-delta
-    program, and `bash scripts/crystal_reject_test.sh` pins frozen texts.
-  - Do NOT widen the receiver's array carrier from the USE site (that regressed
-    two PASSes in iteration 31), do NOT apply a mutation-site arm to a container
-    ELEMENT type, and remember `a.__send__(:[], i)` is not Ruby's `[]`.
+  **Chosen item for the next turn: the `proc` VALUE bucket -- 118 programs whose
+  SOLE obstacle is `method 'proc' is not in the Crystal subset`.**  That is the
+  largest `sole`-obstacle bucket not already parked (next: 59 `method`, 46 `class`,
+  36 `b`, 19 `encoding`, 17 `define_method`, 13 `lazy`, 12 `hash`; the 189
+  exception-catch, 169 poly/unknown-ivar, 82 lambda/proc and 79 pattern-matching
+  buckets are all parked with measured blockers). Names:
+  `grep -l "method 'proc' is not in the Crystal subset"
+  .agent-loop/corpus/20261123-135349/logs/*.emit | sed 's#.*/##; s/\.emit//';
+  strip the leading `test_` for `test/<name>.rb`.
 
-  NAMED ALTERNATIVES, all measured BUILDFAIL singletons at this HEAD, each with
+  It is NOT one gate: `proc { }` / `Proc.new { }` / `lambda { }` / `->() { }` is
+  ALREADY claimed as a first-class value. Read `cr_proc_lit_block` (~24175,
+  `grep -n 'first-class VALUE' src/codegen_crystal.c`) and its USE-side check
+  first. The refusal comes from one of these gates: (a) the `proc` call carries
+  arguments; (b) the program defines a method of the name
+  (`cr_any_method_named`); (c) the body holds a non-local jump
+  (`return`/`break`/`next`/`yield`/`super`/`redo`/`retry`); (d) a
+  numbered-parameter `-> { _1 }`; (e) a parameter the analyzer left poly; (f) a
+  mutable-String argument at `.call`; (g) LENIENT ARITY at the call; (h) a value
+  that ESCAPES (an ivar/slot store, a container, `&pr`, a bare use).
+  CHEAPEST EXPERIMENT FIRST: instrument each gate with its own
+  `cr_mark_unsupported` reason (or an env-guarded switch), re-emit the 118 with
+  `bash scripts/crystal_corpus.sh <list> <dir> 4`, and histogram WHICH gate
+  rejects them; only then pick the largest single gate. Do not write a rung before
+  that census -- the bucket's shape, not its size, is what decides.
+  Rules and traps:
+  - MEASURED PRECEDENT: the lambda slice (2026-11-18) landed 12 REFUSED→PASS from
+    the wider surface, while a sweep of 26 sole-obstacle `->` programs gave 0
+    PASS -- each hid a second, unrelated defect. Expect the same shape here.
+  - Ruby's `proc` is NOT lambda-flavoured, and those are exactly the two
+    semantics the emitter cannot spell (the header comment names them): LENIENT
+    ARITY at the call (a short call binds nil, a long one drops the extras) and
+    the non-local `return` that leaves the defining method. Both keep the named
+    refusal. Shipping a Crystal Proc for either is a wrong answer, not a gain.
+  - `Proc#curry`, `#parameters`, `#arity`, `#source_location`, `#call` on a BOXED
+    value and `&pr` are separate surfaces -- `test_boxed_proc_curry_count` and
+    `test_boxed_proc_parameters_lambda` sit in this bucket and show it. Never
+    answer them with a typed Crystal Proc's own answers.
+  - A proc value stored in a slot or container is the parked boxed-container /
+    class-value dispatch: do not widen a carrier to carry a `Proc`.
+  - Re-run every manifest-delta program, and `bash
+    scripts/crystal_reject_test.sh` pins the lambda/proc refusals by name.
+
+  NAMED ALTERNATIVES, all measured BUILDFAIL singletons at this HEAD (all 86
+  baseline BUILDFAILs re-run at HEAD: the 83 that still fail form 83 singleton
+  clusters -- there is NO family left in `crystal_buildfail_survey.sh`), each with
   its first error (union-member dispatches, n58's shape -- but each needs the
   "is the union arm its LAST seam?" probe first, which just killed two items):
   `test_poly_call_unanswered_unrelated_class` (`build` on `(Array(Item) | Rel)`
@@ -5103,29 +5127,47 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   need the emitted-union MEMBER LIST (`src/compiler.h` exposes no union-member
   API, so no gate can be built), and
   `test_hash_chunk_pair_params` (a destructured poly-Hash PAIR, a different root;
-  measured THIS turn to need TWO rungs: the cast `kv[1].as(Int64)` clears its
-  first error, then `[1,[2,3],4].slice_before { |a,b| }` raises Crystal's "wrong
-  number of block parameters (given 2, expected 1)" -- Ruby AUTO-SPLATS the
-  element, so this is the parked auto-splat-for-a-union receiver rung).
+  measured to need TWO rungs: the cast `kv[1].as(Int64)` clears its first error,
+  then `[1,[2,3],4].slice_before { |a,b| }` raises Crystal's "wrong number of
+  block parameters (given 2, expected 1)" -- Ruby AUTO-SPLATS the element, so this
+  is the parked auto-splat-for-a-union receiver rung).
 
-  MEASURED AND BLOCKED, do NOT re-attempt alone: **n59's splat row.**
-  `test_splat_gsub_runtime_length` is NOT finished by the `Regex | String` splat
-  overload: behind it sit two bare blockless `gsub!(*args(1))` calls, whose CRuby
-  answer is `#<Enumerator: "abcb":gsub!(/b/)>` + the in-place mutation -- the
-  parked step/enumerator VALUE model again (the same wall as n59's SpStr
-  comparison rung and its `#<Enumerator: "aa".."ad":step(3)>` labels). The
-  SpStr comparison rung waits there too: four comparisons are not enough
-  (Crystal's `Range::Step` walks `succ`, `SpStr` has only `succ!`) and with all
-  five hand-patched the target builds and diverges only on those inspect labels.
-  **Exception-catch spelling: SIXTH measurement 2026-11-23, same wall** (the
-  2026-11-23 BLOCKERS row): do NOT re-measure any catch spelling -- carrier-only,
-  declared-class union, or stand-in union -- before the raise model lands.
-  **The gap READ half on a plain local, and any carrier widening from a USE
-  site: iteration 31's measurement, same wall** -- the pad WRITE is only
-  faithful together with nil-tolerant reads and Ruby's answer at them, and the
-  empty/pinned literal and container-element shapes cannot widen at all.
+  MEASURED AND BLOCKED, do NOT re-attempt alone:
+  - **The container `freeze` / `frozen?` rung** (iteration 33, above): its 20
+    programs are `concat` / `[]=` / `merge!` / `flatten` / `rassoc` programs, not
+    freeze programs.  Do not re-run the naive admission -- it is what produces the
+    3 DIFFs.  Unblock in the BLOCKERS order: first extend
+    `cr_container_mutator_name` over Ruby's in-place Array/Hash methods (a
+    covered-but-unnamed one, e.g. `flatten!`, is lowered to a rebinding and
+    mutates a frozen container SILENTLY), then answer every frozen-check raise
+    with `can't modify frozen <Class>: <inspect>`, then relax vetoes per program
+    at 0 new DIFF.  Also owed there: `cr_scan_container_freeze` walks STATEMENTS,
+    so a freeze in EXPRESSION position is never recorded.
+  - **`alias_method` / method versions** (measured 2026-11-23): the C backend
+    supports it and Crystal refuses, but the emitter has no method VERSIONS -- a
+    reopened `def get` prints `2,2` where Ruby prints `1,2`.  It waits on the
+    same hoisting/class-value rung as `test_case_when_matcher_any_subject`.
+  - **Any `RUBY_VERSION` / `RUBY_ENGINE_VERSION` literal**: the prelude omits them
+    deliberately; the pinned `.expected` says `4.0.7`, this host's ruby says
+    `4.0.9` -- every spelling is an oracle-drift DIFF (`test_ruby_version_value`).
+  - **n59's splat row.** `test_splat_gsub_runtime_length` is NOT finished by the
+    `Regex | String` splat overload: behind it sit two bare blockless `gsub!(*args(1))`
+    calls, whose CRuby answer is `#<Enumerator: "abcb":gsub!(/b/)>` + the in-place
+    mutation -- the parked step/enumerator VALUE model again (the same wall as
+    n59's SpStr comparison rung and its `#<Enumerator: "aa".."ad":step(3)>`
+    labels). The SpStr comparison rung waits there too: four comparisons are not
+    enough (Crystal's `Range::Step` walks `succ`, `SpStr` has only `succ!`) and
+    with all five hand-patched the target builds and diverges only on those
+    inspect labels.
+  - **Exception-catch spelling: SIXTH measurement 2026-11-23, same wall** (the
+    2026-11-23 BLOCKERS row): do NOT re-measure any catch spelling -- carrier-only,
+    declared-class union, or stand-in union -- before the raise model lands.
+  - **The gap READ half on a plain local, and any carrier widening from a USE
+    site: iteration 31's measurement, same wall** -- the pad WRITE is only
+    faithful together with nil-tolerant reads and Ruby's answer at them, and the
+    empty/pinned literal and container-element shapes cannot widen at all.
 
-  THEN, from the 84 BUILDFAILs that survive at HEAD (re-survey after each rung:
+  THEN, from the 83 BUILDFAILs that survive at HEAD (re-survey after each rung:
   `bash scripts/crystal_buildfail_survey.sh <run-dir>` -- they are all SINGLETONS,
   so the unit of work stays a rung that moves a family): the `sp_box` "cannot box"
   group and the `'m'/'a' for SpValue` sites (the parked `sp_box_send` dispatch),
@@ -5152,7 +5194,9 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   `test/array_literal_range_past_end`, plus the two iteration-31 additions
   `test/empty_array_index_store_object` and `test/int_array_array` (a widened
   literal must never be emitted for an empty literal, a pinned literal, or a
-  container element type).
+  container element type), and iteration 33's frozen-model canaries
+  `test/array_literal_freeze`, `test/issue_2018`,
+  `test/string_concat_value_snapshot`, `test/iter_elem_handed_to_appender`.
   String-handle canaries too: `test/string_index_write_boxed`,
   `test/handle_shape_r11_poly_mutate_alloc_arg`, `test/setbyte_handle_in_place`,
   `test/embedded_nul_promoted_handle`, `test/string_enum_arg_forms`.
