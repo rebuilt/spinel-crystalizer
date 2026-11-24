@@ -28191,3 +28191,36 @@ BUILDFAIL→PASS, byte-identical to CRuby) with an emission-manifest delta of
 exactly that one program and a 6-program subset at 3 PASS / 3 REFUSED; full gate
 green, 0 regressions; HEAD reads **2,217 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL
 83 / REFUSED 6,830** for the next run to confirm.
+
+### Phase n63 (iteration 30, 2026-11-23): the exception-catch rung, measured a sixth time — reverted (no source change)
+
+Re-survey of the frontier (6,837 refused programs, 2,365 of them with a single
+obstacle; `/tmp/opencode/it30-obstacle.txt`) left one bucket larger than every
+non-parked item: 189 programs refused because "the exception class 'X' has no
+Crystal equivalent to catch", 169 of them as their SOLE obstacle (NoMethodError
+94, TypeError 46, NameError 20, RangeError 9). The refusal is honest: the emitter
+DECLARES `class NoMethodError < NameError`, `class TypeError < Exception` and
+`class RangeError < Exception`, but every builtin raise site builds
+`SpNamedError.new("NoMethodError", msg)`, so a clause naming the class catches
+nothing. Built and measured, then reverted: the clause emitted as
+`rescue e : SpNamedError | NoMethodError | NilAssertionError` followed by
+`raise e unless sp_exc_is(e, "NoMethodError")` (Ruby's name through
+`sp_exc_name`, Ruby's ancestry in the helper, `e.class` agreeing because
+`sp_exc_name` renders the stand-ins), restricted to a one-clause chain because a
+guarded first clause swallows the later ones in Crystal 1.19.1. Carrier only:
+10 PASS / 49 DIFF / 105 BUILDFAIL / 5 REFUSED; with the program's declared classes
+and the stand-in Crystal raises in the union: **23 PASS / 36 DIFF / 105 BUILDFAIL
+/ 5 REFUSED** over the 169 — the numbers the 2026-11-21 and 2026-11-22 BLOCKERS
+rows already recorded, so the catch side is settled and no further catch spelling
+is owed. The 36 DIFFs are 11 crashes and 25 wrong answers, and not one is a
+catch-side gap: the emitter raises where Ruby answers a value
+(`test_boxed_struct_size`, `test_boxed_to_i_nomethod` — the parked emitted-union
+member list) or answers where Ruby raises (`test_const_computed_deferred_early`,
+`test_issue_3066` — the raise model), and no static predicate separates them from
+the 23 gains. Two of the baselined DIFFs that spelling costs,
+`test_hoisted_arg_keeps_nil` and `test_loop_bounded_index_read`, are the
+nil-extension / out-of-range ELEMENT READ — the named unblock for this rung and
+this loop's next item. **0 PASS** gained, HEAD unchanged at **2,217 PASS / DIFF
+27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,830**, 0 regressions, full gate green
+after the revert (agree=131 refuse=17 diverge=0, inventory 27 rows). Detail:
+`.agent-loop/experiments/2026-11-23-exception-rescue-catch.md`.

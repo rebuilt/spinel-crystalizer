@@ -2,7 +2,41 @@
 
 claim: pass=2214 diff=27 exitdiff=2 buildfail=86 refused=6830 measured=20261123-135349
 
-Last updated: 2026-11-23 (**phase n61 -- a bare constant read that NOTHING can
+Last updated: 2026-11-23 (**iteration 30 -- RE-SURVEY, then the exception-catch
+rung measured a SIXTH time and REVERTED: no source change, 0 regressions, full
+gate green (agree=131 refuse=17 diverge=0, inventory 27 rows).  The frontier is
+2,365 sole-obstacle programs over 6,837 REFUSED, and the largest bucket not
+already parked was the 169-program exception-catch bucket: catching the
+`SpNamedError` carrier with a run-time `sp_exc_is` name guard gives 10 PASS /
+49 DIFF / 105 BUILDFAIL, and widening the caught union to the program's declared
+classes plus Crystal's stand-in raises gives **23 PASS / 36 DIFF / 105 BUILDFAIL
+/ 5 REFUSED** -- the same numbers as 2026-11-21/22.  Every one of those DIFFs is
+a RAISE-side gap, not a catch-side one (the parked emitted-union member list
+raises where Ruby answers a value; computed `const_get` and `(nil..nil).each`
+answer where Ruby raises), and no static predicate separates them from the 23
+gains, so the rung stays refused.  Recorded for the day it lands: a guarded
+`rescue` clause works ONLY on a one-clause chain (Crystal 1.19.1 swallows later
+clauses) and `sp_exc_name` must render `NilAssertionError`/`TypeCastError` as
+Ruby's names.  The rung now waits on the out-of-range / nil-extension ELEMENT
+READ (`x[i]` past the end answers nil), which is the next turn's item with the
+frozen-container rung as its alternate.  HEAD reads **PASS 2,217 / DIFF 27 /
+EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,830 expected**; the claim line stays at the
+measured run `20261123-135349` (3 emitter commits since).  See
+experiments/2026-11-23-exception-rescue-catch.md**).
+
+Previous entry: 2026-11-23 (**phase n62 -- a class VALUE's `new` dispatches at run
+time.  `cr_emit_class_value_new` lowers `k.new(a0, a1)` to an `if`/`elsif` chain
+over the program's classes -- one direct `Klass.new(...)` per class whose
+constructor takes the count -- with Ruby's `ArgumentError: wrong number of
+arguments (given N, expected L..H)` else arm; the analyzer's `TY_CLASS` fact on the
+receiver is what claims the call, and the old `argc == nparams == nrequired` test
+matched no class with an optional parameter, which is why the switch came out
+empty (#4417).  1 BUILDFAIL->PASS (`test_class_value_new_optional_param`,
+byte-identical to CRuby), manifest delta exactly that program, a 6-program subset
+3 PASS / 3 REFUSED, gate green.  HEAD read **PASS 2,217 / DIFF 27 / BUILDFAIL 83 /
+REFUSED 6,830**.  See docs/internals/crystal-backend-phase-n62.md**).
+
+Previous entry: 2026-11-23 (**phase n61 -- a bare constant read that NOTHING can
 define now emits Ruby's `NameError` instead of an undefined Crystal constant:
 `cr_const_never_resolved` claims the read only when the program writes no
 constant of that name anywhere (`cr_program_writes_const`, because
@@ -4958,53 +4992,81 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: RUNNING -- **iteration 29 (phase n62) landed the class-VALUE `.new`
-  dispatch with an OPTIONAL constructor parameter**: `cr_emit_class_value_new`
-  (before `cr_emit_call_special`) answers `k.new(a0, a1)` where `k` is a CLASS
-  VALUE -- the analyzer's own `TY_CLASS` fact on the receiver, which is what made
-  the arm fire at all (a `TY_POLY`/`TY_UNKNOWN` gate matched nothing). Crystal has
-  no constructor-by-value, so the call lowers to an `if`/`elsif` chain over the
-  program classes -- one direct `Klass.new(...)` per class whose constructor takes
-  the count (`nrequired <= argc <= nparams`, `cr_ctor_takes_count` reading the
-  ctor `Scope` through `cr_ctor_scope_chain`) -- with Ruby's `ArgumentError:
-  wrong number of arguments (given N, expected L..H)` else arm when none can,
-  never the empty-switch nil seed #4417 recorded. The old `argc == nparams ==
-  nrequired` test matched no class with an optional, which is why the switch came
-  out empty. It stands DOWN (emission unchanged) when: the receiver is a constant
-  read/path (the plain spelling already works there), or `self`, an instance
-  variable or a call -- `def self.make(x); self.new(x); end` and a
-  `Class.new(Base) { }` factory answer a value the chain cannot type (the two
-  baselined PASSes `test_self_new_with_args` and `test_class_new_block_named`
-  BUILDFAILed until those shapes were excluded); the program calls `Class.new`
-  (`cr_program_builds_class`); any class is Struct/Data/native; a constructor has
-  `*rest`/post-rest/`**kw`/`(...)`/keywords; there is a splat or keyword argument;
-  a method is named `new`; or there is not BOTH an arm class and an armless class.
-  Also measured: `case`/`when` over class values CANNOT carry this (`Class#===` is
-  `is_a?`), `==` between class values does work.
-  MEASURED: the emission-manifest delta is EXACTLY ONE program,
-  `test_class_value_new_optional_param`, BUILDFAIL->PASS byte-identical to CRuby;
-  the 6-program subset (that target, the two canaries, and the three class-value
-  programs whose claim sits inside an unrelated refusal) is 3 PASS / 3 REFUSED,
-  0 regressions; gate green (agree=131 refuse=17 diverge=0, inventory 27 rows).
-  HEAD therefore expects **PASS 2,217 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 /
-  REFUSED 6,830** (n61's 2,216/84 plus this +1/-1); the next adoption must come
-  from a run taken at or after this commit -- the adopted `20261123-135349` is
-  2,214/86, and the `claim:` line stays on it because `crystal_status.sh --check`
-  compares the claim with that ledger.
+  Status: IDLE -- **iteration 30 (2026-11-23) re-surveyed, then measured the
+  exception-catch rung a SIXTH time: REVERTED, no source change, the tree is
+  byte-identical to `61d8d0580`.**  Frontier rebuilt from the newest loop-owned
+  run `.agent-loop/corpus/20261123-135349` (6,837 REFUSED, 2,365 of them
+  sole-obstacle; per-program WHYS logs in `/tmp/opencode/it30-logs/`, histogram
+  `/tmp/opencode/it30-obstacle.txt`, rebuild it with
+  `awk -f /tmp/opencode/it30-logs/agg2.awk` over those logs).  The BUILDFAIL
+  survey's largest cluster is still 1 (83 singletons), so the largest refusal
+  bucket not already parked was the 169-program exception-catch bucket (target
+  list `/tmp/opencode/it30-exc-sole.txt`: NoMethodError 94, TypeError 46,
+  NameError 20, RangeError 9).  Built and measured the catch spelling -- the
+  clause becomes `rescue e : SpNamedError | <the program classes Ruby maps to
+  it> | <the stand-in Crystal raises>` plus `raise e unless sp_exc_is(e, "<Ruby
+  name>")`: carrier only 10 PASS / 49 DIFF / 105 BUILDFAIL / 5 REFUSED; with the
+  union **23 PASS / 36 DIFF / 105 BUILDFAIL / 5 REFUSED** -- exactly the
+  2026-11-21/22 numbers, so the catch side is settled.  Not one of the 36 DIFFs
+  is a catch-side gap: the emitter raises where Ruby answers a value
+  (`test_boxed_struct_size`, `test_boxed_to_i_nomethod` -- the parked
+  emitted-union member list) or answers where Ruby raises
+  (`test_const_computed_deferred_early`, `test_issue_3066` -- the raise model),
+  and no static predicate separates them from the 23 gains.  Three facts worth
+  keeping (`.agent-loop/experiments/2026-11-23-exception-rescue-catch.md`): a
+  guarded clause works ONLY on a one-clause chain (Crystal 1.19.1 swallows the
+  later clauses), `sp_exc_name` has to render `NilAssertionError`/`TypeCastError`
+  as Ruby's names, and `sp_nil_recv` ALREADY raises Ruby's NoMethodError with
+  Ruby's message -- which is why the union buys +13 over the carrier-only form.
+  Gate green after the revert (`/tmp/opencode/it30-gate.log`: agree=131
+  refuse=17 diverge=0, manifest ok, inventory 27 rows).  HEAD still expects
+  **PASS 2,217 / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,830** (three
+  PASSes pending a run: n61's `test_proc_unknown_tail_raise`, n62's
+  `test_class_value_new_optional_param`, the latent `test_class_eval_string_static`);
+  the `claim:` line stays on `20261123-135349` (2,214 / DIFF 27 / BUILDFAIL 86 /
+  REFUSED 6,830) because `crystal_status.sh --check` compares it with that ledger.
 
-  **Chosen item for the next turn: RE-SURVEY -- rebuild the frontier from the
-  repo's own tools and take the largest coherent rung.** The class-VALUE item is
-  closed; the remaining named items below are all blocked, so do not pick one of
-  them blind. Run, in this order:
-  `bash scripts/crystal_buildfail_survey.sh <newest-run-dir>` (83 BUILDFAILs left
-  -- clusters, not singletons, are the unit), and if the run dir is gone, a
-  delta run the loop may own per GOAL's rules, or
-  `JOBS=$(nproc) bash scripts/crystal_obstacle_survey.sh` for the refusal
-  frontier (largest `only` wins). Note that with an arm landed, a rebuilt
-  compiler plus `crystal_emission_manifest.sh generate` names its EXACT blast
-  radius in one line per changed program; n62's earlier whole-corpus sweep with a
-  temporary `getenv` debug print over-measured it (35 hits over 14 programs)
-  because the receiver-shape gates were not yet in.
+  **Chosen item for the next turn: the out-of-range / nil-extension ELEMENT
+  READ -- Ruby's `x[i]` past the end answers nil, where the emitter builds a
+  read that raises.**  This is the unblock the parked items converge on (the
+  2026-11-22 and 2026-11-23 BLOCKERS rows both name it) and the only coherent
+  rung in the nil-extension family no measurement has killed.  Its two named
+  members are the inventory rows `test_hoisted_arg_keeps_nil` and
+  `test_loop_bounded_index_read` -- both DIFF because a read past the end raises
+  where CRuby answers nil -- and landing it also removes two of the DIFFs the
+  catch rung costs.  Read the WRITE side that already works first:
+  `cr_scan_gap_arrays`, `sp_arr_gap_store`, `cr_gap_read_ok`, `cr_maybe_missing`
+  (iterations 527, 528, 553, 597, 605-607, 887): the widened `Array(T?)` carrier,
+  the gap store and the read-tolerance tally exist; what is missing is calling the
+  `nil_ok` / `[]?` route for an element read whose index provably reaches past the
+  length, instead of letting the value assert.  Probe the exact READ surface
+  against the live oracle first (the `ruby` here is 4.0.9): `a = [1,2]; p a[5];
+  p a[5..7]; p a[5,3]; p a[-1]; p a[-3]` is nil, nil, nil, 2, nil.  Canaries that
+  MUST stay PASS, and the iteration that learned each:
+  `test_array_literal_range_past_end` (597 -- the read rung),
+  `test_user_eq_on_nil_slot` (528/887 -- a generalised element-read arm turned
+  this PASS into a REFUSED, so a local element-read arm must only ACCEPT),
+  `test_or_default_never_nil` (605/606), `test_nil_narrowing_flag_window` (887),
+  `test_iter_bound_evaluated_once` (910), plus 513/527's
+  `test_array_pad_through_sequence_receiver`,
+  `test_hoisted_store_clears_nil_bit`, `test_nested_while_shared_header`,
+  `test_array_nil_bit_after_shift_and_backtrack`.  Measure the whole gap/pin set
+  before landing anything:
+  `printf '%s\n' test/{array_literal_range_past_end,user_eq_on_nil_slot,or_default_never_nil,nil_narrowing_flag_window,iter_bound_evaluated_once,array_pad_through_sequence_receiver,hoisted_store_clears_nil_bit,nested_while_shared_header,array_nil_bit_after_shift_and_backtrack,hoisted_arg_keeps_nil,loop_bounded_index_read}.rb > /tmp/gap.txt; ls test/*gap*.rb test/*past_end*.rb test/*nil_slot*.rb test/*nil_extension*.rb >> /tmp/gap.txt; bash scripts/crystal_corpus_delta.sh --prev .agent-loop/corpus/20261123-135349 $(cat /tmp/gap.txt | tr '\n' ' ')` -- or the plain harness over that list -- and compare with the baseline rows.
+
+  ALTERNATIVE if the read again measures as needing the analyzer: the
+  frozen/`frozen?` CONTAINER rung, 20 sole-obstacle programs whose only obstacle
+  is that frozen?/freeze on a container is not modelled (list
+  `/tmp/opencode/it30-freeze.txt`: `test_container_freeze_predicates`,
+  `test_frozen_predicates`, `test_hash_array_freeze_predicate`,
+  `test_freeze_nested_container`, `test_freeze_predicate_control_flow`,
+  `test_freeze_object_id_and_hash_stable`, ...).  Iteration 916 landed
+  freeze/`frozen?` for user objects and 918 the frozen bit for a String and for a
+  container ELEMENT (the `SpFrz` registry), so what is left is the container
+  level: `frozen?` answering false for Array/Hash/Range/Random/Time values and
+  `freeze` answering the receiver, with Ruby's
+  `FrozenError: can't modify frozen <Class>: <inspect>` at the mutation sites
+  that a frozen container makes illegal.
 
   NAMED ALTERNATIVES, all measured BUILDFAIL singletons at this HEAD, each with
   its first error (union-member dispatches, n58's shape -- but each needs the
@@ -5029,6 +5091,11 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
   SpStr comparison rung waits there too: four comparisons are not enough
   (Crystal's `Range::Step` walks `succ`, `SpStr` has only `succ!`) and with all
   five hand-patched the target builds and diverges only on those inspect labels.
+  **Exception-catch spelling: SIXTH measurement 2026-11-23, same wall** (see
+  the status block and the 2026-11-23 BLOCKERS row): do NOT re-measure any catch
+  spelling -- carrier-only, declared-class union, or stand-in union -- before the
+  raise model and the out-of-range element read above land.
+
   THEN, from the 84 BUILDFAILs that survive at HEAD (re-survey after each rung:
   `bash scripts/crystal_buildfail_survey.sh <run-dir>` -- they are all SINGLETONS,
   so the unit of work stays a rung that moves a family): the `sp_box` "cannot box"
