@@ -6361,6 +6361,18 @@ static int cr_glob_spstr_recv(CrGen *g, int id) {
   return 1;
 }
 
+/* Another name for a global's shared mutable String: `$g = +"a"; t = $g` binds
+   `t` to the SAME object the global names, and the emitted
+   `t = SpGlob.g.not_nil!` carries the SpStr through -- its static type is the
+   `(String | SpStr)` union the slot spells -- so a Ruby String mutator on `t`
+   takes the same run-time dispatch the global read does, and the change is
+   visible through `$g`. Only a local written exactly once that way is claimed:
+   a second write could bind a plain String the arm cannot type. */
+static int cr_local_glob_spstr_bind(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  return cr_glob_spstr_recv(g, cr_local_single_write_value(g, id));
+}
+
 /* The zero-argument in-place mutators SpStr defines -- the ones a global's
    narrowed read answers through its own methods. */
 static int cr_spstr_zero_arg_mutator(const char *n) {
@@ -37666,9 +37678,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ")");
     return 1;
   }
-  /* A String|SpStr parameter's append dispatches on the runtime arm. */
+  /* A String|SpStr parameter's append, or one on a local bound from a global's
+     shared buffer, dispatches on the runtime arm. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
-      cr_read_is_spstr_param(g, recv)) {
+      (cr_read_is_spstr_param(g, recv) || cr_local_glob_spstr_bind(g, recv))) {
     buf_puts(b, g->has_freeze_call ? "sp_str_shovel_frz(" : "sp_str_shovel(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");

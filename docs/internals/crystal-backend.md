@@ -28558,3 +28558,50 @@ with zero regressions. Gate green (agree=131 refuse=17 diverge=0, inventory 27
 rows); HEAD reads **2,224 PASS / DIFF 27 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED
 6,823** for the next run to confirm. The ungated measurement, the two probes and
 the `eql?` finding: `.agent-loop/experiments/2026-11-24-hash-key-boxed-literal.md`.
+
+### Phase n71 (iteration 38, 2026-11-24): a local that is a second name for a String global appends through the shared buffer (+1 PASS)
+
+The `<<` bucket — 98 emitted programs print the `method '<<' is not available on
+this receiver` reason, **70** of them name it as their ONLY obstacle, across
+roughly 30 distinct receiver shapes — is not one rung. This turn takes the
+shape the emitter is already a hop away from: `$g = +"a"; t = $g; t << "!"`.
+Appending through `$g` itself already translates (`cr_glob_spstr_recv` and the
+`sp_glob_spstr` arm) and so does the `@ivar` twin; only the SECOND NAME was
+refused, even though the assignment emits `t = SpGlob.g.not_nil!` and the
+local's static type is therefore the slot's own `(String | SpStr)` union — the
+type `sp_str_shovel` already dispatches on.
+
+`cr_local_glob_spstr_bind` claims exactly that: a local read whose SINGLE write
+(`cr_local_single_write_value`, so exactly one write in the scope) is a global
+read `cr_glob_spstr_recv` claims. The safety is inherited, not new: that
+predicate requires the slot to be declared `String`, the union spelling to
+apply, and EVERY write of the global to hand it an SpStr, so the buffer the
+local carries is the shared `SpStr` (or nil, which the emitted `.not_nil!`
+already answers the way the global read does). The value-position `<<` arm
+fires on `cr_read_is_spstr_param(...) || cr_local_glob_spstr_bind(...)` and so
+reuses the `sp_str_shovel` / `sp_str_shovel_frz` dispatch, freeze bit included.
+
+The other half of the handoff's shape — `buf = src.byteslice(0, 3); buf << "x"`
+— is NOT a dispatch gap and was dropped after the probe: `byteslice`, `[]` and
+`slice` all emit Crystal's nilable read (`src.byte_slice?(0_i64, 3_i64)`),
+static type `String | Nil`, and `SpStr.wrap` has no nilable overload, so the
+fresh copy is the parked nil-model rung, not this one. (`src.dup` already
+emits `SpStr.new(src)` + `sp_mut_shovel` and appends fine.)
+
+A broader first version taught `cr_scan_is_spstr_d`'s local-read arm to recurse
+into the local's single write, which would also cover a local aliased from a
+mutable-String PARAMETER. Regenerating the whole-corpus manifest with it in
+place changed **exactly one** line — the same one the narrow predicate changes —
+so it is corpus-neutral today while sitting in the shared scan that drives
+parameter typing, `dup` emission and the `puts` rule. Reverted; the target
+builds and answers CRuby without it.
+
+1 REFUSED→PASS (`test/string_global_alias_mutation`, byte-identical, and
+`t.equal?($g)` is true in both), 0 regressions, no new DIFF. Manifest delta
+exactly that one program (9,159 programs, 2,337 emitted / 6,822 refused); the
+regression surface — all **178** baselined PASSes that mention a global, plus
+the target — re-ran **179/179 PASS**. Gate green (agree=131 refuse=17
+diverge=0, inventory 27 rows); HEAD reads **2,225 PASS / DIFF 27 / EXITDIFF 2 /
+BUILDFAIL 83 / REFUSED 6,822** for the next run to confirm. The bucket census,
+the fresh-copy probe and the neutral-broad-scan measurement:
+`.agent-loop/experiments/2026-11-24-global-alias-shovel.md`.
