@@ -344,7 +344,16 @@ typedef struct {
   NameSet spstr_arrays;/* locals whose array elements are SpStr (an array
                           literal of `+"..."` values). */
   NameSet spstr_hashes;
-  int param_ixread, param_ixread_set; /* a method body index-reads a parameter */
+  int param_iwrite, param_iwrite_set; /* a method body index-STORES through a
+                                        parameter (`recv[k] = v`): the boxed
+                                        `Hash.new(d)` carrier's value slot is
+                                        SpValue while that one text stores the
+                                        concrete value, so the carrier is
+                                        refused for such a program. */
+  int dflt_hash, dflt_hash_set; /* the program builds a Hash that answers
+                                  something other than a KeyError for a missing
+                                  key: `Hash.new(default)` or a `default`/
+                                  `default=`. */
   NameSet dflt_box_hashes; /* locals the defaulted `Hash.new(d)` wedge declared
                               with a BOXED value slot (`Hash(Symbol, SpValue)`):
                               their stores box the value. */
@@ -1081,6 +1090,12 @@ typedef struct {
                            default through sp_default= (sp_hash_dflt) so a
                            missing key AND `default` answer it; needs the
                            reopen above regardless of uses_hash_default. */
+  int uses_ix_dflt; /* a SHARED method body (one text, instantiated per call
+                        site) index-reads its own parameter and the program
+                        builds a defaulted hash: the read asks sp_ix_dflt,
+                        which answers Ruby's `Hash#[]` (the default, or nil)
+                        where Crystal's `[]` raises. Needs the reopen above
+                        for the `default` reader. */
   int uses_str_sub_nil; /* a definite String's sub/gsub got a maybe-nil pattern
                            or replacement and went through sp_str_sub_nil,
                            which raises Ruby's TypeError for the nil arm. */
@@ -2065,16 +2080,19 @@ static int cr_is_poly(TyKind t) { return t == TY_POLY; }
    (Crystal 1.21 removed `untyped`, so `Array(untyped)` was never a spelling --
    it only ever produced a parse error). TY_UNKNOWN stays non-concrete: it is
    "not inferred / unsupported", not a value with a boxed representation. */
-/* Does the program read a method PARAMETER by index (`recv[key]`, `recv[k] = v`
+/* Does the program STORE through a method PARAMETER by index (`recv[k] = v`
    with `recv` a parameter)? Such a body is emitted ONCE and Crystal instantiates
-   it per call site, so one text has to answer Ruby's default for a defaulted
-   hash AND nil for a hash without one; the default-preserving `[]` the emitter
-   writes cannot, and the program raises Crystal's `KeyError` where Ruby answers
-   nil (measured on test_poly_aref_hash_default). The boxed-value `Hash.new(d)`
-   carrier is then refused rather than crash. */
-static int cr_index_reads_param(CrGen *g) {
-  if (g->param_ixread_set) return g->param_ixread;
-  g->param_ixread_set = 1;
+   it per call site, so one text has to serve every class the call sites pass. A
+   missing-key READ is servable (sp_ix_dflt asks `has_key?` and falls back to the
+   reopen's `default`), but a WRITE is not: the boxed `Hash.new(d)` carrier's
+   value slot is SpValue, and the store site boxes its value only for a LOCAL the
+   wedge registered by name -- inside the shared body it writes the concrete
+   value, which the boxed instantiation rejects. The carrier is therefore refused
+   for such a program (measured on test_poly_aref_hash_default, whose READ now
+   goes through sp_ix_dflt). */
+static int cr_param_iwrite(CrGen *g) {
+  if (g->param_iwrite_set) return g->param_iwrite;
+  g->param_iwrite_set = 1;
   NameSet pn; memset(&pn, 0, sizeof pn);
   static const char *lists[] = {"requireds", "optionals", "rest", "keywords"};
   for (int id = 0; id < g->nt->count; id++) {
@@ -2090,17 +2108,42 @@ static int cr_index_reads_param(CrGen *g) {
       }
     }
   }
-  for (int id = 0; id < g->nt->count && !g->param_ixread; id++) {
+  for (int id = 0; id < g->nt->count && !g->param_iwrite; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
     const char *m = nt_str(g->nt, id, "name");
-    if (!m || (strcmp(m, "[]") != 0 && strcmp(m, "[]=") != 0)) continue;
+    if (!m || strcmp(m, "[]=") != 0) continue;
     int r = nt_ref(g->nt, id, "receiver");
     if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
     const char *nm = nt_str(g->nt, r, "name");
-    if (nm && nameset_has(&pn, nm)) g->param_ixread = 1;
+    if (nm && nameset_has(&pn, nm)) g->param_iwrite = 1;
   }
   free(pn.names);
-  return g->param_ixread;
+  return g->param_iwrite;
+}
+
+/* Does the program build a Hash that answers something OTHER than a KeyError
+   for a missing key -- a `Hash.new(default)`, or a `default` / `default=` on a
+   hash? Only then does a shared body's parameter read have to dodge Crystal's
+   raising `[]`: with the scan false no program's index-read spelling moves. */
+static int cr_program_has_dflt_hash(CrGen *g) {
+  if (g->dflt_hash_set) return g->dflt_hash;
+  g->dflt_hash_set = 1;
+  for (int id = 0; id < g->nt->count && !g->dflt_hash; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *m = nt_str(g->nt, id, "name");
+    if (!m) continue;
+    if (sp_streq(m, "default") || sp_streq(m, "default=")) {
+      g->dflt_hash = 1;
+      break;
+    }
+    if (!sp_streq(m, "new")) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) continue;
+    if (!sp_streq(nt_str(g->nt, r, "name"), "Hash")) continue;
+    int n = 0;
+    if (call_args(g->nt, id, &n) && n == 1) g->dflt_hash = 1;
+  }
+  return g->dflt_hash;
 }
 
 /* Can this `Hash.new(default)` call be translated? 1 when the given analyzer
@@ -2131,7 +2174,7 @@ static int cr_hash_dflt_claim(CrGen *g, int call_id, TyKind t, Buf *hs,
                    t == TY_SYM_POLY_HASH ? "Symbol" : NULL;
   int vboxed = 0;
   if (pk) {
-    if (!boxed || cr_index_reads_param(g)) return 0;
+    if (!boxed || cr_param_iwrite(g)) return 0;
     buf_printf(hs, "Hash(%s, SpValue)", pk);
     vboxed = 1;
   } else {
@@ -3955,6 +3998,18 @@ static int cr_recv_poly_hash_param(CrGen *g, int recv) {
   LocalVar *lv = (n && sc) ? scope_local(sc, n) : NULL;
   return lv && lv->is_param && !lv->is_block_param &&
          lv->type == TY_POLY_POLY_HASH;
+}
+
+/* True when the read names a def PARAMETER (a block parameter is bound per
+   call, so its body is not shared the same way). A def body is emitted ONCE and
+   Crystal instantiates it per call site, so its one text cannot know which class
+   the receiver arrives as. */
+static int cr_recv_is_def_param(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  LocalVar *lv = (n && sc) ? scope_local(sc, n) : NULL;
+  return lv && lv->is_param && !lv->is_block_param;
 }
 
 /* A merge/merge_empty call on a default hash preserves the default Proc, so a
@@ -28572,6 +28627,30 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       g->uses_named_error = 1;
     }
     buf_puts(b, dyn ? "sp_poly_slice_dyn(" : "sp_poly_slice(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* The SAME read on a def PARAMETER, in a body emitted once and instantiated
+     per call site: one text has to be Ruby's `Hash#[]` for every class the call
+     sites pass -- the default for a `Hash.new(d)` hash, NIL for a plain hash
+     (Crystal's `[]` raises `Missing hash key` there), and the object's own `[]`
+     for everything else, which its generic arm still spells `recv[key]`. Gated
+     to a receiver class the analyzer could not decide, to a program that builds a
+     defaulted hash at all (so no other program's read spelling moves), and off a
+     Range index (a Hash has no Ruby slice). */
+  if (recv >= 0 && sp_streq(name, "[]") && argc == 1 && block < 0 &&
+      cr_recv_is_def_param(g, recv) &&
+      (comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN) &&
+      nt_kind(g->nt, argv[0]) != NK_RangeNode &&
+      comp_ntype(g->c, argv[0]) != TY_RANGE &&
+      comp_ntype(g->c, argv[0]) != TY_STR_RANGE &&
+      cr_program_has_dflt_hash(g)) {
+    g->uses_ix_dflt = 1;
+    buf_puts(b, "sp_ix_dflt(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
@@ -58207,7 +58286,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
      reads it back; Crystal's Hash takes its default at construction only (a
      block) and has no reader, so both are added here. The block is set beside
      the stored value so Crystal's own `Hash#[]` answers the same value. */
-  if (g.uses_hash_default || g.uses_hash_dflt || g.uses_gsub_hash) buf_puts(&b,
+  if (g.uses_hash_default || g.uses_hash_dflt || g.uses_gsub_hash ||
+      g.uses_ix_dflt) buf_puts(&b,
     "class Hash(K, V)\n"
     "  @sp_def : V?\n"
     "  @sp_def_set : Bool = false\n"
@@ -58237,6 +58317,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_hash_dflt(h : Hash(K, V), v : V) forall K, V\n"
     "  h.sp_default = v\n"
     "  h\n"
+    "end\n\n");
+
+  /* Ruby's `Hash#[]` answers the hash's default for a missing key and nil for a
+     hash that has none; Crystal's raises `Missing hash key`. A body shared across
+     call sites cannot ask `[]?` either, because that bypasses the default the
+     `Hash.new(d)` carrier carries in its block. So the shared read asks
+     `has_key?` first and falls back to the reopen's `default`, which is nil for a
+     hash built without one -- Ruby's answer for both shapes. Anything that is not
+     a Hash keeps the `recv[key]` the body spelled. */
+  if (g.uses_ix_dflt) buf_puts(&b,
+    "def sp_ix_dflt(h : Hash(K, V), k) forall K, V\n"
+    "  h.has_key?(k) ? h[k] : h.default\n"
+    "end\n"
+    "def sp_ix_dflt(x, k)\n"
+    "  x[k]\n"
     "end\n\n");
 
   /* Ruby's IO#read(nil) reads the REST of the stream, answering "" at EOF;

@@ -2,64 +2,66 @@
 
 claim: pass=2277 diff=33 exitdiff=2 buildfail=96 refused=6751 measured=20261125-054408
 
-## NEXT (iteration 74) — Item A: the shared-body index read (`has_key?` → `[]`, else `default`)
+## NEXT (iteration 75) — Item A: Ruby's `h.default(v)` SETTER (sets the default, answers the OLD one)
 
-Iteration 73 landed the boxed-VALUE half of `Hash.new(default)` as phase **n103**
-(+2 PASS, 0 regressions, 0 new DIFF): `cr_hash_dflt_claim` now spells the carrier
-itself for the analyzer's DECIDED-key/poly-value kinds —
-`Hash(String, SpValue)` / `Hash(Symbol, SpValue)` — because `cr_map_type`
-deliberately leaves those kinds non-concrete (a hash LITERAL spells its own
-element types) while an empty `Hash.new(d)` has none, and Ruby's default of any
-kind fits an `SpValue` slot (boxed through `sp_box`, which the `*boxed` out-param
-already carried but nothing could ever set). The wedge registers the local in the
-name-keyed `dflt_box_hashes` set and a `[]=` on it emits `h[k] = sp_box(v)`; the
-KEY keeps its concrete spelling, so a `TY_POLY_POLY_HASH` (undecided key) stays
-refused. Over the 19 sole-obstacle programs: 19 REFUSED → 2 PASS
-(`test_sub_hash_default_interp`, `test_sym_int_hash_missing_key_nil`), 4
-BUILDFAIL, 13 REFUSED; manifest 2,415 → 2,421 with the delta EXACTLY those six
-programs (so no baselined PASS's emission moves). A first probe of the boxed-KEY
-carrier measured +0 PASS / 1 DIFF / 2 BUILDFAIL and was reverted; its note
-mislabelled `TyKind` (28/29/30 = SYM_POLY/STR_POLY/POLY_POLY) — corrected in
-`experiments/2026-11-25-hash-new-default-value-position-boxed.md`, which also
-carries the landable-slice table.
+Iteration 74 landed the shared-body index read as phase **n104** (+2 PASS, 0
+regressions, 0 new DIFF): n103's `cr_index_reads_param` veto is gone, because the
+divergence it stood for is not a "default" problem at all — hand-emitting past it
+showed the `Hash.new(d)` instantiations already answer correctly (n102's reopen
+installs `@block`, so Crystal's own `[]` answers the default) and only the hash
+WITHOUT a default was wrong (`lookup(e, "nope")` raised Crystal's
+`Missing hash key`, CRuby answers nil). So a `[]` whose receiver is a DEF PARAMETER
+with an undecidable class now asks the gated `sp_ix_dflt`: `has_key?` then `[]`,
+else the reopen's `default` (nil when the hash has none) — Ruby's `Hash#[]` for both
+shapes — with a generic second arm that is the `x[k]` the body spelled before
+(Array, String, the `SpDefaultHash` wrapper and a user class's own `[]` all answer
+as they did). Three facts gate it: a def parameter (not a block parameter),
+`TY_POLY`/`TY_UNKNOWN`, and `cr_program_has_dflt_hash` (a one-argument `Hash.new`,
+or a `default`/`default=`) — the last is what bounds the change: manifest 2,421 →
+**2,423**, the delta EXACTLY the two targets, so no baselined PASS's emission
+moves. `cr_index_reads_param` survives narrowed to `cr_param_iwrite` (`[]=` only):
+the carrier stays refused for a program that STORES through a parameter, because the
+shared text stores the concrete value while the boxed slot wants an SpValue, and
+boxing unconditionally breaks the concrete instantiation. Over the 153 `Hash.new`
+programs: 17 PASS / 9 BUILDFAIL / 127 REFUSED, every move already accounted for
+(n102's and n103's gains and their eight recorded exposures).
+`experiments/2026-11-25-shared-body-index-read.md` carries the four probes.
 
-**Item A — the shared-body index read.** n103 had to VETO its own carrier for any
-program that index-reads a method PARAMETER (`cr_index_reads_param`: a `[]`/`[]=`
-whose receiver is a local read naming some def's parameter), because that body is
-emitted ONCE and Crystal instantiates it per call site, so one text must answer
-Ruby's default for a defaulted hash AND nil for a hash without one. Without the
-veto `test_poly_aref_hash_default` went REFUSED→EXITDIFF — `def lookup(recv, key)
-= recv[key]` raises Crystal's `Missing hash key: "nope"` on the plain
-`e = {"k" => 1}` beside it. The unblock is one nil/default-safe read the shared
-body can use: `has_key?` → `[]`, else the reopen's `default` (nil when the hash
-has none), which is exactly n102's `sp_gsub_hash` miss arm lifted into a helper.
-Step 1: find which emitter arm writes `recv[key]` for a POLY parameter (the arm
-is chosen from the CALL-SITE receiver being in `default_hashes`, i.e. `cr_local_default_hash`
-~:3930 — name-keyed, so it cannot see that another call site passes a plain hash).
-Step 2: the discriminating program is `test_poly_aref_hash_default` itself, then
-`test_sym_hash_default_through_poly_receiver` (both refused today only because of
-the veto; n103's carrier + this read should make both PASS). Gate: the read arm is
-shared by every poly-parameter hash index read, so re-run the ~153
-`Hash.new`-mentioning programs AND the `.[]`/`[]?` poly-hash programs, and watch
-for the nilable answer leaking into an arithmetic operand (a BUILDFAIL exposure is
-acceptable, a DIFF is not).
+**Item A — Ruby's `h.default(v)` SETTER.** Ruby *sets* the default and answers the
+OLD one; the reopen defines the zero-argument reader only, so the build error at
+HEAD is `wrong number of arguments for 'Hash(SpValue, SpValue)#default' (given 1,
+expected 0)` (`Overloads are: Hash(K, V)#default()`) — measured on
+`test_hash_default_proc_key`, n103's exposure. Three programs stop there: that one,
+`test_hash_merge_boxed_argument` and `test_class_var_builtin_new` (the last two also
+carry the class-value rendering seam, `"Integer"` vs `"Int"`, so expect them to move
+to their next seam rather than PASS). Crystal overloads on arity, so the arm sits
+beside the reader in the same `class Hash(K, V)` reopen — start from that text
+(search `sp_default=` in `cr_emit_runtime_prelude`, ~:58240): read the OLD value the
+way the reader does (`@sp_def_set ? @sp_def : nil`), then set `@sp_def`,
+`@sp_def_set` AND the constant `@block` exactly as `sp_default=` does, and answer
+the old one. Hand-patch `test_hash_default_proc_key` first and confirm it
+byte-identical before touching the emitter; the reopen is already emitted for
+`uses_hash_default`/`uses_hash_dflt`/`uses_gsub_hash`/`uses_ix_dflt`, and
+`h.default = v` (the write side) already works through `sp_hash_default_set`, so
+only the arity-1 face and its old-value answer are new.
 
-**Item B, if A stalls: Ruby's `h.default(v)` SETTER.** Ruby *sets* the default and
-answers the OLD one; the reopen defines the zero-argument reader only, so
-`Hash(SpValue, SpValue)#default` raises "wrong number of arguments" at build time.
-Three programs stop there — `test_hash_default_proc_key` (n103's exposure),
-`test_hash_merge_boxed_argument` and `test_class_var_builtin_new` (both also carry
-a second seam: the class-value rendering of `"Integer"` vs `"Int"`). The setter is
-`def default(v); old = @sp_def; @sp_def_set = true; @sp_def = v; old; end` on the
-same gated reopen, so start from the reopen's text (search `sp_default=` in
-`cr_emit_runtime_prelude`) and check `test_class_var_builtin_new` by hand-patch
-first.
+**Item B, if A stalls: a mutable String stored into n102's CONCRETE carrier.**
+`test_hash_default_block_string_mutated` fails with `expected argument #2 to
+'Hash(Symbol, String)#[]=' to be String, not SpStr`: the carrier's V is the
+default's own kind and the store writes a mutable-String handle. `to_s`-ing the
+stored value loses the identity Ruby keeps (the parked mutable-String VALUE model),
+and n102's own note measured that widening V un-types the reads, so check first
+whether every read of that hash is a nil-tolerant render; if not, keep the named
+refusal rather than ship a build error.
 
 **Item C:** `freeze`/`frozen?` on a POLY/union receiver — parked (n101:
 `cr_scan_container_freeze` :8965 vetoes it because 10 of 15 programs mutate after
 freezing and print the exception CLASS, so claiming the call without a mutator-side
 bit check makes each a NEW DIFF; the three-piece unblock is in
 `experiments/2026-11-25-freeze-on-union-receiver.md`).
+
+**No new exposure from n104:** the manifest delta was exactly the two gained
+programs, so nothing moved to a next seam this turn.
 
 OWED at the NEXT adoption only (not now): REMOVE the inventory row
 `test_poly_compare_recv_before_operand` (n94 made it PASS and the committed
@@ -77,6 +79,18 @@ needs no row. n102's and n103's REFUSED->BUILDFAIL exposures need no row either:
 `test_cls_fact_hash_new_default`, `test_hash_default_block_string_mutated`,
 `test_hash_default_proc_key` (n103, each at its own next seam: class values, the
 boxed dispatch, a value-kind mismatch on a CONCRETE carrier, `default(v)`).
+
+Last updated: 2026-11-25 (**iteration 74 — the shared-body index read answers Ruby's
+`Hash#[]`, phase n104, +2 PASS / 0 regressions / 0 new DIFF over the 153-program
+`Hash.new` family, 2-program manifest delta**). HEAD after this commit expects
+**2,284 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,737** (manifest
+2,423 emitted / 9,159); the committed claim line still records the adopted run
+`20261125-054408` (2,277 / 33 / 2 / 96 / 6,751) and is now ten emitter commits
+behind the tree — the next adoption (a full or delta run) closes that drift with
+n102/n103/n104's transitions. Note for the next person in this family: the
+shared-body READ is Ruby-faithful now, so a program that STORES through a parameter
+is the only one the boxed carrier still refuses — and it refuses by name instead of
+crashing.
 
 Last updated: 2026-11-25 (**iteration 73 — `Hash.new(default)` with a boxed VALUE
 slot, phase n103, +2 PASS / 0 regressions / 0 new DIFF over the 19 sole-obstacle

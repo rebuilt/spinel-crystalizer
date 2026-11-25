@@ -30294,3 +30294,42 @@ corpus harness over the six reports the same 2 PASS / 4 BUILDFAIL.
 33 rows, difference ledger). Probes and both measurements:
 `experiments/2026-11-25-hash-new-default-value-position-boxed.md`. HEAD expects
 **2,282 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,739**.
+
+### Phase n104 (iteration 74, 2026-11-25): the shared-body index read answers Ruby's `Hash#[]` (+2 PASS, 0 regressions)
+
+n103 vetoed its own boxed carrier for any program whose method body index-reads a
+parameter, because that body is emitted ONCE and Crystal instantiates it per call
+site. Hand-emitting the veto away showed the divergence is narrower than "the
+default": the defaulted instantiations were already right (n102's reopen installs
+`@block`, so Crystal's `[]` answers the default), and the only wrong one was the
+hash WITHOUT a default — `lookup(e, "nope")` raised Crystal's
+`Missing hash key: "nope"` where CRuby answers nil. So the shared read needs Ruby's
+`Hash#[]` rule itself, not a default-aware special case: `has_key?` then `[]`, else
+the reopen's `default`, which is nil for a hash built without one
+(`sp_ix_dflt`, gated `uses_ix_dflt`, which also triggers the reopen so the reader is
+always emitted). Its second arm is the plain `x[k]` the body spelled before, so an
+Array, a String, a `SpDefaultHash` wrapper or a user class's own `[]`
+(`Row#[]`, `Bag#[]`) answers exactly as it did; only a `Hash(K, V)` is claimed by
+the first.
+
+The gate is three facts about the READ, not a name: the receiver is a def parameter
+(a block parameter is bound per call), the analyzer could not decide its class
+(`TY_POLY`/`TY_UNKNOWN`), the index is not a Range, and the program builds a
+defaulted hash at all (`cr_program_has_dflt_hash`: a one-argument `Hash.new`, or a
+`default`/`default=`). The last is what bounds the change: the manifest delta is
+EXACTLY the two target programs (2,421 → **2,423 emitted**), so no baselined PASS's
+emission moves at all. `cr_index_reads_param` was narrowed to `cr_param_iwrite`: the
+READ is now servable but the STORE is not — the carrier's value slot is `SpValue`
+and the one shared text stores the CONCRETE value (the emitter boxes by local name
+only), so a program that writes `recv[k] = v` through a parameter keeps the carrier
+refusal.
+
+Measurement, the 153 `Hash.new`-mentioning programs: **2 new PASS**
+(`test_poly_aref_hash_default`, `test_sym_hash_default_through_poly_receiver`),
+both byte-identical, on top of the four n102/n103 gains that family already
+carries; 17 PASS / 9 BUILDFAIL / 127 REFUSED with every move accounted for.
+**0 PASS regressions, 0 new DIFF, 0 new EXITDIFF**; gate green (refusal gate,
+manifest 2-line delta, inventory 33 rows, difference ledger agree=132 refuse=17
+diverge=0). Probes and both measurements:
+`experiments/2026-11-25-shared-body-index-read.md`. HEAD expects
+**2,284 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,737**.
