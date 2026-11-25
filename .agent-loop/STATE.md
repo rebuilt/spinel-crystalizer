@@ -5483,112 +5483,63 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-**Item: the `when *LIST` lowering -- `test/case_when_splat_boxed_subject.rb` (1
-claimable program, 3 refusals) -- over the boxed subject its header names.** HEAD is
-**2,256 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,777** (manifest 2,382
-emitted / 6,777 refused). The measured ledger is still `20261124-202359` (2,247 PASS),
-so THREE emitter commits (n84, n85, n86) sit on it; a fresh delta is owed at ten, and
-the newest `kind=full` run is `20261121-030624` (the 168-hour contract is due
-2026-11-28, deltas admissible until then -- the driver's next run also confirms
-n84-n86's +9).
+**Item: the predicate binding — `while (l = ARGF.gets)` — `test/argf_line_with_nul.rb`
+(1 program, `LocalVariableWriteNode` as its SOLE obstacle).** HEAD is
+**2,257 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,776** (manifest 2,383
+emitted / 6,776 refused of 9,159). The measured ledger is still `20261124-202359`
+(2,247 PASS), so FOUR emitter commits (n84, n85, n86, n87) sit on it; a fresh delta
+is owed at ten, and the newest `kind=full` run is `20261121-030624` (the 168-hour
+contract is due **2026-11-28** — the driver's next run also confirms n84–n87's +10).
 
-Phase n86 closed the last claimable `SplatNode` call-argument row (`Track.new(*[3])`
--- the splice now asks the class the receiver names for its own or inherited
-`initialize`; a Struct's synthesized constructor stays refused by NAME) and the
-`Time#zone` seam the same program exposed (a gated `sp_time_zone` whose GENERIC arm
-delegates to the receiver's own `zone`, which is what makes a `Time | Track` union
-answer Ruby without naming the union's members). One-program manifest delta, one
-REFUSED -> PASS, 0 regressions.
+Phase n87 closed the `when *LIST` row: the splat is replaced by one `when`
+condition per element (`cr_when_conds_spliced`), read by all three subject
+lowerings in `cr_emit_case`, gated on a statically-known collection (literal,
+`.freeze`d literal, constant through `cr_const_init_value`, write-once local) and
+on elements that stand in the test alone (`cr_splat_elem_pure` + a type gate that
+refuses `TY_CLASS`/`TY_POLY`/`TY_UNKNOWN`/`TY_VOID`). One-program manifest delta,
+one REFUSED → PASS, the other five `when *` programs still refused. See
+`.agent-loop/experiments/2026-11-24-when-splat-list.md`.
 
-Why `when *list` is the item -- the frontier was re-surveyed THIS turn and there is
-nothing larger: `crystal_buildfail_survey.sh` over `20261124-202359` gives 92
-BUILDFAILs as **88 singletons** and two 2-program clusters (both the parked nil
-extension / boxed-`copy_from` models), and the four singletons opened by hand each
-land on a parked rung, not a bug: `local_read_before_widen` re-types one local
-(String then Array), `fallback_block_gets_the_missing_key` is the immutable-String
-`<<` (`n__bp633.<<("?")`), `hash_store_via_local_from_param_element` is the poly-hash
-boxed container, `call_arg_int_to_obj_cast` is the union-member dispatch.
+Why the predicate binding is next: n84 left FOUR `LocalVariableWriteNode`
+leftovers, each program's sole obstacle (re-verified this turn — each prints
+`LocalVariableWriteNode` and nothing else under `SPINEL_CRYSTAL_WHYS=1`), and this
+one is the only shape that is a plain *expression* rather than a control-flow or
+multi-target puzzle:
 
-`case_when_splat_boxed_subject` refuses 3 times on `SplatNode`: `when *ROLES`,
-`when *NUMS`, `when *FLOATS` over the poly parameter `v` of `def kind(v)`, where the
-three constants are frozen LITERAL arrays -- statically known, so the elements can be
-spliced into the `when` list. Its header names the semantic point the lowering has to
-honour: each element's `===` answers false for a value of ANOTHER class (a typed
-array's `include?` handed the box itself was a C type error), so the expansion is one
-`===` per element -- `sp_case_eq`-shaped per-element tests, NOT an `include?` over the
-boxed subject -- and a `when` clause's `then` body must run once, so the elements
-OR together in an if-chain rather than a Crystal `case`. `case_splat_when_case_eq`
-(`when *klasses`, the parked class-value model) stays refused.
+| program | the binding | what it needs |
+|---|---|---|
+| `argf_line_with_nul` | `while (l = ARGF.gets)` (line 3) | the binding emits, and the body's read of `l` is **nil-tolerant or asserted** — the handoff measured `while ((l = ARGF.gets().not_nil!))` asserting where CRuby's loop just ends |
+| `if_arm_boxes_nullable_number` | `def ratio(a) = (v = @cells[a]) && v / 2.0` | an `&&`-left binding (n489 measured that control-predicate bindings hide the nil-extension gap) + the boxed if arm |
+| `cached_element_literal_eq` | unparenthesised `n1 = n2 = n3 = n4 = 0` | the assignment CHAIN, beside the gap model (n489) |
+| `float_range_index_order` | `a.values_at(k, (say(0.5)..(k = 3.5)), k)` | a binding inside a Range endpoint, whose value then feeds the SAME call |
 
-Then the remaining `SplatNode` rows, each re-read AFTER n86 -- all multi-seam or
-analyzer-blocked, none claimable alone:
+Start with `argf_line_with_nul` alone: emit the binding as an assignment
+expression (Crystal allows `while (l = expr)`), pre-declare the local the way the
+block-local reset (n898) does if the loop reads it before the first write, and let
+the existing nil-use tally decide the body's reads — `cr_call_may_nil` and
+`cr_maybe_missing` already know a `while` body tail and a nil-tested read. The
+measured trap to avoid: a naive `.not_nil!` on the binding's read is what n84
+already produced, and it raises on the first line the stream answers nil.
 
-| program | blocker |
-|---|---|
-| `cls_fact_splat_arguments` | `a.concat(*l)` -- the read-back elements are `B.new(...)` (impure; n82's rule) |
-| `recv_method_splat` | MEASURED DEAD: needs `o.add3(1, *rest)` (a leading positional + a runtime-length splat -- Crystal has no Array splat for a user method) AND default parameters, in one program |
-| `issue_3208` / `boxed_file_printf` / `file_join_splat_unknown_length` | runtime-LENGTH splat (no static list to splice) |
-| `class_value_yielding_cmethod_splat` | the callee is a CLASS VALUE (the parked class-value rung) |
-| `inline_yield_splat_operand_inline` / `instance_exec_direct_splat` | a block beside the splat |
-| `case_splat_when_case_eq` | `when *klasses` -- the parked class-value model |
-| `splat_slice_keys` | the ANALYZER's fixed-arity expansion of `slice` (analyzer change, blocked) |
-
-Also open, from earlier turns: the delegating-generic-arm shape n86 landed for
-`zone` is a template for a UNION receiver whose every member answers the name (it
-does NOT replace the member list where the helper's own arms swallow the value --
-iteration 670's regressions stand), and a fixed-offset `Time#zone` (Ruby's nil) is
-unreachable until `getlocal(offset)` has a Crystal form.
-
-**Cheapest slice: `Track.new(*[3])`.** The splat is static, pure and one element,
-so only the callee question refuses it: `cr_callee_scope_of_node` answers nothing
-for `new` and `cr_splat_variadic_call` does not name it. Gate a `new`-specific
-lookup on the class's own `initialize` -- plain positional list, no rest/kwrest/
-keyword/forward, `nparams >= n` -- because n82 measured and reverted an UNGATED
-static-arity route (a constructor whose `initialize` has rest or kwrest parameters
-binds the elements differently; `test/constructor_param_names_with_splat_args`).
-Look up the chain for an inherited `initialize`, and keep the named refusal for a
-class with no `initialize` of its own but a `keyword_init` Struct.
-
-**Then the `when *list` pair**: one lowering rule (an empty list never matches,
-each element `===`-es the subject, a boxed subject keeps each element's own
-`===`). `case_when_splat_boxed_subject` is emitter-side; `case_splat_when_case_eq`
-is behind the parked class-value model (`klasses = [Q, P]` then `case Class`) and
-should stay named.
-
-**Census first, always.** Iterations 49, 51 and 53 each recorded leftover tables
-whose program names partly DO NOT EXIST, and n85's handoff table had TWO of its 14
-already fixed by the mechanism it described -- a handoff table is a hypothesis.
-The authoritative census is
+**Census first, always.** A handoff table is a hypothesis — n85's had two rows the
+mechanism it described had already fixed. The authoritative census is
 `SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal <prog> -S` over the corpus list,
 aggregating each program's DISTINCT `spinel-crystal-why:` set and keeping the
-one-reason programs (2,143 today; the harness is
-`/tmp/opencode/census.sh` + `/tmp/opencode/agg.awk`, whose output
-`/tmp/opencode/lvw/sole.tsv` is program<TAB>reason). Pass the log files to `awk`
-DIRECTLY -- `cat logs/*.log | awk` is one stream, `FNR==1` fires once, and the
-count silently collapses.
+one-reason programs (harness `/tmp/opencode/census.sh` + `/tmp/opencode/agg.awk`,
+output `/tmp/opencode/lvw/sole.tsv`, program<TAB>reason; regenerate it if the loop
+machine lost `/tmp`). Pass log files to `awk` DIRECTLY — `cat logs/*.log | awk` is
+one stream and the count silently collapses.
 
-Do NOT re-do what n82 measured and rejected
-(`.agent-loop/experiments/2026-11-24-call-arg-splat.md`) or the two pieces n85
-landed (`.../2026-11-24-splat-splice-count.md`): no ungated static-arity `new`,
-no impure read-back element, no default-parameter fill.
+Then, in the survey's order** (last census's `only` counts): a positional
+keyword-hash 51, keyword/rest parameters 38, a yielding method beside a
+poly-receiver call 36, a multi-assign with a non-local target 29, `Hash.new(default)`
+in value position 25. Do NOT chase method-name subset 484 (the parked
+Proc/Method/Complex/class-VALUE models), the exception-catch classes 94+47+20,
+poly/unknown ivars 171, pattern matching 79 or lambda/proc 79 — and do NOT re-do
+what n82/n85 measured and rejected for the splat splice, n490's `Array#append`
+rename, n567/n592's nil-flow widening, or n710/n718's boxed-container stores.
 
-**Also open, do not start blind**: the four `LocalVariableWriteNode` leftovers n84
-left named -- `argf_line_with_nul` (a predicate binding's read must be nil-tolerant:
-`while ((l = ARGF.gets().not_nil!))` asserts) and `if_arm_boxes_nullable_number`
-(`&&`-operand binding + the boxed if arm), `cached_element_literal_eq` (the
-UNparenthesised multi-target `n1 = n2 = n3 = n4 = 0` beside the gap model),
-`float_range_index_order` (a binding inside a Range endpoint).
-
-**Then, in the survey's order** (today's `only` counts): a positional keyword-hash
-51, keyword/rest parameters 38, a yielding method beside a poly-receiver call 36,
-a multi-assign with a non-local target 29, `Hash.new(default)` in value position
-25. Do NOT chase method-name subset 484 (the parked Proc/Method/Complex/class-VALUE
-models), the exception-catch classes 94+47+20, poly/unknown ivars 171, pattern
-matching 79 or lambda/proc 79.
-
-The parked families are unchanged: the boxed-container `[]=`/`dig` stores and the
-boxed-value dispatch, the emitted-union MEMBER list, class-value / virtual
-dispatch, the step/enumerator VALUE model (carrying the two `enumerator-value`
-inventory rows), immutable-String mutation, exception-catch spelling,
-`method(:m)`, Complex, `RUBY_VERSION` literals as oracle drift, and the exact
-Int-vs-Float compare family (`test_int_float_exact_compare`).
+Note for the driver: the working tree was found RESET once this turn (mid-iteration
+by an external writer — `git checkout`/`clean`, no stash); the change was re-applied
+and re-verified, but if a future turn's tree disagrees with a commit, re-checkout
+HEAD before measuring.

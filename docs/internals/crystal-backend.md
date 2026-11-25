@@ -29336,3 +29336,38 @@ corpus harness moved on that one program alone, **REFUSED → PASS**, 31 PASS / 
 BUILDFAIL / 184 REFUSED, 0 regressions. Gate green (agree=132 refuse=17 diverge=0,
 manifest ok for 9,159, inventory 32 rows). HEAD reads **2,256 PASS / DIFF 32 /
 EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,777**.
+
+### Phase n87 (iteration 57, 2026-11-24): `when *list` splices one condition per element (+1 PASS)
+
+Crystal has no splat in a `when` (`when *LIST` is a parse error), so
+`case v when *ROLES` refused with `SplatNode`. The lowering puts one condition in
+the splat's place per element — `when "user", "assistant", 4` — which keeps every
+element's own `===`, evaluated once in source order. `include?` over the subject
+is NOT the rule: it would answer `(1..3) === 2` as `cover?`, and a typed array's
+`include?` cannot take a boxed subject at all. The splice is computed once per
+clause (`cr_when_conds`, over `cr_when_conds_spliced`) and read by all three
+subject lowerings — the backref/`SpLM.case_eq` chain, the nilable-Integer-with-Range
+chain and the plain `case` — so a spliced Regexp or Range keeps the path its case
+already takes.
+
+What the clause may claim: the collection is an array literal, one frozen at
+creation (`A = [..].freeze`, or the literal a frozen-string-literal flag freezes),
+or a constant or write-once local bound to one of those (`cr_when_splat_array`,
+with the constant read through `cr_const_init_value`, the last write's value) — all
+side-effect-free reads, so dropping the array itself loses nothing. Each element in
+turn has to stand in the test on its own: `cr_splat_elem_pure(g, e, 1)` plus a type
+gate that refuses `TY_CLASS` (Ruby's `Module#===` is the ancestry test, which the
+emitted class-name shim does not answer), `TY_POLY`, `TY_UNKNOWN` and `TY_VOID`.
+`case_splat_when_case_eq` (`klasses = [Q, P]` then `case Class`) therefore keeps
+its named refusal, and so does `when *(3..5)` — an element behind parentheses is
+not a pure element yet, and no corpus program writes one.
+
+`test_case_when_splat_boxed_subject` moved **REFUSED → PASS**, byte-identical to
+CRuby and to its `.expected`, over a manifest delta of **exactly 1 row** (2,383
+emitted of 9,159): every other program's emitted bytes are unchanged, so no other
+verdict can move. The six `when *` programs through the corpus harness read 2 PASS
+/ 4 REFUSED; the other five refuse at their real next seam. Gate green (agree=132
+refuse=17 diverge=0, manifest ok, inventory 32 rows). HEAD reads **2,257 PASS /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,776** (the measured ledger is still
+`20261124-202359` at 2,247, with four emitter commits — n84, n85, n86, n87 — on
+top of it).

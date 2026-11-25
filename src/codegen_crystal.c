@@ -1760,6 +1760,7 @@ static void cr_scan_self_hold_arrays(CrGen *g);
 static void cr_scan_callee_store_widening(CrGen *g);
 static int cr_lit_push_needs_lift(CrGen *g, int recv, const int *argv, int argc);
 static int cr_node_is_pure_read(CrGen *g, int id);
+static int cr_splat_elem_pure(CrGen *g, int id, int lits);
 static int cr_is_binop(const char *n);
 static int cr_sym_is_bare(const char *s);
 static int cr_is_seedless_sym_fold(CrGen *g, int id);
@@ -20841,6 +20842,95 @@ static void cr_emit_until(CrGen *g, int id, Buf *b, int indent) {
   cr_indent(b, indent); buf_puts(b, "end\n");
 }
 
+/* ---- the `when *list` splice ---------------------------------------- *
+   Ruby splices a collection into a class test: `case v when *ROLES` asks each of
+   ROLES' elements in turn. Crystal has no splat in a `when`, so the splice puts
+   one condition in the splat's place per element, which keeps every element's own
+   === (Ruby's rule) and evaluates each once, in order: `when *ROLES, 4` becomes
+   `when "user", "assistant", 4`.
+   For the splice to BE that test, the collection has to be the elements Ruby
+   holds: an array literal, one frozen at creation (`A = [..].freeze`, or the
+   literal a frozen-string-literal flag freezes), or a constant or write-once
+   local bound to one of those -- all side-effect-free reads, so dropping the
+   collection itself loses nothing. Each element in turn has to stand in the test
+   on its own: a literal or a pure read of a concrete type. A class VALUE is not
+   claimed (Ruby's Module#=== is the ancestry test, which the emitted class-name
+   shim does not answer), and an unresolved splat leaves the clause as written, so
+   the program keeps its named refusal for the splat. */
+static int cr_when_splat_array(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 3) return -1;
+  switch (nt_kind(g->nt, id)) {
+    case NK_ArrayNode:
+      return id;
+    case NK_CallNode: { /* `[..].freeze` is the same object */
+      int an = 0;
+      call_args(g->nt, id, &an);
+      const char *nm = nt_str(g->nt, id, "name");
+      if (an != 0 || !nm || !sp_streq(nm, "freeze")) return -1;
+      return cr_when_splat_array(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+    }
+    case NK_ConstantReadNode: {
+      const char *nm = nt_str(g->nt, id, "name");
+      if (!nm) return -1;
+      int w = cr_const_init_value(g, nm);
+      return w >= 0 ? cr_when_splat_array(g, w, depth + 1) : -1;
+    }
+    case NK_LocalVariableReadNode: {
+      /* The value it was bound to, when one write bound it and it cannot still be
+         nil at the test (`when *x` with a nil x is Ruby's NoMethodError). */
+      int v = cr_local_single_write_value(g, id);
+      if (v < 0 || cr_node_maybe_nil(g, id)) return -1;
+      return cr_when_splat_array(g, v, depth + 1);
+    }
+    default:
+      return -1;
+  }
+}
+
+/* `w`'s condition list with every splat replaced by the elements it spreads, into
+   `ids` (at most `cap`), and the count. 0 -- which leaves the clause exactly as
+   written -- when it holds no splat, when a splat is not the shape above, or when
+   an element cannot stand in the test on its own. */
+static int cr_when_conds_spliced(CrGen *g, int w, int *ids, int cap) {
+  int n = 0;
+  const int *cds = nt_arr(g->nt, w, "conditions", &n);
+  int has = 0;
+  for (int j = 0; j < n; j++)
+    if (nt_kind(g->nt, cds[j]) == NK_SplatNode) has = 1;
+  if (!has) return 0;
+  int m = 0;
+  for (int j = 0; j < n; j++) {
+    if (nt_kind(g->nt, cds[j]) != NK_SplatNode) {
+      if (m >= cap) return 0;
+      ids[m++] = cds[j];
+      continue;
+    }
+    int lit = cr_when_splat_array(g, nt_ref(g->nt, cds[j], "expression"), 0);
+    if (lit < 0) return 0;
+    int en = 0;
+    const int *els = nt_arr(g->nt, lit, "elements", &en);
+    for (int k = 0; k < en; k++) {
+      TyKind et = comp_ntype(g->c, els[k]);
+      if (et == TY_CLASS || et == TY_POLY || et == TY_UNKNOWN || et == TY_VOID)
+        return 0;
+      if (!cr_splat_elem_pure(g, els[k], 1)) return 0;
+      if (m >= cap) return 0;
+      ids[m++] = els[k];
+    }
+  }
+  return m;
+}
+
+/* The conditions of one `when` clause, with a claimed `when *list` already spliced
+   in. `buf` (CR_WHEN_SPLICE_MAX ints) holds the spliced list when the clause
+   carries one; otherwise the clause's own list is what comes back. */
+enum { CR_WHEN_SPLICE_MAX = 32 };
+static void cr_when_conds(CrGen *g, int w, int *buf, const int **conds, int *cnt) {
+  int n = cr_when_conds_spliced(g, w, buf, CR_WHEN_SPLICE_MAX);
+  if (n > 0) { *conds = buf; *cnt = n; return; }
+  *conds = nt_arr(g->nt, w, "conditions", cnt);
+}
+
 /* ---- case / when / else ----
    Crystal's case/when matches with `===` exactly like Ruby's, so literal, range,
    and class conditions translate directly. A condition that is itself unsupported
@@ -20910,7 +21000,8 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
      `===`, which is the same dispatch. */
   int any_re = 0;
   for (int i = 0; i < wn && !any_re; i++) {
-    int pn0 = 0; const int *pat0 = nt_arr(g->nt, whens[i], "conditions", &pn0);
+    int spbuf[CR_WHEN_SPLICE_MAX]; const int *pat0; int pn0;
+    cr_when_conds(g, whens[i], spbuf, &pat0, &pn0);
     for (int j = 0; j < pn0; j++) {
       if (comp_ntype(g->c, pat0[j]) == TY_REGEX ||
           nt_kind(g->nt, pat0[j]) == NK_RegularExpressionNode ||
@@ -20932,7 +21023,8 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
     cr_emit_expr(g, subj, b);
     buf_puts(b, "\n");
     for (int i = 0; i < wn; i++) {
-      int cn = 0; const int *conds = nt_arr(g->nt, whens[i], "conditions", &cn);
+      int spbuf[CR_WHEN_SPLICE_MAX]; const int *conds; int cn;
+      cr_when_conds(g, whens[i], spbuf, &conds, &cn);
       int body = nt_ref(g->nt, whens[i], "statements");
       cr_indent(b, indent + 1);
       buf_puts(b, i == 0 ? "if (" : "elsif (");
@@ -20979,7 +21071,8 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
      native spelling: the emitted membership would bypass its method. */
   int has_rng = 0;
   for (int i = 0; i < wn && !has_rng; i++) {
-    int cn = 0; const int *conds = nt_arr(g->nt, whens[i], "conditions", &cn);
+    int spbuf[CR_WHEN_SPLICE_MAX]; const int *conds; int cn;
+    cr_when_conds(g, whens[i], spbuf, &conds, &cn);
     for (int j = 0; j < cn; j++)
       if (nt_kind(g->nt, conds[j]) == NK_RangeNode) { has_rng = 1; break; }
   }
@@ -21003,7 +21096,8 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
     cr_emit_expr(g, subj, b);
     buf_puts(b, "\n");
     for (int i = 0; i < wn; i++) {
-      int cn = 0; const int *conds = nt_arr(g->nt, whens[i], "conditions", &cn);
+      int spbuf[CR_WHEN_SPLICE_MAX]; const int *conds; int cn;
+      cr_when_conds(g, whens[i], spbuf, &conds, &cn);
       int body = nt_ref(g->nt, whens[i], "statements");
       cr_indent(b, indent + 1);
       buf_puts(b, i == 0 ? "if (" : "elsif (");
@@ -21044,7 +21138,8 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
   cr_emit_expr(g, subj, b);
   buf_puts(b, "\n");
   for (int i = 0; i < wn; i++) {
-    int cn = 0; const int *conds = nt_arr(g->nt, whens[i], "conditions", &cn);
+    int spbuf[CR_WHEN_SPLICE_MAX]; const int *conds; int cn;
+    cr_when_conds(g, whens[i], spbuf, &conds, &cn);
     int body = nt_ref(g->nt, whens[i], "statements");
     cr_indent(b, indent + 1);
     buf_puts(b, "when ");
