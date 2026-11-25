@@ -29659,3 +29659,63 @@ driver's next delta is owed and should read **+30** — with
 `test_argf_line_with_nul` and `test_const_toplevel_include_from_bodies` still
 stale (REFUSED in the ledger, PASS at HEAD) and
 `test_poly_compare_recv_before_operand` carrying its owed inventory row.
+
+## Adoption: corpus run 20261125-054408 (2,277 PASS, 2026-11-25)
+
+No emitter change. `test/crystal_corpus_baseline.txt` is re-baselined in place from
+the loop-owned run `20261125-054408` (`kind=delta`, prev `20261124-202359`, 9,159
+programs, Crystal 1.19.1, ruby 4.0.9): **PASS 2,277 / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 96 / REFUSED 6,751**. Same keys in the same order, **35** status rows
+changed, every one of them starting at REFUSED, 0 PASS regressions
+(`crystal-corpus-gate: PASS (2277 PASS baselined, 0 regressions)`); the full
+backstop stays due 2026-11-28 (last full `20261121-030624`).
+
+The 35 transitions are exactly the work that landed after the previous adoption
+(iterations n85–n93, the ledger having been taken at n84's HEAD):
+
+- **30 REFUSED→PASS** — n93's twelve poly-ivar/attr-writer programs
+  (`test_bundle_class_13`, `test_class_const_as_value`,
+  `test_elsif_condition_args_wait_for_their_branch`,
+  `test_issue_266_def_length_inference`, `test_issue_3136`, `test_issue_3143`,
+  `test_issue_3207`, `test_ivar_nil_p_unassigned_scalar`,
+  `test_poly_attr_reader_box_dispatch`, `test_setter_override_attr_value`,
+  `test_subclass_through_base_slot`, `test_super_attr_mid_redeclare`) plus the
+  eighteen earlier gains the ledger predates
+  (`test_argf_line_with_nul`, `test_array_new_block_strbuf_local`,
+  `test_boxed_reader_named_like_time_method`, `test_cached_element_literal_eq`,
+  `test_case_when_splat_boxed_subject`, `test_chained_ivar_write_call_rhs`,
+  `test_const_toplevel_include_from_bodies`,
+  `test_exception_cause_safe_nav_message`, `test_hash_merge_except_splat`,
+  `test_issue236_chain_empty_literal`, `test_issue_3059`,
+  `test_ivar_nullable_int_never_set`, `test_ivar_set_mark_long_class_name`,
+  `test_match_poly_user_class`, `test_regexp_capture_ivar_hash`,
+  `test_regexp_gsub_zero_width`, `test_regexp_line_anchors`,
+  `test_string_splat_global_toplevel`). The two rows the last two handoffs
+  called stale — `test_argf_line_with_nul` and
+  `test_const_toplevel_include_from_bodies` — are PASS here, so the ledger is no
+  longer behind the tree on either.
+- **4 REFUSED→BUILDFAIL** — n93's exposures, all one seam: a Struct member whose
+  type `cr_map_type` cannot name spells the literal `untyped` in the synthesized
+  `def initialize(@a : untyped, …)` (`test_issue_3112`,
+  `test_poly_aref_struct_class_beside_instance_new`,
+  `test_struct_block_anonymous_name`, `test_struct_class_aref_arity_guard_scope`).
+  Measured over the whole corpus they are the ONLY programs that emit that token.
+- **1 REFUSED→DIFF** — `test_poly_compare_recv_before_operand`, also n93's (its
+  `@a` is an `SpValue` poly slot, so the program emits for the first time). Cause
+  measured, not guessed (`experiments/2026-11-25-adopt-20261125-054408.md`):
+  `sp_cmp_any` unwraps `SpValue#raw` but never the `SpBox` that
+  `sp_box(v : Array(T))` puts inside it, and the operand pair it is handed is
+  ASYMMETRIC — `SpBox(Array(Int64 | String))` against the bare
+  `Array(Int64 | String)` the reassignment expression answers — so neither the
+  element-wise `Array` arm nor any scalar arm fires and the fall-through answers
+  Ruby's nil where `Array#<=>` answers `-1`. Unboxing the box on EACH side
+  independently makes the program byte-identical to CRuby (proved by patching the
+  emitted file and diffing against the run's `ref.out`). The row is therefore
+  `boxed-slot` / **`fixable`** — the honest disposition, which puts HEAD back at
+  one fixable inventory row (1 fixable / 26 structural / 6 environmental, 33
+  rows) and makes closing it the next iteration's first item rather than a
+  structural ceiling it does not have.
+
+HEAD is **2,277 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,751**
+(manifest 2,408 emitted / 9,159) and equals the adopted run; the ledger claim
+line moves to `20261125-054408` with this commit.

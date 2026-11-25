@@ -33,3 +33,4 @@ test_int_float_exact_compare	float-math	structural
 test_issue_3148	boxed-slot	structural
 test_srange_step_inspect	enumerator-value	structural
 test_tap_param_unread_slot	enumerator-value	structural
+test_poly_compare_recv_before_operand	boxed-slot	fixable
