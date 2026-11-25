@@ -34092,6 +34092,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's top-level `self` is main, an object like any other as far as its
+     frozen bit goes; the SpMain reopen above holds the bit, so the call is the
+     method on the receiver the class now defines. Crystal answers neither name
+     on its own, so the type table refuses it (`Crystal's Object has no such
+     method`), and a scope whose `self` is NOT main -- a class body, or an
+     instance_eval block whose self is the receiver -- keeps that refusal. A
+     program that defines a `freeze`/`frozen?` of its own owns the call. */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      (sp_streq(name, "freeze") || sp_streq(name, "frozen?")) &&
+      nt_kind(g->nt, recv) == NK_SelfNode && !g->self_subst &&
+      g->uses_main_object && g->cur_class < 0 && !g->in_type_body &&
+      !cr_any_method_named(g, "freeze") && !cr_any_method_named(g, "frozen?")) {
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ".%s", name);
+    return 1;
+  }
   /* `x.freeze` on an IMMUTABLE String, a Regexp (no mutator exists in Ruby, and
      `freeze` answers the receiver itself) or another immediate kind is a no-op
      in this model: the value cannot be mutated in place (mutation goes through
@@ -54370,6 +54386,38 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n"
     "SP_MAIN = SpMain.new\n\n");
+  /* Ruby's `main` carries a frozen bit like any other object, and Crystal has
+     no frozen state to give it: the probe (ruby 4.0.9) answers `self.frozen?`
+     false, `self.freeze.frozen?` true, `self.dup.frozen?` false and
+     `self.clone.frozen?` true once frozen. main holds the bit in its own
+     instance variable, which `dup` drops and `clone` keeps -- the same rule Ruby
+     has, spelled where the receiver's own methods live. A program that reopens
+     Object with a `freeze`/`frozen?`/`dup`/`clone` of its own owns those names. */
+  if (g.uses_main_object && !cr_any_method_named(&g, "freeze") &&
+      !cr_any_method_named(&g, "frozen?") &&
+      !cr_any_method_named(&g, "dup") && !cr_any_method_named(&g, "clone"))
+    buf_puts(&b,
+      "class SpMain\n"
+      "  @sp_frozen = false\n"
+      "  def frozen? : Bool\n"
+      "    @sp_frozen\n"
+      "  end\n"
+      "  def freeze\n"
+      "    @sp_frozen = true\n"
+      "    self\n"
+      "  end\n"
+      "  def dup\n"
+      "    SpMain.new\n"
+      "  end\n"
+      "  def clone\n"
+      "    c = SpMain.new\n"
+      "    c.sp_frozen_set(@sp_frozen)\n"
+      "    c\n"
+      "  end\n"
+      "  protected def sp_frozen_set(v : Bool) : Nil\n"
+      "    @sp_frozen = v\n"
+      "  end\n"
+      "end\n\n");
 
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
      available to the executable statements that follow -- matching Ruby, where a

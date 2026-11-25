@@ -2,46 +2,43 @@
 
 claim: pass=2277 diff=33 exitdiff=2 buildfail=96 refused=6751 measured=20261125-054408
 
-## NEXT (iteration 67) — `freeze` / `frozen?` on a POLY or union receiver: the per-kind dispatch at the call
+## NEXT (iteration 68) — the Struct member writer's `SpFrz.check(self)` sits BEFORE its `def []=` signature
 
-An earlier loop landed `frozen?` as a STATIC answer for the immediate kinds
-(the 2026-10-31 run's iteration 480) and another landed the frozen model for user
-objects (its iteration 916: the gated `SpFrz` identity registry, `SpFrz.check` at
-the write sites, `FrozenError`); both deliberately left the POLY/union receiver
-refused. It is still the largest reachable bucket of the sole-obstacle list:
-**15 of the 922 one-obstacle programs** name it (11 `Crystal's
-Object has no such method`, 4 `Crystal has no freeze; a Hash is not frozen at
-runtime`). The shape to copy is iteration 787's `sp_count0`: an inline `case` on
-the receiver's kind with one arm per kind plus ONE ARM PER EMITTED CLASS --
-immediates answer self/true, a `SpStr` and a container go through `SpFrz` (and
-Ruby's `freeze` on a Hash/Array answers the receiver, its `frozen?` false), and
-the catch-all raises Ruby's `NoMethodError`. `sp_count0` also shows the gate
-discipline: key the arm on the ANALYZER receiver kind (POLY/UNKNOWN, or a mixed
-literal element read) and stand down when the program defines a `freeze`/`frozen?`
-of its own, or a user object's own answer is swallowed.
+Cheap, latent, five programs. `buf_puts(b, "    SpFrz.check(self)\n")` is emitted
+BEFORE each `def []=(...)` signature (three sites in the Struct `[]=` writer block,
+near :52540 in this tree), so the call lands in the CLASS BODY, runs once at class
+definition against the class object, and the setter body checks NOTHING: a frozen
+Struct's member write should raise Ruby's `FrozenError` and does not. Census over
+`20261125-054408`: 15 occurrences in five programs (`test_issue_3078`,
+`test_issue_3119`, `test_object_freeze_flag`, `test_poly_ivar_set_frozen`,
+`test_respond_to_send`), ALL baselined PASS -- so nothing is wrong in a program's
+answer today, and 0 PASS is the honest budget. Moving each check below its own
+signature changes those five programs' emission: re-run all five; none freezes a
+Struct and writes a member (measured -- that is why they are PASS), so expect 0
+transitions, and add a probe of your own (`s = S.new(1); s.freeze; s[0] = 2`) to
+show the raise now happens. Trap: all THREE spellings carry a copy of the check --
+the plain writer, the nilable/`T?`-widened one and the boxed `SpValue` store from
+n93 -- so grep the literal `"    SpFrz.check(self)\n"` inside the Struct writer
+block and move each one past the signature it belongs to, not just the first.
 
-Two traps to respect. (a) `SpFrz.key` keys a `Reference` by `object_id` and
-everything else by `hash` (`src/codegen_crystal.c` ~53895), so freezing a plain
-immutable STRING is content-keyed -- two equal strings would share a frozen bit.
-Leave the plain-String arms answering Ruby's static truth (a literal's `fzl` flag
-from the earlier run's iteration 685, a computed String is never frozen in Ruby) rather than
-registering it. (b) n93's ordering wall: a call-site scan runs BEFORE the class
-table is built, so ask the DECLARATION, not the call site, for any fact about a
-callee. Frontier data is regenerable: `/tmp/exp/inc60/logs/*.log` (per-obstacle
-KIND), `/tmp/exp/n61/sole1.tsv` (sole-obstacle list, filter the line's own
-`(1 total outside the subset)`), `/tmp/exp/n62/dbg/*.err` (per-program declines).
-
-Fallback 1 (cheap, 0 PASS, latent): the Struct member writers emit their freeze
-check on the WRONG LINE -- `buf_puts(b, "    SpFrz.check(self)\n")` sits BEFORE
-each `def []=(...)` signature (three sites in the `[]=` block near :52540), so
-the call lands in the CLASS BODY, runs once at class definition against the class
-object, and the setter body checks nothing. Census over `20261125-054408`: 15
-occurrences in five programs (`test_issue_3078`, `test_issue_3119`,
-`test_object_freeze_flag`, `test_poly_ivar_set_frozen`, `test_respond_to_send`),
-ALL baselined PASS -- so it is a latent divergence (a frozen Struct's member
-write should raise `FrozenError` and does not). Moving each check after its
-signature changes those five programs' emission: re-run all five, and expect one
-of them to start raising Ruby's error (CRuby's answer) rather than regress.
+Fallback 1 (what iteration 67 measured and parked): the per-kind `freeze` /
+`frozen?` dispatch for a POLY/union receiver -- 14 of the 922 sole-obstacle
+programs, all still refusing on that ONE obstacle.
+`experiments/2026-11-25-poly-freeze-dispatch.md` censuses them into four sub-shapes
+and names each unblock; the finding is that the dispatch is NOT the missing piece.
+(a) Four observe `frozen?` on a container after a `freeze` whose mutation forms are
+not all checked at the write site (`cr_scan_container_freeze` proves only a
+single-index store on a local/ivar/global). (b) Four need the bit to survive
+`clone` and drop on `dup` -- that scan VETOES the whole program for exactly that
+reason, so shipping the dispatch turns four REFUSEDs into DIFFs; the unblock is
+intercepting `clone`/`dup` on a container receiver and re-registering `SpFrz`.
+(c) Five need a String's frozen-bit PROVENANCE (the `fzl` literal flag, `+@`,
+`MatchData#string`, a frozen receiver's `to_s`) plus an identity key that is not
+`SpFrz.key`'s `hash` for a plain `String` -- `SpFrz.key` CONTENT-keys a
+non-`Reference`, so never make a plain String's bit observable through it. (d)
+`frozen?` in a program with NO `freeze` call is exact today and reaches 0 corpus
+programs. Iteration 67 landed only the exact slice it found: main's own frozen bit
+(phase n97).
 
 Fallback 2: the three boxed-equality seams, with probes and exact errors in
 `.agent-loop/experiments/2026-11-25-eql-ident-unwrap-spbox.md` -- (1) `kept[0]
@@ -56,9 +53,52 @@ AT THE NEXT ADOPTION (both rows, in the same commit as the re-baseline): REMOVE
 still records the DIFF, which is why the row must stay until then) and ADD
 `test_struct_block_anonymous_name` (n96 moved it BUILDFAIL->DIFF; family
 `class-value`, structural: the unemitted `Struct.new do ... end` body plus
-Ruby's anonymous `#<Class:0x...>` names). 33 rows -> 33 rows, 0 fixable.
+Ruby's anonymous `#<Class:0x...>` names). 33 rows -> 33 rows, 0 fixable. The same
+run will show `test_toplevel_self_main` REFUSED->BUILDFAIL (phase n97: main's frozen
+bit now emits, and the program dies at its NEXT seam on `a = nil` after `a = []`) --
+no inventory row, a BUILDFAIL needs none. HEAD after n97 expects **2,279 PASS /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED 6,750**.
 
-Last updated: 2026-11-25 (**iteration 66 -- phase n96, A STRUCT MEMBER THE TYPE MAP
+Last updated: 2026-11-25 (**iteration 67 -- phase n97, MAIN CARRIES A FROZEN BIT:
+the assigned item was the per-kind `freeze`/`frozen?` dispatch for a POLY/union
+receiver, 14 of the 922 sole-obstacle programs. The census came FIRST
+(`experiments/2026-11-25-poly-freeze-dispatch.md`) and DISPROVED the plan: the
+fourteen split into four sub-shapes and three of them need a fact the model does
+not carry -- a container's bit must survive `clone` and drop on `dup` (which is
+exactly why `cr_scan_container_freeze` vetoes the whole program, so the dispatch
+would turn four REFUSEDs into DIFFs), a String's bit depends on provenance the
+emitter does not track (`fzl`, `+@`, `MatchData#string`, a frozen receiver's
+`to_s`) and `SpFrz.key` CONTENT-keys a plain String, and a `frozen?` in a program
+with no `freeze` at all is already exact but reaches 0 corpus programs. Only the
+fourth shape -- top-level `self` -- is exact today, and it was landed: `main` is the
+synthesized `SpMain`, a Crystal `Reference` with no frozen state, so the prelude
+reopens it with the bit in an ivar initialised to `false` (`frozen?` reads it,
+`freeze` sets it and answers self, `dup` answers a fresh `SpMain` because Ruby's
+`dup` drops the bit, `clone` answers a fresh one carrying it through a `protected
+sp_frozen_set` because Crystal forbids `other.@iv = ...` -- the first build died on
+`unexpected token: "="`), gated on `uses_main_object` and on the program defining
+none of those four names. The call arm claims a zero-argument `freeze`/`frozen?`
+whose receiver is a `SelfNode` ONLY where self IS main: no `self_subst` (an
+`instance_eval` block's self is the receiver), `cur_class < 0`, `!in_type_body` (a
+class body's self is the type). Manifest delta EXACTLY 20 lines -- the 19 programs
+whose emission carries `SpMain` plus the new `test_toplevel_self_main` row -- 2,409
+emitted / 6,750 refused, one program newly emitted. The corpus harness over the
+25-program regression surface (every program whose last-run emission carried
+`SP_MAIN = SpMain.new`, found by grepping the run's `work/*.cr` and mapping the keys
+back through `crystal_corpus_list.sh`, plus the five that mention
+`self.frozen?`/`self.freeze`/`self.dup`/`self.clone`): 14 PASS held byte-identical,
+4 DIFF held, `test_struct_block_anonymous_name` BUILDFAIL->DIFF (n96's, row owed)
+and `test_toplevel_self_main` REFUSED->**BUILDFAIL** -- it emits with
+`unsupported=0` and dies in Crystal at its NEXT seam, `type must be Array(String),
+not (Array(String) | Nil)` for `a = nil` after `a = []`, the parked nilable-local
+model. **0 PASS, 0 regressions.** Gate green (build, refusal gate, manifest ok for
+9,159 at 2,409 emitted / 6,750 refused, inventory 33 rows, difference ledger
+agree=132 refuse=17 diverge=0). HEAD expects **2,279 PASS / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 95 / REFUSED 6,750**; the claim line stays at the adopted
+`20261125-054408` until the driver measures one, and the inventory moves that
+adoption owes are spelled in the `## NEXT` block above.
+
+Earlier (**iteration 66 -- phase n96, A STRUCT MEMBER THE TYPE MAP
 CANNOT NAME STOPS SPELLING `untyped`: `cr_map_type` appends a placeholder and
 returns 0 for a kind it cannot name -- INCLUDING `TY_POLY`, whose arm the comment
 above promises but the switch does not have -- and three Struct sites called it
@@ -89,7 +129,8 @@ line stays at the adopted `20261125-054408` until the driver measures one, and t
 two inventory moves that adoption owes are spelled in the `## NEXT` block above.
 Incidental find, NOT fixed here: the Struct member writers put their
 `SpFrz.check(self)` on the line BEFORE the `def []=` signature, so the check runs
-once in the class body and the setter checks nothing -- see `## NEXT` fallback 1.
+once in the class body and the setter checks nothing -- see the live `## NEXT`
+item).
 
 Earlier (**iteration 65 -- phase n95, THE BOXED EQUALITY SEAMS
 UNWRAP THEIR `SpBox`: n94's hop, applied to `sp_eql` and the generic `sp_ident`,

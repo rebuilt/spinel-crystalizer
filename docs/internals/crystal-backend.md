@@ -29892,3 +29892,54 @@ the adoption whose run shows the DIFF — the script reads the committed baselin
 which still records the BUILDFAIL, so adding it now would be a stale row. The
 gate is green (`agree=132 refuse=17 diverge=0`, inventory 33 rows), and HEAD
 expects **2,279 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,751**.
+
+### Phase n97 (iteration 67, 2026-11-25): main carries a frozen bit (0 PASS, 0 regressions)
+
+The assigned item was the per-kind `freeze`/`frozen?` dispatch for a POLY/union
+receiver — 14 of the 922 one-obstacle programs, the largest reachable bucket left.
+The census (`experiments/2026-11-25-poly-freeze-dispatch.md`) shows all 14 still
+refuse with that one obstacle, and that they split into four sub-shapes of which
+three need a fact the model does not carry: a container's bit must survive `clone`
+and drop on `dup` (`cr_scan_container_freeze` vetoes the whole program for exactly
+that reason, so `SpFrz` would answer false where CRuby answers true — four REFUSEDs
+would become DIFFs); a String's bit depends on provenance the emitter does not track
+(the `fzl` literal flag, `+@`, `MatchData#string`, a frozen receiver's `to_s`), and
+`SpFrz.key` content-keys a Crystal `String`; and a `frozen?` in a program with no
+`freeze` at all is already exact — but no corpus program is in that shape, measured
+0 PASS. Only the fourth sub-shape, top-level `self`, is exact today.
+
+`main` is emitted as the synthesized `SpMain` (`SP_MAIN = SpMain.new`), a Crystal
+`Reference`, so neither name exists on it and the type table refuses the call with
+`Crystal's Object has no such method`. Ruby's main carries a frozen bit like any
+other object: the probe (ruby 4.0.9) answers `self.frozen?` false,
+`self.freeze.frozen?` true, `self.dup.frozen?` false and `self.clone.frozen?` true
+once frozen. The prelude therefore reopens `SpMain` with the bit in an instance
+variable initialised to `false` — `frozen?` reads it, `freeze` sets it and answers
+self, `dup` answers a fresh `SpMain` (Ruby's `dup` drops the bit), `clone` answers a
+fresh one carrying it — gated on `uses_main_object` and on the program defining none
+of those four names itself. Crystal forbids `other.@iv = …` (`unexpected token:
+"="` at that line in the first build), so `clone` copies through a `protected
+sp_frozen_set`. The call arm in `cr_emit_call_general` claims a zero-argument
+`freeze`/`frozen?` whose receiver is a `SelfNode` only in a scope whose self IS
+main: `uses_main_object`, no `self_subst` (an `instance_eval` block's self is the
+receiver), `cur_class < 0` and `!in_type_body` (a class body's self is the type).
+Every other receiver keeps its refusal.
+
+Manifest delta **exactly 20 lines** (the 19 programs whose emission carries `SpMain`
+re-hashed, and the new `test_toplevel_self_main` row): 2,409 emitted / 6,750
+refused, one program newly emitted. The corpus harness over the 25-program
+regression surface — every program whose last-run emission carried
+`SP_MAIN = SpMain.new` plus the five that mention
+`self.frozen?`/`self.freeze`/`self.dup`/`self.clone` — reports:
+
+| transition | n | programs |
+|---|---|---|
+| PASS → PASS | 14 | all held, byte-identical |
+| DIFF → DIFF | 4 | `test_main_singleton_*` (3), `test_method_version_entry_body` |
+| REFUSED → BUILDFAIL | 1 | `test_toplevel_self_main` |
+| BUILDFAIL → DIFF | 1 | `test_struct_block_anonymous_name` (phase n96's, row owed) |
+
+`test_toplevel_self_main` now emits (`unsupported=0`) and dies in Crystal at its
+NEXT seam — `a = []` … `a = nil` is `type must be Array(String), not
+(Array(String) | Nil)`, the parked nilable-local model — so the step records **0
+PASS, one exposure**, not a regression. **0 regressions.** The gate is green.
