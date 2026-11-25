@@ -29418,3 +29418,48 @@ emitted form takes that keyword. Recorded in `.agent-loop/experiments/`.
 HEAD reads **2,258 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,775**;
 the ledger claim line stays at the measured run `20261124-202359` (2,247 PASS,
 0 regressions) with five emitter commits (n84–n88) on top.
+
+### Phase n89 (iteration 58, 2026-11-25): the ASSIGNMENT CHAIN in value position (+3 PASS)
+
+`n1 = n2 = n3 = n4 = 0` refused with `LocalVariableWriteNode` and nothing else.
+Ruby's chain is right-associative — the inner write IS the outer one's value —
+and Crystal reads the very same expression: `n1 = (n2 = 0)`. The value-position
+arm already admitted a *parenthesised* binding whose grandparent was a write
+node (`$g = (t = s)`, phase n84); what it refused was the unparenthesised
+binding whose DIRECT parent is a write node.
+
+The discriminating probe (`experiments/2026-11-25-assignment-chain-value-position.md`)
+was two variants of the target program. Expanded into four statements it emits
+with `unsupported=0`, so the chain was its SOLE obstacle — the nil-extension gap
+model (n528, n887) already handles both of its gapped arrays, which is what
+n489 had warned a chain hides. Written with parentheses — the shape the arm
+already admitted — it emitted `n1 = (n2 = (n3 = (n4 = 0_i64)))`, built, and was
+byte-identical to CRuby. So the target emission was known before the change, and
+no purity gate is needed: unlike a read-back pattern the value is not duplicated,
+it is written once at its own position and answered by the write above it, so the
+side-effect order is Ruby's by construction.
+
+`cr_kind_is_write_assign` names the admitted parents — `LocalVariable`,
+`InstanceVariable`, `ClassVariable`, `GlobalVariable` and `Constant`/
+`ConstantPath` write nodes. An operator-assign (`n1 += v`, `x ||= v`) is
+deliberately not one of them: its value goes through the reader, so the inner
+value is read, combined and re-written. A `MultiWriteNode` and its target nodes
+are not either: they destructure. The same admission lands in the
+instance-variable arm, because `@a = @b = 0` and `n1 = @x = 0` are the same Ruby
+shape; the gate is a plain parent-kind test, so it pays nothing — in particular
+it does not touch `cr_local_reads_under`, which only the `while`-predicate branch
+calls.
+
+Three programs moved **REFUSED → PASS** over a manifest delta of **exactly 3
+rows** (2,387 emitted of 9,159), all three re-run through the corpus harness:
+`test_cached_element_literal_eq` (the target), `test_chained_ivar_write_call_rhs`
+(the chain's right-hand side is a side-effecting call — answered once, as the test
+demands) and `test_issue236_chain_empty_literal` (chained `@a = @b = {}` into two
+typed container slots, shared object and all). No other program's emitted bytes
+changed, so no other verdict can move. Gate green (agree=132 refuse=17
+diverge=0, manifest ok, inventory 32 rows: 26 structural, 6 environmental, no
+new DIFF).
+
+HEAD reads **2,261 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,772**;
+the ledger claim line stays at the measured run `20261124-202359` (2,247 PASS,
+0 regressions) with six emitter commits (n84–n89) on top.

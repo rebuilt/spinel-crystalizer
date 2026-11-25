@@ -1847,6 +1847,23 @@ static int cr_local_reads_under(CrGen *g, int root, const char *name) {
   return 1;
 }
 
+/* A node whose value Ruby answers as-is because it is the value of a plain
+   assignment: the ASSIGNMENT CHAIN (`n1 = n2 = 0`) is right-associative, so the
+   inner write IS the outer one's value, and Crystal reads the same expression
+   (`n1 = (n2 = 0)`) -- each write happens once, in Ruby's order. An
+   operator-assign (`n1 += v`) is deliberately NOT one of these: its value goes
+   through the reader, so the inner value is read, combined, and re-written.
+   A MultiWriteNode and its target nodes are not either: they destructure. */
+static int cr_kind_is_write_assign(const char *t) {
+  if (!t) return 0;
+  return sp_streq(t, "LocalVariableWriteNode") ||
+         sp_streq(t, "InstanceVariableWriteNode") ||
+         sp_streq(t, "ClassVariableWriteNode") ||
+         sp_streq(t, "GlobalVariableWriteNode") ||
+         sp_streq(t, "ConstantWriteNode") ||
+         sp_streq(t, "ConstantPathWriteNode");
+}
+
 /* A def receiver through its parentheses (`def ((((Klass)))).m`), so the class
    the singleton method attaches to is found however it is written. */
 static int cr_def_recv_peel(const NodeTable *nt, int id) {
@@ -19918,6 +19935,10 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         const char *pt = pk >= 0 ? nt_type(g->nt, pk) : NULL;
         if (pt && sp_streq(pt, "ArgumentsNode")) {
           shape_ok = 1;
+        } else if (cr_kind_is_write_assign(pt)) {
+          /* `@a = @b = 0` and `n1 = @x = 0`: the chain's inner write IS the
+             outer one's value, and Crystal spells it the same way. */
+          shape_ok = 1;
         } else if (pt && sp_streq(pt, "StatementsNode")) {
           int pp = par[pk];
           const char *ppt = pp >= 0 ? nt_type(g->nt, pp) : NULL;
@@ -20019,6 +20040,13 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         int pk = par[id];
         const char *pt = pk >= 0 ? nt_type(g->nt, pk) : NULL;
         if (pt && sp_streq(pt, "ArgumentsNode")) {
+          shape_ok = 1;
+        } else if (cr_kind_is_write_assign(pt)) {
+          /* The assignment CHAIN: `n1 = n2 = n3 = n4 = 0` nests, each write
+             being the outer one's value, and Crystal's `n1 = (n2 = 0)` is the
+             same expression evaluated in the same order -- the value is
+             written once at its own position and answered by the write above
+             it, exactly as Ruby's is. */
           shape_ok = 1;
         } else if (pt && sp_streq(pt, "StatementsNode")) {
           int pp = par[pk];
