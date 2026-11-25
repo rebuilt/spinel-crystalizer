@@ -45436,8 +45436,21 @@ static int cr_splat_elem_pure(CrGen *g, int id, int lits) {
     default: break;
   }
   if (!lits) return 0;
-  if (nt_kind(g->nt, id) == NK_ArrayNode || nt_kind(g->nt, id) == NK_HashNode ||
-      nt_kind(g->nt, id) == NK_KeywordHashNode ||
+  /* A hash literal's `elements` are its ENTRIES, not values: each is tested as
+     its key beside its value, and an entry that is not a plain `k => v` pair
+     (`{ **h }`) is not a literal this re-read can rebuild identically. */
+  if (nt_kind(g->nt, id) == NK_HashNode ||
+      nt_kind(g->nt, id) == NK_KeywordHashNode) {
+    int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+    for (int i = 0; i < n; i++) {
+      int key = nt_ref(g->nt, els[i], "key");
+      int val = nt_ref(g->nt, els[i], "value");
+      if (key < 0 || !cr_splat_elem_pure(g, key, 1)) return 0;
+      if (val < 0 || !cr_splat_elem_pure(g, val, 1)) return 0;
+    }
+    return 1;
+  }
+  if (nt_kind(g->nt, id) == NK_ArrayNode ||
       nt_kind(g->nt, id) == NK_RangeNode) {
     int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
     for (int i = 0; i < n; i++)
@@ -45520,12 +45533,16 @@ static int cr_splat_variadic_call(const char *nm, TyKind rt) {
 /* The call's argument list with every statically-known SPLAT spliced into the
    elements it spreads, when the callee can take them: Ruby binds one element per
    parameter, and Crystal has no splat spelling for an Array. `argc` (the
-   original list) comes back whenever anything is outside that shape -- an
-   unknown-length splat, a keyword or block argument beside it, a user method
-   whose rest or keyword parameters would bind differently, a receiver that is
-   not a definite container -- and the call keeps its named refusal. */
+   original list) comes back, with `*spliced` left 0, whenever anything is
+   outside that shape -- an unknown-length splat, a keyword or block argument
+   beside it, a user method whose rest or keyword parameters would bind
+   differently, a receiver that is not a definite container -- and the call keeps
+   its named refusal. The COUNT cannot be the signal: a one-element splat
+   (`f(*[1])`, `h.except(*[:a])`) splices to exactly one argument, so the caller
+   has to be told the list it is handed is a different list. */
 static int cr_call_args_spliced(CrGen *g, int id, const int *argv, int argc,
-                               int block, int *out, int cap) {
+                               int block, int *out, int cap, int *spliced) {
+  *spliced = 0;
   int has_splat = 0;
   for (int i = 0; i < argc; i++) {
     NodeKind k = nt_kind(g->nt, argv[i]);
@@ -45575,6 +45592,7 @@ static int cr_call_args_spliced(CrGen *g, int id, const int *argv, int argc,
     if (n < nreq || n > cs->nparams || (ndef > 0 && n != cs->nparams))
       return argc;
   }
+  *spliced = 1;
   return n;
 }
 
@@ -45589,10 +45607,12 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
      into the argument list, which every arm below then sees as the call Ruby
      makes; anything else keeps the SplatNode and its named refusal. */
   int spliced_args[64];
+  int spliced = 0;
   int spliced_n = cr_call_args_spliced(g, id, argv, argc, block, spliced_args,
                                        (int)(sizeof spliced_args /
-                                             sizeof spliced_args[0]));
-  if (spliced_n != argc) { argv = spliced_args; argc = spliced_n; }
+                                             sizeof spliced_args[0]),
+                                       &spliced);
+  if (spliced) { argv = spliced_args; argc = spliced_n; }
   /* A bare call that runs before the `def` which would answer it: Ruby has
      raised NoMethodError by then, the hoisted method table has not. `main` is
      Ruby's name for the top-level self, so it is the receiver Ruby names. */

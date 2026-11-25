@@ -6,7 +6,38 @@ claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-
 
 claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-202359
 
+Last updated: 2026-11-24 (**iteration 55 -- phase n85, the call-argument SPLAT
+splice stops using its return count as its sentinel, and a HASH literal is a pure
+read-back element: +2 PASS, 0 exposures, 0 regressions; gate green agree=132
+refuse=17 diverge=0, manifest ok for 9,159 at 2,381 emitted / 6,778 refused,
+inventory 32 rows.** Two bugs in one rung, found by reading n82's splice rather
+than the corpus: (a) `cr_call_args_spliced` reported "not spliced" by returning the
+original `argc` and the caller tested `spliced_n != argc`, so a splat that splices
+to exactly ONE argument (`f(*[x])`, `h.except(*ks)` with `ks = [:a]`,
+`Track.new(*[3])`, `app(*[$g])`) spliced successfully and had its list thrown away,
+keeping the `SplatNode` refusal -- it now answers an explicit `int *spliced`;
+(b) `cr_splat_elem_pure`, which gates a splat read back through a local, walked a
+HASH literal's `elements` as if they were values -- they are ENTRIES (`AssocNode`s),
+so every hash element read impure and `h.merge(*hs)` with `hs = [{ b: 2 }]` refused
+while the inline `h.merge(*[{ b: 2 }])` spliced -- a hash literal is now tested key
+beside value per entry, and `{ **h }` still refuses. Discriminating probes:
+`p({a: 1}.merge(*[{b: 2}]))` emitted, `hs = [{b: 2}]; p({a: 1}.merge(*hs))`
+refused, which localised it to the purity rule and not the arity. Manifest delta is
+EXACTLY two rows, both REFUSED → emitted (`test_string_splat_global_toplevel`,
+`test_hash_merge_except_splat`), and both ran through the corpus harness byte-
+identical to CRuby, so HEAD reads **2,255 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL
+92 / REFUSED 6,778** with no new DIFF and no exposure. Two emitter commits (n84,
+n85) now sit on the measured ledger `20261124-202359`. The 12 remaining sole-
+`SplatNode` programs, each with the line and blocker it still refuses at, are
+tabulated in `## NEXT`; the measurement and the two probes are in
+`.agent-loop/experiments/2026-11-24-splat-splice-count.md`.)
+
+# Loop state
+
+claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-202359
+
 Last updated: 2026-11-24 (**iteration 53 -- phase n84, a parenthesised binding in
+
 a CONTROL PREDICATE, and an anchored regexp literal's dotall turned back off:
 +6 PASS, 0 exposures, 0 regressions; gate green agree=132 refuse=17 diverge=0,
 manifest ok for 9,159 at 2,379 emitted / 6,780 refused, inventory 32 rows.** The
@@ -5441,49 +5472,75 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-**Item: `SplatNode` 14 -- census first, then the rung with the most names behind
-it.** HEAD is **2,253 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,780**
-(phase n84 landed after the measured ledger `20261124-202359`, so one emitter
-commit sits on it; the ledger still passes `crystal_status.sh --check`, and a
-fresh delta is owed at ten).
+**Item: a splat into a CLASS CONSTRUCTOR -- `Track.new(*[3])` (1 program), with the
+`when *list` lowering (2 programs) as the recorded alternative.** HEAD is
+**2,255 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,778**. The measured
+ledger is still `20261124-202359` (2,247 PASS), so TWO emitter commits (n84, n85)
+sit on it; a fresh delta is owed at ten, and the newest `kind=full` run is
+`20261121-030624` (the 168-hour contract is due 2026-11-28, deltas admissible until
+then).
 
-**Census first, always.** Iterations 49 and 51 both recorded leftover tables whose
-program names DO NOT EXIST (nine of n82's fourteen, ten of n83's fourteen), so a
-handoff table is a hypothesis. The authoritative census is:
+Phase n85 took the `SplatNode` bucket and found the splice's own bug:
+`cr_call_args_spliced` reported failure by returning the original `argc` and the
+caller tested `spliced_n != argc`, so a splat that splices to exactly ONE argument
+(`f(*[x])`, `h.except(*ks)`, `Track.new(*[3])`) was silently thrown away. It now
+answers an explicit `int *spliced`. The second piece: a splat read back through a
+local re-tests the literal's purity, and `cr_splat_elem_pure` walked a HASH
+literal's `elements` as if they were values -- they are ENTRIES, so every hash
+element read impure; it now tests key-beside-value per entry and still refuses
+`{ **h }`. Both verified byte-identical to CRuby through the corpus harness; the
+manifest delta was exactly those two programs.
+
+The 12 sole-`SplatNode` programs that remain, each re-read with
+`SPINEL_CRYSTAL_WHYS=1` AFTER n85 (line = where it still refuses):
+
+| program | line | blocker |
+|---|---|---|
+| `boxed_reader_named_like_time_method` | 11 | `Track.new(*[3])` -- no callee scope for `new`, not in `cr_splat_variadic_call` |
+| `cls_fact_splat_arguments` | 11 | `a.concat(*l)` -- the read-back elements are `B.new(...)` (impure; n82's rule) |
+| `recv_method_splat` | 20 | `o.opt(*[1])` -- a DEFAULT parameter (Crystal defaults are not modelled) |
+| `issue_3208` | 4 | `words.push(*values.map { _1 })` -- runtime-length splat |
+| `boxed_file_printf` | 16 | `f.printf("%d %s %.1f\n", *a)` -- runtime-length splat |
+| `file_join_splat_unknown_length` | 7 | `File.join(*parts)` -- no callee scope, runtime length |
+| `class_value_yielding_cmethod_splat` | 12 | `p klass.pick(*args)` -- the callee is a CLASS VALUE |
+| `inline_yield_splat_operand_inline` | 8 | `blk(*pairs(3) { |a| a }) { |s| ... }` -- a call on a block parameter, a block beside the splat |
+| `instance_exec_direct_splat` | 20 | `b.instance_exec(*args) { |a, c| ... }` -- block beside the splat |
+| `case_when_splat_boxed_subject` | 12 | `when *ROLES` over a boxed subject |
+| `case_splat_when_case_eq` | 14 | `case x; when *klasses` -- the parked class-value model |
+| `splat_slice_keys` | -- | the ANALYZER's fixed-arity expansion of `slice` (analyzer change, blocked) |
+
+**Cheapest slice: `Track.new(*[3])`.** The splat is static, pure and one element,
+so only the callee question refuses it: `cr_callee_scope_of_node` answers nothing
+for `new` and `cr_splat_variadic_call` does not name it. Gate a `new`-specific
+lookup on the class's own `initialize` -- plain positional list, no rest/kwrest/
+keyword/forward, `nparams >= n` -- because n82 measured and reverted an UNGATED
+static-arity route (a constructor whose `initialize` has rest or kwrest parameters
+binds the elements differently; `test/constructor_param_names_with_splat_args`).
+Look up the chain for an inherited `initialize`, and keep the named refusal for a
+class with no `initialize` of its own but a `keyword_init` Struct.
+
+**Then the `when *list` pair**: one lowering rule (an empty list never matches,
+each element `===`-es the subject, a boxed subject keeps each element's own
+`===`). `case_when_splat_boxed_subject` is emitter-side; `case_splat_when_case_eq`
+is behind the parked class-value model (`klasses = [Q, P]` then `case Class`) and
+should stay named.
+
+**Census first, always.** Iterations 49, 51 and 53 each recorded leftover tables
+whose program names partly DO NOT EXIST, and n85's handoff table had TWO of its 14
+already fixed by the mechanism it described -- a handoff table is a hypothesis.
+The authoritative census is
 `SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal <prog> -S` over the corpus list,
-aggregate the DISTINCT `spinel-crystal-why:` set per program, and keep the ones of
-one reason (2,143 today). Pass the log files to `awk` DIRECTLY -- `cat logs/*.log |
-awk` is one stream and `FNR==1` fires once, which silently reports zero.
+aggregating each program's DISTINCT `spinel-crystal-why:` set and keeping the
+one-reason programs (2,143 today; the harness is
+`/tmp/opencode/census.sh` + `/tmp/opencode/agg.awk`, whose output
+`/tmp/opencode/lvw/sole.tsv` is program<TAB>reason). Pass the log files to `awk`
+DIRECTLY -- `cat logs/*.log | awk` is one stream, `FNR==1` fires once, and the
+count silently collapses.
 
-The real 14 sole-`SplatNode` programs, grouped by what n82's splice left refused:
-
-* **variadic builtin / class-method callee** (4): `splat_slice_keys`
-  (`h.slice(*[:a, :b])`, `*ATTRS`, `*x`, `:a, *[:b]` -- its header says the
-  ANALYZER's fixed-arity table rewrites a non-literal splat to `keys[0]` and drops
-  the rest, so read `expand_static_splat_args` before the emitter),
-  `boxed_file_printf` (`f.printf("%d %s\n", *a)`), `file_join_splat_unknown_length`
-  (`File.join(*parts)`, runtime length), `hash_merge_except_splat` (a keyword-hash
-  element, n82's item 2).
-* **`when *list`** (2): `case_splat_when_case_eq`, `case_when_splat_boxed_subject`
-  -- one lowering rule: an empty list never matches, each element `===`-es the
-  subject, and a boxed subject must keep each element's own `===` (n82's item 4).
-* **a computed splat source into a variadic container method** (3): `issue_3208`
-  (`words.push(*values.map { _1 })` -- for `push` Ruby's answer IS `concat`, the
-  cheapest rule here), `cls_fact_splat_arguments` (`push`/`unshift`/`concat`/
-  `update`/`merge!` over a parameter), `recv_method_splat` (`o.add3(*nums)` -- the
-  user-method arity route with an object receiver).
-* **constructor / class value / block parameter callee** (4):
-  `boxed_reader_named_like_time_method` (`Track.new(*[3])`: n82's item 1, a
-  `new`-specific arity lookup off `initialize`), `class_value_yielding_cmethod_splat`
-  (`klass.pick(*args)`, beside a BLOCK), `inline_yield_splat_operand_inline`
-  (`blk(*pairs(3) { })` -- a call on a block parameter), `instance_exec_direct_splat`
-  (`b.instance_exec(*args) { |a, c| ... }`).
-* `string_splat_global_toplevel` (`app(*[$g])`) is the one leftover of n82's
-  top-level-`def` list that is real: `cr_callee_scope_of_node` does not resolve a
-  bare top-level method, and that resolution (not the splat) is its blocker.
-
-Do NOT re-do what n82 measured and rejected; see
-`.agent-loop/experiments/2026-11-24-call-arg-splat.md`.
+Do NOT re-do what n82 measured and rejected
+(`.agent-loop/experiments/2026-11-24-call-arg-splat.md`) or the two pieces n85
+landed (`.../2026-11-24-splat-splice-count.md`): no ungated static-arity `new`,
+no impure read-back element, no default-parameter fill.
 
 **Also open, do not start blind**: the four `LocalVariableWriteNode` leftovers n84
 left named -- `argf_line_with_nul` (a predicate binding's read must be nil-tolerant:
@@ -5499,57 +5556,9 @@ a multi-assign with a non-local target 29, `Hash.new(default)` in value position
 models), the exception-catch classes 94+47+20, poly/unknown ivars 171, pattern
 matching 79 or lambda/proc 79.
 
-**Full-run backstop**: the newest `kind=full` run is `20261121-030624` (90h old at
-this writing), so the 168-hour contract is due 2026-11-28; delta runs remain
-admissible until then, and a fresh delta is owed again at ten emitter commits.
-
 The parked families are unchanged: the boxed-container `[]=`/`dig` stores and the
 boxed-value dispatch, the emitted-union MEMBER list, class-value / virtual
 dispatch, the step/enumerator VALUE model (carrying the two `enumerator-value`
 inventory rows), immutable-String mutation, exception-catch spelling,
 `method(:m)`, Complex, `RUBY_VERSION` literals as oracle drift, and the exact
 Int-vs-Float compare family (`test_int_float_exact_compare`).
-The adoption has landed: the ledger is measured at HEAD (`20261124-202359`,
-`kind=delta`, head = this commit), the claim line is advanced, the inventory
-closes at 32 rows (0 fixable -- M2 stays closed with
-`awk -F'\t' '$3=="fixable"' test/crystal_diff_inventory.tsv`), and
-`.agent-loop/ADOPT` is gone. Zero emitter commits sit on the ledger now, so a
-rung may land immediately.
-
-Phase n83 measured the fourteen `LocalVariableWriteNode` sole-obstacle programs
-and claimed four; the remaining ten are **each a different parked gap**, so this
-item starts as a five-minute census, not a design: for each name in
-`.agent-loop/experiments/2026-11-24-tap-lowered-binding.md`'s obstacle table,
-`sed -n` the test and ask whether its blocker is the nil-extension WRITE model
-(the seven that bind inside an `if`/`while` predicate -- parked, do not start
-them), the Range-endpoint position (two), an op-assign through safe navigation
-(three) or the `until` condition (one). Take the first one whose blocker the
-emitter can answer with today's pieces and land it as phase n84; if all ten are
-parked, say so in the experiment note and take the next family.
-
-**Then `SplatNode` 14** (n82's leftovers). n82 landed the splice for a static,
-pure, arity-matching `f(*a)`; what it left refused and named is exactly this
-bucket: `f(*a, b)` (the pre-splice count cannot answer Ruby's arity -- only the
-analyzer's `expand_static_splat_args` does that for a builtin), a callee with ANY
-default parameter (Crystal defaults are not modelled), a splatted expression that
-is not a literal or a single-write local, and an impure element. Measure which of
-the 14 is a DEFAULT-parameter-only or an impure-element-only case; those are
-emitter-side.
-
-After them, in the survey's order: a positional keyword-hash 51, keyword/rest
-parameters 38, a yielding method beside a poly-receiver call 36, a multi-assign
-with a non-local target 29, `Hash.new(default)` in value position 25. Do NOT
-chase method-name subset 484 (the parked Proc/Method/Complex/class-VALUE models),
-the exception-catch classes 190+22, poly/unknown ivars 171, pattern matching 79
-or lambda/proc 79.
-
-**Full-run backstop**: the newest `kind=full` run is still `20261121-030624`, so
-the 168-hour contract is due 2026-11-28; delta runs remain admissible until then,
-and a fresh delta is owed again after ten emitter commits.
-
-The parked families are unchanged: the boxed-container `[]=`/`dig` stores and the
-boxed-value dispatch, the emitted-union MEMBER list, class-value / virtual
-dispatch, the step/enumerator VALUE model (now carrying the two `enumerator-value`
-inventory rows), immutable-String mutation, exception-catch spelling, `method(:m)`,
-Complex, `RUBY_VERSION` literals as oracle drift, and the exact Int-vs-Float
-compare family (`test_int_float_exact_compare`, newly inventoried).

@@ -29268,3 +29268,34 @@ PASSes hold, the 6 refusals become PASS — so HEAD reads **2,253 PASS / DIFF 32
 EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,780** with no new DIFF and no exposure.
 Gate green (agree=132 refuse=17 diverge=0, manifest ok for 9,159 at 2,379
 emitted / 6,780 refused, inventory 32 rows).
+
+### Phase n85 (iteration 55, 2026-11-24): the splat splice stops using its return count as its sentinel, and reads a hash literal as a pure element (+2 PASS)
+
+`cr_call_args_spliced()` reported "nothing spliced" by returning the ORIGINAL
+`argc`, and its caller tested `spliced_n != argc` to learn that the list had been
+rewritten. A splat that splices to exactly ONE argument is therefore invisible:
+`f(*[x])`, `h.except(*ks)` with `ks = [:a]`, `Track.new(*[3])` all spliced
+successfully and had their list thrown away, keeping the `SplatNode` refusal.
+Ruby wraps a one-element splat in an Array and hands the parameter that Array;
+the splice hands it the single element, which is the same value, so the shape was
+already correct — only the signal was wrong. The function now answers an explicit
+`int *spliced`, and the caller installs the list when it is set.
+
+The second seam was in the read-back purity rule. A splat through a local
+(`hs = [{ b: 2 }]; h.merge(*hs)`) re-reads the literal, so every element must
+build nothing and call nothing; `cr_splat_elem_pure` admits a container literal
+by walking its `elements`, but a HASH literal's `elements` are its ENTRIES, and
+an entry kind is not in the list — so every hash element read as impure and the
+splat was refused (the inline `h.merge(*[{ b: 2 }])` spliced, because an inline
+literal skips the rule). A hash literal is now tested entry by entry — key beside
+value, each pure — and an entry that is not a plain `k => v` pair (`{ **h }`)
+still refuses.
+
+Manifest delta: exactly 2 rows, both REFUSED → emitted
+(`test_string_splat_global_toplevel`, `test_hash_merge_except_splat`); 2,381
+emitted / 6,778 refused of 9,159. Both ran through the corpus harness: **2 PASS**
+(the first prints `"g!"` — the global reaches the appends-through parameter as
+one positional argument; the second prints Ruby's merge/except answers), so HEAD
+reads **2,255 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,778** with
+no new DIFF and no exposure. Gate green (agree=132 refuse=17 diverge=0, manifest
+ok for 9,159, inventory 32 rows).
