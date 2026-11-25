@@ -2,64 +2,112 @@
 
 claim: pass=2277 diff=33 exitdiff=2 buildfail=96 refused=6751 measured=20261125-054408
 
-## NEXT (iteration 68) — the Struct member writer's `SpFrz.check(self)` sits BEFORE its `def []=` signature
+## NEXT (iteration 69) — `kept[0] == x` answers false where Ruby answers true: the three equality seams n95 left
 
-Cheap, latent, five programs. `buf_puts(b, "    SpFrz.check(self)\n")` is emitted
-BEFORE each `def []=(...)` signature (three sites in the Struct `[]=` writer block,
-near :52540 in this tree), so the call lands in the CLASS BODY, runs once at class
-definition against the class object, and the setter body checks NOTHING: a frozen
-Struct's member write should raise Ruby's `FrozenError` and does not. Census over
-`20261125-054408`: 15 occurrences in five programs (`test_issue_3078`,
-`test_issue_3119`, `test_object_freeze_flag`, `test_poly_ivar_set_frozen`,
-`test_respond_to_send`), ALL baselined PASS -- so nothing is wrong in a program's
-answer today, and 0 PASS is the honest budget. Moving each check below its own
-signature changes those five programs' emission: re-run all five; none freezes a
-Struct and writes a member (measured -- that is why they are PASS), so expect 0
-transitions, and add a probe of your own (`s = S.new(1); s.freeze; s[0] = 2`) to
-show the raise now happens. Trap: all THREE spellings carry a copy of the check --
-the plain writer, the nilable/`T?`-widened one and the boxed `SpValue` store from
-n93 -- so grep the literal `"    SpFrz.check(self)\n"` inside the Struct writer
-block and move each one past the signature it belongs to, not just the first.
+The named WRONG ANSWER, with its probes already written.
+`.agent-loop/experiments/2026-11-25-eql-ident-unwrap-spbox.md` measured three equality
+shapes that n95's helper hop did NOT reach, each with a different home. Take them in
+this order:
 
-Fallback 1 (what iteration 67 measured and parked): the per-kind `freeze` /
-`frozen?` dispatch for a POLY/union receiver -- 14 of the 922 sole-obstacle
-programs, all still refusing on that ONE obstacle.
-`experiments/2026-11-25-poly-freeze-dispatch.md` censuses them into four sub-shapes
-and names each unblock; the finding is that the dispatch is NOT the missing piece.
-(a) Four observe `frozen?` on a container after a `freeze` whose mutation forms are
-not all checked at the write site (`cr_scan_container_freeze` proves only a
-single-index store on a local/ivar/global). (b) Four need the bit to survive
-`clone` and drop on `dup` -- that scan VETOES the whole program for exactly that
-reason, so shipping the dispatch turns four REFUSEDs into DIFFs; the unblock is
-intercepting `clone`/`dup` on a container receiver and re-registering `SpFrz`.
-(c) Five need a String's frozen-bit PROVENANCE (the `fzl` literal flag, `+@`,
-`MatchData#string`, a frozen receiver's `to_s`) plus an identity key that is not
-`SpFrz.key`'s `hash` for a plain `String` -- `SpFrz.key` CONTENT-keys a
-non-`Reference`, so never make a plain String's bit observable through it. (d)
-`frozen?` in a program with NO `freeze` call is exact today and reaches 0 corpus
-programs. Iteration 67 landed only the exact slice it found: main's own frozen bit
-(phase n97).
+1. `kept[0] == x` over a boxed carrier emits the NATIVE `SpValue == Array` and answers
+   **false where CRuby answers true** -- the only silently-wrong one of the three, so
+   it is first. This is an emission-side arm gap, not a helper hop: the `==` emitter
+   does not route a boxed-value operand pair to `sp_eql`. Step 1 is a CENSUS (which
+   emitted programs compare a boxed slot/element read with `==`: grep the newest run's
+   `work/*.cr` for a `sp_box(`-bound local or a boxed read in a `==` operand, map the
+   keys back through `crystal_corpus_list.sh`), step 2 is hand-patching ONE emitted
+   `.cr` to call `sp_eql` there and seeing whether the answer moves. A divergence with
+   no corpus program is still worth closing -- n95's helper hop and the n99 `sp_puts`
+   SpStr arm are both recorded as 0-status-change steps -- but book it as one, and a
+   patch that changes no answer also tells you the gate you want is narrower than the
+   arm.
+2. `kept.eql?(other)` on a boxed carrier emits Crystal's native `SpValue#eql?`, which
+   is a BUILD error (no such method on `SpValue`) -- route the call to `sp_eql` when
+   `cr_recv_boxed` proves the receiver is the carrier.
+3. `kept[0].eql?(x)` reaches `sp_box_send`, whose catch-all raises `undefined method
+   'eql?' for an instance of SpBox(...)` -- an `eql?` name in that dispatch that
+   unwraps and calls `sp_eql`.
 
-Fallback 2: the three boxed-equality seams, with probes and exact errors in
-`.agent-loop/experiments/2026-11-25-eql-ident-unwrap-spbox.md` -- (1) `kept[0]
-== x` emits the NATIVE `SpValue == Array` and answers false where Ruby answers
-true (an emission-side arm gap, the only WRONG ANSWER of the three, so first),
-(2) `kept.eql?(other)` emits Crystal's native `SpValue#eql?` (build error),
-(3) `kept[0].eql?(x)` reaches `sp_box_send`, whose catch-all raises
-`undefined method 'eql?' for an instance of SpBox(Array(Int64))`.
+n95's two traps stand: the unwrap belongs ABOVE any kind dispatch as one unwrap per
+side (`x = x.raw if x.is_a?(SpValue)`, then `x = x.val if x.is_a?(SpBox)`), because a
+branch that tests the PAIR cannot express that a slot read answers the box while the
+expression that overwrote it answers the bare container; and `x.responds_to?(:val)`
+(`sp_dig_step`'s spelling) is NOT the hop to use -- it also matches a program class
+that answers a `val` method.
+
+Fallback 1 (measured and parked, unblocks named): the two remaining `freeze`/`frozen?`
+sub-shapes from `experiments/2026-11-25-poly-freeze-dispatch.md` -- (a) a container's
+bit must survive `clone` and drop on `dup`, which is exactly why
+`cr_scan_container_freeze` VETOES the whole program today; the unblock is intercepting
+`clone`/`dup` on a container receiver and re-registering `SpFrz` (four REFUSEDs become
+DIFFs without it, so do the interception first and the dispatch second); (b) five
+programs need a String's frozen-bit PROVENANCE (the `fzl` literal flag, `+@`,
+`MatchData#string`, a frozen receiver's `to_s`) plus an identity key -- `SpFrz.key`
+CONTENT-keys a non-`Reference` (`o.hash.to_u64`), so a plain String's bit must never be
+made observable through it.
+
+Fallback 2, if both stall: re-survey. `bash scripts/crystal_buildfail_survey.sh
+.agent-loop/corpus/<newest>` over `20261125-054408` gives 96 BUILDFAILs whose largest
+cluster is `unexpected token: "untyped"` (4 programs; n96 took one, two remain at the
+parked class-value model) then two 2-program clusters -- `Pointer(…)#copy_from`
+argument kind, and `Int64#>` over a union -- with 88 singletons. The refusal frontier
+is `/tmp/exp/n61/sole1.tsv` (922 sole-obstacle programs; regenerable with
+`SPINEL_CRYSTAL_WHYS=1` and JOBS=22); every large bucket there is a parked model, not
+a missing arm: 103 poly/unknown ivars, 35 immutable-String `<<`, 32 class-body
+statements, 27 lambda + 26 `proc`, 22 pattern matching, 22 keyword/rest parameters.
 
 AT THE NEXT ADOPTION (both rows, in the same commit as the re-baseline): REMOVE
 `test_poly_compare_recv_before_operand` (n94 made it PASS; the committed baseline
-still records the DIFF, which is why the row must stay until then) and ADD
-`test_struct_block_anonymous_name` (n96 moved it BUILDFAIL->DIFF; family
-`class-value`, structural: the unemitted `Struct.new do ... end` body plus
-Ruby's anonymous `#<Class:0x...>` names). 33 rows -> 33 rows, 0 fixable. The same
-run will show `test_toplevel_self_main` REFUSED->BUILDFAIL (phase n97: main's frozen
-bit now emits, and the program dies at its NEXT seam on `a = nil` after `a = []`) --
-no inventory row, a BUILDFAIL needs none. HEAD after n97 expects **2,279 PASS /
-DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED 6,750**.
+still records the DIFF, which is why the row must stay until then -- it is the single
+`fixable` row the gate prints today) and ADD `test_struct_block_anonymous_name` (n96
+moved it BUILDFAIL->DIFF; family `class-value`, structural: the unemitted `Struct.new
+do ... end` body plus Ruby's anonymous `#<Class:0x...>` names). 33 rows -> 33 rows, 0
+fixable. The same run will show `test_toplevel_self_main` REFUSED->BUILDFAIL (phase
+n97: main's frozen bit now emits, and the program dies at its NEXT seam on `a = nil`
+after `a = []`) -- no inventory row, a BUILDFAIL needs none. Phase n98 moves no corpus
+verdict (five programs re-hash, all five hold PASS), so HEAD still expects **2,279
+PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED 6,750**.
 
-Last updated: 2026-11-25 (**iteration 67 -- phase n97, MAIN CARRIES A FROZEN BIT:
+Last updated: 2026-11-25 (**iteration 68 -- phase n98, THE STRUCT MEMBER WRITER CHECKS
+THE FROZEN BIT WHERE IT WRITES: the previous turn's reading of the code it had just
+landed found the defect -- the synthesized Struct `[]=` emitted
+`"    SpFrz.check(self)\n"` BEFORE each `def []=(...)` signature, so the call sat in
+the CLASS BODY, ran once against the class object, and the setter checked nothing. The
+census came first (an awk pass over the run's `work/*.cr` for that line followed by a
+`def []=(` line): EXACTLY five programs -- `test_issue_3078`, `test_issue_3119`,
+`test_object_freeze_flag`, `test_poly_ivar_set_frozen`, `test_respond_to_send` -- ALL
+baselined PASS, because a LITERAL key never reaches this method (`s[:a] = 9` is
+rewritten to the attr writer, which carries its check inside its body). A COMPUTED key
+does: `probe2.rb`'s three writes through a frozen Struct all stored silently --
+`[9, 9]` where CRuby prints `[1, 2]` -- so it is a wrong answer, not a build error.
+Where the check belongs was settled by a probe of CRuby's ORDER, not by prose:
+`Struct#[]=` resolves the member/index FIRST, so `s[:zz] =` is `NameError: no member
+'zz' in struct`, `s[9] =` is `IndexError: offset 9 too large for struct(size:2)` and
+`s[-9] =` is `offset -9 too small`, and only a key that resolves reaches `FrozenError:
+can't modify frozen S: #<struct S a=1, b=2>` -- which rules out the obvious one-line
+fix (one statement above the `case` turns those misses into FrozenError). The Symbol
+and String overloads now wrap each member arm (`when :a then (SpFrz.check(self);
+@a = value)` -- the parenthesised sequence still answers the assignment, so the setter
+still answers the stored value) and the Int64 overload takes one statement after the
+two bounds raises; n96's boxed group wraps `@a = sp_box(value)` the same way, three
+copies of the flag test became one `frz` per member-type group, and `ci->is_data` keeps
+its exclusion (Ruby's `Data` has no `[]=`). Trap recorded: the `[]` READER emits the
+same two bounds-raise lines as `[]=`, so an edit keyed on that text puts the check in
+the reader (the hand patch did exactly that). Probes 1-3 -- every key shape and miss,
+computed keys, a widened/boxed member -- are byte-identical to CRuby after the change.
+Manifest delta EXACTLY 5 lines (the census programs), emitted/refused unchanged at
+2,409 / 6,750. The affected family (all 95 emitted programs with a Struct `[]=` or an
+`SpFrz.check(self)` line; 84 PASS / 11 BUILDFAIL last run) reports 85 PASS / 1 DIFF /
+9 BUILDFAIL, and BOTH moves are n96's already-recorded ones (`test_issue_3112`
+BUILDFAIL->PASS, `test_struct_block_anonymous_name` BUILDFAIL->DIFF) -- neither program
+re-hashes here, so this phase's own transitions are ZERO. **0 PASS, 0 regressions.**
+Gate green (build, refusal gate, manifest ok for 9,159 at 2,409 emitted / 6,750
+refused, inventory 33 rows with the one owed `fixable`, ledger agree=132 refuse=17
+diverge=0). HEAD still expects **2,279 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 /
+REFUSED 6,750**; the claim line stays at the adopted `20261125-054408` until the driver
+measures a new run, and the inventory moves that adoption owes are above.
+
+Earlier (**iteration 67 -- phase n97, MAIN CARRIES A FROZEN BIT:
 the assigned item was the per-kind `freeze`/`frozen?` dispatch for a POLY/union
 receiver, 14 of the 922 sole-obstacle programs. The census came FIRST
 (`experiments/2026-11-25-poly-freeze-dispatch.md`) and DISPROVED the plan: the

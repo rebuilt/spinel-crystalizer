@@ -29943,3 +29943,66 @@ regression surface — every program whose last-run emission carried
 NEXT seam — `a = []` … `a = nil` is `type must be Array(String), not
 (Array(String) | Nil)`, the parked nilable-local model — so the step records **0
 PASS, one exposure**, not a regression. **0 regressions.** The gate is green.
+
+### Phase n98 (iteration 68, 2026-11-25): the Struct member writer checks the frozen bit where it writes (0 PASS, 0 regressions)
+
+The item came from the previous turn's own reading of the code it had just landed:
+the synthesized Struct `[]=` emitted `buf_puts(b, "    SpFrz.check(self)\n")`
+BEFORE each `def []=(...)` signature, so the call sat in the CLASS BODY, where
+`self` is the class, ran once at class definition, and the setter body checked
+nothing. The census (`experiments/2026-11-25-struct-aset-frozen-check-placement.md`)
+is an awk pass over the last run's `work/*.cr` for that line immediately followed by
+a `def []=(` line: **exactly five programs** — `test_issue_3078`, `test_issue_3119`,
+`test_object_freeze_flag`, `test_poly_ivar_set_frozen`, `test_respond_to_send` —
+**all baselined PASS**. They are PASS because a LITERAL key never reaches this
+method: `s[:a] = 9`, `s["b"] = 9` and `s[0] = 9` are rewritten to the attr writer
+(`(s.a=(9); 9)`), and the attr writer carries its check inside its body. The
+mis-placed statement is a silent no-op there.
+
+A COMPUTED key reaches the real `[]=` (`/tmp/exp/inc68/probe2.rb`), and the
+divergence is a wrong answer, not a build error — three writes through a frozen
+Struct all stored:
+
+| line | CRuby 4.0.9 | emitted before this phase |
+|---|---|---|
+| `k = :a; s[k] = 9` | `FrozenError: can't modify frozen S: #<struct S a=1, b=2>` | `no error` |
+| `ks = "b"; s[ks] = 9` | `FrozenError: …` | `no error` |
+| `n = 0; s[n] = 9` | `FrozenError: …` | `no error` |
+| `p [s.a, s.b]` | `[1, 2]` | `[9, 9]` |
+
+Where the check goes was decided by a probe of CRuby's ordering, not by prose.
+`Struct#[]=` resolves the member/index FIRST and tests the bit as it writes:
+`s[:zz] =` and `s["zz"] =` answer `NameError: no member 'zz' in struct`, `s[9] =`
+answers `IndexError: offset 9 too large for struct(size:2)`, `s[-9] =` answers
+`offset -9 too small`, and only a key that RESOLVES reaches
+`FrozenError: can't modify frozen S: #<struct S a=1, b=2>`. So one statement above
+the `case` — the obvious one-line fix — would raise `FrozenError` where CRuby
+raises `NameError`. Each overload now checks at its own resolution point: the
+Symbol and String forms wrap each member arm, `when :a then (SpFrz.check(self);
+@a = value)` (the parenthesised sequence still answers the assignment, so the
+setter keeps answering the stored value, and a miss still falls to `else raise
+NameError`), and the Int64 form takes one `SpFrz.check(self)` after the two bounds
+raises, because every index that gets past them reaches an assignment arm. The
+boxed group n96 introduced wraps the boxed store identically
+(`when :a then (SpFrz.check(self); @a = sp_box(value))`), `ci->is_data` keeps its
+exclusion (Ruby's `Data` has no `[]=` at all), and the three copies of the flag
+test became one `frz` per member-type group with `fpre`/`fpost` spellings. The
+value was evaluated by the caller, so no operand moves. `probes 1–3` (every key
+shape and miss, computed keys, a widened member) build and are byte-identical to
+CRuby.
+
+Trap recorded for whoever factors these two methods: the `[]` READER emits the same
+two bounds-raise lines as `[]=`, differing only in the `case i` arms (`@a` against
+`@a = value`), so an edit that keys on the bounds text puts the check in the reader
+— the hand patch did exactly that and turned a frozen Struct's READ into a raise.
+
+Manifest delta **exactly 5 lines** (the census programs re-hashed), emitted/refused
+unchanged at 2,409 / 6,750. The affected family — all 95 emitted programs carrying a
+Struct `[]=` or an `SpFrz.check(self)` line, 84 PASS / 11 BUILDFAIL on the last run —
+reports 85 PASS / 1 DIFF / 9 BUILDFAIL, and BOTH transitions belong to phase n96, whose
+emission is not in the run this manifest was measured against: `test_issue_3112`
+BUILDFAIL→PASS and `test_struct_block_anonymous_name` BUILDFAIL→DIFF, neither of which
+re-hashes here. This phase's own transitions are therefore **zero** — a latent
+wrong-answer closed with no corpus program in its shape. **0 PASS, 0 regressions.**
+The gate is green (build, refusal gate, manifest ok for 9,159 at 2,409 emitted / 6,750
+refused, inventory 33 rows, difference ledger `agree=132 refuse=17 diverge=0`).

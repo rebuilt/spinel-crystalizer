@@ -52554,11 +52554,18 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         }
         if (seen) { free(t.p); continue; }               /* already emitted */
 
-        if (g->has_freeze_call && !ci->is_data) {
+        /* Ruby resolves the member and THEN tests the frozen bit as it writes, so
+           the check belongs inside each arm: `s[:zz] = 1` on a frozen Struct is
+           still NameError (probed), which one statement above the `case` would
+           turn into FrozenError. The value was evaluated by the caller already, so
+           no operand moves. */
+        int frz = g->has_freeze_call && !ci->is_data;
+        if (frz) {
           g->uses_frozen_model = 1;
           g->uses_frozen_error = 1;
-          buf_puts(b, "    SpFrz.check(self)\n");
         }
+        const char *fpre = frz ? "(SpFrz.check(self); " : "";
+        const char *fpost = frz ? ")" : "";
         Buf vann; memset(&vann, 0, sizeof vann);   /* the value annotation */
         if (!gboxed) buf_printf(&vann, " : %s", t.p);
         buf_printf(b, "  def []=(key : Symbol, value%s)\n    case key\n",
@@ -52567,38 +52574,31 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           Buf m; memset(&m, 0, sizeof m);
           cr_map_type(g, ci->ivar_types[i], &m);
           if (sp_streq(m.p, t.p))
-            buf_printf(b, "    when :%s then %s = %s\n", ci->ivars[i] + 1,
-                       ci->ivars[i], varm);
+            buf_printf(b, "    when :%s then %s%s = %s%s\n", ci->ivars[i] + 1,
+                       fpre, ci->ivars[i], varm, fpost);
           free(m.p);
         }
         buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
 
-        if (g->has_freeze_call && !ci->is_data) {
-          g->uses_frozen_model = 1;
-          g->uses_frozen_error = 1;
-          buf_puts(b, "    SpFrz.check(self)\n");
-        }
         buf_printf(b, "  def []=(key : String, value%s)\n    case key\n",
                    vann.p ? vann.p : "");
         for (int i = 0; i < nm; i++) {
           Buf m; memset(&m, 0, sizeof m);
           cr_map_type(g, ci->ivar_types[i], &m);
           if (sp_streq(m.p, t.p))
-            buf_printf(b, "    when \"%s\" then %s = %s\n", ci->ivars[i] + 1,
-                       ci->ivars[i], varm);
+            buf_printf(b, "    when \"%s\" then %s%s = %s%s\n", ci->ivars[i] + 1,
+                       fpre, ci->ivars[i], varm, fpost);
           free(m.p);
         }
         buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
 
-        if (g->has_freeze_call && !ci->is_data) {
-          g->uses_frozen_model = 1;
-          g->uses_frozen_error = 1;
-          buf_puts(b, "    SpFrz.check(self)\n");
-        }
         buf_printf(b, "  def []=(key : Int64, value%s)\n", vann.p ? vann.p : "");
         buf_printf(b, "    i = key < 0 ? key + %d : key\n", nm);
         buf_printf(b, "    if i < 0; raise IndexError.new(\"offset #{key} too small for struct(size:%d)\"); end\n", nm);
       buf_printf(b, "    if i >= %d; raise IndexError.new(\"offset #{key} too large for struct(size:%d)\"); end\n", nm, nm);
+        /* Every index that gets past the two bounds raises reaches an arm, so one
+           statement here is Ruby's order for the integer key too. */
+        if (frz) buf_puts(b, "    SpFrz.check(self)\n");
         buf_puts(b, "    case i\n");
         for (int i = 0; i < nm; i++) {
           Buf m; memset(&m, 0, sizeof m);
