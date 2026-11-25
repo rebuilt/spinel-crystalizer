@@ -30155,3 +30155,42 @@ so the refusal stays honest.
 
 Gate green: build, refusal gate, manifest ok for 9,159 at 2,409 emitted / 6,750
 refused, inventory 33 rows, ledger `agree=132 refuse=17 diverge=0`.
+
+### Phase n101 (iteration 71, 2026-11-25): measurement — `freeze`/`frozen?` on a union receiver needs the frozen bit enforced, not a dispatch (0 PASS, 0 regressions, no source change)
+
+The frontier names fifteen one-obstacle programs whose sole obstacle is
+`freeze`/`frozen?` "not available on this receiver", and the obvious rung is the
+per-kind dispatch iteration 787 used for `count`: immediates answer self/true,
+everything else through the `SpFrz` registry n96 built. Two probes say that rung
+is corpus-negative, and the reason is worth the record.
+
+A union read whose arms are already concrete needs nothing:
+`a = [+"s", 1][0]; p a.frozen?` and `b = [1, 2][0]; b.freeze; p b.frozen?, b`
+emit and answer byte-identically to CRuby today — a `SpStr` answers both names,
+an immediate takes the no-op `freeze` (n684) and its `frozen?`. A container
+literal (`a = [1, 2].freeze`) still refuses, gated by
+`cr_scan_container_freeze`, and that scan is the real answer: it marks a program
+unchecked for **any** `frozen?` read (a copy's bit is not tracked) and for every
+container mutator that is not the compound store — because the frozen bit is only
+*recorded*, never enforced at a mutator.
+
+Ten of the fifteen programs freeze a container and then mutate it inside
+`begin ... rescue => e; p e.class`: `a.concat([ConcatPair.new(3), 0].first)`,
+`f.pop`, `f.shift`. CRuby prints `FrozenError`; a dispatch that only registers the
+bit makes the mutation succeed and prints the mutation's answer instead. Emitting
+it would therefore buy nothing and add one new divergence and one inventory row
+per program. The remaining shapes are the parked models they name — `frozen?` on
+a class value, on `MatchData#string` (Ruby's answer is the receiver's own bit, so
+no static default is right for a computed String: `Class#name` is frozen, a
+`match`'s source is not), and on a boxed `SpValue` read.
+
+Cheapest unblock, in three pieces and in order: enforce the bit at the ~20
+`cr_container_mutator_name` call sites (`sp_frz_check`, receiver evaluated once,
+Ruby's `can't modify frozen <Class>: <inspect>`); carry it across the method hop
+and make `dup`/`clone` clear it, which is what the scan's veto is actually
+protecting; then claim `freeze`/`frozen?` on POLY/union/boxed receivers.
+Census, probes and the per-program sites:
+`experiments/2026-11-25-freeze-on-union-receiver.md`. **0 PASS, 0 regressions,
+no emitter change**: gate green at HEAD (manifest unchanged, inventory 33 rows),
+HEAD still expects 2,279 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 /
+REFUSED 6,750.

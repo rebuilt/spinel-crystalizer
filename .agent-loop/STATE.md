@@ -2,64 +2,61 @@
 
 claim: pass=2277 diff=33 exitdiff=2 buildfail=96 refused=6751 measured=20261125-054408
 
-## NEXT (iteration 71) — `freeze`/`frozen?` on a POLY/union receiver; the driver's `untyped` item is already closed
+## NEXT (iteration 72) — `Hash.new(default)` in value position: 17 one-obstacle programs, one pin the first store can answer
 
-STEP 0 — Item B is DONE, landed before this handoff was written. Phase n96
-(`a Struct member the type map cannot name stops spelling untyped`) already fixed
-it; re-measured at HEAD (n100's turn, four fresh emissions + builds in
-`/tmp/exp/inc70/itemb`): `grep -c untyped` is 0 in all four programs.
-`test_issue_3112` builds and is byte-identical to CRuby (that is n96's +1, already
-credited); `test_struct_block_anonymous_name` builds and DIFFs on Ruby's anonymous
-`#<struct x=1, y=2>` / `Point` renderings (its inventory row is OWED at the next
-adoption); `test_poly_aref_struct_class_beside_instance_new` and
-`test_struct_class_aref_arity_guard_scope` are still BUILDFAIL but at a DIFFERENT
-seam — `Error: undefined method '[]' for Pair.class`, `... for S.class` — the
-parked CLASS-VALUE model, not the type map. Crystal here is 1.19.1 and `untyped`
-is a hard parse error (`unexpected token: "untyped"`; probe
-`/tmp/exp/inc70/untyped_probe.cr`), so keeping `cr_map_type`'s placeholder (:2122)
-unreachable matters: a cheap audit is `grep -l untyped <run>/work/*.cr` — the
-adopted run still has 4 such programs, all four being n96's, so the next full run
-should show ZERO. Do not re-implement Item B.
+Iteration 71 measured the driver's Item C (`freeze`/`frozen?` on a POLY/union receiver)
+and landed NO source change: the per-kind dispatch is not what the family is missing —
+`cr_scan_container_freeze` (src/codegen_crystal.c:8965) vetoes a container `freeze` for
+any `frozen?` read and for any mutator that is not the compound store, and 10 of the 15
+programs freeze a container and then mutate it inside `begin/rescue` and print the
+exception CLASS, so claiming the call without a mutator-side frozen-bit check turns
+each into a NEW DIFF (frozen `a.concat`/`f.pop`/`f.shift` answering where CRuby raises
+`FrozenError`). Full census, two probes and the three-piece unblock are in
+`experiments/2026-11-25-freeze-on-union-receiver.md`; step 1 there (the
+`sp_frz_check` at the ~20 `cr_container_mutator_name` call sites) is the follow-up for
+a later turn, steps 2-3 (the bit across a method hop/`clone`, then the
+`sp_freeze_any`/`sp_frozen_any` claim) follow it. Do not land the dispatch alone.
 
-ITEM C — `freeze` / `frozen?` on a POLY or UNION receiver, the frontier's next
-coherent rung. From `/tmp/exp/n61/sole1.tsv` (first-obstacle rows), 17 programs
-name a freeze-family refusal; SIX are other subjects (a class value
-`C001.frozen?`, a boxed value's `frozen?`, two `IO#read` outbuf programs) and
-ELEVEN are this one, all baselined REFUSED in both the committed baseline and the
-adopted run: `test_array_concat_shared_operands`, `test_boxed_matchdata_string`,
-`test_cached_store_nilable_value`, `test_dispatch_raise_arms_fallback_param`,
-`test_each_with_index_map_interp_handle`, `test_hash_dup_recursive_poly_param`,
-`test_merge_boxed_source_block_through_param`, `test_obj_array_self_ref_walk`,
-`test_rbs_hash_return_box`, `test_share_poly_passthrough_literal`,
-`test_spliced_tail_case_published_call` (`test_struct_block_constant_init` and
-`test_toplevel_self_main` are the Hash/`main` wordings; `test_issue_2953`,
-`test_issue_3038`, `test_issue_3131` are the class-value/outbuf ones). The
-refusal is emitted from one site: `snprintf(why, ..., "method '%s' is not
-available on this receiver (%s)")` at :47315 — the receiver kind is POLY/UNKNOWN
-or a Crystal UNION, where neither `freeze` nor `frozen?` exists.
+The item now: **`Hash.new(default)` in value position** — 17 sole-obstacle programs
+(`/tmp/exp/n61/sole1.tsv`, grep `Hash.new(default)`), all baselined REFUSED, whose only
+obstacle is that refusal:
 
-What already exists (do not rebuild it): the gated `SpFrz` identity registry plus
-`FrozenError` class (n916) with its `freeze`/`frozen?` call arms on a user object
-and its write-site checks on ivar/attr/Struct-member stores; Ruby's frozen bit on
-a container ELEMENT and the gated `sp_str_shovel_frz` overloads (n918); the
-statically frozen String receiver raising the exact `FrozenError` text (n917);
-`main`'s frozen bit (n97); the literal's `fzl` flag answering `"lit".frozen?`
-(n685). So the rung is only the DISPATCH: one gated `sp_freeze_any(v)` /
-`sp_frozen_any(v)` pair answering per emitted kind, with the immediate kinds
-(nil/Bool/Integer/Float/Symbol) answering true and themselves, and everything else
-going through `SpFrz` so a later write-site check still sees the bit.
+    counts = Hash.new(0)          # test_issue_2876, test_hash_sort_by_key_rooted,
+    counts[w] += 1                # test_sym_int_hash_missing_key_nil, …
 
-Probe FIRST (cheapest discriminating program, and the reason the last attempt at a
-union arm failed): what does each of the eleven actually ASK? `freeze` must answer
-the RECEIVER (identity preserved — a program that mutates it afterwards must then
-raise FrozenError, so the helper cannot return a copy), and `frozen?` must answer
-what the write-site model knows, not Crystal's `Object#frozen?` (which does not
-exist). Spell `x = [+"a", 1][0]; x.freeze; p x.frozen?` and the same over the
-`Array(SpValue)` carrier, emit both, hand-patch the emitted `.cr`, and build+run
-against CRuby BEFORE touching the emitter; the union-vs-carrier answer pair is the
-design question. A program class that defines `freeze` or `frozen?` of its own must
-keep its dispatch (`cr_user_method_ok` / `cr_program_defines_method`, the guard
-n100 used for `eql?`).
+`cr_missing_method` refuses it with "Crystal cannot infer the key type; only a
+first-binding local is pinned concretely". Seven programs re-emitted this turn in
+`/tmp/exp/inc72/` show the same three shapes: a literal default
+(`Hash.new(0)`, `Hash.new("?")`), a BLOCK default
+(`Hash.new { |h, k| k.to_s }`, `Hash.new { |h, k| h[k] = m }`), and the bare
+`Hash.new` / `Hash.new(n).default_proc` introspection row (`test_hash_new_default_proc`,
+`test_hash_default_proc_key`).
+
+Experiment FIRST (cheapest discriminating program, `/tmp/exp/<name>/`): emit
+`h = Hash.new(0); h["a"] += 1; p h, h["z"], h.default` and hand-patch the `.cr` —
+Crystal spells this `Hash(String, Int64).new(default: 0)`, so the two facts the emitter
+needs are (a) the KEY kind, only decidable from the first store into the local, and
+(b) Ruby's default, which n911 already carries at run time through the gated
+`sp_default=`/`default` Hash reopen (`test_poly_writer_builtin_default`). Check the
+answer for `h["z"]` BEFORE deciding whether the run-time default or Crystal's
+`default:` is the right spelling — n911's reopen is the piece that makes a computed
+default answer, so prefer it and leave Crystal's own `new(default:)` out if both work.
+
+Then implement one pin: a LOCAL whose binding value is `Hash.new(default)` or
+`Hash.new { … }` takes `K`/`V` from its first `[]=`/`[]` (the same evidence
+`cr_scan_hash_arg_boxing` / the `poly_hashes` pin already read in iteration 534) and
+emits the boxed or concrete `Hash(K, V)` with the default through
+`sp_hash_default_set`/`sp_default=`; a `Hash.new { |h, k| h[k] = … }` whose block
+ASSIGNS must keep Ruby's memoise (the block writes the key, so a later `h[k]` is a hit
+— probe it). Stand down (keep the refusal) when the local's key kind is never decided,
+when the value escapes to a callee (the parked poly-hash model), and for a
+`Hash.new(default)` that is NOT a local's binding — those are `test_class_var_builtin_new`
+and `test_builtin_class_const_call_skips_class_method`, which read a class value.
+
+Upper bound +17 PASS. The gate is `g->uses_hash_default`-style (a gated prelude arm
+only), so the manifest delta is the programs that emit the shape — run every
+`*hash*default*`/`Hash.new`-mentioning program, not just the 17, and expect
+REFUSED->PASS plus some REFUSED->BUILDFAIL exposures at each program's next seam.
 
 OWED at the NEXT adoption only (not now): REMOVE the inventory row
 `test_poly_compare_recv_before_operand` (n94 made it PASS and the committed
@@ -69,10 +66,39 @@ today) and ADD `test_struct_block_anonymous_name` (BUILDFAIL->DIFF; family
 anonymous `#<Class:0x...>`/`#<struct ...>` renderings). 33 rows -> 33 rows.
 The same run will show `test_toplevel_self_main` REFUSED->BUILDFAIL (n97: main's
 frozen bit now emits, and the program dies at its NEXT seam on `a = nil` after
-`a = []`) — a BUILDFAIL needs no row. Phases n97-n100 move no corpus verdict
-(n100 re-hashes exactly 39 `uses_eql` programs, 0 status changes over the 818-program
-equality/hash subset), so HEAD still expects **2,279 PASS / DIFF 33 / EXITDIFF 2 /
-BUILDFAIL 95 / REFUSED 6,750**.
+`a = []`) — a BUILDFAIL needs no row. Phases n97-n100 and iteration 71 move no corpus
+verdict (n100 re-hashes exactly 39 `uses_eql` programs, 0 status changes over the
+818-program equality/hash subset; iteration 71 lands no source change), so HEAD still
+expects **2,279 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED 6,750**.
+
+Last updated: 2026-11-25 (**iteration 71 -- MEASUREMENT, NO SOURCE CHANGE: the driver's
+Item C, `freeze`/`frozen?` on a POLY/union receiver, is NOT a missing dispatch. Probe 1
+(`a = [+"s", 1][0]; p a.frozen?` / `b = [1, 2][0]; b.freeze; p b.frozen?, b`) emits at
+HEAD and is byte-identical to CRuby -- a union read whose arms are already concrete
+answers both names through the n684/n96 arms (SpStr answers them outright, an immediate
+takes the no-op `freeze`); probe 2 (`a = [1, 2].freeze`) still refuses, and the reason is
+`cr_scan_container_freeze`'s own veto, not an absent arm: that scan marks the program
+unchecked for ANY `frozen?` read ("a cloned container's bit is not tracked here") and for
+every container mutator that is not the compound store, because the frozen bit is not
+enforced at a mutator. 10 of the 15 sole-obstacle programs freeze a container and then
+mutate it inside `begin ... rescue => e; p e.class`, so a per-kind
+`sp_freeze_any`/`sp_frozen_any` alone would make `a.concat`/`f.pop`/`f.shift` answer
+where CRuby raises `FrozenError` -- ten REFUSED->DIFF steps, ten inventory rows, and ten
+programs that still would not pass. Landed NOTHING: the tree is byte-identical to
+`14b3ba59b` (the turn's own first edits were lost to a mid-turn tree reset and were not
+re-applied, because this measurement disproves them). The three-piece unblock
+(mutator-side `sp_frz_check` at the ~20 `cr_container_mutator_name` sites, the bit
+across a method hop/`clone`, then the dispatch) is written up with the census and both
+probes in `experiments/2026-11-25-freeze-on-union-receiver.md`. Census: 17 programs
+still refuse on a `freeze`/`frozen?` line, 15 of them sole-obstacle, all baselined
+REFUSED; `test_toplevel_self_main` left the family at n97 and `test_issue_3038`/
+`test_issue_3131` name the IO outbuf, not the dispatch. Iteration 72 takes `Hash.new(default)`
+in value position -- 17 sole-obstacle programs, three shapes, discriminating probe and
+safety gate named in `## NEXT`, seven fresh emissions in `/tmp/exp/inc72/`.) -- **no
+emitter change: `crystal_agent_gate.sh --fast` green at HEAD (manifest unchanged at
+9,160 rows, DIFF inventory clean at 33 rows, `crystal_status.sh --check` PASS), no
+corpus verdict moves, so HEAD still expects 2,279 PASS / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 95 / REFUSED 6,750 and the `claim:` line stays on run 20261125-054408.**
 
 Last updated: 2026-11-25 (**iteration 70 -- phase n100, `eql?` WITH A BOXED SIDE answers
 RUBY'S `eql?`: three wrong emissions of one Ruby method, all closed with 0 corpus move.
