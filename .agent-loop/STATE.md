@@ -2,7 +2,33 @@
 
 claim: pass=2277 diff=33 exitdiff=2 buildfail=96 refused=6751 measured=20261125-054408
 
-Last updated: 2026-11-25 (**iteration 63 -- ADOPTION of corpus run
+Last updated: 2026-11-25 (**iteration 64 -- phase n94, THE BOXED COMPARE
+UNWRAPS ITS `SpBox`: `sp_box(v : Array(T))` is `SpValue.new(SpBox.new(v))` -- a
+CONTAINER box keeps its `SpBox` INSIDE `SpValue#raw`, a scalar box has none -- and
+`sp_cmp_any` unwrapped `raw` and nothing else, so the pair it dispatched on was
+ASYMMETRIC: a poly slot read answers the box, the reassignment expression that
+overwrote that slot answers the bare container. The element-wise `Array` arm
+exists and is correct; it never saw two arrays, and the fall-through `sp_cmp_user`
+answered Ruby's nil for a pair with no `<=>` where `Array#<=>` answers `-1`. The
+old dispatch tested the PAIR (both boxed / each alone) and recursed, a shape that
+cannot express the asymmetry; the fix is ONE unconditional unwrap per side above
+the kind dispatch (`x = x.raw if x.is_a?(SpValue)` then `x = x.val if
+x.is_a?(SpBox)`), proven by patching the emitted file byte-identical to CRuby
+first. **1 DIFF->PASS** (`test_poly_compare_recv_before_operand`, the one fixable
+inventory row) over a **59-program** manifest delta -- exactly the programs that
+emit the gated helper, emitted/refused unchanged at 2,408 / 6,751 -- and a
+274-program run (the delta plus every `*cmp*`/`*eq*`/`*eql*`/`*spaceship*`
+program): 125 PASS, 4 DIFF, 5 BUILDFAIL, 140 REFUSED, **0 PASS regressions, 0 new
+DIFF, 0 new BUILDFAIL**. The inventory row STAYS (the committed baseline still
+records the DIFF, so removing it now would read as an unclassified DIFF) and is
+removed at the next adoption, where the count reads 2,278 / DIFF 32 / **0
+fixable**. Item A for the next turn is the SAME hop in the sibling equality seams
+(`sp_eql` unwraps neither side, the generic `sp_ident` stops at `raw`), after a
+census and a hand-patch probe. Gate green (build, refusal gate, manifest ok for
+9,159 at 2,408 emitted / 6,751 refused, inventory 33 rows, difference ledger
+agree=132 refuse=17 diverge=0). HEAD expects **2,278 PASS / DIFF 32 / EXITDIFF 2
+/ BUILDFAIL 96 / REFUSED 6,751**; the claim line stays at the adopted run until
+the driver measures this one.** Earlier (**iteration 63 -- ADOPTION of corpus run
 `20261125-054408`, no emitter change.** The loop-owned delta (prev
 `20261124-202359`, 9,159 programs, Crystal 1.19.1 / ruby 4.0.9) reads **2,277 PASS /
 DIFF 33 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,751** -- exactly the HEAD the n85-n93
@@ -5580,41 +5606,41 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-HEAD is **2,277 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,751**
-(manifest 2,408 emitted / 9,159), the baseline re-baselined from run
-`20261125-054408` at iteration 63, so the claim line and the tree agree and no
-emitter commit sits on the ledger. 33 inventory rows, all classified: **1
-fixable**, 26 structural, 6 environmental.
+HEAD expects **2,278 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,751**
+(manifest 2,408 emitted / 9,159). The committed baseline and the `claim:` line
+still read the adopted run `20261125-054408` (**2,277 / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 96 / REFUSED 6,751**), one emitter commit behind the tree: n94 turned
+`test_poly_compare_recv_before_operand` DIFF->PASS over a 59-program manifest
+delta, so at the next adoption that row goes STALE and must be removed from
+`test/crystal_diff_inventory.tsv` (33 rows -> 32, and **0 fixable** again). Do
+not remove it now: `crystal_diff_inventory.sh` reads the committed baseline,
+which still records the DIFF, and the gate would call it an unclassified DIFF.
 
-**Item A (the one fixable row): unwrap the `SpBox` in the boxed compare.**
-`test_poly_compare_recv_before_operand` answers `nil` where CRuby answers `-1` on
-three lines, all of them `<=>` with the POLY SLOT as the receiver:
-`sp_cmp_nil_any(@a, (@a = sp_box(mka(1_i64) …)))`. `sp_cmp_any` unwraps
-`SpValue#raw` and nothing else, but `sp_box(v : Array(T))` is
-`SpValue.new(SpBox.new(v))` -- a CONTAINER box keeps its `SpBox` inside the raw
-value (a scalar box does not) -- so the operand pair it finally compares is
-asymmetric, `SpBox(Array(Int64 | String))` against the bare
-`Array(Int64 | String)` the reassignment expression answers. Neither the
-element-wise `Array` arm (which DOES exist) nor any scalar arm matches, the
-fall-through `sp_cmp_user` answers Ruby's nil for a pair with no `<=>`, and CRuby's
-`Array#<=>` answers `-1`. PROVEN by patch, not reasoned: unwrapping per side in the
-emitted helper --
-
-```crystal
-x = sp_cx.is_a?(SpBox) ? sp_cx.val : sp_cx
-y = sp_cy.is_a?(SpBox) ? sp_cy.val : sp_cy
-```
-
-after the `SpValue` unwraps makes the program byte-identical to CRuby
-(`/tmp/exp/n63/sym.out` vs the run's `ref.out`); an arm that fires only when BOTH
-sides are `SpBox` does NOT fix it (measured). The helper is gated by
-`g->uses_cmp_any`, so the manifest delta is only the programs that emit it. Do the
-change in ONE shared place and re-run the boxed-compare family as a subset --
-`*cmp*`, `*eq*`, `*eql*`, `*spaceship*` (the sibling seam is `sp_eql` / `sp_ident` /
-the boxed `==`: this same program's `Holder#eq` line agrees today only because two
-unequal arrays are unequal either way, so a `==` divergence there is latent, not
-absent). Expect **+1 PASS** and the fixable row to disappear; a measured regression
-means revert and re-file the row `structural` with the measurement.
+**Item A: the same `SpBox` hop in the boxed EQUALITY seams -- `sp_eql`,
+`sp_ident`, the boxed `==`.** n94 landed it for `sp_cmp_any` (one unconditional
+unwrap per side at the top of the dispatch, `x = x.raw if x.is_a?(SpValue)` then
+`x = x.val if x.is_a?(SpBox)`; +1 PASS, 0 regressions over 274 programs,
+`experiments/2026-11-25-cmp-any-unwrap-spbox.md`). The sibling seams read the
+same `raw` and stop short of the box:
+`sp_eql(a, b)` (src/codegen_crystal.c ~61313, gated `g->uses_eql`) unwraps
+NEITHER side -- its else arm is a plain `a == b`, so `SpBox(Array)` against a
+bare Array answers false where Ruby's `Array#eql?` compares element-wise; the
+generic `sp_ident(a, b)` (~62114, `g->uses_ident`) recurses on `a.raw` and then
+tests `Reference#same?`, which is false for two boxes around the SAME array,
+where Ruby's `equal?` answers true. Only `sp_ident(a : SpValue, b)` (~62133,
+gated with `uses_frozen_error_receiver`) already hops the box. Step 1 is a
+CENSUS, not a patch: which emitted programs hand a container box to those
+helpers (`grep -l "def sp_eql" ` the emitted set, then the emitted file for an
+`eql?`/`equal?` whose operand is a poly slot or a boxed container read). Step 2
+is the discriminating program: hand-patch ONE emitted file with n94's two lines
+and see whether the answer moves -- a divergence with no corpus program is still
+worth closing (n99's `sp_puts` SpStr arm is the precedent) but must be recorded
+as a 0-status-change step, and a patch that changes no answer also tells you the
+gate you want is narrower than the helper. `sp_dig_step` (~58256) spells the box
+hop `x = x.val if x.responds_to?(:val)`; both spellings compile, pick one and
+say why. The gates are separate (`uses_eql`, `uses_ident`), so the manifest delta
+is the union of two gated families -- run the same 274-program
+`*cmp*`/`*eq*`/`*eql*`/`*spaceship*` subset plus the delta.
 
 **Item B, if A stalls: the Struct member whose type `cr_map_type` cannot name -- it
 spells the literal `untyped`.** Four programs (`test_issue_3112`,
@@ -5667,10 +5693,14 @@ into emission order. Ask the declaration, not the call site. (g) Do NOT make
 `cr_ivar_reads_safe` accept a generated attr writer as a "safe" read: its old body
 `@x = v` was safe only because it read `@x`; n93's correct writer reads nothing, which
 un-refuses unrelated programs through the `CR_POLY_IVARS == 0` gate and turns their poly
-locals into concrete receivers (BUILDFAIL, not PASS). (h) iteration 63's: `sp_box` puts
-the `SpBox` INSIDE `SpValue#raw` for a container and the raw value for a scalar, so any
-seam that unwraps only `raw` sees a `SpBox` where it wanted the container. `sp_cmp_any`,
-`sp_eql`, `sp_ident` and the boxed `==` all read `raw`; item A is the first of them.
+locals into concrete receivers (BUILDFAIL, not PASS). (h) `sp_box` puts the `SpBox`
+INSIDE `SpValue#raw` for a container and the raw value for a scalar, so any seam that
+unwraps only `raw` sees a `SpBox` where it wanted the container. `sp_cmp_any` is done
+(n94); `sp_eql`, `sp_ident` and the boxed `==` are item A. (i) n94's measurement of the
+compare family, for whoever takes it: the fix belongs ABOVE the kind dispatch as one
+unwrap per side -- a branch that tests the PAIR (both boxed / one boxed) cannot express
+that a slot read answers the box while the expression that overwrote it answers the bare
+container, which is exactly the shape that hid this one.
 
 Frontier data, regenerable: the whole-corpus `-WHYS` logs live in
 `/tmp/exp/inc60/logs/*.log` (one line per obstacle KIND with the `(N total outside the
@@ -5683,6 +5713,10 @@ Environment notes for the next turn: build subset lists from `scripts/crystal_co
 (9,159 repo-relative PATHS), never from an obstacle-survey basename -- `crystal_key` maps a
 path to a key with `/` -> `_`, so a subdirectory program listed as `test/<name>.rb` does not
 exist and the harness reports it REFUSED ("No such file"), which reads like a regression.
+To diff a subset run against the baseline, key the map on `$2` and the status on `$1`
+(`STATUS key` in both files) and compare with an awk map -- a `join` needs
+`sort -t$'\t' -k1,1` under `LC_ALL=C` or it silently stops at the first
+"not sorted" line and reports a handful of transitions.
 Scratch scripts must start `#!/usr/bin/env bash` -- `/bin/bash` does not exist here.
 Parallel emit passes want JOBS=22. Emit with `bin/spinel --target crystal FILE -S > f.cr`
 and keep stderr OUT of the file: the `[spinel-crystal] classes=...` summary line is the

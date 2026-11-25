@@ -60407,15 +60407,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_cmp_any) {
     buf_puts(&b,
     "def sp_cmp_any(x, y) : Int32\n"
-    /* A BOXED operand compares as its raw value (Ruby's `<=>` sees the
-       object): unwrap each side before the kind dispatch. */
-    "  if x.is_a?(SpValue) && y.is_a?(SpValue)\n"
-    "    return sp_cmp_any(x.raw, y.raw)\n"
-    "  elsif x.is_a?(SpValue)\n"
-    "    return sp_cmp_any(x.raw, y)\n"
-    "  elsif y.is_a?(SpValue)\n"
-    "    return sp_cmp_any(x, y.raw)\n"
-    "  end\n"
+    /* A BOXED operand compares as the value it carries (Ruby's `<=>` sees the
+       object), so each side is unwrapped on its own, twice over: through the
+       `SpValue` wrapper and then through the `SpBox` a CONTAINER keeps inside
+       it -- `sp_box(v : Array(T))` is `SpValue.new(SpBox.new(v))` while a
+       scalar box has no SpBox at all. Testing the PAIR (one branch for both
+       sides boxed, one for each) cannot see that asymmetry: a slot read answers
+       the box while the reassignment expression that overwrites it answers the
+       bare container, so neither arm fires the same way twice and the Array arm
+       below never matches the pair. */
+    "  x = x.raw if x.is_a?(SpValue)\n"
+    "  y = y.raw if y.is_a?(SpValue)\n"
+    "  x = x.val if x.is_a?(SpBox)\n"
+    "  y = y.val if y.is_a?(SpBox)\n"
     "  if x.is_a?(Array) && y.is_a?(Array)\n"
     /* Ruby's rb_exec_recursive_paired guard: comparing an array with ITSELF
        answers 0, which is what terminates a self-referential `r <=> r` (the

@@ -29719,3 +29719,65 @@ The 35 transitions are exactly the work that landed after the previous adoption
 HEAD is **2,277 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,751**
 (manifest 2,408 emitted / 9,159) and equals the adopted run; the ledger claim
 line moves to `20261125-054408` with this commit.
+
+### Phase n94 (iteration 64, 2026-11-25): the boxed compare unwraps its `SpBox` (+1 PASS, 0 regressions)
+
+The one `fixable` inventory row was `test_poly_compare_recv_before_operand`, and
+n93 had already measured its cause: `sp_box(v : Array(T))` is
+`SpValue.new(SpBox.new(v))` — a CONTAINER box keeps its `SpBox` *inside* the raw
+value, where a scalar box has none — and `sp_cmp_any` unwrapped `SpValue#raw`
+and nothing else. What that leaves on the comparator's table is an asymmetric
+pair: a poly slot read answers the box, while the reassignment expression that
+overwrites the very same slot answers the bare container,
+
+    sp_cmp_nil_any(@a, (@a = sp_box(mka(1_i64), …)))
+
+so `SpBox(Array(Int64 | String))` meets `Array(Int64 | String)`. The element-wise
+`Array` arm exists and is correct; it simply never sees two arrays. The
+fall-through `sp_cmp_user` then answers Ruby's nil for a pair with no `<=>`
+where `Array#<=>` answers `-1`.
+
+The old dispatch tested the PAIR — one branch for both sides boxed, one for each
+side alone — and recursed on the unwrapped values. That shape cannot express the
+asymmetry, and an arm firing only when BOTH sides are `SpBox` fixes nothing
+(measured at the adoption turn). The fix is therefore not an arm but ONE
+unconditional unwrap at the top of the dispatch, applied to each side on its own
+and twice deep, through the wrapper and then through the box:
+
+    def sp_cmp_any(x, y) : Int32
+      x = x.raw if x.is_a?(SpValue)
+      y = y.raw if y.is_a?(SpValue)
+      x = x.val if x.is_a?(SpBox)
+      y = y.val if y.is_a?(SpBox)
+
+Proven before designed: patching exactly those four lines into the emitted file
+made the program byte-identical to CRuby (`diff` empty against the run's
+`ref.out`), and the same four lines from the emitter reproduce it. Unwrapping
+before the dispatch also reaches the element recursion, so a boxed array of
+boxed elements now compares element-wise as Ruby does, and the pair's static
+types still pick the `sp_cmp_user` overloads.
+
+Manifest delta **59 programs** — exactly the programs that emit the helper, which
+is gated by `g->uses_cmp_any`; emitted/refused unchanged at 2,408 / 6,751, so no
+program starts or stops being emitted. Validated over 274 programs (those 59 plus
+every program whose name contains `cmp`, `eq`, `eql` or `spaceship`):
+
+| transition | n |
+|---|---|
+| DIFF → PASS | 1 (`test_poly_compare_recv_before_operand`) |
+| PASS → PASS | 124 |
+| DIFF → DIFF | 4 |
+| BUILDFAIL → BUILDFAIL | 5 |
+| REFUSED → REFUSED | 140 |
+
+**+1 PASS, 0 PASS regressions, 0 new DIFF, 0 new BUILDFAIL.** The row stays in
+the inventory until the next corpus run confirms the PASS (`crystal_diff_inventory.sh`
+reads the committed baseline, and the baseline still records the DIFF); it goes
+stale and is removed there. The sibling seams read the same `raw` without the
+`SpBox` hop — `sp_eql`, `sp_ident`, the boxed `==` — and this program's
+`Holder#eq` line agrees today only because two unequal arrays are unequal either
+way: a `==` divergence there is latent, not absent, which makes it the next item.
+
+HEAD is **2,278 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,751
+expected** (manifest 2,408 emitted / 9,159); the ledger claim line stays at the
+adopted `20261125-054408` until the driver's run measures this one.
