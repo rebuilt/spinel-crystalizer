@@ -2,7 +2,50 @@
 
 claim: pass=2277 diff=33 exitdiff=2 buildfail=96 refused=6751 measured=20261125-054408
 
-Last updated: 2026-11-25 (**iteration 64 -- phase n94, THE BOXED COMPARE
+Last updated: 2026-11-25 (**iteration 65 -- phase n95, THE BOXED EQUALITY SEAMS
+UNWRAP THEIR `SpBox`: n94's hop, applied to `sp_eql` and the generic `sp_ident`,
+both of which read `x.raw` and stop, leaving a CONTAINER box as a `SpBox` -- a
+`Reference`, so Crystal's `Object#==` answers false for two equal contents and
+`same.as(Int64)` in `sp_ident` raises `undefined method 'as' for ::SpBox`.
+Measured BEFORE implementing: a census over the last run's 2,408 emitted programs
+finds the helpers in exactly 106 and ZERO call sites that hand either one a known
+`SpValue`; the probe `x = kept[0]; x.equal?(a[0])` shows the bug at the emitter
+(answers false where CRuby answers true) and the fix in a hand-patched `.cr`
+(CRuby's line). `sp_eql` now takes ONE unconditional unwrap per side above the
+kind dispatch (`x = x.val if x.is_a?(SpBox)`, NOT `sp_dig_step`'s
+`responds_to?(:val)`, which a program class that answers a `val` method would
+satisfy), and its newly reachable `Array`/`Array` arm shares a new `sp_eql_arr`
+with the typed overload instead of duplicating the element loop; `sp_ident`
+unwraps unconditionally because its `same` test raises on an `SpBox` and
+`SpValue.new(SpValue.new(v))` is not Ruby's `equal?` of a boxed read beside the
+value it came from. Manifest delta **106 programs** -- exactly those -- and ALL
+106 re-ran against the release oracle: 97 PASS, 8 BUILDFAIL, 1 DIFF, i.e. **0
+transitions, 0 PASS regressions, 0 new DIFF, 0 new BUILDFAIL**. No corpus program
+reaches the fixed path (`test_boxed_string_eql` /
+`test_boxed_eql_heterogeneous_array` hand a Symbol to the helper, which lands in
+the `obj` arm), so this is booked as a LATENT divergence closed, not a PASS gain.
+Gate green (build, refusal gate, manifest ok for 9,159 at 2,408 emitted / 6,751
+refused, inventory 33 rows, difference ledger agree=132 refuse=17 diverge=0). HEAD
+still expects **2,278 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED
+6,751**; the claim line stays at the adopted `20261125-054408` until the driver
+measures one. **THE NEXT ITEM is the equality family n95 measured but did NOT
+reach -- three separate seams, each in a different home, with their probes and
+exact errors in `experiments/2026-11-25-eql-ident-unwrap-spbox.md`: (1) the `==`
+of a boxed read beside the value it came from -- `kept[0] == x` emits the NATIVE
+`SpValue == Array` and answers false where Ruby answers true; that is an
+EMISSION-SIDE arm gap (the `==` of a boxed read must route through `sp_eql`), and
+the only one of the three that is a WRONG ANSWER rather than a build error, so
+take it first; (2) `kept.eql?(other)` on the boxed carrier emits Crystal's native
+`SpValue#eql?` and does not build (`expected argument not to be Nil`); (3)
+`kept[0].eql?(x)` reaches `sp_box_send`, whose catch-all raises `undefined method
+'eql?' for an instance of SpBox(Array(Int64))`. Probe each first: expect a small
+manifest delta, and note that if no corpus program reaches the seam the step lands
+as another 0-status latent closure -- weigh that against the parked frontiers in
+BLOCKERS.md (the emitted-union member list, the boxed-container model, the
+class-value / virtual-dispatch rung), which are larger rungs. The
+`test_poly_compare_recv_before_operand` row STAYS in the inventory until the
+adoption whose run shows the PASS (the committed baseline still records the
+DIFF).** Earlier (**iteration 64 -- phase n94, THE BOXED COMPARE
 UNWRAPS ITS `SpBox`: `sp_box(v : Array(T))` is `SpValue.new(SpBox.new(v))` -- a
 CONTAINER box keeps its `SpBox` INSIDE `SpValue#raw`, a scalar box has none -- and
 `sp_cmp_any` unwrapped `raw` and nothing else, so the pair it dispatched on was

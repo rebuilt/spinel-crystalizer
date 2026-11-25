@@ -61311,6 +61311,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* `eql?`: `==` with Ruby's numeric class strictness. */
   if (g.uses_eql) buf_puts(&b,
     "def sp_eql(a, b) : Bool\n"
+    /* A BOXED operand compares as the value it carries (Ruby's eql? sees the
+       object), so each side is unwrapped on its own, twice over: through the
+       `SpValue` wrapper and then through the `SpBox` a CONTAINER keeps inside
+       it -- `sp_box(v : Array(T))` is `SpValue.new(SpBox.new(v))`, a scalar
+       box has no SpBox. The box reaches here through the helpers' own
+       recursion (a boxed carrier's element read, sp_uniq_eql, sp_hash_slice);
+       left in place, the `a == b` below compares SpBox identity and answers
+       false for two content-equal containers. Testing the PAIR instead cannot
+       see that a slot read answers the box while the expression that
+       overwrote it answers the bare container (sp_cmp_any, iteration 94). */
+    "  a = a.raw if a.is_a?(SpValue)\n"
+    "  b = b.raw if b.is_a?(SpValue)\n"
+    "  a = a.val if a.is_a?(SpBox)\n"
+    "  b = b.val if b.is_a?(SpBox)\n"
     "  if (a.is_a?(Int) || a.is_a?(Float)) && (b.is_a?(Int) || b.is_a?(Float))\n"
     "    a.class == b.class && a == b\n"
     "  elsif a.is_a?(Range) && b.is_a?(Range)\n"
@@ -61318,6 +61332,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    # exclusivity, so (0..1.0).eql?(0..1) is false while == answers true.\n"
     "    sp_eql(a.begin, b.begin) && sp_eql(a.end, b.end) &&\n"
     "      a.excludes_end? == b.excludes_end?\n"
+    "  elsif a.is_a?(Array) && b.is_a?(Array)\n"
+    /* An unwrapped pair arrives with a union static type, so Crystal cannot
+       select the Array overload below; sp_eql_arr IS that overload's body. */
+    "    sp_eql_arr(a, b)\n"
     "  else\n"
     "    a == b\n"
     "  end\n"
@@ -61326,7 +61344,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
        == to 1.0 but not eql?), while Crystal's Array#== compares with ==. A
        non-Array operand answers false -- Array#eql? does NOT defer to to_ary
        the way Array#== does. */
-    "def sp_eql(a : Array, b : Array) : Bool\n"
+    "def sp_eql_arr(a : Array, b : Array) : Bool\n"
     "  return false unless a.size == b.size\n"
     "  i = 0\n"
     "  while i < a.size\n"
@@ -61334,6 +61352,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    i += 1\n"
     "  end\n"
     "  true\n"
+    "end\n"
+    "def sp_eql(a : Array, b : Array) : Bool\n"
+    "  sp_eql_arr(a, b)\n"
     "end\n"
     "def sp_eql(a : Array, b) : Bool\n"
     "  false\n"
@@ -62112,13 +62133,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
   if (g.uses_ident) buf_puts(&b,
     "def sp_ident(a, b) : Bool\n"
-    "  # A boxed operand carries the value; Ruby's equal? sees through the box\n"
-    "  # (a global Array(SpValue) element read back is the same object).\n"
-    "  if a.is_a?(SpValue) && !b.is_a?(SpValue)\n"
-    "    return sp_ident(a.raw, b)\n"
-    "  elsif b.is_a?(SpValue) && !a.is_a?(SpValue)\n"
-    "    return sp_ident(a, b.raw)\n"
-    "  end\n"
+    /* A boxed operand IS the value it carries, so each side is unwrapped on
+       its own, twice over: through the `SpValue` wrapper and then through the
+       `SpBox` a CONTAINER keeps inside it. The old pair test recursed on
+       `a.raw` alone, which left `SpBox#same?(Array)` -- false for the very
+       object Ruby calls identical -- and one arm per boxing shape cannot
+       express that a slot read answers the box while the expression that
+       overwrote it answers the bare container (sp_cmp_any, iteration 94). */
+    "  a = a.raw if a.is_a?(SpValue)\n"
+    "  b = b.raw if b.is_a?(SpValue)\n"
+    "  a = a.val if a.is_a?(SpBox)\n"
+    "  b = b.val if b.is_a?(SpBox)\n"
     "  if a.is_a?(Reference)\n"
     "    b.is_a?(Reference) ? a.same?(b) : false\n"
     "  else\n"

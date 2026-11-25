@@ -29781,3 +29781,58 @@ way: a `==` divergence there is latent, not absent, which makes it the next item
 HEAD is **2,278 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,751
 expected** (manifest 2,408 emitted / 9,159); the ledger claim line stays at the
 adopted `20261125-054408` until the driver's run measures this one.
+
+### Phase n95 (iteration 65, 2026-11-25): the boxed equality seams unwrap their `SpBox` (0 PASS, 0 regressions)
+
+Phase n94 named the sibling seams as the next item: `sp_eql` and the generic
+`sp_ident` read `x.raw` and stop there, so a boxed operand stayed a `SpBox`
+whenever it arrived. `SpBox` is a `Reference`, so Crystal's `Object#==` answers
+false for two equal contents and `same.as(Int64)` in `sp_ident` raises —
+`undefined method 'as' for ::SpBox`. That is exactly n94's bug restated for
+`==`/`eql?`/`equal?`, and it is the shape `x = kept[0]; x.equal?(a[0])` reaches:
+the emitter binds the read through `sp_box` (the analyzer types it POLY) and
+calls the helper, so the emitted program answers `false` where CRuby answers
+`true`. Probed both ways before touching the emitter — the emitted `.cr` prints
+`false false false`, CRuby prints `true false true`, and the two-hop rewrite
+prints CRuby's line (`experiments/2026-11-25-eql-ident-unwrap-spbox.md`).
+
+`sp_eql` now takes the hop n94 taught `sp_cmp_any`: `x = x.raw if
+x.is_a?(SpValue)` and then `x = x.val if x.is_a?(SpBox)`, one test per side,
+BEFORE the case — the pair test would fail the other direction, because a slot
+read answers the box while the expression that overwrote it answers the bare
+container. `SpBox` is reached only through the `raw` arm and `SpValue` only
+through `obj`, so the hop is safe. Unwrapping first also means `x.raw.as(SpStr)`
+stands where it did before, and the `Array`/`Array` arm is the now-reachable
+element recursion — it shares the new `sp_eql_arr` with the typed
+`sp_eql(a : Array, b : Array)` overload rather than duplicating the element loop.
+The generic `sp_ident` takes the same unconditional unwraps: the `same` test
+would otherwise raise on an `SpBox`, and `SpValue.new(SpValue.new(v))` is not
+Ruby's `equal?` of a boxed read beside the value it came from. A `responds_to?
+(:val)` hop (`sp_dig_step`'s spelling) was rejected: it would also match a
+program class that answers a `val` method.
+
+Manifest delta **106 programs** — exactly the programs that emit `sp_eql(a :
+SpValue, …)` or `sp_ident(a : SpValue, …)`; emitted/refused unchanged at
+2,408 / 6,751, so no program starts or stops being emitted. All 106 were run
+against the release oracle:
+
+| transition | n |
+|---|---|
+| PASS → PASS | 97 |
+| BUILDFAIL → BUILDFAIL | 8 |
+| DIFF → DIFF | 1 |
+
+**0 PASS gained, 0 PASS regressions, 0 new DIFF, 0 new BUILDFAIL.** No corpus
+program hands a known `SpValue` to either helper — the gate's own
+`test_boxed_string_eql`/`test_boxed_eql_heterogeneous_array` use a Symbol,
+which lands in the `obj` arm — so this closes a latent divergence rather than
+adding a PASS, which is what the ledger records it as. The gate is green with
+the ledger at `agree=132 refuse=17 diverge=0`.
+
+Three equality seams this measured but did NOT touch, each a different home, are
+the next items: `eql?` on a boxed receiver reaches `sp_box_send`, whose
+catch-all raises `undefined method 'eql?' for an instance of SpBox(...)`;
+`kept.eql?(other)` on a boxed carrier emits Crystal's native `SpValue#eql?`
+(a build error); and `kept[0] == x` emits the native `SpValue == Array`, which
+answers false where Ruby answers true — the last is an emission-side arm gap,
+not a helper hop.
