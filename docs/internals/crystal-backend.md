@@ -29836,3 +29836,59 @@ catch-all raises `undefined method 'eql?' for an instance of SpBox(...)`;
 (a build error); and `kept[0] == x` emits the native `SpValue == Array`, which
 answers false where Ruby answers true — the last is an emission-side arm gap,
 not a helper hop.
+
+### Phase n96 (iteration 66, 2026-11-25): a Struct member the type map cannot name stops spelling `untyped` (+1 PASS, 0 regressions)
+
+`cr_map_type` appends a placeholder and returns 0 for a kind it cannot name —
+including `TY_POLY`, despite the comment above it: the switch has no `TY_POLY`
+arm and falls through to `buf_puts(b, "untyped"); return 0;`. Crystal 1.21
+removed `untyped`, so that is not a type but a parse error, and three Struct
+sites called it while ignoring the return: the synthesized `Struct.new`
+constructor, the three member writers `[]=`, and `cr_struct_elem_types`, which
+appends its own `SpValue` fallback ON TOP of the placeholder — the text
+`untypedSpValue` in `include Enumerable(untypedSpValue)` is that concatenation.
+n93 made the *ivar declaration* legal (`@x : SpValue`) and taught the generated
+attr writer to box into the slot, so the storage was already right; only these
+three spellings were wrong. A census over the whole emitted corpus
+(`grep -lw untyped`) gives exactly four programs, all BUILDFAIL:
+`test_issue_3112`, `test_poly_aref_struct_class_beside_instance_new`,
+`test_struct_block_anonymous_name`, `test_struct_class_aref_arity_guard_scope`.
+
+The design question — who boxes the argument? — was answered by a probe, not by
+reasoning. Annotating the parameter `SpValue` (what the hand-patched `.cr` that
+reproduced CRuby's answer used) requires every CALL SITE to box, so a
+constructed poly-membered Struct would fail `must be SpValue, not Int64`. The
+shape n93's attr writer uses instead compiles with no call-site change: an
+UNANNOTATED parameter, typed by Crystal from each call site, boxed inside the
+assignment (`@b = sp_box(b)`), probed for a class that IS constructed and one
+that is not — a method nobody calls never needs its parameter type
+(`experiments/2026-11-25-struct-poly-member-untyped.md`).
+
+So: `cr_struct_elem_types` resets its buffer before the fallback; the
+constructor emits `def initialize(a, b)` with `@a = sp_box(a)` for each member
+`cr_map_type` cannot name, keeping the `@x : T` ivar-params for the concrete
+ones; the three `[]=` overloads drop the annotation for a widened group and
+assign `sp_box(value)` in each arm. `sp_box` already answers every kind (its
+scalar arm takes `SpValue::Raw`, plus Array/Hash/Range/Tuple/class arms), so no
+runtime change was needed. Every concrete Struct emits byte-identically.
+
+Manifest delta **exactly 4 programs** (the census), emitted/refused unchanged at
+2,408 / 6,751 — so the whole regression surface is those four, and the corpus
+harness over them reports:
+
+| transition | n | programs |
+|---|---|---|
+| BUILDFAIL → PASS | 1 | `test_issue_3112` (byte-identical to CRuby) |
+| BUILDFAIL → DIFF | 1 | `test_struct_block_anonymous_name` |
+| BUILDFAIL → BUILDFAIL | 2 | `test_poly_aref_struct_class_beside_instance_new`, `test_class_..._arity_guard_scope` |
+
+The two that stay BUILDFAIL reach the parked CLASS-VALUE model
+(`undefined method '[]' for S.class`, and for `Pair.class` inside a union of
+class values), and the new DIFF is the same model plus the unemitted
+`Struct.new(...) do … end` body: CRuby prints `nil` for `name` and
+`#<struct x=1, y=2>` while the class is anonymous, and prints the block's own
+statements, neither of which the emitter does yet. Its inventory row is OWED at
+the adoption whose run shows the DIFF — the script reads the committed baseline,
+which still records the BUILDFAIL, so adding it now would be a stale row. The
+gate is green (`agree=132 refuse=17 diverge=0`, inventory 33 rows), and HEAD
+expects **2,279 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,751**.

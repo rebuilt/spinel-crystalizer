@@ -2,40 +2,96 @@
 
 claim: pass=2277 diff=33 exitdiff=2 buildfail=96 refused=6751 measured=20261125-054408
 
-## NEXT (iteration 66) — the Struct member whose type `cr_map_type` cannot name: it spells the literal `untyped`
+## NEXT (iteration 67) — `freeze` / `frozen?` on a POLY or union receiver: the per-kind dispatch at the call
 
-Four programs emit `def initialize(@x : untyped, ...)` and die in `crystal build`
-with `Error: unexpected token: "untyped"`; the same string also reaches the
-Struct's Enumerable surface as `include Enumerable(untypedSpValue)`. They are
-`test_issue_3112`, `test_poly_aref_struct_class_beside_instance_new`,
-`test_struct_block_anonymous_name`, `test_struct_class_aref_arity_guard_scope`,
-and they are the ONLY corpus programs that emit the token (`grep -lw untyped` over
-the last run's emitted set). Mechanism: `cr_map_type`
-(`src/codegen_crystal.c:2056`) APPENDS `untyped` and returns 0 for a kind it
-cannot name, and `cr_struct_elem_types` (:32253) APPENDS its own `SpValue`
-fallback on top of it -- the `untypedSpValue` text is that concatenation, so a
-`Buf` reset before the fallback is the first line. Second site: the synthesized
-constructor near :52270 -- `all_ivars_typed` admits a POLY member because n93
-spells the slot `SpValue`, so the ivar-parameter must spell `SpValue` too and
-`sp_box` the argument at the assignment; a member read that needs a concrete face
-keeps a named refusal. Cheapest experiment FIRST (record it): hand-patch one
-emitted `.cr` (`untyped` -> `SpValue` in the parameter, `sp_box` at the assign,
-`sp_unbox_as` at the reads) and see whether it builds and answers CRuby -- that
-says whether the four are one rung or a value model. Expect a small manifest
-delta (four programs plus the Struct prelude users).
+An earlier loop landed `frozen?` as a STATIC answer for the immediate kinds
+(the 2026-10-31 run's iteration 480) and another landed the frozen model for user
+objects (its iteration 916: the gated `SpFrz` identity registry, `SpFrz.check` at
+the write sites, `FrozenError`); both deliberately left the POLY/union receiver
+refused. It is still the largest reachable bucket of the sole-obstacle list:
+**15 of the 922 one-obstacle programs** name it (11 `Crystal's
+Object has no such method`, 4 `Crystal has no freeze; a Hash is not frozen at
+runtime`). The shape to copy is iteration 787's `sp_count0`: an inline `case` on
+the receiver's kind with one arm per kind plus ONE ARM PER EMITTED CLASS --
+immediates answer self/true, a `SpStr` and a container go through `SpFrz` (and
+Ruby's `freeze` on a Hash/Array answers the receiver, its `frozen?` false), and
+the catch-all raises Ruby's `NoMethodError`. `sp_count0` also shows the gate
+discipline: key the arm on the ANALYZER receiver kind (POLY/UNKNOWN, or a mixed
+literal element read) and stand down when the program defines a `freeze`/`frozen?`
+of its own, or a user object's own answer is swallowed.
 
-Fallback if that reads as a value model: the three boxed-equality seams n95
-measured but did not reach, with their probes and exact errors in
+Two traps to respect. (a) `SpFrz.key` keys a `Reference` by `object_id` and
+everything else by `hash` (`src/codegen_crystal.c` ~53895), so freezing a plain
+immutable STRING is content-keyed -- two equal strings would share a frozen bit.
+Leave the plain-String arms answering Ruby's static truth (a literal's `fzl` flag
+from the earlier run's iteration 685, a computed String is never frozen in Ruby) rather than
+registering it. (b) n93's ordering wall: a call-site scan runs BEFORE the class
+table is built, so ask the DECLARATION, not the call site, for any fact about a
+callee. Frontier data is regenerable: `/tmp/exp/inc60/logs/*.log` (per-obstacle
+KIND), `/tmp/exp/n61/sole1.tsv` (sole-obstacle list, filter the line's own
+`(1 total outside the subset)`), `/tmp/exp/n62/dbg/*.err` (per-program declines).
+
+Fallback 1 (cheap, 0 PASS, latent): the Struct member writers emit their freeze
+check on the WRONG LINE -- `buf_puts(b, "    SpFrz.check(self)\n")` sits BEFORE
+each `def []=(...)` signature (three sites in the `[]=` block near :52540), so
+the call lands in the CLASS BODY, runs once at class definition against the class
+object, and the setter body checks nothing. Census over `20261125-054408`: 15
+occurrences in five programs (`test_issue_3078`, `test_issue_3119`,
+`test_object_freeze_flag`, `test_poly_ivar_set_frozen`, `test_respond_to_send`),
+ALL baselined PASS -- so it is a latent divergence (a frozen Struct's member
+write should raise `FrozenError` and does not). Moving each check after its
+signature changes those five programs' emission: re-run all five, and expect one
+of them to start raising Ruby's error (CRuby's answer) rather than regress.
+
+Fallback 2: the three boxed-equality seams, with probes and exact errors in
 `.agent-loop/experiments/2026-11-25-eql-ident-unwrap-spbox.md` -- (1) `kept[0]
 == x` emits the NATIVE `SpValue == Array` and answers false where Ruby answers
 true (an emission-side arm gap, the only WRONG ANSWER of the three, so first),
 (2) `kept.eql?(other)` emits Crystal's native `SpValue#eql?` (build error),
 (3) `kept[0].eql?(x)` reaches `sp_box_send`, whose catch-all raises
 `undefined method 'eql?' for an instance of SpBox(Array(Int64))`.
-`test_poly_compare_recv_before_operand`'s inventory row STAYS until the adoption
-whose run shows its PASS.
 
-Last updated: 2026-11-25 (**iteration 65 -- phase n95, THE BOXED EQUALITY SEAMS
+AT THE NEXT ADOPTION (both rows, in the same commit as the re-baseline): REMOVE
+`test_poly_compare_recv_before_operand` (n94 made it PASS; the committed baseline
+still records the DIFF, which is why the row must stay until then) and ADD
+`test_struct_block_anonymous_name` (n96 moved it BUILDFAIL->DIFF; family
+`class-value`, structural: the unemitted `Struct.new do ... end` body plus
+Ruby's anonymous `#<Class:0x...>` names). 33 rows -> 33 rows, 0 fixable.
+
+Last updated: 2026-11-25 (**iteration 66 -- phase n96, A STRUCT MEMBER THE TYPE MAP
+CANNOT NAME STOPS SPELLING `untyped`: `cr_map_type` appends a placeholder and
+returns 0 for a kind it cannot name -- INCLUDING `TY_POLY`, whose arm the comment
+above promises but the switch does not have -- and three Struct sites called it
+while ignoring the return: the synthesized `Struct.new` constructor, the three
+member writers `[]=`, and `cr_struct_elem_types`, which appends its own `SpValue`
+fallback ON TOP of the placeholder, so `include Enumerable(untypedSpValue)` is
+that concatenation. Crystal 1.21 removed `untyped`, so it was never a type but a
+parse error; n93 had already made the STORAGE right (`@x : SpValue` plus the
+boxing attr writer), so only these spellings were wrong. Census first:
+`grep -lw untyped` over the last run's 2,408 emitted programs gives EXACTLY four,
+all BUILDFAIL. The design question -- who boxes the argument? -- was settled by a
+probe, not prose: annotating the parameter `SpValue` (the shape of the hand-patched
+`.cr` that reproduced CRuby's answer) pushes the box onto every CALL SITE, so a
+constructed poly struct would fail `must be SpValue, not Int64`; an UNANNOTATED
+parameter that boxes inside the assignment (`@b = sp_box(b)`, n93's writer shape)
+compiles for a class that IS constructed and one that is never constructed
+(`experiments/2026-11-25-struct-poly-member-untyped.md`). All three sites now take
+that shape, and every concrete Struct emits byte-identically. Manifest delta
+EXACTLY the four programs, emitted/refused unchanged at 2,408 / 6,751, and the
+harness over them: `test_issue_3112` BUILDFAIL->**PASS** (byte-identical),
+`test_struct_block_anonymous_name` BUILDFAIL->**DIFF**, two BUILDFAILs unmoved at
+the parked class-value model (`undefined method '[]' for S.class`, and for
+`Pair.class` inside a union of class values). **0 PASS regressions.** Gate green
+(build, refusal gate, manifest ok for 9,159 at 2,408 emitted / 6,751 refused,
+inventory 33 rows, difference ledger agree=132 refuse=17 diverge=0). HEAD expects
+**2,279 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,751**; the claim
+line stays at the adopted `20261125-054408` until the driver measures one, and the
+two inventory moves that adoption owes are spelled in the `## NEXT` block above.
+Incidental find, NOT fixed here: the Struct member writers put their
+`SpFrz.check(self)` on the line BEFORE the `def []=` signature, so the check runs
+once in the class body and the setter checks nothing -- see `## NEXT` fallback 1.
+
+Earlier (**iteration 65 -- phase n95, THE BOXED EQUALITY SEAMS
 UNWRAP THEIR `SpBox`: n94's hop, applied to `sp_eql` and the generic `sp_ident`,
 both of which read `x.raw` and stop, leaving a CONTAINER box as a `SpBox` -- a
 `Reference`, so Crystal's `Object#==` answers false for two equal contents and

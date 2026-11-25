@@ -32258,8 +32258,16 @@ static int cr_struct_elem_types(CrGen *g, ClassInfo *ci, char **ty, int max) {
     if (cr_ivar_is_spstr(g, ci, ci->ivars[i]) &&
         (ci->ivar_types[i] == TY_STRING || ci->ivar_types[i] == TY_STRBUF))
       buf_puts(&tmp, "String | SpStr");
-    else if (!cr_map_type(g, ci->ivar_types[i], &tmp))
+    else if (!cr_map_type(g, ci->ivar_types[i], &tmp)) {
+      /* A widened (poly) member has no Crystal spelling of its own: cr_map_type
+         appended its placeholder and said so with 0. The slot IS the boxed value
+         (the ivar declaration spells it `SpValue`), so start the buffer over
+         instead of appending on top of the placeholder -- together they spelled
+         `untypedSpValue`, which Crystal cannot parse. */
+      free(tmp.p);
+      memset(&tmp, 0, sizeof tmp);
       buf_puts(&tmp, "SpValue");
+    }
     if (tmp.p && cr_member_arg_may_nil(g, ci, i)) {
       char *base = tmp.p;
       Buf nb; memset(&nb, 0, sizeof nb);
@@ -52248,9 +52256,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
 
   /* A Struct.new(:a, :b) has no user `initialize`: the constructor takes the
      members positionally and assigns them. Emit it as a Crystal
-     `def initialize(@a : T, @b : T)` whose ivar-params assign on entry. Only when
-     every member type is concrete (a poly member already refused above). Data is
-     excluded (is_data): it is a value type needing member-wise ==, not this ctor. */
+     `def initialize(@a : T, @b : T)` whose ivar-params assign on entry; a
+     WIDENED (poly) member instead takes a plain parameter the body boxes
+     (`@b = sp_box(b)`), the shape n93's attr writer uses. A member of a kind
+     with no boxed spelling at all is refused above. Data is excluded
+     (is_data): it is a value type needing member-wise ==, not this ctor. */
   if (ci->is_struct && !ci->is_data && !is_module && all_ivars_typed) {
     /* Ruby's member surfaces count MEMBERS, not ivars: an ivar an attr_writer or
        an instance_variable_set creates is not a Ruby member (`P3.new(1).to_a` is
@@ -52260,6 +52270,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
        instance_variable_get/set (the per-class sp_ivar_* surface below). */
     int nm = ci->nmembers;
     Buf sig; memset(&sig, 0, sizeof sig);
+    Buf body; memset(&body, 0, sizeof body);   /* the boxed members' assignments */
     /* A short ctor site makes every member Ruby's nil, so every parameter takes
        a `= nil` default: Crystal requires a default on each parameter after the
        first defaulted one, and a nil default needs the `T?` slot. */
@@ -52289,15 +52300,32 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         continue;
       }
       Buf tmp; memset(&tmp, 0, sizeof tmp);
-      cr_map_type(g, ci->ivar_types[i], &tmp);   /* known to succeed */
+      if (!cr_map_type(g, ci->ivar_types[i], &tmp)) {
+        /* A widened (poly) member's slot is the boxed value: the ivar
+           declaration above spells it `SpValue` and every other write boxes
+           into it (n93's generated attr writer). So the parameter takes RUBY's
+           value UNANNOTATED and the assignment boxes it -- Crystal types the
+           parameter from each call site, and a class nobody constructs never
+           needs the type at all (both shapes probed). The alternative,
+           annotating `SpValue`, pushes the box onto every call site; and
+           `cr_map_type`'s placeholder is not a Crystal type: it was the parse
+           error here. */
+        buf_printf(&sig, "%s%s", ci->ivars[i] + 1, shortc ? " = nil" : "");
+        buf_printf(&body, "    %s = sp_box(%s)\n", ci->ivars[i],
+                   ci->ivars[i] + 1);
+        free(tmp.p);
+        continue;
+      }
       /* A member a ctor site hands nil holds it (cr_member_arg_may_nil). */
       buf_printf(&sig, "@%s : %s%s%s", ci->ivars[i] + 1, tmp.p,
                  cr_member_arg_may_nil(g, ci, i) ? "?" : "",
                  shortc ? " = nil" : "");
       free(tmp.p);
     }
-    buf_printf(b, "  def initialize(%s)\n  end\n", sig.p ? sig.p : "");
+    buf_printf(b, "  def initialize(%s)\n%s  end\n", sig.p ? sig.p : "",
+               body.p ? body.p : "");
     free(sig.p);
+    free(body.p);
 
     /* Struct feature surface: to_a/values gather the member values in declaration
        order; .members lists them as symbols; to_h pairs each symbol with its value
@@ -52495,7 +52523,12 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
          so the setter answers the stored value (Ruby's `s[k] = v` value). */
       for (int gi = 0; gi < nm; gi++) {
         Buf t; memset(&t, 0, sizeof t);
-        cr_map_type(g, ci->ivar_types[gi], &t);         /* known to succeed */
+        /* A group the analyzer WIDENED has no Crystal spelling of its own: its
+           slot is the boxed value, so the parameter takes Ruby's value
+           unannotated and each arm boxes it -- a `s[:b] = 1` call site needs no
+           conversion, exactly as in the synthesized constructor. */
+        int gboxed = !cr_map_type(g, ci->ivar_types[gi], &t);
+        const char *varm = gboxed ? "sp_box(value)" : "value";
         int seen = 0;
         for (int k = 0; k < gi; k++) {
           Buf p; memset(&p, 0, sizeof p);
@@ -52510,12 +52543,16 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           g->uses_frozen_error = 1;
           buf_puts(b, "    SpFrz.check(self)\n");
         }
-        buf_printf(b, "  def []=(key : Symbol, value : %s)\n    case key\n", t.p);
+        Buf vann; memset(&vann, 0, sizeof vann);   /* the value annotation */
+        if (!gboxed) buf_printf(&vann, " : %s", t.p);
+        buf_printf(b, "  def []=(key : Symbol, value%s)\n    case key\n",
+                   vann.p ? vann.p : "");
         for (int i = 0; i < nm; i++) {
           Buf m; memset(&m, 0, sizeof m);
           cr_map_type(g, ci->ivar_types[i], &m);
           if (sp_streq(m.p, t.p))
-            buf_printf(b, "    when :%s then %s = value\n", ci->ivars[i] + 1, ci->ivars[i]);
+            buf_printf(b, "    when :%s then %s = %s\n", ci->ivars[i] + 1,
+                       ci->ivars[i], varm);
           free(m.p);
         }
         buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
@@ -52525,12 +52562,14 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           g->uses_frozen_error = 1;
           buf_puts(b, "    SpFrz.check(self)\n");
         }
-        buf_printf(b, "  def []=(key : String, value : %s)\n    case key\n", t.p);
+        buf_printf(b, "  def []=(key : String, value%s)\n    case key\n",
+                   vann.p ? vann.p : "");
         for (int i = 0; i < nm; i++) {
           Buf m; memset(&m, 0, sizeof m);
           cr_map_type(g, ci->ivar_types[i], &m);
           if (sp_streq(m.p, t.p))
-            buf_printf(b, "    when \"%s\" then %s = value\n", ci->ivars[i] + 1, ci->ivars[i]);
+            buf_printf(b, "    when \"%s\" then %s = %s\n", ci->ivars[i] + 1,
+                       ci->ivars[i], varm);
           free(m.p);
         }
         buf_puts(b, "    else raise NameError.new(\"no member '#{key}' in struct\")\n    end\n  end\n");
@@ -52540,7 +52579,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           g->uses_frozen_error = 1;
           buf_puts(b, "    SpFrz.check(self)\n");
         }
-        buf_printf(b, "  def []=(key : Int64, value : %s)\n", t.p);
+        buf_printf(b, "  def []=(key : Int64, value%s)\n", vann.p ? vann.p : "");
         buf_printf(b, "    i = key < 0 ? key + %d : key\n", nm);
         buf_printf(b, "    if i < 0; raise IndexError.new(\"offset #{key} too small for struct(size:%d)\"); end\n", nm);
       buf_printf(b, "    if i >= %d; raise IndexError.new(\"offset #{key} too large for struct(size:%d)\"); end\n", nm, nm);
@@ -52549,10 +52588,11 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           Buf m; memset(&m, 0, sizeof m);
           cr_map_type(g, ci->ivar_types[i], &m);
           if (sp_streq(m.p, t.p))
-            buf_printf(b, "    when %d then %s = value\n", i, ci->ivars[i]);
+            buf_printf(b, "    when %d then %s = %s\n", i, ci->ivars[i], varm);
           free(m.p);
         }
         buf_puts(b, "    else raise IndexError.new(\"bad index\")\n    end\n  end\n");
+        free(vann.p);
         free(t.p);
       }
     }
