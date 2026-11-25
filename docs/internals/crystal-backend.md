@@ -29463,3 +29463,44 @@ new DIFF).
 HEAD reads **2,261 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,772**;
 the ledger claim line stays at the measured run `20261124-202359` (2,247 PASS,
 0 regressions) with six emitter commits (n84–n89) on top.
+
+### Phase n90 (iteration 59, 2026-11-25): `gets` answers Ruby's whole line (0 PASS, latent divergence)
+
+Crystal's `gets` family **removes the line terminator by default**; Ruby's never
+does. The emitter knew this — it spells `gets(chomp: false)` and
+`ARGF.gets(chomp: false)` — but only on ONE of its two spellings: the arm carried
+`!g->nil_ok` as a precondition, so in a NIL-TOLERANT position (`p ARGF.gets`, a
+`rescue` clause, an `if`-predicate operand, any read the nil-use pass marks) it
+emitted the bare `ARGF.gets()` and Ruby's whole line became Crystal's chomped one.
+Probed directly (`experiments/2026-11-25-gets-chomp-false-and-two-measured-rungs.md`,
+subject `a\nb\n`): CRuby answers `"a\n"`, Crystal's `gets` answers `"a"`,
+Crystal's `gets(chomp: false)` answers `"a\n"`. `STDIN.gets(chomp: false)` agrees
+(the emitter maps Ruby's `$stdin` to `STDIN`, so no `$stdin` spelling is needed).
+
+The fix is one arm's two facts: drop the `!g->nil_ok` precondition and pass
+`chomp: false` for each receiver spelling, keeping the `.not_nil!` suffix only
+where nil is unsafe. The result stays nilable, so `if gets`, `gets&.x` and
+`gets || "eof"` keep compiling — which is why the nil-tolerant spelling existed at
+all; it was the `chomp:` argument that was being dropped with the assertion.
+
+Emitted bytes change for **exactly 2 programs** of 2,387
+(`test_argf_reads_whole_lines`, `test_argf_line_with_nul`), both **PASS**; the
+33-program `gets` population that is not refused in the baseline reports
+**30 PASS / 3 BUILDFAIL with zero status moves**, so this closes a divergence
+rather than buying a PASS. `test_argf_line_with_nul` is a stale `REFUSED` baseline
+row that already PASSes at HEAD (verified by rebuilding HEAD's compiler), so it is
+not credited here. Gate green (agree=132 refuse=17 diverge=0, manifest ok,
+inventory 32 rows, no new DIFF).
+
+The same turn measured and reverted two rungs: the boxed `Hash#key?` widening the
+previous handoff queued (its ten named programs are refused for seven OTHER
+reasons; the widening itself gives 0 PASS / 8 DIFF / 2 BUILDFAIL, every DIFF the
+parked out-of-range index read), and `Hash.new(default)` in a boxed slot (25
+programs whose SOLE obstacle is that construction: 1 PASS, 4 DIFF, 20 BUILDFAIL —
+15 of them `Hash(SpValue, SpValue)#[]=` refusing a plain key, because the parked
+boxed-container model, not the constructor, decides the carrier's spelling).
+
+HEAD reads **2,261 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,772**
+(this step changes none of them); the ledger claim line stays at the measured run
+`20261124-202359` (2,247 PASS, 0 regressions) with seven emitter commits
+(n84–n90) on top.

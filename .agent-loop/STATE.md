@@ -6,7 +6,25 @@ claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-
 
 claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-202359
 
-Last updated: 2026-11-25 (**iteration 58 -- phase n89, the ASSIGNMENT CHAIN in
+Last updated: 2026-11-25 (**iteration 59 -- phase n90, `gets` answers Ruby's
+WHOLE LINE: Crystal's `gets` family CHOMPS the line terminator by default and
+Ruby's never does, and the emitter only passed `chomp: false` on its NON-nil-tolerant
+spelling, so every nil-tolerant read (`p ARGF.gets`, a `rescue` clause, an
+`if`-predicate operand) silently lost the newline: the arm now carries
+`chomp: false` on all three receiver spellings and keeps `.not_nil!` only where nil
+is unsafe. 0 PASS, 0 regressions -- the manifest delta is EXACTLY 2 programs, both
+PASS, and the 33-program `gets` population moves ZERO verdicts, so this closes a
+LATENT divergence; gate green agree=132 refuse=17 diverge=0, manifest ok for 9,159
+at 2,387 emitted, inventory 32 rows. HEAD reads 2,261 PASS / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 92 / REFUSED 6,772, the ledger still measured at `20261124-202359` with
+seven emitter commits (n84-n90) on it.** The handoff's `Hash#key?` item was
+MEASURED AND REVERTED (0 PASS / 8 DIFF / 2 BUILDFAIL over its ten programs -- every
+DIFF the parked out-of-range index read), and so was `Hash.new(default)` in a boxed
+slot (25 programs whose SOLE obstacle is that construction: 1 PASS, 4 DIFF, 20
+BUILDFAIL -- 15 of them `Hash(SpValue, SpValue)#[]=` refusing a plain key). Both
+numbers, and the frontier re-survey, are in
+`.agent-loop/experiments/2026-11-25-gets-chomp-false-and-two-measured-rungs.md`.
+Earlier (**iteration 58 -- phase n89, the ASSIGNMENT CHAIN in
 value position: `n1 = n2 = n3 = n4 = 0` nests, each inner write IS the outer one's
 value, and Crystal reads the same right-associative expression, so the value arm of
 a write now admits a DIRECT parent that is itself a plain write node (an
@@ -5506,75 +5524,95 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-**Item: `Hash#key?` on a BOXED / poly Hash receiver — a name arm in the dispatch
-seam (2 programs, that reason as their SOLE obstacle).** HEAD is **2,261 PASS /
-DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,772** (manifest 2,387 emitted /
-9,159). The measured ledger is still `20261124-202359` (2,247 PASS), so SIX
-emitter commits (n84-n89) sit on it; a fresh delta is owed at ten, and the newest
-`kind=full` run is `20261121-030624` (the 168-hour contract is due **2026-11-28**
--- the driver's next run also confirms n84-n89's +14).
+**Item: a top-level `include <program module>` -- its CONSTANTS half (11 programs
+carry that reason as their SOLE obstacle; the constants-only ones are reachable
+with one emission piece).** HEAD is **2,261 PASS / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 92 / REFUSED 6,772** (manifest 2,387 emitted / 9,159; n90 changed none of
+those counts). The measured ledger is still `20261124-202359` (2,247 PASS), so
+SEVEN emitter commits (n84-n90) sit on it and a fresh delta is owed at ten; the
+newest `kind=full` run is `20261121-030624` (the 168-hour contract is due
+**2026-11-28** -- the driver's next run also confirms n84-n89's +14). One stale row
+is inside that ledger: `test_argf_line_with_nul` is `REFUSED` in the baseline but
+PASSes at HEAD (checked with a rebuilt HEAD binary), so a run that reports one more
+PASS than the +14 is not reporting a new gain.
 
-Phase n89 (this commit) admitted the ASSIGNMENT CHAIN in value position: the
-value arm of a local / instance-variable write now accepts a DIRECT parent that
-is itself a plain write node (`cr_kind_is_write_assign`), because Ruby's chain is
-right-associative -- each inner write IS the outer one's value and Crystal spells
-`n1 = (n2 = 0)` -- while an operator-assign (its value goes through the reader)
-and a `MultiWriteNode` (it destructures) keep the named refusal. No purity gate
-was measured or added: the value is written once at its own position and never
-duplicated, so Ruby's evaluation order holds by construction. Manifest delta was
-EXACTLY 3 programs and all three went REFUSED -> PASS (`cached_element_literal_eq`
--- the target; `chained_ivar_write_call_rhs` -- chain rhs is a side-effecting
-call, answered once; `issue236_chain_empty_literal` -- `@a = @b = {}` into two
-typed container slots, shared object intact). Gate green, 0 regressions, no new
-DIFF. See `.agent-loop/experiments/2026-11-25-assignment-chain-value-position.md`.
+Phase n90 (this commit) landed the `gets` whole-line rung: the bare / `ARGF` /
+`STDIN` zero-argument `gets` arm passes `chomp: false` on every spelling and drops
+its `!g->nil_ok` precondition, keeping `.not_nil!` only where nil is unsafe.
+Probed directly: CRuby `p ARGF.gets` answers `"a\n"`, Crystal's `gets` answers
+`"a"`, Crystal's `gets(chomp: false)` answers `"a\n"`. Manifest delta EXACTLY 2
+programs (`argf_reads_whole_lines`, `argf_line_with_nul`, both PASS) and the
+33-program non-refused `gets` population reports 30 PASS / 3 BUILDFAIL with **zero**
+status moves, so the step is a latent-divergence close, not a PASS.
 
-Why the boxed `key?` arm is next: it is the largest NON-PARKED bucket whose
-programs are reachable by one name arm. `scripts/crystal_obstacle_survey.sh`
-(JOBS=22 -- the whole 9,159 in ~30 s, re-run this turn at HEAD) gives sole
-obstacles of 486 `method 'X' is not in the Crystal subset` (an FFI/`proc`/`class`
-mix: `native_method` 33 and friends are the FFI tests, outside the subset on
-purpose), 191 exception-catch (PARKED -- measured six times, best spelling 23
-PASS / 36 DIFF / 105 BUILDFAIL, BLOCKERS 2026-11-23), 172 poly/unknown ivar
-type, 79 pattern matching, 79 lambda/proc, 63 class-body statements, 63 64-bit
-overflow, 54 immutable-String `<<` and 53 positional keyword hashes (717
-measured that one at 1 PASS for ~40 exposures). Against that, the emitter's own
-reason `Hash#key? on a boxed value (Crystal defines only has_key?, and the
-dispatch seam has no arm for it)` is the SOLE obstacle of exactly two programs --
-`test/hash_numeric_wave11.rb` and `test/hash_opassign_missing_key_nil.rb` -- so
-the expected gain is +2 with the shape of a dozen landed dispatch arms (905
-`sp_delete_any`, 906 `sp_aref_any`, 629 the poly `first`/`shift`/`flatten` set).
-Iteration 374 already learned `member?` is Ruby's `key?`/`include?` alias on a
-CONCRETE hash; what is missing is the boxed/poly spelling. Measure before
-widening: `has_key?`/`include?`/`member?` on the same receiver are the canaries
-that must stay PASS, and a poly receiver may hold a user object that owns `key?`
-(the 636 lesson: a broad `size` arm regressed nine PASSes).
+Why the top-level `include` is next: it is the largest NON-PARKED bucket one
+emission piece reaches. The frontier re-survey at HEAD (9,159 programs,
+`SPINEL_CRYSTAL_WHYS=1`, JOBS=22, ~30 s) gives 2,338 single-obstacle refusals:
+486 `method 'X' is not in the Crystal subset` (named: `proc` 51, `method` 39,
+`Complex` 29, `class` 23, the `ffi_*` family 35, `b` 17 -- that is `String#b`, the
+encoding model, NOT `Integer#b` -- `lambda` 11, `include` 11, `define_method` 11),
+191 exception-catch (PARKED), 172 poly/unknown ivar, 79 pattern matching, 79
+lambda/proc, 63 class-body statements, 63 64-bit overflow, 54 immutable-String `<<`,
+53 positional keyword hashes, 41 Object-has-no-such-method, 25 `Hash.new(default)`,
+15 `Crystal has no Enumerator`. The `include` bucket is the eleven
+`method 'include' is not in the Crystal subset` programs -- grep each of the 486
+subset-bucket programs' own `spinel-crystal-why` line for the name to split them,
+and the four leading ones are `cls_fact_toplevel_include_bare_call`,
+`const_toplevel_include_colliding_leaf`, `const_toplevel_include_from_bodies`,
+`bare_gets_defers_to_own_gets`, ...). Ruby's top-level `include M` mixes M into
+Object, so M's CONSTANTS become bare-readable at the top level *and* inside every
+class and method body.
 
-Second, worth ZERO PASSes and therefore not to be folded into the item above:
-the `gets` whole-line rung. The ARGF / `$stdin` / bare `gets` arm emits `.gets()`
-and Crystal's `gets` CHOMPS the terminator Ruby answers (CRuby `[6, 1, "cd\n"]`
-vs the build `[5, 1, "cd"]`); `chomp: false` is Ruby's reading and the ARGF
-shim takes that keyword. 34 programs mention `gets`, 31 are baselined PASS and 3
-BUILDFAIL, and the corpus runs both sides with `/dev/null` on stdin, so this
-closes a LATENT divergence and moves no verdict. The same arm carries the
-`.not_nil!` several programs are typed by.
+The mechanism is PROBED AND WORKS for the constants half (`/tmp/exp/inc/d.cr`):
+emitting a top-level alias per constant the module owns -- `Scale =
+Units::Metric::Scale` -- reproduces CRuby byte-for-byte (`1000`, `1000`, `10` for
+`const_toplevel_include_from_bodies`'s three prints), because Crystal resolves a
+bare read inside a class body through that class's ancestors, `Object` among them,
+while a class that declares its own constant of the name keeps it (lexical scope
+wins -- also probed). The METHODS half does NOT: `class Object; include M; end`
+compiles but a bare top-level call still fails (`undefined method 'fill' for
+top-level`) and there is no `self` at Crystal's top level, so a program that bare-
+calls an included method needs its own rung. **Gate the rung on that split**: land
+the aliases only when nothing resolves to the module's methods, and keep the named
+refusal when something does -- a silently dropped method half is exactly the hidden
+divergence the rules forbid. Emit the alias at the `include` statement's own
+position (Ruby's constant is not visible above it), one per constant the module
+defines directly, and re-check `cr_const_visible` (n753) so a `const_defined?` fold
+follows the same fact.
 
-Measured, do NOT re-derive: the two remaining `LocalVariableWriteNode` programs
-are both multi-rung. `test/if_arm_boxes_nullable_number` is an `&&`-LEFT binding
-beside the boxed if arm (2 obstacles). `test/float_range_index_order` has ONE
-(`LocalVariableWriteNode` at line 18, `p a.values_at(k, (say(0.5)..(k = 3.5)),
-k)`), and the probe this turn found the missing admission is NOT what it looked
-like: the binding sits in a `ParenthesesNode` under the `RangeNode`, so the arm's
-PARENTHESISED branch needs `gpt == "RangeNode"` (adding `pt == "RangeNode"` to
-the direct branch changes nothing -- measured). With that arm widened the program
-EMITS (`unsupported=0`, `sp_arr_values_at(a, k, ((say(0.5)..((k = 3.5)))), k)`)
-and then FAILS TO BUILD on a different seam: `a[say(0.5)..say(1.5)]` needs an
-Array Float-range `[]?` overload (Crystal has `[]?(range : Range)` on Ints only).
-So it is a Float-index rung plus a binding admission -- land the binding
-admission only with its own measured delta. Both probes were reverted; the tree
-is at HEAD.
+Two alternates, both smaller, if the gate turns out to cut the eleven down too far:
+`Array#bsearch` (5 sole obstacles -- Crystal's `bsearch` is find-MINIMUM only, so
+find-any mode needs `bsearch_index` plus the neighbour test, and the blockless form
+is the parked Enumerator value), and `Float#rationalize`/`to_r` (7 -- the
+`SpRational` value and `sp_rat_make` of n888 already render Ruby's `(n/d)` text;
+`nil#rationalize` landed at n892, so only the Float/Integer faces remain).
 
-Environment notes for the next turn: `xargs`-parallel emit passes over the
-refused list are cheap (~30 s, 22 jobs), but scratch scripts must start
-`#!/usr/bin/env bash` -- `/bin/bash` does not exist on this host. And the driver's
-warning stands: the tree was found RESET mid-iteration once; if it disagrees with
-HEAD, `git checkout -- .` and rebuild before measuring.
+Measured this turn, do NOT re-derive: (a) the boxed `Hash#key?` widening the last
+handoff queued -- its two named programs each list SEVEN obstacles and `key?` is not
+one of them, and dropping the literal gate over the ten programs in its delta gives
+**0 PASS / 8 DIFF / 2 BUILDFAIL**, every DIFF the parked `Index out of bounds` read;
+(b) `Hash.new(default)` in a boxed slot -- 1 PASS against 4 DIFF and 20 BUILDFAIL,
+because the carrier's KEY spelling comes from the store sites the parked
+boxed-container model owns (`cr_scan_poly_hash_pins` registers `poly_hashes` for a
+literal assignment or a literal `merge!` argument only); (c) the `proc` 51 -- the
+`proc`/`lambda`/`Proc.new` arm (codegen ~24679) already claims all three names, so
+what refuses these programs is the arm's own guards: five are `return` INSIDE the
+proc (`proc_return_scopes`, `toplevel_proc_return_ensure`, ...), the rest are the
+lenient-arity/auto-splat family (`proc_optional_params`, `proc_rest_post_params`,
+`proc_call_array_autosplat`, `curry_past_16_args`), i.e. the Proc value model; (d)
+the two remaining `LocalVariableWriteNode` programs are multi-rung:
+`test/if_arm_boxes_nullable_number` is an `&&`-LEFT binding beside the boxed if arm
+(two obstacles); `test/float_range_index_order` has one -- the binding sits in a
+`ParenthesesNode` under a `RangeNode`, so the value arm's PARENTHESISED branch needs
+`gpt == "RangeNode"` (the direct branch's `pt == "RangeNode"` changes nothing) -- and
+then fails to build on an Array Float-range `[]?` overload, a second rung.
+
+Environment notes for the next turn: build subset lists from
+`scripts/crystal_corpus_list.sh` (9,159 repo-relative PATHS), never from an
+obstacle-survey basename -- `crystal_key` maps a path to a key with `/` -> `_`, so a
+subdirectory program listed as `test/<name>.rb` does not exist and the harness
+reports it REFUSED ("No such file"), which reads like a regression. Scratch scripts
+must start `#!/usr/bin/env bash` -- `/bin/bash` does not exist here. Parallel emit
+passes want JOBS=22. And the driver's warning stands: the tree was found RESET
+mid-iteration once; if it disagrees with HEAD, `git checkout -- .` and rebuild
+before measuring.

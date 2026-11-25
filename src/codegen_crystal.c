@@ -36835,13 +36835,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     if (!nok) buf_puts(b, ".not_nil!");
     return 1;
   }
-  if (block < 0 && argc == 0 && sp_streq(name, "gets") && !g->nil_ok) {
+  /* The ARGF / `$stdin` / bare `gets` reads stdin: Ruby answers the WHOLE line,
+     terminator included, while Crystal's `gets` chomps it by default (probed:
+     CRuby `["ab\n", "cd\n"]` against the build's `["ab", "cd"]`). `chomp: false`
+     is Ruby's reading for the top-level `gets`, `STDIN` and Crystal's `ARGF`
+     alike. A nil-intolerant position (`gets.size`) still takes `.not_nil!`, the
+     same failure Ruby's NoMethodError on nil is; a nil-tolerant one (`p gets`)
+     keeps the nil. */
+  if (block < 0 && argc == 0 && sp_streq(name, "gets")) {
     int is_argf = recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
                   (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
                    sp_streq(nt_str(g->nt, recv, "name"), "STDIN"));
     if (recv < 0 || is_argf) {
-      if (recv >= 0) { buf_puts(b, nt_str(g->nt, recv, "name")); buf_puts(b, ".gets().not_nil!"); }
-      else buf_puts(b, "gets().not_nil!");
+      int nok = g->nil_ok;   /* cr_emit_recv clears it for the receiver */
+      if (recv >= 0) { buf_puts(b, nt_str(g->nt, recv, "name")); buf_puts(b, ".gets(chomp: false)"); }
+      else buf_puts(b, "gets(chomp: false)");
+      if (!nok) buf_puts(b, ".not_nil!");
       return 1;
     }
   }
