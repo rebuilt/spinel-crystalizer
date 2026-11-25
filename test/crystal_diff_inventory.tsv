@@ -28,3 +28,8 @@ test_time_year_zero_padded	time-range	structural
 test_yield_receiver_builtin_itself_hash_and_case_methods	yield-value	structural
 test_case_when_matcher_any_subject	method-version	structural
 test_comparator_block_arity	sort-order	structural
+test_each_params_literal_empty_row	nil-extension	structural
+test_int_float_exact_compare	float-math	structural
+test_issue_3148	boxed-slot	structural
+test_srange_step_inspect	enumerator-value	structural
+test_tap_param_unread_slot	enumerator-value	structural

@@ -29176,3 +29176,45 @@ BUILDFAIL 92 / REFUSED 6,786** for the next run to confirm.
 `.agent-loop/experiments/2026-11-24-tap-lowered-binding.md` holds the Crystal
 probe, the fourteen-program obstacle table and the two rejected eager-`map`
 spellings.
+
+## Adoption: corpus run 20261124-202359 (2,247 PASS, 2026-11-24)
+
+No emitter change. `test/crystal_corpus_baseline.txt` is re-baselined in place from
+the loop-owned run `20261124-202359` (`kind=delta`, prev `20261124-052001`, 9,159
+programs, Crystal 1.19.1, ruby 4.0.9): **PASS 2,247 / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 92 / REFUSED 6,786**. Same keys in the same order, **35** status rows
+changed, 0 PASS regressions (`crystal-corpus-gate: PASS (2247 PASS baselined, 0
+regressions)`); the delta re-ran 42 programs and reused 9,117, whose verdicts carry
+the toolchain fingerprint in the cache key. The full backstop stays due 2026-11-28
+(last full `20261121-030624`).
+
+Every one of the 35 transitions starts at `REFUSED`, so the arithmetic is exact:
+**21 → PASS** (n73 ×3, n74 ×4, n76 ×2, n77 ×1, n78 ×2, n79 ×4, n81 ×1, n82 ×1,
+n83 ×3), **9 → BUILDFAIL** (the recorded exposures of n73, n81, n82 and the
+n78/n79 lambda lifts, each at its own next seam), and **5 → DIFF**, which are the
+rows this commit adds after measuring each one against the run's own `logs/`:
+
+- `test_each_params_literal_empty_row` (`nil-extension`): `each` destructures a
+  row through the nil-answering `sp_masgn_at` (`x[i]?`) but `reverse_each` emits
+  Crystal's own `a, b = row`, which raises `IndexError` on the empty row where
+  Ruby binds `nil` — the emitted program dies there, losing 33 output lines.
+- `test_int_float_exact_compare` (`float-math`): `2**53+1 == 2**53.to_f` answers
+  true and `<=>` answers `0`; the Int64 is rounded to a double before comparing.
+- `test_issue_3148` (`boxed-slot`): `@foo : Array(SpValue)` stores `sp_box(obj)`,
+  so `obj.add(other) == obj.foo[0]` compares a `Crash` with a boxed `SpValue` and
+  the program raises its own `tap push/return order`.
+- `test_srange_step_inspect` (`enumerator-value`): `#<Enumerator: "a".."e":step(2)>`
+  against Crystal's `#<Range::StepIterator(…):0x… @range=…>`, whose `next` also
+  answers `#<Iterator::Stop:…>` where Ruby raises.
+- `test_tap_param_unread_slot` (`enumerator-value`): phase n83's owed row — a
+  blockless `each_with_index.map` prints a live `Iterator::MapIterator` where
+  Ruby's `map` is eager.
+
+`test_each_params_literal_boxed_row`, which the handoff carried as a sixth
+candidate, does not exist: no test file, no key in `results.txt`, no log. The
+inventory closes at **32 rows: 0 fixable, 26 structural, 6 environmental** and
+`crystal-diff-inventory: PASS (32 DIFF programs classified)`. Set arithmetic,
+the per-program phase attribution and the five measured causes:
+`.agent-loop/experiments/2026-11-24-adoption-20261124-202359.md`. Gate green
+(agree=132 refuse=17 diverge=0, manifest ok for 9,159 at 2,373 emitted / 6,786
+refused); HEAD equals the adopted run.

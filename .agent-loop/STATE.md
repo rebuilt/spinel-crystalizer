@@ -1,10 +1,38 @@
 # Loop state
 
-claim: pass=2226 diff=27 exitdiff=2 buildfail=83 refused=6821 measured=20261124-052001
+claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-202359
 
 # Loop state
 
-claim: pass=2226 diff=27 exitdiff=2 buildfail=83 refused=6821 measured=20261124-052001
+claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-202359
+
+Last updated: 2026-11-24 (**iteration 52 -- ADOPTION of corpus run
+`20261124-202359`, no emitter change.** The loop-owned delta (prev
+`20261124-052001`, 42 programs re-measured, 9,117 reused, Crystal 1.19.1 /
+ruby 4.0.9) reads **2,247 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED
+6,786** -- exactly the HEAD the n73-n83 notes predicted.
+`test/crystal_corpus_baseline.txt` is re-baselined IN PLACE from its
+`results.txt`: same 9,159 keys in
+the same order, **35** status rows changed, all of them starting at `REFUSED`
+(21 -> PASS, 9 -> BUILDFAIL, 5 -> DIFF), so `crystal-corpus-gate: PASS (2247 PASS
+baselined, 0 regressions)` and the 21 gains attribute exactly to n73 x3, n74 x4,
+n76 x2, n77 x1, n78 x2, n79 x4, n81 x1, n82 x1, n83 x3. Five inventory rows were
+added AFTER measuring each cause in the run's own `logs/` (never from the test
+name): `test_each_params_literal_empty_row` (`nil-extension` -- `each` takes the
+nil-answering `sp_masgn_at`, `reverse_each` emits Crystal's `a, b = row` and dies
+`IndexError` on an empty row), `test_int_float_exact_compare` (`float-math` --
+the Int64 is rounded to a double before comparing with a Float64),
+`test_issue_3148` (`boxed-slot` -- `Array(SpValue)` holds `sp_box(obj)`, so the
+object and its own boxed read no longer compare equal), `test_srange_step_inspect`
+and `test_tap_param_unread_slot` (both `enumerator-value` -- Crystal's
+`Range::StepIterator` / `Iterator::MapIterator` values, where Ruby answers an
+`Enumerator` and an eager Array). The handoff's sixth candidate
+`test_each_params_literal_boxed_row` DOES NOT EXIST (no test file, no key, no
+log), so no row was created for it. The inventory closes at **32 rows: 0 fixable,
+26 structural, 6 environmental**; gate green (agree=132 refuse=17 diverge=0,
+manifest ok for 9,159 at 2,373 emitted / 6,786 refused). HEAD equals the adopted
+run; `.agent-loop/ADOPT` is removed. Set arithmetic and the five measured causes:
+`.agent-loop/experiments/2026-11-24-adoption-20261124-202359.md`.)
 
 Last updated: 2026-11-24 (**iteration 51 -- phase n83, the analyzer's lowered
 `x = (x = E).tap {}` binding is peeled back to `E` (+3 PASS, 1 exposure, 0
@@ -5379,53 +5407,48 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-**Item: ADOPTION TURN -- take a loop-owned delta corpus run and re-baseline.**
-This commit is the 10th emitter commit on top of the measured ledger's head
-(`20261124-052001`, `kind=delta`, `head=49dc2f1ca`), which is exactly
-`crystal_status.sh --check`'s limit; no further emitter rung should land before a
-corpus pass. Nothing else is owed against that ledger: it reports 27 DIFF and
-`test/crystal_diff_inventory.tsv` holds exactly 27 rows (0 fixable -- M2 stays
-closed with `awk -F'\t' '$3=="fixable"' test/crystal_diff_inventory.tsv`).
+**Item: the ten leftover `LocalVariableWriteNode` programs, then `SplatNode` 14.**
+The adoption has landed: the ledger is measured at HEAD (`20261124-202359`,
+`kind=delta`, head = this commit), the claim line is advanced, the inventory
+closes at 32 rows (0 fixable -- M2 stays closed with
+`awk -F'\t' '$3=="fixable"' test/crystal_diff_inventory.tsv`), and
+`.agent-loop/ADOPT` is gone. Zero emitter commits sit on the ledger now, so a
+rung may land immediately.
 
-    bash scripts/crystal_corpus_delta.sh --prev .agent-loop/corpus/20261124-052001 \
-      .agent-loop/corpus/<new> 16
-    bash scripts/crystal_corpus_gate.sh .agent-loop/corpus/<new>/results.txt
+Phase n83 measured the fourteen `LocalVariableWriteNode` sole-obstacle programs
+and claimed four; the remaining ten are **each a different parked gap**, so this
+item starts as a five-minute census, not a design: for each name in
+`.agent-loop/experiments/2026-11-24-tap-lowered-binding.md`'s obstacle table,
+`sed -n` the test and ask whether its blocker is the nil-extension WRITE model
+(the seven that bind inside an `if`/`while` predicate -- parked, do not start
+them), the Range-endpoint position (two), an op-assign through safe navigation
+(three) or the `until` condition (one). Take the first one whose blocker the
+emitter can answer with today's pieces and land it as phase n84; if all ten are
+parked, say so in the experiment note and take the next family.
 
-A delta run qualifies for a re-baseline (its cache key carries the toolchain
-fingerprint), and only the ~30 programs the ten n73-n83 manifest deltas touched
-are re-measured, so this is minutes, not the weekly full run. Expect **2,247 PASS
-/ DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,786**: the measured ledger plus
-n82 (+1 PASS), n83 (+3 PASS, 1 REFUSED->DIFF) and iterations 45-48's recorded
-exposures. Re-baseline `test/crystal_corpus_baseline.txt` in place (preserve row
-order and count), advance the `claim:` lines to the run's own counts, and then
-reconcile the inventory -- remove a row whose program the run reports PASS, and
-ADD a row for every program it reports DIFF without one. The candidates recorded
-by iterations 46-49 and 51, all `structural`: `test_tap_param_unread_slot`
-(family `enumerator-value`, the lazy `Iterator::MapIterator` answer -- n83's
-exposure), `test_int_float_exact_compare` (`float-math`),
-`test_srange_step_inspect` (`enumerator-value`),
-`test_each_params_literal_empty_row` and `test_each_params_literal_boxed_row`
-(`nil-extension`; the latter has no baseline row yet, so its row is created only
-if the run reports it DIFF) and `test_issue_3148` (`boxed-slot`).
-`crystal_diff_inventory.sh` rejects a row whose program is not yet DIFF in the
-newest ledger, which is why none of them can be entered early.
+**Then `SplatNode` 14** (n82's leftovers). n82 landed the splice for a static,
+pure, arity-matching `f(*a)`; what it left refused and named is exactly this
+bucket: `f(*a, b)` (the pre-splice count cannot answer Ruby's arity -- only the
+analyzer's `expand_static_splat_args` does that for a builtin), a callee with ANY
+default parameter (Crystal defaults are not modelled), a splatted expression that
+is not a literal or a single-write local, and an impure element. Measure which of
+the 14 is a DEFAULT-parameter-only or an impure-element-only case; those are
+emitter-side.
 
-**Full-run backstop**: the newest `kind=full` run is `20261121-030624`, so the
-168-hour contract is not due again before 2026-11-28; delta runs remain
-admissible until then.
+After them, in the survey's order: a positional keyword-hash 51, keyword/rest
+parameters 38, a yielding method beside a poly-receiver call 36, a multi-assign
+with a non-local target 29, `Hash.new(default)` in value position 25. Do NOT
+chase method-name subset 484 (the parked Proc/Method/Complex/class-VALUE models),
+the exception-catch classes 190+22, poly/unknown ivars 171, pattern matching 79
+or lambda/proc 79.
 
-**After the adoption**, the refusal frontier's next bounded rungs, in the order
-the n49/n51 surveys leave them: the other ten `LocalVariableWriteNode` programs
-(each a different parked gap -- see n83's note, the seven predicate-binding ones
-all want the nil-extension write model), `SplatNode` 14 (n82's leftovers), a
-positional keyword-hash 51, keyword/rest parameters 38, a yielding method beside
-a poly-receiver call 36, `Hash.new(default)` in value position 25, a
-multi-assign with a non-local target 29. Do NOT chase method-name subset 484
-(the parked Proc/Method/Complex/class-VALUE models), the exception-catch classes
-190+22, poly/unknown ivars 171, pattern matching 79 or lambda/proc 79.
+**Full-run backstop**: the newest `kind=full` run is still `20261121-030624`, so
+the 168-hour contract is due 2026-11-28; delta runs remain admissible until then,
+and a fresh delta is owed again after ten emitter commits.
 
 The parked families are unchanged: the boxed-container `[]=`/`dig` stores and the
 boxed-value dispatch, the emitted-union MEMBER list, class-value / virtual
-dispatch, the step/enumerator VALUE model, immutable-String mutation,
-exception-catch spelling, `method(:m)`, Complex, `RUBY_VERSION` literals as
-oracle drift, and the exact Int-vs-Float compare family.
+dispatch, the step/enumerator VALUE model (now carrying the two `enumerator-value`
+inventory rows), immutable-String mutation, exception-catch spelling, `method(:m)`,
+Complex, `RUBY_VERSION` literals as oracle drift, and the exact Int-vs-Float
+compare family (`test_int_float_exact_compare`, newly inventoried).
