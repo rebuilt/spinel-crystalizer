@@ -29593,3 +29593,69 @@ refusals name themselves are `Hash#key?` on a BOXED hash (9 programs, "Crystal
 defines only has_key?, and the dispatch seam has no arm for it" -- the
 iteration-70 remap, missing from that seam) and `File.stat` (Crystal's
 `File.info`).
+
+### Phase n93 (iteration 62, 2026-11-25): the generated attr writer boxes into a `SpValue` slot (+12 PASS)
+
+The poly/unknown instance variable was the largest single refusal in the corpus
+(103 programs name it as their SOLE obstacle), but the rung it reads like was
+already built: `CR_POLY_IVARS` is `1`, the declaration path writes
+`@x : SpValue` for a `TY_POLY` ivar, the write path boxes through `sp_box` and a
+narrowed read unboxes back. So the refusals are not a missing carrier — they are
+the *declines*. A temporary `SPINEL_DBG_IVAR` print at the refusal site reported
+each ivar's analyzer kind plus a reason code from inside `cr_ivar_reads_safe`
+(`.agent-loop/experiments/2026-11-25-poly-ivar-slot.md`):
+
+| decline | n |
+|---|---|
+| `TY_POLY`, an UNRELATED poly local is a concrete receiver (reason 5) | 21 |
+| `TY_POLY`, the ivar's OWN read is a concrete receiver (reason 2) | 20 |
+| `TY_POLY`, the class exposes a generated attr WRITER (reason 1) | 14 |
+| `TY_POLY`, the read is a `case` subject (reason 3) | 1 |
+| `TY_POLY_ARRAY` / poly HASH (the container carrier) | 33 |
+| `INT_ARRAY_ARRAY`, `CLASS`, `STR_RANGE`, `METHOD`, `MUTEX`, `REGEX`, `TIME`, `RANGE` | 14 |
+
+The scalar carrier's ceiling is 56, not 103, and the 47 container and other-kind
+programs are the parked boxed-container model. Of the 56, reasons 2, 3 and 5 name
+a use that needs a CONCRETE face — a real build error, so lifting them would buy
+a BUILDFAIL in place of an honest refusal. Reason 1 is the exception: it is not a
+use of the value at all, only the generated body
+
+    def x=(v)
+      @x = v      # the raw argument, into a slot declared SpValue
+    end
+
+which bypasses the ivar-write path that boxes. So the body now asks the same edge
+that path uses (`cr_ivar_writer_boxes`, over the slot `cr_ivar_slot_type` spells
+`SpValue`) and answers the ARGUMENT, because Ruby's attr writer answers its
+argument while Crystal's assignment answers the box:
+
+    def x=(v)
+      @x = sp_box(v)
+      v
+    end
+
+A program's own `def x=(v)` needs nothing: its `@x = v` IS an ivar write and
+already boxes. The writer clause leaves `cr_ivar_reads_safe`.
+
+Manifest delta 18 programs; all 18 re-ran through the corpus harness:
+**12 REFUSED→PASS**, 4 REFUSED→BUILDFAIL, 1 REFUSED→DIFF
+(`test_poly_compare_recv_before_operand`: `@a <=> (@a = …; …)` now reaches
+`sp_cmp_any`, which has no element-wise Array compare and answers nil where CRuby
+answers `-1`; inventory row `boxed-slot`/structural OWED at the next adoption,
+since the baseline still records the program REFUSED and a row against it is
+"stale" today), **0 PASS regressions**. The four BUILDFAILs are one shared,
+honest next seam: the synthesized Struct constructor spells a poly member
+`untyped` — `def initialize(@a : untyped, @b : untyped)` fails with
+`Error: unexpected token: "untyped"`, because Crystal's parser accepts `untyped`
+nowhere an ivar type goes — and `cr_struct_elem_types` then appends its `SpValue`
+fallback onto the `untyped` text `cr_map_type` left behind, which is why the
+Enumerable surface reads `Enumerable(untypedSpValue)`. The old ivar refusal hid
+it. Four programs, and they are the whole corpus's `untyped` emitters.
+
+HEAD reads **2,277 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,751**
+(manifest 2,408 emitted / 9,159); the ledger claim line stays at the measured run
+`20261124-202359` (2,247 PASS) with ten emitter commits (n84–n93) on top, so the
+driver's next delta is owed and should read **+30** — with
+`test_argf_line_with_nul` and `test_const_toplevel_include_from_bodies` still
+stale (REFUSED in the ledger, PASS at HEAD) and
+`test_poly_compare_recv_before_operand` carrying its owed inventory row.

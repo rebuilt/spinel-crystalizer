@@ -2,11 +2,21 @@
 
 claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-202359
 
-# Loop state
-
-claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-202359
-
-Last updated: 2026-11-25 (**iteration 61 -- phase n92, `instance_variable_defined?`
+Last updated: 2026-11-25 (**iteration 62 -- phase n93, THE GENERATED ATTR WRITER BOXES INTO
+ITS POLY SLOT: a POLY/UNKNOWN ivar already declares `SpValue` and the tracked write path boxes
+into it, but the synthesized `def x=(v)` body was `@x = v` -- a raw argument stored into a
+`SpValue` slot -- so `sp_unbox_as(@x, T).x = v` failed to type check and the `CR_POLY_IVARS == 0`
+"reads safely" escape had to count that writer as a safe read. The writer now emits
+`@x = sp_box(v)` and answers the ARGUMENT (Ruby's assignment expression is the argument's value,
+which is why the carrier wants 14 more programs), and `cr_ivar_reads_safe` no longer claims the
+writer. +12 REFUSED->PASS, 4 REFUSED->BUILDFAIL (all four at the `untyped` Struct-member
+spelling -- the NEXT item), 1 REFUSED->DIFF (`test_poly_compare_recv_before_operand`:
+`sp_cmp_any` has no element-wise Array compare; inventory row OWED at the next adoption), 0 PASS
+regressions over the 124 programs re-run (111 PASS / 13 BUILDFAIL held); gate green agree=132
+refuse=17 diverge=0, manifest ok for 9,159 at 2,408 emitted / 6,751 refused, inventory 32 rows.
+HEAD reads 2,277 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,751, the ledger still
+measured at `20261124-202359` with ten emitter commits (n84-n93) on it -- the driver's next run
+is due and must confirm +30.** Earlier (**iteration 61 -- phase n92, `instance_variable_defined?`
 on a slot plus `defined?(@ivar)`: Ruby asks "was this ivar EVER assigned", which
 Crystal's ivars cannot see (an unset slot and a nil-assigned one are the same
 value), so the call is claimed from the decision the emitter ALREADY keeps --
@@ -5541,79 +5551,87 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-**Item: the POLY/unknown instance-variable slot, as a boxed carrier. 103 programs
-carry `an instance variable with a poly/unknown type: Crystal requires a declared
-ivar type and has no untyped type` as their SOLE obstacle -- the largest single
-reason in the corpus, and ten times any other.** HEAD is **2,265 PASS / DIFF 32 /
-EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,768** (manifest 2,391 emitted / 9,159). The
-measured ledger is still `20261124-202359` (2,247 PASS), so NINE emitter commits
-(n84-n92) sit on it and the driver's next delta is owed; it should read **+18**. Two
-rows inside that ledger are stale, so a run reporting MORE than +18 is not reporting
-a new gain: `test_argf_line_with_nul` and `test_const_toplevel_include_from_bodies`
-are REFUSED there and PASS at HEAD.
+**Item: the Struct member whose type `cr_map_type` cannot name — it spells the literal
+`untyped`.** Four programs fail identically at `def initialize(@x : untyped, ...)` with
+`Error: unexpected token: "untyped"`, and the same string reaches the Enumerable surface as
+`include Enumerable(untypedSpValue)` / `def each : Enumerator(untypedSpValue)`. All four are
+this iteration's own REFUSED→BUILDFAIL exposures (`test_issue_3112`,
+`test_poly_aref_struct_class_beside_instance_new`, `test_struct_block_anonymous_name`,
+`test_struct_class_aref_arity_guard_scope`), and measured over the whole corpus they are the
+ONLY programs that emit the token (`/tmp/exp/n62/allsrts`, `grep -lw untyped *.cr` → 4).
+Crystal has no `untyped` type, so the emitter must never name it. The mechanism: `cr_map_type`
+(src/codegen_crystal.c:2056) APPENDS `untyped` to its buffer and returns 0 for an unknown kind,
+and `cr_struct_elem_types` (:32253) then APPENDS its `SpValue` fallback on top of it — the
+`untypedSpValue` text is that concatenation, so a `Buf` reset before the fallback is the first
+line. The second site is the synthesized constructor near :52270: `all_ivars_typed` now admits a
+POLY member because n93 spells the slot `SpValue`, so the ivar-parameter must spell `SpValue`
+too and `sp_box` the argument at the assignment; a member read that needs a concrete face keeps
+a named refusal. Cheapest experiment: hand-patch one emitted file (`untyped` → `SpValue` in the
+parameter, `sp_box` at the assign, `sp_unbox_as` at the reads) and see whether it builds and
+answers CRuby — that tells you whether the four are one rung or a value-model.
 
-Why this item now: only **922** of the 6,768 refusals are one obstacle from emission
-(the corrected count -- see the n92 phase entry for the filter fix), and 103 of
-those 922 are this one reason. The emitter already owns the answer for a LOCAL:
-iteration 728 boxes every direct write of a POLY-typed local and registers it in
-`poly_elems`/`box_write_locals`, so the slot is one `SpValue` on both paths;
-`sp_box` and `sp_unbox_as` are the edges, and iteration 914's `cr_ivar_slot_type`
-already spells a declared slot's own type for the per-class `sp_ivar_set`. The rung
-is the same decision moved to the ivar declaration: a POLY/UNKNOWN ivar declares
-`SpValue`, every write goes through `sp_box`, a read that needs a concrete face
-unboxes with `sp_unbox_as`, and a write whose kind cannot enter the carrier keeps
-the named refusal (a mutable-String handle: iteration 740 is the precedent for
-keeping the SpStr inside the box).
+HEAD is **2,277 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,751** (manifest 2,408
+emitted / 9,159). The measured ledger is still `20261124-202359` (2,247 PASS) and TEN emitter
+commits (n84-n93) sit on it, so the driver's next delta is owed; it should read **+30**. Two
+rows inside that ledger are stale, so a run reporting MORE than +30 is not reporting a new gain:
+`test_argf_line_with_nul` and `test_const_toplevel_include_from_bodies` are REFUSED there and
+PASS at HEAD. One inventory row is OWED at that adoption, not before it:
+`test_poly_compare_recv_before_operand` is DIFF at HEAD (n93 emitted it for the first time) and
+REFUSED in the ledger, and `sp_cmp_any` has no element-wise Array compare — file it
+`boxed-slot`/structural. Adding the row now FAILS `crystal_diff_inventory.sh`, which defaults to
+`test/crystal_corpus_baseline.txt`, where the program is still REFUSED ("stale inventory row").
 
-Cheapest discriminating experiment FIRST: for the 103 names, print each ivar's write
-kinds (the walk `cr_ivar_written_nil` now does for `instance_variable_defined?` is
-the same walk) and count how many have ONLY carrier-holdable writes. That count is
-the ceiling. Expect it well below 103: `array_chained_push_widen` and its family
-want a CONTAINER carrier (the parked boxed-container model, BLOCKERS) rather than the
-scalar one, and `Hash.new(default)`/`Set` sit in several of them.
+Why the poly-ivar item is closed as far as the SCALAR carrier goes: the rung already existed
+(`CR_POLY_IVARS 1`, decl `@x : SpValue`, boxed write, `sp_unbox_as` read), so the 103 refusals
+are declines, not a missing carrier. Instrumenting the refusal site over those 103 gave: 47 whose
+ivar kind is a CONTAINER (25 `TY_POLY_ARRAY`, 5 `TY_SYM_POLY_HASH`, 17 others) — the parked
+boxed-container model; 21 that decline because an UNRELATED poly local in the program is some
+call's concrete receiver (iteration 649's measured wall: a plain union may hold a builtin whose
+own method is right); 14 generated attr WRITERS, landed now (+12 PASS); 20 whose own read needs a
+concrete face; 1 `case` subject. Only the writer was an emitter gap — the rest would buy
+BUILDFAILs, not PASSes. See experiments/2026-11-25-poly-ivar-slot.md.
 
-Item B, if A stalls: `freeze` / `frozen?` on a POLY or union receiver -- 15 of the
-922 name them (11 `Crystal's Object has no such method`, 4 `Crystal has no freeze; a
-Hash is not frozen at runtime`). The n96 model already builds `SpFrz` and the
-write-site checks; the missing piece is the per-kind dispatch at the CALL, in the
-shape of iteration 787's `sp_count0` (immediates answer self/true, containers and
-one arm per emitted class go through `SpFrz`).
+Item B, if A stalls: `freeze` / `frozen?` on a POLY or union receiver — 15 of the 922 one-obstacle
+programs name them (11 `Crystal's Object has no such method`, 4 `Crystal has no freeze; a Hash is
+not frozen at runtime`). n96 already builds `SpFrz` and the write-site checks; the missing piece
+is the per-kind dispatch AT THE CALL, in the shape of iteration 787's `sp_count0` (immediates
+answer self/true, containers and one arm per emitted class go through `SpFrz`).
 
-Measured, do NOT re-derive: (a) `Hash#key?` on a boxed hash (9 programs, and the
-refusal names its own missing arm) is NOT the easy item it reads like -- iteration 59
-built that arm and measured 0 PASS / 8 DIFF / 2 BUILDFAIL over its ten programs,
-every DIFF the parked out-of-range index read. (b) `Float#rationalize` needs CRuby's
-`float_round` itself: the simplest-rational-in-the-interval model reproduces the
-ordinary rows but disagrees on 2,459 of 9,968 probed rows (below-ulp, float-bounded
-and small-relative-eps cases); the model and its mismatch report are
-`/tmp/exp/inc60/model.rb`. (c) the three leftover top-level `include` programs: one
-needs the CONSTANT NAMING model (`Parser::Acceptables::Octal` is registered bare, so
-consuming the include emits `undefined constant Octal` -- measured), two need a
-module's METHODS at the top level, where Crystal has neither a top-level `self` nor a
-top-level `include` (`class Object; include M; end` compiles and a bare top-level
-call still fails -- probed at n90). (d) The rest of the 922's large buckets are
-parked models, not missing arms: String `<<` 35 (the immutable-String mutability
-rung), `proc` 26 + lambda 27 + `method` 8 + class-value `new`/`class` 19 (the value
-models), keyword/rest parameters 22 (an arity model), the class-body statement 32,
-`Array#insert` past the end 5 (nil-extension padding), `Time#localtime` 5 (Ruby's
-receiver mutation). (e) `SpFrz.key` keys a `Reference` by `object_id` and everything
-else by `hash` (src/codegen_crystal.c ~53895), so a plain immutable String's frozen
-bit is content-keyed -- irrelevant while mutability is SpStr-only, but note it before
-freezing a plain String.
+Measured, do NOT re-derive: (a) `Hash#key?` on a boxed hash (9 programs, and the refusal names
+its own missing arm) is NOT the easy item it reads like — iteration 59 built that arm and measured
+0 PASS / 8 DIFF / 2 BUILDFAIL over its ten programs, every DIFF the parked out-of-range index
+read. (b) `Float#rationalize` needs CRuby's `float_round` itself: the simplest-rational-in-the-
+interval model reproduces the ordinary rows but disagrees on 2,459 of 9,968 probed rows; the model
+and its mismatch report are `/tmp/exp/inc60/model.rb`. (c) the three leftover top-level `include`
+programs: one needs the CONSTANT NAMING model (`Parser::Acceptables::Octal` is registered bare),
+two need a module's METHODS at the top level, where Crystal has neither a top-level `self` nor a
+top-level `include` (`class Object; include M; end` compiles and a bare top-level call still
+fails — probed at n90). (d) The rest of the 922's large buckets are parked models, not missing
+arms: String `<<` 35 (the immutable-String mutability rung), `proc` 26 + lambda 27 + `method` 8 +
+class-value `new`/`class` 19 (the value models), keyword/rest parameters 22 (an arity model), the
+class-body statement 32, `Array#insert` past the end 5 (nil-extension padding), `Time#localtime`
+5 (Ruby's receiver mutation). (e) `SpFrz.key` keys a `Reference` by `object_id` and everything
+else by `hash` (src/codegen_crystal.c ~53895), so a plain immutable String's frozen bit is
+content-keyed — irrelevant while mutability is SpStr-only, but note it before freezing a plain
+String. (f) n93's trap, re-measured: a call-site scan for a mutable-String fact (`spstr_params`)
+runs BEFORE the class table is built, so a callee parameter cannot be asked at scan time — the
+same ordering wall that forced n81's `cr_recv_may_spstr_lit` into emission order. Ask the
+declaration, not the call site. (g) Do NOT make `cr_ivar_reads_safe` accept a generated attr
+writer as a "safe" read: its old body `@x = v` was safe only because it read `@x`; n93's correct
+writer reads nothing, which un-refuses unrelated programs through the `CR_POLY_IVARS == 0` gate
+and turns their poly locals into concrete receivers (BUILDFAIL, not PASS).
 
 Frontier data, regenerable: the whole-corpus `-WHYS` logs live in
-`/tmp/exp/inc60/logs/*.log` (one line per obstacle KIND with the `(N total outside
-the subset)` annotation), the sole-obstacle list is `/tmp/exp/n61/sole1.tsv` (filter
-= the line's own `(1 total outside the subset)`), the 103-ivar list
-`/tmp/exp/n61/ivar103.txt`. Both lists rebuild from
-`bash scripts/crystal_corpus_list.sh` with `SPINEL_CRYSTAL_WHYS=1` and JOBS=22.
+`/tmp/exp/inc60/logs/*.log` (one line per obstacle KIND with the `(N total outside the
+subset)` annotation), the sole-obstacle list is `/tmp/exp/n61/sole1.tsv` (filter = the line's own
+`(1 total outside the subset)`), the 103-ivar list `/tmp/exp/n61/ivar103.txt` and the per-program
+decline reasons `/tmp/exp/n62/dbg/*.err`. All rebuild from `bash scripts/crystal_corpus_list.sh`
+with `SPINEL_CRYSTAL_WHYS=1` and JOBS=22.
 
-Environment notes for the next turn: build subset lists from
-`scripts/crystal_corpus_list.sh` (9,159 repo-relative PATHS), never from an
-obstacle-survey basename -- `crystal_key` maps a path to a key with `/` -> `_`, so a
-subdirectory program listed as `test/<name>.rb` does not exist and the harness
-reports it REFUSED ("No such file"), which reads like a regression. Scratch scripts
-must start `#!/usr/bin/env bash` -- `/bin/bash` does not exist here. Parallel emit
-passes want JOBS=22. And the driver's warning stands: the tree was found RESET
-mid-iteration once; if it disagrees with HEAD, `git checkout -- .` and rebuild
-before measuring.
+Environment notes for the next turn: build subset lists from `scripts/crystal_corpus_list.sh`
+(9,159 repo-relative PATHS), never from an obstacle-survey basename — `crystal_key` maps a path to
+a key with `/` -> `_`, so a subdirectory program listed as `test/<name>.rb` does not exist and the
+harness reports it REFUSED ("No such file"), which reads like a regression. Scratch scripts must
+start `#!/usr/bin/env bash` — `/bin/bash` does not exist here. Parallel emit passes want JOBS=22.
+And the driver's warning stands: the tree was found RESET mid-iteration once; if it disagrees with
+HEAD, `git checkout -- .` and rebuild before measuring.

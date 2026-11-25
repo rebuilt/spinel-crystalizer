@@ -50311,12 +50311,10 @@ static int cr_ivar_receiver_call(CrGen *g, int id, const char **out_name) {
 }
 
 static int cr_ivar_reads_safe(CrGen *g, ClassInfo *ci, const char *name) {
-  /* A generated/attr writer (`def b=(v); @b = v; end`) assigns the widened ivar
-     directly, bypassing the boxing write path, so the slot would receive a raw
-     value and build-fail. Refuse the ivar if the class exposes such a writer. */
-  const char *base = name && name[0] == '@' ? name + 1 : name;
-  for (int w = 0; w < ci->nwriters; w++)
-    if (ci->writers[w] && base && sp_streq(ci->writers[w], base)) return 0;
+  /* A generated/attr writer (`def b=(v); @b = v; end`) used to be a refusal for
+     this reason: its body stores the RAW argument, bypassing the boxing ivar
+     write path. It no longer is -- the generated body asks sp_box for a boxed
+     slot (cr_ivar_writer_boxes), which is the same edge the write path uses. */
   /* Refuse if any POLY value in the program -- this ivar's read, or a poly
      parameter/local -- is the receiver of a concrete method Crystal cannot
      resolve. Widening the ivar can be the first thing that lets such a program
@@ -51673,6 +51671,25 @@ static int cr_ivar_slot_type(CrGen *g, ClassInfo *ci, int i9, Buf *b) {
   return 0;
 }
 
+/* The generated attr writer over a BOXED slot: the declaration is the runtime
+   value (`SpValue`), so Crystal cannot store the writer's raw argument. The body
+   takes the same edge the ivar-write path uses -- `sp_box` -- and answers the
+   ARGUMENT, which is what Ruby's attr writer answers (Crystal's assignment would
+   answer the box). A program's own `def x=(v)` needs nothing here: its
+   `@x = v` is an ivar write and already boxes. */
+static int cr_ivar_writer_boxes(CrGen *g, ClassInfo *ci, const char *name) {
+  if (!name) return 0;
+  for (int i = 0; i < ci->nivars; i++) {
+    if (!ci->ivars[i] || !sp_streq(ci->ivars[i] + 1, name)) continue;
+    Buf st; memset(&st, 0, sizeof st);
+    if (!cr_ivar_slot_type(g, ci, i, &st)) { free(st.p); return 0; }
+    int boxed = st.p && sp_streq(st.p, "SpValue");
+    free(st.p);
+    return boxed;
+  }
+  return 0;
+}
+
 /* The declaration body of a nil-gap array ivar (cr_scan_gap_ivars): the slot
    carries the nil arm that its widened initialize literal and sp_arr_gap_store
    agree on. Returns 0 when the scan's premise does not hold (an inherited slot
@@ -53010,6 +53027,12 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
     int frzw = g->has_freeze_call && !is_module && !ci->is_data &&
                !ci->is_value_type;
     if (frzw) { g->uses_frozen_model = 1; g->uses_frozen_error = 1; }
+    if (cr_ivar_writer_boxes(g, ci, ci->writers[i])) {
+      buf_printf(b, "  def %s=(v)\n%s    @%s = sp_box(v)\n    v\n  end\n",
+                 ci->writers[i], frzw ? "    SpFrz.check(self)\n" : "",
+                 ci->writers[i]);
+      continue;
+    }
     buf_printf(b, "  def %s=(v)\n%s    @%s = v\n  end\n",
                ci->writers[i], frzw ? "    SpFrz.check(self)\n" : "",
                ci->writers[i]);
