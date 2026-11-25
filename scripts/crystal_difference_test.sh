@@ -1047,6 +1047,16 @@ rescue Exception => e
   p e.to_s
 end'
 
+# Range#overlap? is Ruby's interval test: both ranges non-empty and the later
+# begin reached by each. An exclusive end does not reach its own bound, a nil
+# bound is unbounded, and a compare that fails answers false, not an error.
+expect_agree range_overlap '
+p((1..5).overlap?(4..9), (1..5).overlap?(5..9), (1...5).overlap?(5..9))
+p((1..5).overlap?(6..7), (1..).overlap?(..0), (..0).overlap?(1..))
+p((1..5).overlap?(1..5), (0...0).overlap?(0..9), ("a".."z").overlap?("m"..))
+p((1.0..5.0).overlap?(5.0..9.0), (1..5).overlap?("m"..))
+'
+
 # And an open Range renders its present bound with to_s -- quoted only inside
 # inspect, including through interpolation.
 expect_agree "open_range_rendering" 'r = ("a"..)

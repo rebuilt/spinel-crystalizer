@@ -2,6 +2,39 @@
 
 claim: pass=2226 diff=27 exitdiff=2 buildfail=83 refused=6821 measured=20261124-052001
 
+Last updated: 2026-11-24 (**iteration 48 -- phase n81, `Range#overlap?(other)`
+is claimed as Ruby's later-begin test (+1 PASS, 0 regressions, gate green:
+agree=132 refuse=17 diverge=0, inventory 27 rows, manifest ok for 9,159 at 2,367
+emitted / 6,792 refused, delta exactly four programs). Four programs named
+`overlap?` as their ONLY obstacle; n80's rule (range.c's endpoint AND) is
+DISPROVED by probe -- an endpoint inside the other range is neither necessary
+(`(0..5).overlap?(-3..10)`) nor the pair CRuby applies once exclusivity enters
+(200 mismatches / 3,136 pairs). CRuby takes the LATER BEGIN and asks each range
+whether it reaches it; a nil begin is -inf for that max but two BEGINLESS ranges
+still compare their ENDS, and an incomparable compare answers `false`, never
+raising -- which Ruby 4.0 can rely on because `Range.new(0, "a")` itself raises
+`bad value for range`. 0 mismatches over 52,488 constructed pairs
+(`/tmp/opencode/n49/formula8.rb` mirrors the emitted helper). Runtime, not a
+fold: `sp_range_overlap` with `sp_ov_empty` / `sp_ov_reaches` / `sp_ov_from` in
+the `uses_cover_any` gated prelude over `sp_cmp_may`, claimed on Range /
+String-range / Float-range / poly / unknown receivers and standing down when the
+program defines `overlap?`; a non-Range argument raises Ruby's `TypeError: wrong
+argument type Integer (expected Range)` (`class TypeError` joins the block), a
+non-Range receiver Ruby's `NoMethodError`. A live bug came out of measurement,
+not reading: the first `sp_ov_reaches` folded equality into `c < 0 || !excl` and
+so reached a point ABOVE an inclusive end (2 of 19 lines wrong).
+`test_range_overlap_empty_boxed` REFUSED->PASS byte-identical;
+`test_range_overlap_array_flatten_depth` REFUSED->BUILDFAIL on `Array#flatten(1)`
+(Crystal's `flatten` takes no depth); `test_string_range_overlap_bsearch`
+REFUSED->BUILDFAIL inside `range/bsearch.cr` (`from + ((to - from) >> 1)` will
+not compile for a String range); `test_int_float_exact_compare` REFUSED->**DIFF**
+building and diverging from line 1 on the parked exact Int-vs-Float compare
+family -- its `float-math`/structural inventory row is OWED at the next adoption
+(the inventory script FAILS on a row whose program is not yet DIFF in the newest
+ledger, so it cannot be added early). The stale `expect_refuse "Range#overlap?"`
+pin is removed from `scripts/crystal_reject_test.sh` and the rule is pinned as
+`expect_agree range_overlap`.)
+
 Last updated: 2026-11-24 (**iteration 47 -- phase n79, a proc/lambda literal
 called where it stands is claimed from the `.call` written on it (+4 PASS, 0
 regressions, gate green: agree=131 refuse=17 diverge=0, inventory 27 rows,
@@ -5270,20 +5303,22 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: LANDED -- **iteration 47 (phase n79) committed: a proc/lambda literal
-  with NO binding, called where it stands (`->(x) { x * 2 }.call(21)`,
-  `proc { }.()`), is claimed by `cr_scan_proc_literals` from the one `.call`
-  written on it -- 4 REFUSED->PASS, 0 regressions** -- the census, the shapes it
-  rejected and the per-program measurement are in
-  `.agent-loop/experiments/2026-11-24-proc-inline-call-literal.md`.
-  HEAD expects **PASS 2,242 / DIFF 30 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED
-  6,796**, the `claim:` line still naming the measured `20261124-052001` at 2,226
+  Status: LANDED -- **iteration 48 (phase n81) committed: `Range#overlap?(other)`
+  is emitted as Ruby's later-begin test -- 1 REFUSED->PASS, 2 REFUSED->BUILDFAIL
+  at their own next seams, 1 REFUSED->DIFF on a parked family** -- the two disproved
+  models, the 52,488-pair probe and the per-program measurement are in
+  `.agent-loop/experiments/2026-11-24-range-overlap.md`.
+  HEAD expects **PASS 2,243 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 91 / REFUSED
+  6,792**, the `claim:` line still naming the measured `20261124-052001` at 2,226
   until the driver's next run (`crystal_status.sh --check` compares the claim with
   THAT ledger, so do not move it to expect the new count). The next adoption
-  therefore needs a run measured AFTER this commit; it must carry n73's +3,
-  n74's +3, n75's +1, n76's +2, n77's +1, n78's +2 and n79's +4, and it OWES
-  THREE INVENTORY ROWS -- the three programs n78 emitted out of REFUSED that then
-  diverged (none of them is this rung's):
+  therefore needs a run measured AFTER this commit; it must carry n73's +3, n74's +3,
+  n75's +1, n76's +2, n77's +1, n78's +2, n79's +4 and n81's +1, and it OWES
+  FOUR INVENTORY ROWS -- programs that are DIFF at HEAD with no row yet:
+    * `test_int_float_exact_compare` -- structural, family `float-math`: the
+      exact Integer-vs-Float compare (CRuby `9007199254740993 == 9007199254740992.0`
+      is false; Crystal converts the Int64 to a double). NOT an `overlap?` gap --
+      it diverges from its first line.
     * `test_srange_step_inspect` -- structural, family `enumerator-value`: the
       blockless `Range#step` VALUE's inspect. Its numbered line prints `ace`, right.
     * `test_each_params_literal_empty_row` -- structural, family `nil-extension`:
@@ -5291,182 +5326,40 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
       the numbered block by rebuilding it with named parameters).
     * `test_issue_3148` -- structural, family `boxed-slot`: `Array(SpValue)#[]`
       compared with the element object (same proof).
-  n78's five BUILDFAILs are the parked seams, recorded as exposures:
-  `test_array_fresh_frozen_push` (a frozen literal into `Array(SpValue)#push`),
-  `test_block_autosplat_collectors` (a boxed pair destructure), `test_issue_3200`
-  (a String into `Array(SpValue)#<<`), `test_safe_nav_iter_stmt` (a safe-nav
-  iterator over a Hash union), `test_step_boxed_nil_limit_endless` (a nilable
-  `step` limit). The FULL backstop is due by 2026-11-28 (last full
+  n81's two BUILDFAILs are the parked seams, recorded as exposures:
+  `test_range_overlap_array_flatten_depth` (`Array#flatten(depth)`: Crystal's
+  `flatten` takes no argument) and `test_string_range_overlap_bsearch`
+  (`Range#bsearch` on a String range: stdlib `from + ((to - from) >> 1)`).
+
+  **CHOSEN ITEM for the next turn: a SPLAT in CALL-ARGUMENT position** -- the
+  corpus's 16 programs whose ONLY obstacle is the bare word `SplatNode`
+  (`grep -l "spinel-crystal-why: SplatNode$" over a `SPINEL_CRYSTAL_WHYS=1`
+  emission; named: `test_boxed_file_printf` line 16 `f.printf("%d %s %.1f\n", *a)`,
+  `test_issue_3208` line 4 `words.push(*values.map { _1 })`). These are splats of
+  a COMPUTED array into a call, which n720's array-LITERAL splat work
+  (`sp_splat_list`: Array -> itself, Nil -> nothing, other -> itself) did not
+  reach: it rewrote literal positions only. Ruby expands the elements as separate
+  arguments, so a Crystal callee that is itself variadic (`IO#printf`,
+  `Array#push`, `Array#unshift`, `Array#insert`, `Hash#merge`) takes `*expr`
+  directly -- check per callee whether the emitted signature is splat-capable, and
+  keep a named refusal where it is not (a fixed-arity callee, or a boxed carrier
+  whose parameter list is synthesized). The runner-up, same shape family and
+  nearly the same size, is the 14 programs whose only obstacle is the bare
+  `LocalVariableWriteNode` -- a binding in EXPRESSION position that n489's
+  parenthesised-binding rung did not claim: `test_float_range_index_order:18`
+  `p a.values_at(k, (say(0.5)..(k = 3.5)), k)` (a binding nested in a Range
+  literal inside a call argument) and `test_argf_line_with_nul:3`
+  `while (l = ARGF.gets)` (a loop-condition binding, which Ruby idiomatically
+  tests for nil; Crystal accepts `while (l = …)`).
+  The frontier was re-surveyed on this HEAD (`scripts/crystal_obstacle_survey.sh`:
+  6,799 refused, 2,149 sole-obstacle). The largest sole bucket -- 484 "method 'X'
+  is not in the Crystal subset" -- is NOT one rung: breaking those 344
+  sole-subset programs down by the real method name gives `proc` 39, `method` 39,
+  `Complex` 25, `class` 23, `ffi_func` 15, `define_method` 10, `lambda` 8 -- about
+  half of them are the parked Proc/Method/Complex/class-VALUE models. Do not chase
+  that bucket; the parked list is unchanged (boxed-container and boxed-value
+  dispatch, the emitted-union MEMBER list, class-value / virtual dispatch, the
+  step/enumerator VALUE model, immutable-String mutation, exception-catch spelling,
+  `method(:m)`, Complex, `RUBY_VERSION` literals as oracle drift, the exact
+  Int-vs-Float compare family). The FULL backstop is due by 2026-11-28 (last full
   `20261121-030624`).
-
-  Status of THIS handoff: the n80 turn landed NO emitter change. HEAD is n79 and
-  the gate is green on it (build, refusal, manifest 2,363 emitted / 6,796 refused,
-  inventory 27 rows, ledger agree=131 refuse=17 diverge=0).
-  **CHOSEN ITEM for the next turn: `Range#overlap?(other)`** -- 4 sole-obstacle
-  programs (`test_range_overlap_array_flatten_depth`, `test_int_float_exact_compare`,
-  `test_range_overlap_empty_boxed`, `test_string_range_overlap_bsearch`), refused
-  today at `src/codegen_crystal.c` ("Crystal 1.21 has no Range overlap predicate").
-  n80 MEASURED this rung and lost it before commit (the environment note in
-  `.agent-loop/BLOCKERS.md`, plus `experiments/2026-11-24-proc-polyparam-discrimination.md`):
-  a `cr_range_overlap` helper inserted just before `cr_emit_call_special` gives
-  Ruby's rule -- read off range.c's `range_overlapping_p` and probed -- both
-  endpoint tests ANDed with the `first == last` case gated on either side excluding
-  its endpoint; the receiver and BOTH bounds evaluated before any compare; `false`
-  for statically incomparable kinds (`(1..5).overlap?("a".."c")`); `TypeError:
-  wrong argument type Integer (expected Range)` for a non-Range argument; `true`
-  for two empty ranges and for beginless/endless pairs; `false` for an empty range
-  against a non-empty one. Measured then: `test_range_overlap_array_flatten_depth`
-  BUILDFAIL->PASS byte-identical to CRuby, manifest delta exactly those 4 programs,
-  no new DIFF, no exposure once the `bsearch` arm was narrowed away (`test_range_bsearch`
-  was an exposure before that). RE-DERIVE it against THIS snapshot's API: `nt_int`
-  takes FOUR args (`nt_int(nt, n, "excluded", 0)`), the mutable String kind is
-  `TY_STRBUF` (this file has no `Sp_Str_Lit` / `Sp_Strbuf`), and it has no
-  `cr_lit_bool`, `cr_lit_int_exact`, `cr_node_is_str_kind`, `cr_call_involves_recv`
-  or `sp_cmp_any` -- so spell the compare operands through `cr_map_type` plus
-  literals, or land the runtime comparator first. `test_int_float_exact_compare`
-  additionally wants `(2.5..7.0).include?(3.5)` and the parked class-value
-  `is_a?(Float)`; `test_range_overlap_empty_boxed` and
-  `test_string_range_overlap_bsearch` want a boxed receiver and `bsearch`'s
-  TypeErrors, so expect them to move to their next seam, not to PASS.
-  The proc `polyparam` bucket the previous handoff named is now MEASURED and
-  PARKED: the cause is (a), boxed `.call` arguments -- 130 of 163 sites with an
-  argument pass `poly_array` / `poly` / `poly_poly_hash` / `proc` / `nil` / `io` /
-  `range`, and 241 of 352 sites have NO `.call` argument at all (`&pr`, the parked
-  Proc VALUE model). `CR_POLY_LOCALS` is 0, so a `Proc(SpValue)` spelling needs the
-  boxed-body dispatch: the same wall as n78's five exposures. Do not re-attempt it
-  alone. The poly/unknown-IVAR bucket measured the same way (171 sole programs:
-  206 `poly` with unsafe reads, 121 `poly_array`, 51 `poly_poly_hash`, 21
-  `int_array_array`), and 47 of the 171 are refused ONLY by a poly-element
-  container -- also the parked boxed-container model.
-  NAMED ALTERNATIVES, in cost order.
-  1. `pr.class` on a Proc (Ruby's `Proc` name) and `pr.source_location`: one arm
-     each IF the value already exists -- both need the literal's bound value, so
-     they follow, not lead.
-  2. `proc { |*a| }` / `|a, k: 1|` / `&proc { }` (26 kw + 18 rest + 16 opt
-     programs at n79's census): parameter-model rungs, they want the parked
-     keyword/rest machinery.
-  3. The rest of the `<<` bucket is a LONG TAIL of one-program shapes (40
-     sole-obstacle at n74's census, list regenerable), grouped by what each needs:
-     a Struct-member or boxed reader whose answer is appended to; a copy/handle
-     bound into a container and appended there; a conditional/logical expression
-     selecting the handle; and a chain rooted at a VALUE (`X.dup << "y"`).
-  CAUTION on every census number: the WHYS logs must be generated from the REPO
-  ROOT (corpus paths are relative -- logs written elsewhere hold only `No such
-  file`), and `sole.tsv` keys on the FIRST obstacle, so a program listed under one
-  construct may hide a second, unrelated seam. n79 learned this twice: the
-  11-program candidate list its census produced yielded 1 program, and the manifest
-  delta -- the ground truth for what an emitter change touches -- named 4, three of
-  which the sole-obstacle list had filed under other constructs.
-  MEASURED AND BLOCKED, do NOT re-attempt alone:
-  - **The `proc` bucket's `polyparam` gate is a 2-program rung, not a 53-program
-    one** (iteration 34): the call-site type union is LANDED, and the rest of the
-    53 `polyparam` rows each ALSO hit `jump` / `nobinding` / `paramshape` /
-    `use_escape`.  The handle gate is load-bearing -- with it dropped,
-    `test_poly_receiver_cmethod_arity_unbound` and
-    `test_string_handle_nil_local_tap` EMIT and both BUILDFAIL at `s.<<("!")` on
-    an immutable String (the parked mutation model), so never relax
-    `cr_proc_arg_hands_handle` to buy them.  n79 RE-MEASURED the stage (the trace in `experiments/2026-11-24-proc-inline-call-literal.md`): it is 326 sites in 181 programs, and the only shape that pays without a second seam is the literal CALLED WHERE IT STANDS (phase n79, 4 PASS); the rest fail at an unmappable parameter TYPE -- the parked boxed-argument dispatch -- or at `jump` / `nobinding` / `paramshape` / `use_escape`.  `jump` (24: a `proc` body with a
-    non-local `return`, or a `break`/`next` whose target is the defining method)
-    stays parked: Crystal's `Proc#call` cannot spell Ruby's non-local return.
-  - **The container `freeze` / `frozen?` rung** (iteration 33, above): its 20
-    programs are `concat` / `[]=` / `merge!` / `flatten` / `rassoc` programs, not
-    freeze programs.  Do not re-run the naive admission -- it is what produces the
-    3 DIFFs.  Unblock in the BLOCKERS order: first extend
-    `cr_container_mutator_name` over Ruby's in-place Array/Hash methods (a
-    covered-but-unnamed one, e.g. `flatten!`, is lowered to a rebinding and
-    mutates a frozen container SILENTLY), then answer every frozen-check raise
-    with `can't modify frozen <Class>: <inspect>`, then relax vetoes per program
-    at 0 new DIFF.  Also owed there: `cr_scan_container_freeze` walks STATEMENTS,
-    so a freeze in EXPRESSION position is never recorded.
-  - **`alias_method` / method versions** (measured 2026-11-23): the C backend
-    supports it and Crystal refuses, but the emitter has no method VERSIONS -- a
-    reopened `def get` prints `2,2` where Ruby prints `1,2`.  It waits on the
-    same hoisting/class-value rung as `test_case_when_matcher_any_subject`.
-  - **Any `RUBY_VERSION` / `RUBY_ENGINE_VERSION` literal**: the prelude omits them
-    deliberately; the pinned `.expected` says `4.0.7`, this host's ruby says
-    `4.0.9` -- every spelling is an oracle-drift DIFF (`test_ruby_version_value`).
-  - **n59's splat row.** `test_splat_gsub_runtime_length` is NOT finished by the
-    `Regex | String` splat overload: behind it sit two bare blockless `gsub!(*args(1))`
-    calls, whose CRuby answer is `#<Enumerator: "abcb":gsub!(/b/)>` + the in-place
-    mutation -- the parked step/enumerator VALUE model again (the same wall as
-    n59's SpStr comparison rung and its `#<Enumerator: "aa".."ad":step(3)>`
-    labels). The SpStr comparison rung waits there too: four comparisons are not
-    enough (Crystal's `Range::Step` walks `succ`, `SpStr` has only `succ!`) and
-    with all five hand-patched the target builds and diverges only on those
-    inspect labels.
-  - **Exception-catch spelling: SIXTH measurement 2026-11-23, same wall** (the
-    2026-11-23 BLOCKERS row): do NOT re-measure any catch spelling -- carrier-only,
-    declared-class union, or stand-in union -- before the raise model lands. The
-    n78 census sizes it now: `NoMethodError` 93 + `TypeError` 46 + `NameError` 20 +
-    `RangeError` 9 + `StandardError` 9 sole-obstacle, and the comment at
-    `cr_exc_declared_class` records why (42 of 201 sole programs turned into wrong
-    answers for 17 gains).
-  - **`Hash#key?` on a boxed value (10 sole): already measured, do not re-widen.**
-    The refusal comment records the experiment: the wide arm is 1 PASS against 8
-    programs that crash at the parked out-of-range index read (all eight are
-    `seen.key?(x)` under an `each_with_index`). It lands WITH that read, not before.
-  - **The n78 buckets killed by probe (do not re-probe):** `for ... in` (9 --
-    Crystal rejects `for` ... `in` outright and Ruby's loop variable escapes the
-    body, so the desugar wants a typed outer local), `retry` (11),
-    `Enumerator.new` (15 -- `undefined constant Enumerator`), `.lazy` (14),
-    `alias` (9), Thread/Fiber (49 across three messages), the backtick (9), and
-    `Kernel#proc`'s 38 as a *bucket* (it is a grab-bag of gate gaps -- take one
-    shape, see the chosen item).
-  - **The conditional-tail mutable-String handle (n78's assigned item): disproved as
-    one rung**, reason in the top block; it needs `cr_tail_owned_str` over every arm
-    or a MAY-marking that `cr_value_is_spstr` cannot express.
-  - **The gap READ half on a plain local, and any carrier widening from a USE
-    site: iteration 31's measurement, same wall** -- the pad WRITE is only
-    faithful together with nil-tolerant reads and Ruby's answer at them, and the
-    empty/pinned literal and container-element shapes cannot widen at all.
-
-  AND from the 89 BUILDFAILs that survive at HEAD (re-survey after each rung:
-  `bash scripts/crystal_buildfail_survey.sh <run-dir>` -- they are all SINGLETONS,
-  so the unit of work stays a rung that moves a family): the `sp_box` "cannot box"
-  group and the `'m'/'a' for SpValue` sites (the parked `sp_box_send` dispatch),
-  the numeric-operator family (`enumerable.cr:1865`, `range.cr:280/283/530`,
-  `steppable.cr:76`, `number.cr:233` -- measured to fail INSIDE the Crystal
-  stdlib), and the `Hash(...)#[]=` key/value-kind and `Array(SpValue)`-store tail
-  (each needs the boxed-container or mutable-String VALUE model).
-
-  PARKED rungs, do NOT re-attempt without the named unblock: the boxed container
-  model, the emitted-union member list, class-value / virtual dispatch,
-  `Hash#flatten(-1)`, `Hash#update` block, `method(:m)`, Complex,
-  `test_ruby_version_value`, `&local`/proc value, rescue-catch spelling, the
-  step/enumerator VALUE model, `test_float_range_index_boxed`,
-  `test_int_step_blockless_enumerator`, `test_nilclass_bool_ops_conversions`,
-  `test_fallback_block_gets_the_missing_key` (immutable-String mutation),
-  `test_splat_gsub_runtime_length` (blockless `gsub!` VALUE + mutation),
-  `test_hoisted_arg_keeps_nil` (needs the callee-parameter widening to
-  `Int64?` and arithmetic-on-nil's `NoMethodError`, not this item's array arm).
-
-  Gap/pin canaries that must stay green:
-  `test/user_eq_on_nil_slot`, `test/or_default_never_nil`,
-  `test/nil_narrowing_flag_window`, `test/iter_bound_evaluated_once`,
-  `test/array_pad_through_sequence_receiver`,
-  `test/hoisted_store_clears_nil_bit`, `test/nested_while_shared_header`,
-  `test/array_nil_bit_after_shift_and_backtrack`,
-  `test/array_literal_range_past_end`, plus the two iteration-31 additions
-  `test/empty_array_index_store_object` and `test/int_array_array` (a widened
-  literal must never be emitted for an empty literal, a pinned literal, or a
-  container element type), and iteration 33's frozen-model canaries
-  `test/array_literal_freeze`, `test/issue_2018`,
-  `test/string_concat_value_snapshot`, `test/iter_elem_handed_to_appender`.
-  String-handle canaries too: `test/string_index_write_boxed`,
-  `test/handle_shape_r11_poly_mutate_alloc_arg`, `test/setbyte_handle_in_place`,
-  `test/embedded_nul_promoted_handle`, `test/string_enum_arg_forms`.
-  n61's constant-claim canaries: `test/const_builtin_mixin_presence` (`PI`
-  through `include Math`) and `test/flock_nonblock_held` (`SystemCallError`) --
-  both PASS, and both would turn DIFF the moment the never-claim list narrows.
-  Canaries to keep: n61's constant-claim canaries `test/const_builtin_mixin_presence`
-  (`PI` through `include Math`) and `test/flock_nonblock_held` (`SystemCallError`)
-  -- both PASS, both would turn DIFF the moment the never-claim list narrows.
-  n78's crash canary: `test/proc_call_wide_args` declares a **70-parameter block**
-  (far past Ruby's own `_9` numbered-parameter cap). It is REFUSED by the proc
-  gate and MUST stay a clean refusal -- the first numbered-parameter draft read
-  its names into a nine-slot stack array and this program made the compiler
-  SEGFAULT. Any per-parameter table in the emitter must be sized from the block's
-  own arity. Sweep after an emitter change with a signal check, not just a
-  manifest diff: `xargs -P 16 -I{} bash -c 'bin/spinel --target crystal "$1" -S
-  >/dev/null 2>/tmp/e || { rc=$?; [ $rc -gt 128 ] && echo "SIGNAL $rc $1"; }' _ {}`
-  over the corpus list.

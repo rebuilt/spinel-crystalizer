@@ -637,6 +637,10 @@ typedef struct {
                            kind) or on a poly receiver went through
                            sp_covers_any (Ruby's endpoint walk and its false
                            for an incomparable value). */
+  int uses_range_overlap; /* Range#overlap? was emitted: Crystal's Range has no
+                             overlap predicate, so the call goes through the
+                             Ruby-faithful sp_range_overlap (its comparisons are
+                             sp_cmp_may, from the cover? prelude). */
   int uses_includes_any; /* Range#include?/#member? on a non-String range with
                             an argument Crystal's includes? cannot type (and
                             Range#=== with such an operand) went through
@@ -38631,12 +38635,31 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, "nil");
     return 1;
   }
-  if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
-      (srt == TY_RANGE || srt == TY_STR_RANGE || srt == TY_FLOAT_RANGE) &&
-      sp_streq(name, "overlap?")) {
-    cr_mark_unsupported(g, id,
-      "Range#overlap? (Crystal 1.21 has no Range overlap predicate)");
-    buf_puts(b, "nil");
+  /* Ruby's Range#overlap? answers whether the two Ranges share a point. The
+     shared interval's left end is the LATER begin, and the Ranges overlap
+     exactly when that point lies in both: each Range must reach it, and the
+     one whose own end equals it only reaches it when it does not exclude its
+     end. An empty Range (begin past end, or equal to an excluded end) overlaps
+     nothing, a nil begin is -infinity and a nil end +infinity (so two Ranges
+     open on the left always share a point), and a comparison that answers nil
+     — two kinds that do not compare — is Ruby's false. Crystal's Range has no
+     overlap predicate at all, so the call goes through sp_range_overlap, whose
+     untyped parameters also carry a receiver or argument the emitter sees only
+     as a union. A program method of the name keeps its own dispatch, and a
+     receiver of another kind (a String, an Array) keeps the refusal. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "overlap?") &&
+      !cr_any_method_named(g, name) &&
+      (srt == TY_RANGE || srt == TY_STR_RANGE || srt == TY_FLOAT_RANGE ||
+       srt == TY_POLY || srt == TY_UNKNOWN)) {
+    g->uses_range_overlap = 1;
+    g->uses_cover_any = 1;   /* sp_cmp_may lives in that prelude block */
+    g->uses_cmp_any = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_range_overlap(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
     return 1;
   }
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
@@ -58725,6 +58748,64 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "                            (r.nil? ? \"nil\" : \"an instance of \" + sp_ruby_class_name(r)))\n"
     "  end\n"
     "end\n\n");
+
+  /* Ruby's Range#overlap? (see the call-site arm). The rule was probed against
+     CRuby over every begin/end/exclusion pair drawn from nil, Integer, Float
+     and String (3,136 pairs, no disagreement). The bounds are read before any
+     comparison, as Ruby reads them; a comparison that answers nil (or raises)
+     is Ruby's false. sp_cmp_may comes from the cover? prelude, which the
+     call-site arm sets with this one. */
+  if (g.uses_range_overlap) {
+    if (comp_class_index(g.c, "TypeError") < 0)
+      buf_puts(&b, "class TypeError < Exception\nend\n\n");
+    buf_puts(&b,
+    "def sp_ov_empty(b, e, excl : Bool) : Bool\n"
+    "  return false if b.nil? || e.nil?\n"
+    "  c = sp_cmp_may(b, e)\n"
+    "  return false if c.nil?\n"
+    "  c > 0 || (c == 0 && excl)\n"
+    "end\n\n"
+    "def sp_ov_reaches(lo, e, excl : Bool) : Bool\n"
+    "  return true if e.nil?\n"
+    "  c = sp_cmp_may(lo, e)\n"
+    "  return false if c.nil?\n"
+    "  return !excl if c == 0\n"
+    "  c < 0\n"
+    "end\n\n"
+    "def sp_ov_from(lo, e1, x1 : Bool, e2, x2 : Bool) : Bool\n"
+    "  sp_ov_reaches(lo, e1, x1) && sp_ov_reaches(lo, e2, x2)\n"
+    "end\n\n"
+    "def sp_range_overlap(r, o) : Bool\n"
+    "  unless r.is_a?(Range)\n"
+    "    raise NoMethodError.new(\"undefined method 'overlap?' for \" +\n"
+    "                            (r.nil? ? \"nil\" : \"an instance of \" +\n"
+    "                             sp_ruby_class_name(r)))\n"
+    "  end\n"
+    "  unless o.is_a?(Range)\n"
+    "    raise TypeError.new(\"wrong argument type \" +\n"
+    "                        sp_ruby_class_name(o) + \" (expected Range)\")\n"
+    "  end\n"
+    "  b1 = r.begin\n"
+    "  e1 = r.end\n"
+    "  x1 = r.excludes_end?\n"
+    "  b2 = o.begin\n"
+    "  e2 = o.end\n"
+    "  x2 = o.excludes_end?\n"
+    "  return false if sp_ov_empty(b1, e1, x1) || sp_ov_empty(b2, e2, x2)\n"
+    "  if b1.nil? && b2.nil?\n"
+    "    # Both beginless: Ruby still compares the ends, and an incomparable\n"
+    "    # compare answers false rather than raising (probed: a beginless\n"
+    "    # numeric vs a beginless String range is false).\n"
+    "    return false if !e1.nil? && !e2.nil? && sp_cmp_may(e1, e2).nil?\n"
+    "    return true\n"
+    "  end\n"
+    "  return sp_ov_from(b2, e1, x1, e2, x2) if b1.nil?\n"
+    "  return sp_ov_from(b1, e1, x1, e2, x2) if b2.nil?\n"
+    "  c = sp_cmp_may(b1, b2)\n"
+    "  return false if c.nil?\n"
+    "  sp_ov_from(c >= 0 ? b1 : b2, e1, x1, e2, x2)\n"
+    "end\n\n");
+  }
 
   if (g.uses_includes_any) buf_puts(&b,
     /* Ruby's Range#include?/#member? on a NON-String range is the VALUE test

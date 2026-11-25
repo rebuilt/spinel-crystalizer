@@ -29018,3 +29018,63 @@ inventory 27 rows, manifest ok for 9,159); HEAD reads **2,242 PASS / DIFF 30 /
 EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,796** for the next run to confirm.
 `.agent-loop/experiments/2026-11-24-proc-inline-call-literal.md` holds the
 census, the rejected shapes and the per-program measurement.
+
+### Phase n81 (iteration 48, 2026-11-24): `Range#overlap?` is the later BEGIN; two beginless ranges still compare their ends (+1 PASS)
+
+Four programs named `Range#overlap?` as their only obstacle. n80 had measured a
+rule taken from range.c's `range_overlapping_p` — "both endpoint tests ANDed,
+the `first == last` case gated on either side excluding its endpoint" — and lost
+it before commit. That rule is wrong, and a probe says so: an endpoint inside the
+other range is neither necessary (`(0..5).overlap?(-3..10)` is true, no endpoint
+of either lies in the other) nor a sufficient pair (`(1..5).overlap?(4..9)` is
+true for the AND, but the AND shape also answers true where CRuby says false once
+exclusivity enters). CRuby takes the **later begin** and asks each range whether it
+reaches it. `/tmp/opencode/n49/formula5.rb` scored the AND shape at 200 mismatches
+in 3,136 pairs; the later-begin rule scored 0.
+
+The rule needed one more correction, and the widened grid found it. Treating a nil
+begin as -∞ and therefore "inside every range" is right for the begin max but wrong
+overall: `(..1).overlap?(.."a")`, `(0..5).overlap?(.."a")` and
+`("a".."z").overlap?(..1)` are all FALSE, so the **ends** are still compared when
+both begins are nil, and an incomparable compare answers `false` rather than
+raising — a property Ruby 4.0 can lean on because `Range.new(0, "a")` itself raises
+`bad value for range`, so an in-range incomparable pair never exists.
+`/tmp/opencode/n49/formula8.rb` mirrors the emitted helper line for line and scores
+**0 mismatches over 52,488 constructed pairs**: both ranges non-empty; both begins
+nil means "the ends are not incomparable"; otherwise `lo = max(begin)` (incomparable
+⇒ false, nil losing to any value un-compared) and `lo` must be reached by each end,
+where reaching is true for a nil end, false for an incomparable compare, `!excl`
+when `lo` equals the end, else `lo < end`. A live bug fell out of measurement rather
+than reading: the first `sp_ov_reaches` folded the equality into
+`c < 0 || !excl`, which reached a point ABOVE an inclusive end —
+`test_range_overlap_empty_boxed` printed 2 of 19 lines wrong until the equality
+became its own arm.
+
+The answer needs CRuby's `<=>` across kinds, so it is runtime, not a fold:
+`sp_range_overlap` with `sp_ov_empty` / `sp_ov_reaches` / `sp_ov_from` in the gated
+prelude, reusing `sp_cmp_may` from the `uses_cover_any` block as `sp_covers_any`
+does. The arm claims one-argument `overlap?` on `Range` / String-range / Float-range
+/ poly / unknown receivers and stands down when the program defines `overlap?`
+itself; a non-Range argument raises Ruby's `TypeError: wrong argument type Integer
+(expected Range)` (so `class TypeError` joins the block when the program has not
+declared it) and a non-Range receiver Ruby's `NoMethodError`.
+
+`test_range_overlap_empty_boxed` goes REFUSED→PASS, byte-identical. The other three
+move to their own next seam: `test_range_overlap_array_flatten_depth` stops at
+`Array#flatten(1)` (Crystal's `flatten` takes no depth), `test_string_range_overlap_bsearch`
+inside `range/bsearch.cr` (`from + ((to - from) >> 1)` will not compile for a String
+range), and `test_int_float_exact_compare` now BUILDS and diverges from its first
+line on the parked exact Integer-vs-Float compare family — `9007199254740993 ==
+9007199254740992.0` is false in CRuby and true once the Int64 becomes a double — so
+its inventory row (`float-math`, structural) is owed at the next adoption: the
+inventory script fails on a row whose program is not yet DIFF in the newest ledger.
+The stale `expect_refuse "Range#overlap?"` pin is gone and the rule is pinned as
+`expect_agree range_overlap` (meeting ends inclusive/exclusive, beginless and
+endless pairs, the empty range, a Float and a String range). Manifest delta is
+exactly those four programs; a 27-program run of the delta plus the nil/String
+canaries shows no regression (`test_srange_step_inspect`'s DIFF is pre-existing —
+its emitted `.cr` is not in the delta). Gate green (agree=132 refuse=17 diverge=0,
+inventory 27 rows, manifest ok for 9,159); HEAD reads **2,243 PASS / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 91 / REFUSED 6,792** for the next run to confirm.
+`.agent-loop/experiments/2026-11-24-range-overlap.md` holds the probes, the two
+disproved models and the per-program measurement.
