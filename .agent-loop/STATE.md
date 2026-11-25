@@ -6,6 +6,40 @@ claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-
 
 claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-202359
 
+Last updated: 2026-11-24 (**iteration 53 -- phase n84, a parenthesised binding in
+a CONTROL PREDICATE, and an anchored regexp literal's dotall turned back off:
++6 PASS, 0 exposures, 0 regressions; gate green agree=132 refuse=17 diverge=0,
+manifest ok for 9,159 at 2,379 emitted / 6,780 refused, inventory 32 rows.** The
+census that chose the item re-emitted the whole corpus with
+`SPINEL_CRYSTAL_WHYS=1` and aggregated each program's DISTINCT reason set: 2,143
+programs have exactly ONE obstacle, 10 of them `LocalVariableWriteNode` -- and
+iteration 51's table of those ten named programs that DO NOT EXIST (the same
+holds for nine of iteration 49's leftover-splat names). Four real ones bind
+inside `if (m = line.match(re))`, one in a ternary, and one more in an `if` whose
+binding also clears a second `<<` refusal, because the value-position arm
+registers the local and the append that follows then sees a mutable String. All
+six were refused by the value-position arm's SHAPE GATE alone, not by the parked
+nil-extension model, so `IfNode` is admitted there (`if`/`elsif`/ternary; `unless`
+is `UnlessNode` and stays refused, unmeasured). Measured with the gate ALONE those
+six were 2 PASS / 3 DIFF / 1 EXITDIFF, and the three DIFFs were one line each:
+`/^(\w+) (.+)$/m` captured `"Times\n"` where Ruby captures `"Times"`, because
+phase n609's appended Crystal `m` -- needed for the LINE anchors PCRE2 leaves off
+-- is Ruby's `/m`, i.e. DOTALL as well (probed: `"a\nb".match(/^b/).nil?` is false
+in Ruby, true in Crystal). An anchored literal Ruby did not give `/m` now emits
+`/(?-s)<pat>/m` -- MULTILINE on, dotall off -- probed against CRuby over the
+anchored battery (`$`, `^`, `//`, `/b*/`, `/\b/`, `scan(/^\w/)`,
+`scan(/^(\w+) (\d+)$/)`). Manifest delta is 16 rows: 6 new emissions plus 9 hash
+changes, every one an emitted program with an anchored literal; all 15 changed
+programs ran through the corpus harness and ALL 15 PASS, the 9 baselined PASSes
+holding, so HEAD reads **2,253 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 /
+REFUSED 6,780** with no new DIFF and no exposure. The two sibling shapes were
+measured and left named: `(v = @cells[addr]) && v / 2.0` builds but truncates at
+the boxed if arm (`test_if_arm_boxes_nullable_number`), and
+`while (l = ARGF.gets)` emits `while ((l = ARGF.gets().not_nil!))` and dies on the
+assertion (`test_argf_line_with_nul`) -- the nil-use model, not the binding.
+Census, probes and the wrong-names finding:
+`.agent-loop/experiments/2026-11-24-predicate-binding-and-anchor-dotall.md`.)
+
 Last updated: 2026-11-24 (**iteration 52 -- ADOPTION of corpus run
 `20261124-202359`, no emitter change.** The loop-owned delta (prev
 `20261124-052001`, 42 programs re-measured, 9,117 reused, Crystal 1.19.1 /
@@ -5407,7 +5441,74 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-**Item: the ten leftover `LocalVariableWriteNode` programs, then `SplatNode` 14.**
+**Item: `SplatNode` 14 -- census first, then the rung with the most names behind
+it.** HEAD is **2,253 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,780**
+(phase n84 landed after the measured ledger `20261124-202359`, so one emitter
+commit sits on it; the ledger still passes `crystal_status.sh --check`, and a
+fresh delta is owed at ten).
+
+**Census first, always.** Iterations 49 and 51 both recorded leftover tables whose
+program names DO NOT EXIST (nine of n82's fourteen, ten of n83's fourteen), so a
+handoff table is a hypothesis. The authoritative census is:
+`SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal <prog> -S` over the corpus list,
+aggregate the DISTINCT `spinel-crystal-why:` set per program, and keep the ones of
+one reason (2,143 today). Pass the log files to `awk` DIRECTLY -- `cat logs/*.log |
+awk` is one stream and `FNR==1` fires once, which silently reports zero.
+
+The real 14 sole-`SplatNode` programs, grouped by what n82's splice left refused:
+
+* **variadic builtin / class-method callee** (4): `splat_slice_keys`
+  (`h.slice(*[:a, :b])`, `*ATTRS`, `*x`, `:a, *[:b]` -- its header says the
+  ANALYZER's fixed-arity table rewrites a non-literal splat to `keys[0]` and drops
+  the rest, so read `expand_static_splat_args` before the emitter),
+  `boxed_file_printf` (`f.printf("%d %s\n", *a)`), `file_join_splat_unknown_length`
+  (`File.join(*parts)`, runtime length), `hash_merge_except_splat` (a keyword-hash
+  element, n82's item 2).
+* **`when *list`** (2): `case_splat_when_case_eq`, `case_when_splat_boxed_subject`
+  -- one lowering rule: an empty list never matches, each element `===`-es the
+  subject, and a boxed subject must keep each element's own `===` (n82's item 4).
+* **a computed splat source into a variadic container method** (3): `issue_3208`
+  (`words.push(*values.map { _1 })` -- for `push` Ruby's answer IS `concat`, the
+  cheapest rule here), `cls_fact_splat_arguments` (`push`/`unshift`/`concat`/
+  `update`/`merge!` over a parameter), `recv_method_splat` (`o.add3(*nums)` -- the
+  user-method arity route with an object receiver).
+* **constructor / class value / block parameter callee** (4):
+  `boxed_reader_named_like_time_method` (`Track.new(*[3])`: n82's item 1, a
+  `new`-specific arity lookup off `initialize`), `class_value_yielding_cmethod_splat`
+  (`klass.pick(*args)`, beside a BLOCK), `inline_yield_splat_operand_inline`
+  (`blk(*pairs(3) { })` -- a call on a block parameter), `instance_exec_direct_splat`
+  (`b.instance_exec(*args) { |a, c| ... }`).
+* `string_splat_global_toplevel` (`app(*[$g])`) is the one leftover of n82's
+  top-level-`def` list that is real: `cr_callee_scope_of_node` does not resolve a
+  bare top-level method, and that resolution (not the splat) is its blocker.
+
+Do NOT re-do what n82 measured and rejected; see
+`.agent-loop/experiments/2026-11-24-call-arg-splat.md`.
+
+**Also open, do not start blind**: the four `LocalVariableWriteNode` leftovers n84
+left named -- `argf_line_with_nul` (a predicate binding's read must be nil-tolerant:
+`while ((l = ARGF.gets().not_nil!))` asserts) and `if_arm_boxes_nullable_number`
+(`&&`-operand binding + the boxed if arm), `cached_element_literal_eq` (the
+UNparenthesised multi-target `n1 = n2 = n3 = n4 = 0` beside the gap model),
+`float_range_index_order` (a binding inside a Range endpoint).
+
+**Then, in the survey's order** (today's `only` counts): a positional keyword-hash
+51, keyword/rest parameters 38, a yielding method beside a poly-receiver call 36,
+a multi-assign with a non-local target 29, `Hash.new(default)` in value position
+25. Do NOT chase method-name subset 484 (the parked Proc/Method/Complex/class-VALUE
+models), the exception-catch classes 94+47+20, poly/unknown ivars 171, pattern
+matching 79 or lambda/proc 79.
+
+**Full-run backstop**: the newest `kind=full` run is `20261121-030624` (90h old at
+this writing), so the 168-hour contract is due 2026-11-28; delta runs remain
+admissible until then, and a fresh delta is owed again at ten emitter commits.
+
+The parked families are unchanged: the boxed-container `[]=`/`dig` stores and the
+boxed-value dispatch, the emitted-union MEMBER list, class-value / virtual
+dispatch, the step/enumerator VALUE model (carrying the two `enumerator-value`
+inventory rows), immutable-String mutation, exception-catch spelling,
+`method(:m)`, Complex, `RUBY_VERSION` literals as oracle drift, and the exact
+Int-vs-Float compare family (`test_int_float_exact_compare`).
 The adoption has landed: the ledger is measured at HEAD (`20261124-202359`,
 `kind=delta`, head = this commit), the claim line is advanced, the inventory
 closes at 32 rows (0 fixable -- M2 stays closed with

@@ -29218,3 +29218,53 @@ the per-program phase attribution and the five measured causes:
 `.agent-loop/experiments/2026-11-24-adoption-20261124-202359.md`. Gate green
 (agree=132 refuse=17 diverge=0, manifest ok for 9,159 at 2,373 emitted / 6,786
 refused); HEAD equals the adopted run.
+
+### Phase n84 (iteration 53, 2026-11-24): a parenthesised binding in a control predicate, and an anchored pattern's dotall off (+6 PASS)
+
+Ten programs name `LocalVariableWriteNode` as their sole obstacle (census: the
+whole corpus re-emitted with `SPINEL_CRYSTAL_WHYS=1` and aggregated per program
+by its DISTINCT reason set — 2,143 programs have exactly one obstacle). Four of
+them bind inside an `if` condition, one in a ternary, and one (`
+test_array_new_block_strbuf_local`) in an `if` whose binding also clears a
+second `<<` refusal: the value-position arm registers the local, so the mutable
+String it binds is known to the append that follows.
+
+The arm already emitted `(name = value)`; its gate simply had not been shown a
+predicate. Crystal reads `if ((m = s.match(re)))` as Ruby does — the assignment
+is an expression, and the local it declares is in scope in the body and after —
+probed with `(c = nil) ? 1 : 2` → `2` and `(d = 3) ? d : 0` → `3`. `IfNode` is
+therefore admitted (it covers `if`, `elsif` and the ternary; `unless` is
+`UnlessNode` and stays refused, unmeasured). Two sibling shapes were measured
+and left named: `(v = @cells[addr]) && v / 2.0` builds but truncates its output
+at the boxed if arm (`test_if_arm_boxes_nullable_number`), and
+`while (l = ARGF.gets)` emits `while ((l = ARGF.gets().not_nil!))` and dies on
+the NilAssertionError (`test_argf_line_with_nul`) — the nil-use analysis has not
+learned that a predicate binding's read may be nil.
+
+With the gate alone the six programs measured **2 PASS / 3 DIFF / 1 EXITDIFF**,
+and the three DIFFs were one line each: `/^(\w+) (.+)$/m` captured `"Times\n"`
+where Ruby captures `"Times"`. Phase n609 appends Crystal's `m` because PCRE2's
+`^`/`$` are STRING anchors, and its comment claimed that flag "touches only
+those two" — true of PCRE2, false of Crystal, whose flag letters are Ruby's, so
+`/m` is DOTALL as well as MULTILINE. Ruby's answer needs MULTILINE on and DOTALL
+off:
+
+    "FontName Times\n".match(/^(\w+) (.+)$/)[2]   # ruby: "Times"   crystal: "Times\n"
+    "a\nb".match(/^b/).nil?                       # ruby: false     crystal: true
+
+An embedded setting turns the dotall back off, so an anchored literal that Ruby
+did not give `/m` emits `/(?-s)<pattern>/m` (`(?-s)` at the START, where the
+`/m` has already set both bits). Probed against CRuby over the anchored battery
+— `^`/`$` anchors, `gsub(/$/)`, `gsub(/^/)`, `//`, `/b*/`, `/\b/`, `scan(/^\w/)`,
+`scan(/^(\w+) (\d+)$/)` — every answer matches.
+
+Manifest delta: 16 rows — 6 new emissions and 9 hash changes, every one an
+emitted program with an anchored literal (`case_when_regex`,
+`crystal_regex_literal`, `issue_2896`, `regex_const_freeze`,
+`regexp_alternation_priority`, `regexp_non_ascii_first_byte`,
+`regexp_pike_capture_and_bol`, `regexp_threeq`, `string_bang_sub_nil_contract`).
+All 15 programs ran through the corpus harness: **15 PASS** — the 9 baselined
+PASSes hold, the 6 refusals become PASS — so HEAD reads **2,253 PASS / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,780** with no new DIFF and no exposure.
+Gate green (agree=132 refuse=17 diverge=0, manifest ok for 9,159 at 2,379
+emitted / 6,780 refused, inventory 32 rows).

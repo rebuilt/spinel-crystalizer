@@ -19975,10 +19975,17 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         return;
       }
       /* Only the shapes measured to translate cleanly: an assignment as a
-         call ARGUMENT, or one directly wrapped in parentheses that is itself
-         the value of an outer assignment. Everything else (a control
-         predicate, a `&&`/`||` operand, a chain) stays the named refusal: those
-         are the shapes whose programs expose unrelated gaps behind this one.
+         call ARGUMENT, or one directly wrapped in parentheses whose wrapper
+         stands as a statement value, a wider assignment's value, a call
+         argument, or a CONTROL PREDICATE (`if (m = s.match(re))`,
+         `(c = cause) ? c.message : nil`): Crystal reads the assignment as the
+         same expression Ruby does, and the local it declares is in scope in the
+         body and after, as Ruby's. A `&&`/`||` operand and a `while`/`until`
+         condition stay the named refusal: measured, each exposes the next seam
+         of its own (`test_if_arm_boxes_nullable_number` truncates its output at
+         the boxed if arm; `test_argf_line_with_nul` builds
+         `while ((l = ARGF.gets().not_nil!))`, where the nil-use analysis has
+         not learned that a predicate binding's read may be nil).
          Arguments are their own node kind in the parser but have no enum here,
          so the walk uses the Prism type strings the fallback diagnostic does. */
       int *par = an_parent_map(g->nt);
@@ -20002,7 +20009,14 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
                 sp_streq(gpt, "LocalVariableWriteNode") ||
                 sp_streq(gpt, "InstanceVariableWriteNode") ||
                 sp_streq(gpt, "GlobalVariableWriteNode") ||
-                sp_streq(gpt, "ArgumentsNode"))
+                sp_streq(gpt, "ArgumentsNode") ||
+                /* A PARENTHESISED binding is Ruby's assigned value in a control
+                   predicate too: `if (m = s.match(re))`, `while (l = ARGF.gets)`,
+                   `(c = cause) ? c.message : nil`. Crystal reads the same
+                   shape -- the assignment is an expression whose value guards
+                   the branch -- and the local it declares is in scope in the
+                   body and after, as Ruby's is. */
+                sp_streq(gpt, "IfNode"))
               shape_ok = 1;
           }
         }
@@ -20140,13 +20154,21 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
     case NK_RegularExpressionNode: {
       const char *pat = nt_str(g->nt, id, "unescaped");
       int flags = nt_int(g->nt, id, "flags", 0);
+      /* Ruby's `^`/`$` are line anchors at every line boundary, and PCRE2 needs
+         the MULTILINE option for that. Crystal spells it `/m` -- but Crystal's
+         flag letters are RUBY's, so `/m` is DOTALL as well: with it, `.` crosses
+         newlines, where Ruby's `.` never does unless the program wrote `/m`.
+         `(?-s)` before the pattern turns dotall back off, so an anchored pattern
+         keeps Ruby's `.` while `^`/`$` stay line anchors. A Ruby `/m` wants both
+         effects, so it takes no prefix. */
+      int dotless = !(flags & 16) && cr_regex_has_line_anchor(pat);
       buf_puts(b, "/");
+      if (dotless) buf_puts(b, "(?-s)");
       cr_emit_regex_pat(b, pat);
       buf_puts(b, "/");
       if (flags & 4)  buf_puts(b, "i");
-      /* Ruby's `^`/`$` are line anchors; PCRE2 needs `m` for that (its `m`
-         touches only those two). Appended only when the pattern uses one, so a
-         literal without anchors keeps its spelling. */
+      /* The MULTILINE the anchors need (see above); a literal with no anchor
+         keeps its spelling. */
       if ((flags & 16) || cr_regex_has_line_anchor(pat)) buf_puts(b, "m");
       if (flags & 8)  buf_puts(b, "x");
       return;
