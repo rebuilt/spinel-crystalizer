@@ -18752,6 +18752,66 @@ static int cr_wi_pair_shape(CrGen *g, int a, int b) {
   return ac == 1 && av && nt_kind(g->nt, av[0]) == NK_IntegerNode;
 }
 
+/* Does any node of this subtree name the local `nm` -- read, written, or bound
+   as a block parameter? A mention means a binding the analyzer lowered into
+   `(x = E)` carries information, so dropping it could change the answer. */
+static int cr_subtree_names_local(CrGen *g, int id, const char *nm, int depth) {
+  if (id < 0) return 0;
+  if (depth > 200) return 1;   /* too deep to prove: keep the binding */
+  const char *ty = nt_type(g->nt, id);
+  if (ty && (strncmp(ty, "LocalVariable", 13) == 0 || strstr(ty, "Parameter"))) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && sp_streq(n, nm)) return 1;
+  }
+  int nr = nt_num_refs(g->nt, id);
+  for (int i = 0; i < nr; i++)
+    if (cr_subtree_names_local(g, nt_ref_at(g->nt, id, i), nm, depth + 1)) return 1;
+  int na = nt_num_arrs(g->nt, id);
+  for (int i = 0; i < na; i++) {
+    int n = 0;
+    const int *ids = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_subtree_names_local(g, ids[j], nm, depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* `x = E.tap { |t| ... }`, as the analyzer lowered it. `desugar_tap_value_write`
+   rewrites that statement's receiver into `(x = E)` so the block's parameter and
+   the write name one String handle (the String channel's #9258); it runs only
+   when neither the block nor `E` names `x`. Crystal needs no such sharing, and
+   its parser rejects an assignment that names its own target ("can't use
+   variable name 'x' inside assignment to variable 'x'"), so this binding cannot
+   be emitted. `tap` answers its receiver, and with `x` unmentioned the two
+   bindings leave the same object in `x`, so hand back `E` -- the receiver as it
+   was written -- and the call runs on it. */
+static int cr_tap_lowered_receiver(CrGen *g, int paren, int inner) {
+  if (inner < 0 || nt_kind(g->nt, inner) != NK_LocalVariableWriteNode) return -1;
+  const char *nm = nt_str(g->nt, inner, "name");
+  int val = nm ? nt_ref(g->nt, inner, "value") : -1;
+  if (val < 0) return -1;
+  int *par = an_parent_map(g->nt);
+  if (!par) return -1;
+  int call = paren >= 0 ? par[paren] : -1;
+  int outer = call >= 0 ? par[call] : -1;
+  int peel = -1;
+  if (call >= 0 && nt_kind(g->nt, call) == NK_CallNode &&
+      nt_ref(g->nt, call, "receiver") == paren &&
+      nt_ref(g->nt, call, "arguments") < 0) {
+    const char *cn = nt_str(g->nt, call, "name");
+    int blk = nt_ref(g->nt, call, "block");
+    if (cn && sp_streq(cn, "tap") && blk >= 0 && !nt_safe_nav(g->nt, call) &&
+        outer >= 0 && nt_kind(g->nt, outer) == NK_LocalVariableWriteNode &&
+        nt_str(g->nt, outer, "name") &&
+        sp_streq(nt_str(g->nt, outer, "name"), nm) &&
+        !cr_subtree_names_local(g, blk, nm, 0) &&
+        !cr_subtree_names_local(g, val, nm, 0))
+      peel = val;
+  }
+  free(par);
+  return peel;
+}
+
 /* Every emission of the receiver node a frozen check was claimed for carries
    `SpFrz.check(...)`: the call's own arm chooses the receiver's spelling, and
    the check must be inside it wherever that spelling lands (a helper argument,
@@ -19990,6 +20050,10 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       /* Prism wraps the parenthesised expression in a StatementsNode under "body". */
       int body = nt_ref(g->nt, id, "body");
       int e = cr_single_expr(g->nt, body);
+      /* The one lowering the backend undoes: `x = (x = E).tap { }` is Ruby's
+         `x = E.tap { }`, which Crystal can express and the lowered form cannot. */
+      int peel = cr_tap_lowered_receiver(g, id, e);
+      if (peel >= 0) e = peel;
       buf_puts(b, "(");
       if (e >= 0) cr_emit_expr(g, e, b); else cr_emit_stmts(g, body, b, 0);
       buf_puts(b, ")");

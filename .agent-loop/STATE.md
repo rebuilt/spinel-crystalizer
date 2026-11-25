@@ -6,6 +6,40 @@ claim: pass=2226 diff=27 exitdiff=2 buildfail=83 refused=6821 measured=20261124-
 
 claim: pass=2226 diff=27 exitdiff=2 buildfail=83 refused=6821 measured=20261124-052001
 
+Last updated: 2026-11-24 (**iteration 51 -- phase n83, the analyzer's lowered
+`x = (x = E).tap {}` binding is peeled back to `E` (+3 PASS, 1 exposure, 0
+regressions, gate green: agree=132 refuse=17 diverge=0, inventory 27 rows,
+manifest ok for 9,159 at 2,373 emitted / 6,786 refused, delta exactly four
+programs). Four of the 14 programs whose ONLY obstacle was
+`LocalVariableWriteNode` were refused for the ANALYZER's sake, not Ruby's:
+`desugar_tap_value_write_at` (`src/analyze.c`) rewrites `x = "a".tap { |s| s <<
+"b" }` as `x = (x = "a").tap { |s| s << "b" }` so CRuby's answer (the receiver,
+mutated) and the block's target are one object, and Crystal refuses that text --
+`can't use variable name 'x' inside assignment to variable 'x'` (probed, 1.21).
+The emitter-only undo: `cr_tap_lowered_receiver` peels the parentheses when the
+node is exactly the `receiver` of a block-bearing, argument-free, non-safe-nav
+`tap`; its parent is a `LocalVariableWriteNode` for the SAME local; and
+`cr_subtree_names_local` finds that name in neither the block subtree nor the
+value subtree (so re-evaluating the value is unobservable -- Crystal needs no
+handle sharing, `SpStr` being a Reference). The parentheses stay, so precedence
+is untouched for a `begin` chain or `s + "!"`. `test_issue_3140`,
+`test_tap_then_expr` and `test_tap_then_tail_value` go REFUSED->PASS
+byte-identically; `test_tap_param_unread_slot` goes REFUSED->DIFF because
+`{a: 1, b: 2}.each_with_index.map { }` is Crystal's lazy `Iterator::MapIterator`
+(size 0) where Ruby's `map` is eager (3) -- the two eager-`map` spellings were
+measured and REJECTED (the enum-passthrough `.to_a` re-emits 360 programs and
+touches a baselined PASS whose first error is a different seam; the narrow
+blockless-`each_with_index` form would not re-run the PASS that reads exactly
+that shape), so the parked enumerator-VALUE model stays the durable answer and
+that row is OWED at the next adoption. The other ten LVW programs are other
+parked gaps: seven bind in an `if`/`while` predicate and need the nil-extension
+write model or the `&&`/`||` binding flow, two embed the binding in a Range
+endpoint, three bind an op-assign through safe navigation, one writes in an
+`until` condition. See
+`.agent-loop/experiments/2026-11-24-tap-lowered-binding.md`. HEAD reads **2,247
+PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,786** for the next run to
+confirm.)
+
 Last updated: 2026-11-24 (**iteration 49 -- phase n82, a call-argument SPLAT is
 spliced when its elements and the callee's arity are both static (+1 PASS, 0
 regressions, gate green: agree=132 refuse=17 diverge=0, inventory 27 rows,
@@ -5345,62 +5379,50 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-**Item: the frontier is re-surveyed at this HEAD -- land one rung.**
-`awk -F'\t' '$3=="fixable"' test/crystal_diff_inventory.tsv` is empty (M2 stays
-closed) and the BUILDFAIL ledger is unrelated singletons (the survey over
-`20261124-052001` puts each of its 83 programs in a cluster of one), so the work
-is in the refusal set. `JOBS=$(nproc) bash scripts/crystal_obstacle_survey.sh`
-at this HEAD (output kept in `/tmp/opencode/n49/obstacle-survey.txt`): 6,797
-refused, 2,344 sole-obstacle. The `only` column, largest first: method-name
-subset 484 -- NOT one rung (`proc` 39, `method` 39, `Complex` 25, `class` 23,
-`ffi_func` 15, `define_method` 10, `lambda` 8: the parked Proc/Method/Complex/
-class-VALUE models, do not chase it); the exception-catch classes 190 + 22 (the
-parked catch-spelling model); poly/unknown ivar type 171; pattern matching 79;
-lambda/proc 79; a side-effecting class-body statement 63; an integer that
-overflows 64 bits 62; immutable-String `<<` 54; a positional keyword-hash 51;
-keyword/rest parameters 38; a yielding method beside a poly-receiver call 36; a
-call on a class value 31; a multi-assign with a non-local target 29;
-`Hash.new(default)` in value position 25; `class << obj` 17; `SplatNode` 14
-(n82's rung leaves these, each at the next rung its note names);
-`LocalVariableWriteNode` 14.
+**Item: ADOPTION TURN -- take a loop-owned delta corpus run and re-baseline.**
+This commit is the 10th emitter commit on top of the measured ledger's head
+(`20261124-052001`, `kind=delta`, `head=49dc2f1ca`), which is exactly
+`crystal_status.sh --check`'s limit; no further emitter rung should land before a
+corpus pass. Nothing else is owed against that ledger: it reports 27 DIFF and
+`test/crystal_diff_inventory.tsv` holds exactly 27 rows (0 fixable -- M2 stays
+closed with `awk -F'\t' '$3=="fixable"' test/crystal_diff_inventory.tsv`).
 
-**Cheapest named candidate**: the 14 programs whose ONLY obstacle is the bare
-`LocalVariableWriteNode` -- a binding in EXPRESSION position that n489's
-parenthesised-binding rung did not claim: `argf_line_with_nul`,
-`cached_element_literal_eq`, `exception_cause_safe_nav_message`,
-`float_range_index_order`, `if_arm_boxes_nullable_number`, `issue_3140`,
-`match_poly_user_class`, `regexp_capture_ivar_hash`, `regexp_gsub_zero_width`,
-`regexp_line_anchors`, `safe_nav_attr_writer_nil_recv`, `tap_param_unread_slot`,
-`tap_then_expr`, `tap_then_tail_value`. Measure before designing: four of them
-are `tap`/`then` shapes whose binding may already be reachable from the
-value-position assignment rung (iterations 306 and 576), and n489 measured the
-assignment-chain and control-predicate groups as hiding a semantic gap each (the
-nil-extension gap reads, the regexp `^`/`$` line-anchor dialect).
+    bash scripts/crystal_corpus_delta.sh --prev .agent-loop/corpus/20261124-052001 \
+      .agent-loop/corpus/<new> 16
+    bash scripts/crystal_corpus_gate.sh .agent-loop/corpus/<new>/results.txt
 
-**Bookkeeping owed at the next adoption.** Nothing is owed against the newest
-completed ledger: run `20261124-052001` (a delta run, `kind=delta`,
-`head=49dc2f1ca`) reports 27 DIFF and `test/crystal_diff_inventory.tsv` holds
-exactly 27 rows -- 0 owed, 0 stale. THIS commit is the 9th emitter commit on top
-of that run's head (n73-n82, each recorded with its own manifest delta), and
-`crystal_status.sh --check` allows 10, so the next emitter commit should follow a
-corpus pass -- the driver's run or a loop-owned delta run
-(`bash scripts/crystal_corpus_delta.sh --prev .agent-loop/corpus/20261124-052001
-<new-dir> 16`), which qualifies for a re-baseline. When that run is adopted,
-compare its DIFF set with the inventory and add a row for every program it
-reports DIFF without one; the candidates recorded by iterations 46-48 are
-`test_int_float_exact_compare` (family `float-math`),
+A delta run qualifies for a re-baseline (its cache key carries the toolchain
+fingerprint), and only the ~30 programs the ten n73-n83 manifest deltas touched
+are re-measured, so this is minutes, not the weekly full run. Expect **2,247 PASS
+/ DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,786**: the measured ledger plus
+n82 (+1 PASS), n83 (+3 PASS, 1 REFUSED->DIFF) and iterations 45-48's recorded
+exposures. Re-baseline `test/crystal_corpus_baseline.txt` in place (preserve row
+order and count), advance the `claim:` lines to the run's own counts, and then
+reconcile the inventory -- remove a row whose program the run reports PASS, and
+ADD a row for every program it reports DIFF without one. The candidates recorded
+by iterations 46-49 and 51, all `structural`: `test_tap_param_unread_slot`
+(family `enumerator-value`, the lazy `Iterator::MapIterator` answer -- n83's
+exposure), `test_int_float_exact_compare` (`float-math`),
 `test_srange_step_inspect` (`enumerator-value`),
 `test_each_params_literal_empty_row` and `test_each_params_literal_boxed_row`
-(`nil-extension`; the latter has no row in `test/crystal_corpus_baseline.txt`
-yet, so its row is created only if that run reports it DIFF) and
-`test_issue_3148` (`boxed-slot`) -- all `structural`. n82 adds no DIFF: its one
-non-gain is the BUILDFAIL proven pre-existing. `crystal_diff_inventory.sh`
-rejects a row whose program is not yet DIFF in the newest ledger, so these cannot
-be entered early.
+(`nil-extension`; the latter has no baseline row yet, so its row is created only
+if the run reports it DIFF) and `test_issue_3148` (`boxed-slot`).
+`crystal_diff_inventory.sh` rejects a row whose program is not yet DIFF in the
+newest ledger, which is why none of them can be entered early.
 
 **Full-run backstop**: the newest `kind=full` run is `20261121-030624`, so the
 168-hour contract is not due again before 2026-11-28; delta runs remain
 admissible until then.
+
+**After the adoption**, the refusal frontier's next bounded rungs, in the order
+the n49/n51 surveys leave them: the other ten `LocalVariableWriteNode` programs
+(each a different parked gap -- see n83's note, the seven predicate-binding ones
+all want the nil-extension write model), `SplatNode` 14 (n82's leftovers), a
+positional keyword-hash 51, keyword/rest parameters 38, a yielding method beside
+a poly-receiver call 36, `Hash.new(default)` in value position 25, a
+multi-assign with a non-local target 29. Do NOT chase method-name subset 484
+(the parked Proc/Method/Complex/class-VALUE models), the exception-catch classes
+190+22, poly/unknown ivars 171, pattern matching 79 or lambda/proc 79.
 
 The parked families are unchanged: the boxed-container `[]=`/`dig` stores and the
 boxed-value dispatch, the emitted-union MEMBER list, class-value / virtual

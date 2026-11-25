@@ -29128,3 +29128,51 @@ for 9,159 at 2,369 emitted / 6,790 refused); HEAD reads **2,244 PASS / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,790** for the next run to confirm.
 `.agent-loop/experiments/2026-11-24-call-arg-splat.md` holds the probe, the
 sixteen-program obstacle table and the six refused rungs.
+
+### Phase n83 (iteration 51, 2026-11-24): the analyzer's `x = (x = E).tap {}` binding is peeled back to `E` (+3 PASS, 1 exposure)
+
+Fourteen programs name `LocalVariableWriteNode` as their sole obstacle, and four
+of them are refused for the analyzer's sake rather than Ruby's:
+`desugar_tap_value_write_at` (`src/analyze.c`) rewrites
+
+    x = "a".tap { |s| s << "b" }
+
+into `x = (x = "a").tap { |s| s << "b" }` so that CRuby's answer (the receiver,
+mutated) and the block's mutation target are the same object. Crystal refuses
+that program text — `can't use variable name 'x' inside assignment to variable
+'x'` (probed, Crystal 1.21) — and the emitter cannot re-order it, because the
+inner assignment is the receiver of the `tap` call whose block it emits.
+
+The pairing is unnecessary in Crystal: `SpStr` is a Reference, so
+`x = SpStr.new("a"); x.tap { … }` mutates the very object the binding answers.
+Ruby's evaluation order only matters for a value that mentions `x` twice with an
+observable difference, so `cr_tap_lowered_receiver` peels the parentheses when
+all of it holds: the node is exactly the `receiver` of a block-bearing,
+argument-free, non-safe-nav `tap`; its parent is a `LocalVariableWriteNode` for
+the SAME local; and `cr_subtree_names_local` finds that name in neither the
+block subtree nor the value subtree. The parentheses stay, so precedence is
+untouched for a `begin` chain, `s + "!"` or a method call as the value.
+
+`test_issue_3140`, `test_tap_then_expr` and `test_tap_then_tail_value` go
+REFUSED→PASS, byte-identical, and the manifest delta is exactly those four
+programs plus `test_tap_param_unread_slot`, which goes REFUSED→DIFF:
+`{a: 1, b: 2}.each_with_index.map { }` is Crystal's lazy `Iterator::MapIterator`
+(size 0) where Ruby's `map` is eager (3). Two fixes were measured and rejected —
+appending `.to_a` in the enum-passthrough map arm re-emits **360** programs and
+touches a baselined PASS whose first error is a different seam, and a narrower
+eager form keyed on a blockless `each_with_index` receiver would not re-run the
+baselined PASS that reads exactly that shape. The parked enumerator-VALUE model
+is the durable answer, so the rung lands with one honest DIFF whose inventory row
+(`enumerator-value`, structural) is owed at the next adoption.
+
+The other ten `LocalVariableWriteNode` programs are each a different parked gap:
+seven bind inside an `if`/`while` predicate and need the nil-extension write
+model (`h[k] = v` then reading `h[k]`) or the `&&`/`||` binding flow; two embed
+the binding in a Range endpoint; three bind an op-assign through safe navigation;
+`test_until_condition_write` writes in an `until` condition. Gate green
+(agree=132 refuse=17 diverge=0, inventory 27 rows, manifest ok for 9,159 at
+2,373 emitted / 6,786 refused); HEAD reads **2,247 PASS / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 92 / REFUSED 6,786** for the next run to confirm.
+`.agent-loop/experiments/2026-11-24-tap-lowered-binding.md` holds the Crystal
+probe, the fourteen-program obstacle table and the two rejected eager-`map`
+spellings.
