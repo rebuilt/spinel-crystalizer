@@ -6,10 +6,21 @@ claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-
 
 claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-202359
 
-Last updated: 2026-11-24 (**iteration 56 -- phase n86, a SPLAT into a CLASS
+Last updated: 2026-11-25 (**iteration 58 -- phase n88, the `while (l = ARGF.gets)`
+PREDICATE BINDING: the loop tests the ASSIGNED value, so the value lands in a temp
+that is tested before the local is assigned, and every read of that local must sit
+inside the loop (a read after it crashes Crystal's type visitor): +1 PASS, 0
+exposures, 0 regressions; gate green agree=132 refuse=17 diverge=0, manifest ok for
+9,159 at 2,384 emitted / 6,775 refused, inventory 32 rows; HEAD reads 2,258 PASS /
+DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,775, the ledger still measured at
+`20261124-202359` with five emitter commits on it.** A latent divergence n88's probe
+surfaced is RECORDED and left alone: the ARGF / `$stdin` / bare `gets` arm emits
+`.gets()`, which in Crystal CHOMPS the line terminator Ruby answers (`chomp: false`
+is Ruby's reading), invisible to a corpus that runs both sides with `/dev/null`.
+Earlier (**iteration 56 -- phase n86, a SPLAT into a CLASS
 CONSTRUCTOR (`Track.new(*[3])`), and Ruby's `Time#zone` NAME: +1 PASS, 0 exposures,
 0 regressions; gate green agree=132 refuse=17 diverge=0, manifest ok for 9,159 at
-2,382 emitted / 6,777 refused, inventory 32 rows.** The `SplatNode` row n85 left in
+2,382 emitted / 6,777 refused, inventory 32 rows**). The `SplatNode` row n85 left in
 `## NEXT` was a missing CALLEE, not a missing gate: `cr_call_args_spliced` learns the
 parameter list from `cr_callee_scope_of_node`, which has nothing for `new` because a
 constructor is not a scope -- so `cr_ctor_scope_of_new` now asks the class the
@@ -5483,63 +5494,61 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-**Item: the predicate binding — `while (l = ARGF.gets)` — `test/argf_line_with_nul.rb`
-(1 program, `LocalVariableWriteNode` as its SOLE obstacle).** HEAD is
-**2,257 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,776** (manifest 2,383
-emitted / 6,776 refused of 9,159). The measured ledger is still `20261124-202359`
-(2,247 PASS), so FOUR emitter commits (n84, n85, n86, n87) sit on it; a fresh delta
-is owed at ten, and the newest `kind=full` run is `20261121-030624` (the 168-hour
-contract is due **2026-11-28** — the driver's next run also confirms n84–n87's +10).
+**Item: the ASSIGNMENT CHAIN in value position -- `n1 = n2 = n3 = n4 = 0` --
+`test/cached_element_literal_eq.rb` (1 program, `LocalVariableWriteNode` as its SOLE
+obstacle).** HEAD is **2,258 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED
+6,775** (manifest 2,384 emitted / 6,775 refused of 9,159). The measured ledger is
+still `20261124-202359` (2,247 PASS), so FIVE emitter commits (n84, n85, n86, n87,
+n88) sit on it; a fresh delta is owed at ten, and the newest `kind=full` run is
+`20261121-030624` (the 168-hour contract is due **2026-11-28** -- the driver's next
+run also confirms n84-n88's +11).
 
-Phase n87 closed the `when *LIST` row: the splat is replaced by one `when`
-condition per element (`cr_when_conds_spliced`), read by all three subject
-lowerings in `cr_emit_case`, gated on a statically-known collection (literal,
-`.freeze`d literal, constant through `cr_const_init_value`, write-once local) and
-on elements that stand in the test alone (`cr_splat_elem_pure` + a type gate that
-refuses `TY_CLASS`/`TY_POLY`/`TY_UNKNOWN`/`TY_VOID`). One-program manifest delta,
-one REFUSED → PASS, the other five `when *` programs still refused. See
-`.agent-loop/experiments/2026-11-24-when-splat-list.md`.
+Phase n88 admitted `while (l = ARGF.gets)`: Ruby tests the ASSIGNED value, so the
+value is emitted nil-tolerantly into a temp, the temp is tested, and the local is
+assigned only the non-nil value the loop runs on
+(`while ((__spb0 = ARGF.gets(); !__spb0.nil? && (l = __spb0)))`). Two gates: the
+parenthesised wrapper must BE the loop's `predicate` field, and every read of the
+local must sit inside the loop (`cr_local_reads_under`) -- a read after it needs the
+ending nil too, and there Crystal does not refuse, it CRASHES (measured: "you've
+found a bug in the Crystal compiler"). `until` is left refused (its body runs on the
+FALSEY value, which is the nil). One-program manifest delta, one REFUSED -> PASS,
+gate green. See `.agent-loop/experiments/2026-11-25-while-predicate-binding.md`,
+which also records the `gets` chomp divergence (below).
 
-Why the predicate binding is next: n84 left FOUR `LocalVariableWriteNode`
-leftovers, each program's sole obstacle (re-verified this turn — each prints
-`LocalVariableWriteNode` and nothing else under `SPINEL_CRYSTAL_WHYS=1`), and this
-one is the only shape that is a plain *expression* rather than a control-flow or
-multi-target puzzle:
+Why the chain is next: n84's four `LocalVariableWriteNode` leftovers are down to
+this and two others, and this is the only one whose shape Crystal already spells the
+same way. Re-verified this turn -- `SPINEL_CRYSTAL_WHYS=1` prints
+`LocalVariableWriteNode` and NOTHING else, at `cached_element_literal_eq.rb:10`:
 
 | program | the binding | what it needs |
 |---|---|---|
-| `argf_line_with_nul` | `while (l = ARGF.gets)` (line 3) | the binding emits, and the body's read of `l` is **nil-tolerant or asserted** — the handoff measured `while ((l = ARGF.gets().not_nil!))` asserting where CRuby's loop just ends |
-| `if_arm_boxes_nullable_number` | `def ratio(a) = (v = @cells[a]) && v / 2.0` | an `&&`-left binding (n489 measured that control-predicate bindings hide the nil-extension gap) + the boxed if arm |
-| `cached_element_literal_eq` | unparenthesised `n1 = n2 = n3 = n4 = 0` | the assignment CHAIN, beside the gap model (n489) |
-| `float_range_index_order` | `a.values_at(k, (say(0.5)..(k = 3.5)), k)` | a binding inside a Range endpoint, whose value then feeds the SAME call |
+| `cached_element_literal_eq` | `n1 = n2 = n3 = n4 = 0` | the arm admits a write whose PARENT is another write node: Ruby's chain is right-associative, so each inner write IS the outer one's value, and Crystal writes `n1 = (n2 = 0)` -- the same expression, evaluated in the same order |
+| `float_range_index_order` | `a.values_at(k, (say(0.5)..(k = 3.5)), k)` | a binding inside a Range ENDPOINT whose value then feeds the SAME call (the local is read outside the binding's own expression, so n88's read-scope gate does not apply and the value's own type is what must survive) |
+| `if_arm_boxes_nullable_number` | `def ratio(a) = (v = @cells[a]) && v / 2.0` | an `&&`-LEFT binding (n489 measured these hide the nil-extension gap) beside the boxed if arm -- multi-rung, leave it |
 
-Start with `argf_line_with_nul` alone: emit the binding as an assignment
-expression (Crystal allows `while (l = expr)`), pre-declare the local the way the
-block-local reset (n898) does if the loop reads it before the first write, and let
-the existing nil-use tally decide the body's reads — `cr_call_may_nil` and
-`cr_maybe_missing` already know a `while` body tail and a nil-tested read. The
-measured trap to avoid: a naive `.not_nil!` on the binding's read is what n84
-already produced, and it raises on the first line the stream answers nil.
+Start with the chain alone: the value-position arm already admits a parenthesised
+binding whose GRANDPARENT is a write node, so what is missing is the unparenthesised
+DIRECT parent (`pt` is `LocalVariableWriteNode`, and for symmetry the instance /
+class / global / constant write kinds; NOT an operator-assign, whose value goes
+through the reader). n489's warning -- a chain hides the nil-extension gap -- is now
+largely closed by n528 and n887 (this very program exercises the gap model: both
+arrays it walks hold gaps, and they are no longer its obstacle). Measure before
+adding any purity gate: if the rightmost value has a side effect, or the emitted
+program answers differently from CRuby, refuse that shape BY NAME rather than emit
+it. The walk n88 added (`cr_local_reads_under`) scans the whole node table per
+admitted binding -- with a chain admitted, a program with many bindings pays it
+many times; keep that gate cheap or memoise it before widening it.
 
-**Census first, always.** A handoff table is a hypothesis — n85's had two rows the
-mechanism it described had already fixed. The authoritative census is
-`SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal <prog> -S` over the corpus list,
-aggregating each program's DISTINCT `spinel-crystal-why:` set and keeping the
-one-reason programs (harness `/tmp/opencode/census.sh` + `/tmp/opencode/agg.awk`,
-output `/tmp/opencode/lvw/sole.tsv`, program<TAB>reason; regenerate it if the loop
-machine lost `/tmp`). Pass log files to `awk` DIRECTLY — `cat logs/*.log | awk` is
-one stream and the count silently collapses.
-
-Then, in the survey's order** (last census's `only` counts): a positional
-keyword-hash 51, keyword/rest parameters 38, a yielding method beside a
-poly-receiver call 36, a multi-assign with a non-local target 29, `Hash.new(default)`
-in value position 25. Do NOT chase method-name subset 484 (the parked
-Proc/Method/Complex/class-VALUE models), the exception-catch classes 94+47+20,
-poly/unknown ivars 171, pattern matching 79 or lambda/proc 79 — and do NOT re-do
-what n82/n85 measured and rejected for the splat splice, n490's `Array#append`
-rename, n567/n592's nil-flow widening, or n710/n718's boxed-container stores.
+Cheaper but worth ZERO PASSes, and therefore second: the `gets` whole-line rung. The
+ARGF / `$stdin` / bare `gets` arm emits `.gets()`, and Crystal's `gets` CHOMPS the
+terminator Ruby answers (CRuby `[6, 1, "cd\n"]` vs the build `[5, 1, "\u0000cd"]`);
+`chomp: false` is Ruby's reading and the ARGF shim takes that keyword. 34 programs
+mention `gets`, 31 are baselined PASS and 3 BUILDFAIL -- but the corpus runs both
+sides with `/dev/null` on stdin, so the fix closes a latent divergence and moves no
+verdict. It must not be folded into a PASS item: the same arm carries the `.not_nil!`
+several programs are typed by.
 
 Note for the driver: the working tree was found RESET once this turn (mid-iteration
-by an external writer — `git checkout`/`clean`, no stash); the change was re-applied
+by an external writer -- `git checkout`/`clean`, no stash); the change was re-applied
 and re-verified, but if a future turn's tree disagrees with a commit, re-checkout
 HEAD before measuring.

@@ -1824,6 +1824,29 @@ static int cr_subtree_calls_next(CrGen *g, int id);
 static void cr_emit_sp_box_overload(Compiler *c, int ci, Buf *b, int is_module);
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node);
+/* Is `node` in `root`'s subtree? The emitter's parent map answers it by walking
+   the owner chain up from the node. */
+static int cr_node_under(CrGen *g, int root, int node) {
+  for (int p = g->parent ? g->parent[node] : -1, guard = 0;
+       p >= 0 && guard++ < 512; p = g->parent[p])
+    if (p == root) return 1;
+  return 0;
+}
+
+/* Every read of the local `name` in the program sits inside `root`. The
+   `while (l = ARGF.gets)` binding needs this: the local can take the value's
+   own (non-nil) Crystal type only while nothing outside the loop reads it,
+   because a read after the loop would have to see the ending nil, and Crystal
+   crashes in its type visitor on a local typed from an unassigned branch. */
+static int cr_local_reads_under(CrGen *g, int root, const char *name) {
+  NT_FOREACH_KIND(g->nt, NK_LocalVariableReadNode, r) {
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || strcmp(rn, name) != 0) continue;
+    if (!cr_node_under(g, root, r)) return 0;
+  }
+  return 1;
+}
+
 /* A def receiver through its parentheses (`def ((((Klass)))).m`), so the class
    the singleton method attaches to is found however it is written. */
 static int cr_def_recv_peel(const NodeTable *nt, int id) {
@@ -19981,18 +20004,17 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
          call ARGUMENT, or one directly wrapped in parentheses whose wrapper
          stands as a statement value, a wider assignment's value, a call
          argument, or a CONTROL PREDICATE (`if (m = s.match(re))`,
-         `(c = cause) ? c.message : nil`): Crystal reads the assignment as the
-         same expression Ruby does, and the local it declares is in scope in the
-         body and after, as Ruby's. A `&&`/`||` operand and a `while`/`until`
-         condition stay the named refusal: measured, each exposes the next seam
-         of its own (`test_if_arm_boxes_nullable_number` truncates its output at
-         the boxed if arm; `test_argf_line_with_nul` builds
-         `while ((l = ARGF.gets().not_nil!))`, where the nil-use analysis has
-         not learned that a predicate binding's read may be nil).
+         `(c = cause) ? c.message : nil`, `while (l = ARGF.gets)`): Crystal
+         reads the assignment as the same expression Ruby does, and the local
+         it declares is in scope in the body and after, as Ruby's. A `&&`/`||`
+         operand stays the named refusal: measured, it exposes the next seam of
+         its own (`test_if_arm_boxes_nullable_number` truncates its output at
+         the boxed if arm).
          Arguments are their own node kind in the parser but have no enum here,
          so the walk uses the Prism type strings the fallback diagnostic does. */
       int *par = an_parent_map(g->nt);
       int shape_ok = 0;
+      int loop_pred = 0; /* the binding IS the value the `while` tests */
       if (par && id >= 0) {
         int pk = par[id];
         const char *pt = pk >= 0 ? nt_type(g->nt, pk) : NULL;
@@ -20014,13 +20036,27 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
                 sp_streq(gpt, "GlobalVariableWriteNode") ||
                 sp_streq(gpt, "ArgumentsNode") ||
                 /* A PARENTHESISED binding is Ruby's assigned value in a control
-                   predicate too: `if (m = s.match(re))`, `while (l = ARGF.gets)`,
+                   predicate too: `if (m = s.match(re))` and
                    `(c = cause) ? c.message : nil`. Crystal reads the same
                    shape -- the assignment is an expression whose value guards
                    the branch -- and the local it declares is in scope in the
                    body and after, as Ruby's is. */
                 sp_streq(gpt, "IfNode"))
               shape_ok = 1;
+            /* `while (l = ARGF.gets)` -- Ruby tests the ASSIGNED value: a nil
+               read (EOF, a missing key) ends the loop instead of raising, and the
+               local holds only the value the loop is running on. So every read of
+               it must sit inside the loop -- a read after it would also have to
+               see the ending nil, which is the nilable-slot model this emitter
+               cannot type for such a local (Crystal crashes on it). An `until` is
+               left refused: its body runs on the FALSEY value, which for such a
+               read is the nil itself. */
+            if (gpt && gp >= 0 && sp_streq(gpt, "WhileNode") &&
+                nt_ref(g->nt, gp, "predicate") == pp &&
+                cr_local_reads_under(g, gp, name)) {
+              shape_ok = 1;
+              loop_pred = 1;
+            }
           }
         }
       }
@@ -20037,6 +20073,27 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       else if (mk == 2) nameset_add(&g->spstr_hashes, name);
       else if (cr_value_may_spstr(g, val)) nameset_add(&g->spstr_maybe, name);
       buf_puts(b, "(");
+      if (loop_pred) {
+        /* Ruby evaluates the value and tests THAT: nil ends the loop, and every
+           iteration re-binds the local to a value the loop then runs on. Crystal
+           cannot type a local that also takes the ending nil (its reads in the
+           body see `T?`, and a read outside the loop crashes the type visitor),
+           so the value lands in a temp first and the local is assigned only the
+           non-nil value the body sees: `(__t = v; !__t.nil? && (l = __t))`. The
+           value is still evaluated before the assignment, as Ruby does. */
+        int t2 = g->tmp_seq++;
+        int svl = g->nil_ok;
+        g->nil_ok = 1;   /* the test is what consumes the value: a nil is Ruby's
+                            end of the loop, not a value to assert on */
+        buf_printf(b, "__spb%d = ", t2);
+        cr_emit_expr(g, val, b);
+        g->nil_ok = svl;
+        buf_printf(b, "; !__spb%d.nil? && (", t2);
+        buf_puts(b, cr_local(name));
+        buf_printf(b, " = __spb%d))", t2);
+        nameset_add(&g->locals, name);
+        return;
+      }
       buf_puts(b, cr_local(name));
       buf_puts(b, " = ");
       if (CR_POLY_LOCALS && nameset_has(&g->boxed_locals, name))

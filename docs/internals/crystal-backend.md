@@ -29371,3 +29371,50 @@ refuse=17 diverge=0, manifest ok, inventory 32 rows). HEAD reads **2,257 PASS /
 DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,776** (the measured ledger is still
 `20261124-202359` at 2,247, with four emitter commits — n84, n85, n86, n87 — on
 top of it).
+
+### Phase n88 (iteration 58, 2026-11-25): `while (l = ARGF.gets)` — the loop tests the ASSIGNED value (+1 PASS)
+
+`while v = <expr>` is Ruby's own reading of a stream: the loop tests the value the
+binding produced, so the first line the stream answers nil ends it — it does not
+raise. The emitter refused the shape (`unsupported in value position:
+LocalVariableWriteNode`), and n84 had left it there on the belief that Crystal
+could not narrow it. Probed, that is wrong twice over: the plain binding builds
+(`while ((l = ARGF.gets(chomp: false)))` type checks, because Crystal narrows the
+local in the body), and the OTHER route — declaring `l = nil` before the loop so it
+can also hold the ending nil — is the one that fails (`l` is then
+`String | Nil` for the whole body). So the binding is admitted as the loop's test
+value, and the value lands in a temp that is tested before the local is assigned:
+
+    while ((__spb0 = ARGF.gets(); !__spb0.nil? && (l = __spb0)))
+
+which evaluates the value before the assignment, as Ruby does, and gives the local
+only the non-nil value the loop runs on. Two gates keep it honest. The
+parenthesised wrapper must be the loop's own `predicate` FIELD (Prism also puts the
+condition in `statements` when the loop has no body, so the parent's kind alone is
+not enough). And every read of the local must sit inside the loop
+(`cr_local_reads_under`, over the node table's `LocalVariableReadNode`s with the
+emitter's parent map): a read after the loop would have to see the ending nil too,
+and there Crystal does not fail to type it — it crashes ("you've found a bug in the
+Crystal compiler", measured). `until v = <expr>` stays refused by the same shape
+test: its body runs while the value is FALSEY, which for such a read is the nil
+itself, so the temp form would never enter.
+
+`test_argf_line_with_nul` moved **REFUSED → PASS**, byte-identical to CRuby at
+empty stdin and, with a hand-fed `ab\0cd\nxyz\n`, identical in shape to the
+`chomp: false` reading, over a manifest delta of **exactly 1 row** (2,384 emitted
+of 9,159): every other program's emitted bytes are unchanged, so no other verdict
+can move. Gate green (agree=132 refuse=17 diverge=0, manifest ok, inventory 32
+rows).
+
+The same probe surfaced a **latent divergence this phase deliberately left**: the
+`gets` arm for ARGF / `$stdin` / a bare `gets` emits `.gets()`, and Crystal's
+`gets` **chomps** the line terminator where Ruby answers the whole line — CRuby
+gives `[6, 1, "cd\n"]` for `"ab\0cd\n"` and the chomping build `[5, 1, "\u0000cd"]`.
+It is invisible to the corpus (which runs both sides with `/dev/null` on stdin) and
+to this test's `.expected`, and the fix is a rung of its own: the arm carries
+`.not_nil!` too, and `chomp: false` is Ruby's answer only for a receiver whose
+emitted form takes that keyword. Recorded in `.agent-loop/experiments/`.
+
+HEAD reads **2,258 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,775**;
+the ledger claim line stays at the measured run `20261124-202359` (2,247 PASS,
+0 regressions) with five emitter commits (n84–n88) on top.
