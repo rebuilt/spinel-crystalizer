@@ -30249,3 +30249,48 @@ with no argument, and the `default_proc`/`to_proc` faces stay refused by name.
 Census, probes and both measurements: `experiments/2026-11-25-hash-new-default.md`.
 HEAD expects **2,280 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 100 / REFUSED
 6,745**.
+
+### Phase n103 (iteration 73, 2026-11-25): `Hash.new(default)` with a boxed VALUE slot (+2 PASS, 0 regressions)
+
+n102's claim asked `cr_map_type` for the local's spelling, and that function
+deliberately leaves the analyzer's poly-VALUE hash kinds non-concrete
+(`case TY_STR_POLY_HASH: case TY_SYM_POLY_HASH: break;` — "the literal emits its
+own element types"). An empty `Hash.new(d)` carries no element type, so the claim
+could never name them and 19 one-obstacle programs kept the named refusal; the
+`*boxed` out-parameter n102 left in place was dead code (measured: zero calls
+reached the boxed branch at HEAD). The claim now spells the carrier itself —
+`Hash(String, SpValue)` / `Hash(Symbol, SpValue)`, key from the kind, value
+boxed — because Ruby's default fits a value of ANY kind once the slot is
+`SpValue`, and the wedge registers the local in the name-keyed
+`dflt_box_hashes` set so its store boxes with it (`h[k] = sp_box(v)`). The KEY
+keeps its concrete, Crystal-comparable spelling, so a kind whose key is undecided
+(`TY_POLY_POLY_HASH`) stays refused: that carrier would have to compare keys
+Ruby-wise, the parked boxed-hash model. A first probe of exactly that boxed-KEY
+carrier measured **+0 PASS, 1 DIFF, 2 BUILDFAIL** over the 19 and was reverted;
+its own stated reason rested on a mislabelled `TyKind` (28/29/30 are
+SYM_POLY/STR_POLY/POLY_POLY, not what the note said), corrected in the experiment
+note.
+
+The gate the rung needed is a whole-program scan, `cr_index_reads_param`: a
+`[]`/`[]=` whose receiver is a local read naming some method's parameter. Such a
+body is emitted ONCE and Crystal instantiates it per call site, so one text has
+to answer Ruby's default for a defaulted hash AND nil for a hash without one;
+without the veto `test_poly_aref_hash_default` went REFUSED→EXITDIFF, raising
+Crystal's `Missing hash key: "nope"` where CRuby answers nil — a raise CRuby does
+not raise is never landable. The veto keeps two programs (`test_poly_aref_hash_default`,
+`test_sym_hash_default_through_poly_receiver`) refused; the unblock is one
+shared-body index read (`has_key?` → `[]`, else `default`), the next item.
+
+Measurement, the 19 one-obstacle programs: 19 REFUSED → **2 PASS**
+(`test_sub_hash_default_interp`, `test_sym_int_hash_missing_key_nil`), 4
+BUILDFAIL, 13 REFUSED. Manifest 2,415 → **2,421 emitted**, the delta EXACTLY
+those six programs — no other program's emission moves, so no baselined PASS can
+change. The four exposures are each at their own next seam, every one a parked
+family: `Int.class.sqrt` (class values), `'foo' for SpValue` (the boxed
+dispatch), a value-kind mismatch on a CONCRETE `Hash(Symbol, String)` carrier
+(n102's shape, not this one), and Ruby's `h.default(v)` SETTER. The repo's own
+corpus harness over the six reports the same 2 PASS / 4 BUILDFAIL.
+**0 PASS regressions, 0 new DIFF**; gate green (refusal gate, manifest, inventory
+33 rows, difference ledger). Probes and both measurements:
+`experiments/2026-11-25-hash-new-default-value-position-boxed.md`. HEAD expects
+**2,282 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,739**.

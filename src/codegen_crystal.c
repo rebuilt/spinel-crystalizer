@@ -344,6 +344,10 @@ typedef struct {
   NameSet spstr_arrays;/* locals whose array elements are SpStr (an array
                           literal of `+"..."` values). */
   NameSet spstr_hashes;
+  int param_ixread, param_ixread_set; /* a method body index-reads a parameter */
+  NameSet dflt_box_hashes; /* locals the defaulted `Hash.new(d)` wedge declared
+                              with a BOXED value slot (`Hash(Symbol, SpValue)`):
+                              their stores box the value. */
   NameSet default_hashes;/* locals created by `Hash.new { ... }` with a default
                          block: a missing key must run the block, so an index
                          read emits Crystal's `[]`, not the nil-answering
@@ -2061,23 +2065,87 @@ static int cr_is_poly(TyKind t) { return t == TY_POLY; }
    (Crystal 1.21 removed `untyped`, so `Array(untyped)` was never a spelling --
    it only ever produced a parse error). TY_UNKNOWN stays non-concrete: it is
    "not inferred / unsupported", not a value with a boxed representation. */
+/* Does the program read a method PARAMETER by index (`recv[key]`, `recv[k] = v`
+   with `recv` a parameter)? Such a body is emitted ONCE and Crystal instantiates
+   it per call site, so one text has to answer Ruby's default for a defaulted
+   hash AND nil for a hash without one; the default-preserving `[]` the emitter
+   writes cannot, and the program raises Crystal's `KeyError` where Ruby answers
+   nil (measured on test_poly_aref_hash_default). The boxed-value `Hash.new(d)`
+   carrier is then refused rather than crash. */
+static int cr_index_reads_param(CrGen *g) {
+  if (g->param_ixread_set) return g->param_ixread;
+  g->param_ixread_set = 1;
+  NameSet pn; memset(&pn, 0, sizeof pn);
+  static const char *lists[] = {"requireds", "optionals", "rest", "keywords"};
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_DefNode) continue;
+    int ps = nt_ref(g->nt, id, "parameters");
+    if (ps < 0 || !sp_streq(nt_type(g->nt, ps), "ParametersNode")) continue;
+    for (size_t li = 0; li < sizeof lists / sizeof *lists; li++) {
+      int n = 0; const int *av = nt_arr(g->nt, ps, lists[li], &n);
+      if (!av) continue;
+      for (int i = 0; i < n; i++) {
+        const char *nm = nt_str(g->nt, av[i], "name");
+        if (nm && nm[0]) nameset_add(&pn, nm);
+      }
+    }
+  }
+  for (int id = 0; id < g->nt->count && !g->param_ixread; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *m = nt_str(g->nt, id, "name");
+    if (!m || (strcmp(m, "[]") != 0 && strcmp(m, "[]=") != 0)) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *nm = nt_str(g->nt, r, "name");
+    if (nm && nameset_has(&pn, nm)) g->param_ixread = 1;
+  }
+  free(pn.names);
+  return g->param_ixread;
+}
+
 /* Can this `Hash.new(default)` call be translated? 1 when the given analyzer
-   type T names a CONCRETE Hash(K, V) — no boxed SpValue slot — whose value
-   type is exactly the default's own type, and when the program reads neither
-   `default_proc` nor `to_proc` (the Proc faces stay unmodelled). *HS receives
-   the Crystal spelling on success; the CALLER emits `sp_hash_dflt(<hs>.new,
-   <default>)`, which carries Ruby's default through the reopen's sp_default=
-   so a missing key AND `default` both answer it. Ask the LOCAL's type at a
-   declaration (the analyzer back-propagates the key there and leaves the
-   call node unresolved) and the call's own type in value position. */
-static int cr_hash_dflt_claim(CrGen *g, int call_id, TyKind t, Buf *hs) {
+   type T names a CONCRETE Hash(K, V) whose value type is exactly the default's
+   own type, and when the program reads neither `default_proc` nor `to_proc`.
+   *HS receives the Crystal spelling; the CALLER emits `sp_hash_dflt(<hs>.new,
+   <default>)`, which carries Ruby's default through the reopen's sp_default= so
+   a missing key AND `default` both answer it. Ask the LOCAL's type at a
+   declaration (the analyzer back-propagates the key there and leaves the call
+   node unresolved) and the call's own type in value position.
+   When *BOXED is set the hash's VALUE slot is the boxed SpValue (the analyzer's
+   `Hash(<decided key>, SpValue)` kinds): a Ruby default of ANY kind fits that
+   slot, boxed through sp_box, so the caller wraps the default expression. A
+   boxed KEY is still refused — the carrier would have to compare Ruby-wise, the
+   parked boxed-hash model. */
+static int cr_hash_dflt_claim(CrGen *g, int call_id, TyKind t, Buf *hs,
+                              int *boxed) {
   int n = 0; const int *av = call_args(g->nt, call_id, &n);
   if (n != 1 || !av) return 0;
-  if (!cr_map_type(g, t, hs) || !hs->p) return 0;
-  if (strncmp(hs->p, "Hash(", 5) != 0 || strstr(hs->p, "SpValue")) return 0;
+  if (boxed) *boxed = 0;
+  /* The analyzer's poly-VALUE hash kinds (a decided key, values the inference
+     could not unify) are deliberately left non-concrete by cr_map_type -- a
+     hash LITERAL of that kind spells its own element types. Here the literal is
+     EMPTY and carries no element type, so the carrier is spelled directly: the
+     key from the kind, the value as the boxed SpValue, which any Ruby default
+     fits. A kind whose KEY is undecided (TY_POLY_POLY_HASH) stays refused. */
+  const char *pk = t == TY_STR_POLY_HASH ? "String" :
+                   t == TY_SYM_POLY_HASH ? "Symbol" : NULL;
+  int vboxed = 0;
+  if (pk) {
+    if (!boxed || cr_index_reads_param(g)) return 0;
+    buf_printf(hs, "Hash(%s, SpValue)", pk);
+    vboxed = 1;
+  } else {
+    if (!cr_map_type(g, t, hs) || !hs->p) return 0;
+    if (strncmp(hs->p, "Hash(", 5) != 0) return 0;
+    const char *close = strrchr(hs->p, ')');
+    vboxed = close && close - strlen(", SpValue)") >= hs->p &&
+             strcmp(close - strlen(", SpValue)"), ", SpValue)") == 0 &&
+             strstr(hs->p, "SpValue") == close - strlen(", SpValue)") + 2;
+  }
+  if (vboxed && !boxed) return 0;
   Buf hd; memset(&hd, 0, sizeof hd);
   int ok = cr_map_type(g, comp_ntype(g->c, av[0]), &hd) && hd.p;
-  if (ok) { /* "Hash(K, V)" must END with ", <default type>)". */
+  if (ok && !vboxed) { /* "Hash(K, V)" must END with ", <default type>)". */
     const char *sep = strrchr(hs->p, ',');
     size_t dl = strlen(hd.p);
     if (!sep || strncmp(sep + 2, hd.p, dl) != 0 || sep[2 + dl] != ')') ok = 0;
@@ -2089,6 +2157,7 @@ static int cr_hash_dflt_claim(CrGen *g, int call_id, TyKind t, Buf *hs) {
     const char *m = nt_str(g->nt, i, "name");
     if (m && (sp_streq(m, "default_proc") || sp_streq(m, "to_proc"))) return 0;
   }
+  if (boxed) *boxed = vboxed;
   return 1;
 }
 
@@ -3897,6 +3966,15 @@ static int cr_value_default_hash_preserve(CrGen *g, int id) {
   if (!nm || !(sp_streq(nm, "merge") || sp_streq(nm, "merge_empty"))) return 0;
   int recv = nt_ref(g->nt, id, "receiver");
   return recv >= 0 && cr_local_default_hash(g, recv);
+}
+
+/* True when the read is a local the defaulted `Hash.new(d)` wedge declared with
+   a boxed VALUE slot: Ruby's default fits any value, so a store boxes its
+   value while the decided key keeps its own (concrete, comparable) spelling. */
+static int cr_local_dflt_box_hash(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  return n && nameset_has(&g->dflt_box_hashes, n);
 }
 
 /* True when the read is a local created by `Hash.new { ... }`: a missing key
@@ -29387,6 +29465,22 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
+  /* A `Hash.new(d)` the wedge declared `Hash(<decided key>, SpValue)`: Ruby's
+     default fits a value of any kind, so the slot is boxed and the store boxes
+     with it. The KEY keeps its concrete spelling (Crystal compares it), which
+     is why the wedge takes only a decided key kind. */
+  if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 &&
+      cr_local_dflt_box_hash(g, recv) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      !cr_node_is_spvalue(g, argv[1])) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, "[");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, "] = sp_box(");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A poly hash parameter is emitted as Hash(SpValue, SpValue): a store boxes
      both operands even when the receiver is not a pinned local. The receiver is
      parenthesized because it can be a multi-line `case`/`if` value
@@ -41118,14 +41212,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       sp_streq(nt_str(g->nt, recv, "name"), "Hash") &&
       sp_streq(name, "new") && argc == 1) {
     Buf hs; memset(&hs, 0, sizeof hs);
+    int dboxed = 0;
     int na1 = 0; const int *av1 = call_args(g->nt, id, &na1);
     if (na1 == 1 && av1 &&
-        cr_hash_dflt_claim(g, id, comp_ntype(g->c, id), &hs)) {
+        cr_hash_dflt_claim(g, id, comp_ntype(g->c, id), &hs, &dboxed)) {
       g->uses_hash_dflt = 1;
       buf_puts(b, "sp_hash_dflt(");
       buf_puts(b, hs.p);
       buf_puts(b, ".new, ");
+      if (dboxed) buf_puts(b, "sp_box(");
       cr_emit_expr(g, av1[0], b);
+      if (dboxed) buf_puts(b, ")");
       buf_puts(b, ")");
       free(hs.p);
       return 1;
@@ -49307,12 +49404,16 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
            missing key AND `default` both answer it. */
         if (!wedge_ok && hdefarg >= 0 && hblock < 0) {
           Buf hs; memset(&hs, 0, sizeof hs);
-          if (cr_hash_dflt_claim(g, val, lt, &hs)) {
+          int dboxed = 0;
+          if (cr_hash_dflt_claim(g, val, lt, &hs, &dboxed)) {
             g->uses_hash_dflt = 1;
+            if (dboxed) nameset_add(&g->dflt_box_hashes, name);
             cr_indent(b, indent);
             buf_printf(b, "%s : %s = sp_hash_dflt(%s.new, ", cr_local(name),
                        hs.p, hs.p);
+            if (dboxed) buf_puts(b, "sp_box(");
             cr_emit_expr(g, hdefarg, b);
+            if (dboxed) buf_puts(b, ")");
             buf_puts(b, ")\n");
             free(hs.p);
             nameset_add(&g->locals, name);
@@ -64313,6 +64414,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   free(g.struct_defs.names);
   free(g.spstr_hashes.names);
   free(g.default_hashes.names);
+  free(g.dflt_box_hashes.names);
   free(g.spstr_params.names);
   free(g.spstr_returns.names);
   free(g.poly_array_params.names);
