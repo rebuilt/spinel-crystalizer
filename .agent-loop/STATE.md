@@ -2,6 +2,47 @@
 
 claim: pass=2226 diff=27 exitdiff=2 buildfail=83 refused=6821 measured=20261124-052001
 
+# Loop state
+
+claim: pass=2226 diff=27 exitdiff=2 buildfail=83 refused=6821 measured=20261124-052001
+
+Last updated: 2026-11-24 (**iteration 49 -- phase n82, a call-argument SPLAT is
+spliced when its elements and the callee's arity are both static (+1 PASS, 0
+regressions, gate green: agree=132 refuse=17 diverge=0, inventory 27 rows,
+manifest ok for 9,159 at 2,369 emitted / 6,790 refused, delta exactly two
+programs). `f(*a)` was refused outright as `SplatNode` in call-argument
+position; 16 programs name it as their ONLY obstacle. Crystal's splat is
+TUPLE-only -- `arr.push(*values)` fails with "argument to splat must be a tuple,
+not Array(String)" -- so `*expr` is never the emitted spelling: the elements are
+SPLICED into the argument list, which is what Ruby does. `cr_call_args_spliced`
+splices only when both sides are static: the splatted expression is an array
+literal, or a local whose SINGLE write is one (`.freeze` looked through, no
+mutator name touches it -- `cr_read_container_mutated` -- and the read is not
+maybe-missing); every element is a pure read or literal (`cr_splat_elem_pure`,
+so a hole-free element list and no reorderable side effect); no keyword or block
+argument sits beside it; and the callee is a resolved positional user method
+whose arity the list satisfies (`required <= n <= nparams`, ANY default parameter
+keeps the refusal -- Crystal defaults are not modelled) or a definite Array/Hash
+receiver Crystal spells variadic (`push`/`unshift`/`concat`/`insert`/`values_at`,
+`merge`/`merge!`/`update`/`except`/`slice` -- `cr_splat_variadic_call`, and the
+new `cr_name_mutates_container` table is the mutator-name set the guard asks,
+`<<`/`push`/`append`/`concat`/`insert`/`prepend`/`unshift`/`store`/`[]=` and the
+bang/pred forms). `f(*a, b)` stays refused:
+the pre-splice count cannot answer Ruby's arity, and only the analyzer's
+`expand_static_splat_args` models arity for a builtin, which is why
+`zip`/`product`/`max`/`min`/`fill`/`sample`/`splat`/`p`/`print`/`puts` need no
+emitter arm. Rungs measured and left refused for want of another model -- the
+top-level `def` callee cannot be resolved to a scope (the callees `app`, `show`,
+`add3`, `join2` across 5 programs, the largest exposure group; `opt` additionally
+has a default parameter), `Klass.new(*list)`
+(arity lives in `initialize`), a keyword-hash element in the list, `when *list`,
+and `printf`/`File.join`/block-parameter callees. `test_values_at_splat`
+REFUSED->PASS byte-identical. `test_splat_into_fixed_arity_builtin`
+REFUSED->BUILDFAIL and is PROVEN pre-existing: hand-unspelling its splats
+(`/tmp/opencode/n49/unspliced.rb`) emits the identical `sp_str_insert` error --
+`String#insert(i, "x")` on a literal is the immutable-String mutation rung, not
+this rung.)
+
 Last updated: 2026-11-24 (**iteration 48 -- phase n81, `Range#overlap?(other)`
 is claimed as Ruby's later-begin test (+1 PASS, 0 regressions, gate green:
 agree=132 refuse=17 diverge=0, inventory 27 rows, manifest ok for 9,159 at 2,367
@@ -5303,63 +5344,66 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
-  Status: LANDED -- **iteration 48 (phase n81) committed: `Range#overlap?(other)`
-  is emitted as Ruby's later-begin test -- 1 REFUSED->PASS, 2 REFUSED->BUILDFAIL
-  at their own next seams, 1 REFUSED->DIFF on a parked family** -- the two disproved
-  models, the 52,488-pair probe and the per-program measurement are in
-  `.agent-loop/experiments/2026-11-24-range-overlap.md`.
-  HEAD expects **PASS 2,243 / DIFF 31 / EXITDIFF 2 / BUILDFAIL 91 / REFUSED
-  6,792**, the `claim:` line still naming the measured `20261124-052001` at 2,226
-  until the driver's next run (`crystal_status.sh --check` compares the claim with
-  THAT ledger, so do not move it to expect the new count). The next adoption
-  therefore needs a run measured AFTER this commit; it must carry n73's +3, n74's +3,
-  n75's +1, n76's +2, n77's +1, n78's +2, n79's +4 and n81's +1, and it OWES
-  FOUR INVENTORY ROWS -- programs that are DIFF at HEAD with no row yet:
-    * `test_int_float_exact_compare` -- structural, family `float-math`: the
-      exact Integer-vs-Float compare (CRuby `9007199254740993 == 9007199254740992.0`
-      is false; Crystal converts the Int64 to a double). NOT an `overlap?` gap --
-      it diverges from its first line.
-    * `test_srange_step_inspect` -- structural, family `enumerator-value`: the
-      blockless `Range#step` VALUE's inspect. Its numbered line prints `ace`, right.
-    * `test_each_params_literal_empty_row` -- structural, family `nil-extension`:
-      a short-row `a, b = elem` destructure must nil-fill (PROVED independent of
-      the numbered block by rebuilding it with named parameters).
-    * `test_issue_3148` -- structural, family `boxed-slot`: `Array(SpValue)#[]`
-      compared with the element object (same proof).
-  n81's two BUILDFAILs are the parked seams, recorded as exposures:
-  `test_range_overlap_array_flatten_depth` (`Array#flatten(depth)`: Crystal's
-  `flatten` takes no argument) and `test_string_range_overlap_bsearch`
-  (`Range#bsearch` on a String range: stdlib `from + ((to - from) >> 1)`).
 
-  **CHOSEN ITEM for the next turn: a SPLAT in CALL-ARGUMENT position** -- the
-  corpus's 16 programs whose ONLY obstacle is the bare word `SplatNode`
-  (`grep -l "spinel-crystal-why: SplatNode$" over a `SPINEL_CRYSTAL_WHYS=1`
-  emission; named: `test_boxed_file_printf` line 16 `f.printf("%d %s %.1f\n", *a)`,
-  `test_issue_3208` line 4 `words.push(*values.map { _1 })`). These are splats of
-  a COMPUTED array into a call, which n720's array-LITERAL splat work
-  (`sp_splat_list`: Array -> itself, Nil -> nothing, other -> itself) did not
-  reach: it rewrote literal positions only. Ruby expands the elements as separate
-  arguments, so a Crystal callee that is itself variadic (`IO#printf`,
-  `Array#push`, `Array#unshift`, `Array#insert`, `Hash#merge`) takes `*expr`
-  directly -- check per callee whether the emitted signature is splat-capable, and
-  keep a named refusal where it is not (a fixed-arity callee, or a boxed carrier
-  whose parameter list is synthesized). The runner-up, same shape family and
-  nearly the same size, is the 14 programs whose only obstacle is the bare
-  `LocalVariableWriteNode` -- a binding in EXPRESSION position that n489's
-  parenthesised-binding rung did not claim: `test_float_range_index_order:18`
-  `p a.values_at(k, (say(0.5)..(k = 3.5)), k)` (a binding nested in a Range
-  literal inside a call argument) and `test_argf_line_with_nul:3`
-  `while (l = ARGF.gets)` (a loop-condition binding, which Ruby idiomatically
-  tests for nil; Crystal accepts `while (l = …)`).
-  The frontier was re-surveyed on this HEAD (`scripts/crystal_obstacle_survey.sh`:
-  6,799 refused, 2,149 sole-obstacle). The largest sole bucket -- 484 "method 'X'
-  is not in the Crystal subset" -- is NOT one rung: breaking those 344
-  sole-subset programs down by the real method name gives `proc` 39, `method` 39,
-  `Complex` 25, `class` 23, `ffi_func` 15, `define_method` 10, `lambda` 8 -- about
-  half of them are the parked Proc/Method/Complex/class-VALUE models. Do not chase
-  that bucket; the parked list is unchanged (boxed-container and boxed-value
-  dispatch, the emitted-union MEMBER list, class-value / virtual dispatch, the
-  step/enumerator VALUE model, immutable-String mutation, exception-catch spelling,
-  `method(:m)`, Complex, `RUBY_VERSION` literals as oracle drift, the exact
-  Int-vs-Float compare family). The FULL backstop is due by 2026-11-28 (last full
-  `20261121-030624`).
+**Item: the frontier is re-surveyed at this HEAD -- land one rung.**
+`awk -F'\t' '$3=="fixable"' test/crystal_diff_inventory.tsv` is empty (M2 stays
+closed) and the BUILDFAIL ledger is unrelated singletons (the survey over
+`20261124-052001` puts each of its 83 programs in a cluster of one), so the work
+is in the refusal set. `JOBS=$(nproc) bash scripts/crystal_obstacle_survey.sh`
+at this HEAD (output kept in `/tmp/opencode/n49/obstacle-survey.txt`): 6,797
+refused, 2,344 sole-obstacle. The `only` column, largest first: method-name
+subset 484 -- NOT one rung (`proc` 39, `method` 39, `Complex` 25, `class` 23,
+`ffi_func` 15, `define_method` 10, `lambda` 8: the parked Proc/Method/Complex/
+class-VALUE models, do not chase it); the exception-catch classes 190 + 22 (the
+parked catch-spelling model); poly/unknown ivar type 171; pattern matching 79;
+lambda/proc 79; a side-effecting class-body statement 63; an integer that
+overflows 64 bits 62; immutable-String `<<` 54; a positional keyword-hash 51;
+keyword/rest parameters 38; a yielding method beside a poly-receiver call 36; a
+call on a class value 31; a multi-assign with a non-local target 29;
+`Hash.new(default)` in value position 25; `class << obj` 17; `SplatNode` 14
+(n82's rung leaves these, each at the next rung its note names);
+`LocalVariableWriteNode` 14.
+
+**Cheapest named candidate**: the 14 programs whose ONLY obstacle is the bare
+`LocalVariableWriteNode` -- a binding in EXPRESSION position that n489's
+parenthesised-binding rung did not claim: `argf_line_with_nul`,
+`cached_element_literal_eq`, `exception_cause_safe_nav_message`,
+`float_range_index_order`, `if_arm_boxes_nullable_number`, `issue_3140`,
+`match_poly_user_class`, `regexp_capture_ivar_hash`, `regexp_gsub_zero_width`,
+`regexp_line_anchors`, `safe_nav_attr_writer_nil_recv`, `tap_param_unread_slot`,
+`tap_then_expr`, `tap_then_tail_value`. Measure before designing: four of them
+are `tap`/`then` shapes whose binding may already be reachable from the
+value-position assignment rung (iterations 306 and 576), and n489 measured the
+assignment-chain and control-predicate groups as hiding a semantic gap each (the
+nil-extension gap reads, the regexp `^`/`$` line-anchor dialect).
+
+**Bookkeeping owed at the next adoption.** Nothing is owed against the newest
+completed ledger: run `20261124-052001` (a delta run, `kind=delta`,
+`head=49dc2f1ca`) reports 27 DIFF and `test/crystal_diff_inventory.tsv` holds
+exactly 27 rows -- 0 owed, 0 stale. THIS commit is the 9th emitter commit on top
+of that run's head (n73-n82, each recorded with its own manifest delta), and
+`crystal_status.sh --check` allows 10, so the next emitter commit should follow a
+corpus pass -- the driver's run or a loop-owned delta run
+(`bash scripts/crystal_corpus_delta.sh --prev .agent-loop/corpus/20261124-052001
+<new-dir> 16`), which qualifies for a re-baseline. When that run is adopted,
+compare its DIFF set with the inventory and add a row for every program it
+reports DIFF without one; the candidates recorded by iterations 46-48 are
+`test_int_float_exact_compare` (family `float-math`),
+`test_srange_step_inspect` (`enumerator-value`),
+`test_each_params_literal_empty_row` and `test_each_params_literal_boxed_row`
+(`nil-extension`; the latter has no row in `test/crystal_corpus_baseline.txt`
+yet, so its row is created only if that run reports it DIFF) and
+`test_issue_3148` (`boxed-slot`) -- all `structural`. n82 adds no DIFF: its one
+non-gain is the BUILDFAIL proven pre-existing. `crystal_diff_inventory.sh`
+rejects a row whose program is not yet DIFF in the newest ledger, so these cannot
+be entered early.
+
+**Full-run backstop**: the newest `kind=full` run is `20261121-030624`, so the
+168-hour contract is not due again before 2026-11-28; delta runs remain
+admissible until then.
+
+The parked families are unchanged: the boxed-container `[]=`/`dig` stores and the
+boxed-value dispatch, the emitted-union MEMBER list, class-value / virtual
+dispatch, the step/enumerator VALUE model, immutable-String mutation,
+exception-catch spelling, `method(:m)`, Complex, `RUBY_VERSION` literals as
+oracle drift, and the exact Int-vs-Float compare family.

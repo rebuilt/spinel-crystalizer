@@ -45292,12 +45292,221 @@ static int cr_bare_call_before_def(CrGen *g, const char *name, int node) {
   return 1;
 }
 
+/* ------------------------------------------------------------------ *
+ * A splat in CALL-ARGUMENT position                                    *
+ * ------------------------------------------------------------------ */
+
+/* Ruby's in-place container mutators. When some call mutates a name, what that
+   name holds at the splat is no longer the literal the splice below reads, so
+   the splice stands down. */
+static int cr_name_mutates_container(const char *nm) {
+  static const char *const k[] = {
+    "<<", "append", "concat", "delete", "delete_at", "delete_if", "fill",
+    "insert", "keep_if", "map!", "collect!", "merge!", "prepend", "push",
+    "replace", "store", "unshift", "update", "[]=", "clear", "pop", "shift",
+    "flatten!", "compact!", "uniq!", "slice!", "sort!", "sort_by!", "reverse!",
+    "rotate!", "select!", "filter!", "delete!", "index!", "difference!",
+    "intersection!", "union!", "transform_keys!", "transform_values!",
+  };
+  for (size_t i = 0; i < sizeof k / sizeof k[0]; i++)
+    if (sp_streq(nm, k[i])) return 1;
+  return 0;
+}
+
+/* A read whose container a mutator call targets somewhere in the program. Keyed
+   by NAME (reads of one name are distinct nodes, and a same-named local in
+   another scope only ever makes the answer more conservative). */
+static int cr_read_container_mutated(CrGen *g, int read) {
+  NodeKind rk = nt_kind(g->nt, read);
+  const char *rn = nt_str(g->nt, read, "name");
+  if (!rn || (rk != NK_LocalVariableReadNode && rk != NK_ConstantReadNode &&
+              rk != NK_ConstantPathNode))
+    return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    int r = nt_ref(g->nt, id, "receiver");
+    if (r < 0 || nt_kind(g->nt, r) != rk) continue;
+    const char *n = nt_str(g->nt, r, "name");
+    if (!n || !sp_streq(n, rn)) continue;
+    const char *cn = nt_str(g->nt, id, "name");
+    if (cn && cr_name_mutates_container(cn)) return 1;
+  }
+  return 0;
+}
+
+/* An element the splice may read a SECOND time: the literal at the local's
+   write ran once, at the write, so a re-read must build nothing and call
+   nothing. `lits` additionally admits a literal CONTAINER: a fresh copy of it
+   answers the same to a method that only reads its argument, which is all a
+   variadic container method does. */
+static int cr_splat_elem_pure(CrGen *g, int id, int lits) {
+  switch (nt_kind(g->nt, id)) {
+    case NK_IntegerNode: case NK_FloatNode: case NK_StringNode:
+    case NK_SymbolNode: case NK_TrueNode: case NK_FalseNode: case NK_NilNode:
+    case NK_LocalVariableReadNode: case NK_InstanceVariableReadNode:
+    case NK_GlobalVariableReadNode: case NK_ClassVariableReadNode:
+    case NK_ConstantReadNode: case NK_SelfNode:
+      return 1;
+    default: break;
+  }
+  if (!lits) return 0;
+  if (nt_kind(g->nt, id) == NK_ArrayNode || nt_kind(g->nt, id) == NK_HashNode ||
+      nt_kind(g->nt, id) == NK_KeywordHashNode ||
+      nt_kind(g->nt, id) == NK_RangeNode) {
+    int n = 0; const int *els = nt_arr(g->nt, id, "elements", &n);
+    for (int i = 0; i < n; i++)
+      if (nt_kind(g->nt, els[i]) == NK_SplatNode ||
+          !cr_splat_elem_pure(g, els[i], 1))
+        return 0;
+    return 1;
+  }
+  return 0;
+}
+
+/* The elements a call-argument SPLAT spreads, when the array it splats is known
+   at compile time: an array literal (`f(*[1, 2])`) or a local whose ONE write
+   is one (`idx = [1, 3]; f(*idx)`). The analyzer expands these for the builtins
+   whose arity it models; a user method's parameters and the variadic container
+   methods still reach codegen carrying the SplatNode, which has no Crystal
+   spelling (Crystal splats only a Tuple). `lits` is the container route's wider
+   element rule; 0 when the splat is not statically known, so the caller keeps
+   the named refusal. */
+static int cr_splat_static_elems(CrGen *g, int splat, const int **out,
+                                 int *outn, int lits) {
+  *out = NULL; *outn = 0;
+  int ex = nt_ref(g->nt, splat, "expression");
+  if (ex < 0) return 0;
+  int indirect = 0;
+  if (nt_kind(g->nt, ex) == NK_LocalVariableReadNode) {
+    /* One write, definitely reached (`f(*nil)` is `f()`, so a read that may
+       still be nil is not the literal), and nothing mutating the container. */
+    int v = cr_local_single_write_value(g, ex);
+    if (v < 0 || cr_node_maybe_nil(g, ex) || cr_read_container_mutated(g, ex))
+      return 0;
+    ex = v;
+    indirect = 1;
+  }
+  if (ex < 0) return 0;
+  /* `C = [1, 2].freeze`: the frozen literal is the same elements. */
+  if (nt_kind(g->nt, ex) == NK_CallNode) {
+    int rac = 0; call_args(g->nt, ex, &rac);
+    const char *rn = nt_str(g->nt, ex, "name");
+    if (rac != 0 || !rn || !sp_streq(rn, "freeze")) return 0;
+    ex = nt_ref(g->nt, ex, "receiver");
+    if (ex < 0) return 0;
+  }
+  if (nt_kind(g->nt, ex) != NK_ArrayNode) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, ex, "elements", &en);
+  for (int i = 0; i < en; i++) {
+    NodeKind k = nt_kind(g->nt, els[i]);
+    if (k == NK_SplatNode || k == NK_ForwardingArgumentsNode ||
+        k == NK_BlockArgumentNode || k == NK_KeywordHashNode)
+      return 0;
+    /* An inline literal's elements are evaluated ONCE by the splice, exactly
+       where the literal evaluated them; a read-back must be a pure read. */
+    if (indirect && !cr_splat_elem_pure(g, els[i], lits)) return 0;
+  }
+  *out = els; *outn = en;
+  return 1;
+}
+
+/* The container methods Crystal spells variadic exactly as Ruby does, so that
+   passing the elements one per argument IS Ruby's `m(*array)`. `slice`,
+   `merge`, `merge!` and `except` are the Hash forms (Crystal's Array#slice
+   takes an index, a range or a pair; `update` reaches Crystal's `merge!`
+   through the emitter's name map). A POLY or boxed receiver is not a definite
+   container, so it is not claimed here. */
+static int cr_splat_variadic_call(const char *nm, TyKind rt) {
+  if (!nm) return 0;
+  int arr = ty_is_array(rt) || ty_is_obj_array(rt);
+  int hash = ty_is_hash(rt);
+  if (!arr && !hash) return 0;
+  if (sp_streq(nm, "values_at") || (hash && sp_streq(nm, "except"))) return 1;
+  if (arr && (sp_streq(nm, "push") || sp_streq(nm, "unshift") ||
+              sp_streq(nm, "concat") || sp_streq(nm, "insert")))
+    return 1;
+  if (hash && (sp_streq(nm, "merge") || sp_streq(nm, "merge!") ||
+               sp_streq(nm, "update") || sp_streq(nm, "slice")))
+    return 1;
+  return 0;
+}
+
+/* The call's argument list with every statically-known SPLAT spliced into the
+   elements it spreads, when the callee can take them: Ruby binds one element per
+   parameter, and Crystal has no splat spelling for an Array. `argc` (the
+   original list) comes back whenever anything is outside that shape -- an
+   unknown-length splat, a keyword or block argument beside it, a user method
+   whose rest or keyword parameters would bind differently, a receiver that is
+   not a definite container -- and the call keeps its named refusal. */
+static int cr_call_args_spliced(CrGen *g, int id, const int *argv, int argc,
+                               int block, int *out, int cap) {
+  int has_splat = 0;
+  for (int i = 0; i < argc; i++) {
+    NodeKind k = nt_kind(g->nt, argv[i]);
+    if (k == NK_SplatNode) has_splat = 1;
+    else if (k == NK_KeywordHashNode || k == NK_BlockArgumentNode) return argc;
+  }
+  if (!has_splat) return argc;
+  int recv = nt_ref(g->nt, id, "receiver");
+  Scope *cs = cr_callee_scope_of_node(g, nt_str(g->nt, id, "name"), id);
+  int lits = 0;
+  if (cs) {
+    /* A user method: only a plain positional parameter list answers the splice,
+       and a block beside the splat belongs to the call, not to a parameter. */
+    if (block >= 0 || cs->rest_idx >= 0 || cs->kwrest_idx >= 0 ||
+        cs->npost_rest > 0 || cs->ps_nkw > 0 || cs->ps_fwd)
+      return argc;
+  } else {
+    if (!cr_splat_variadic_call(nt_str(g->nt, id, "name"),
+                                recv >= 0 ? comp_ntype(g->c, recv)
+                                          : TY_UNKNOWN))
+      return argc;
+    lits = 1;
+  }
+  int n = 0;
+  for (int i = 0; i < argc; i++) {
+    if (nt_kind(g->nt, argv[i]) != NK_SplatNode) {
+      if (n >= cap) return argc;
+      out[n++] = argv[i];
+      continue;
+    }
+    const int *els = NULL;
+    int en = 0;
+    if (!cr_splat_static_elems(g, argv[i], &els, &en, lits)) return argc;
+    for (int k = 0; k < en; k++) {
+      if (n >= cap) return argc;
+      out[n++] = els[k];
+    }
+  }
+  if (cs) {
+    /* Ruby fills the defaulted parameters from the right; the count cannot tell
+       a short call from one that meant to pass them, so only the exact total is
+       claimed when the def declares any default at all. */
+    int nreq = 0, ndef = 0;
+    for (int i = 0; i < cs->nparams; i++) {
+      if (!cs->pdefault || cs->pdefault[i] < 0) nreq++; else ndef++;
+    }
+    if (n < nreq || n > cs->nparams || (ndef > 0 && n != cs->nparams))
+      return argc;
+  }
+  return n;
+}
+
 static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
   int argc  = 0; const int *argv = call_args(g->nt, id, &argc);
   int block = nt_ref(g->nt, id, "block");
   if (!name) { g->unsupported++; buf_puts(b, "nil"); return; }
+  /* `f(*array)`: Ruby binds the array's ELEMENTS, one per parameter, while
+     Crystal splats only a Tuple. A statically-known array is therefore spliced
+     into the argument list, which every arm below then sees as the call Ruby
+     makes; anything else keeps the SplatNode and its named refusal. */
+  int spliced_args[64];
+  int spliced_n = cr_call_args_spliced(g, id, argv, argc, block, spliced_args,
+                                       (int)(sizeof spliced_args /
+                                             sizeof spliced_args[0]));
+  if (spliced_n != argc) { argv = spliced_args; argc = spliced_n; }
   /* A bare call that runs before the `def` which would answer it: Ruby has
      raised NoMethodError by then, the hoisted method table has not. `main` is
      Ruby's name for the top-level self, so it is the receiver Ruby names. */

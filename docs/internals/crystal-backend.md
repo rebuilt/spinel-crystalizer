@@ -29078,3 +29078,53 @@ inventory 27 rows, manifest ok for 9,159); HEAD reads **2,243 PASS / DIFF 31 /
 EXITDIFF 2 / BUILDFAIL 91 / REFUSED 6,792** for the next run to confirm.
 `.agent-loop/experiments/2026-11-24-range-overlap.md` holds the probes, the two
 disproved models and the per-program measurement.
+
+### Phase n82 (iteration 49, 2026-11-24): a SPLAT in call-argument position is SPLICED when both the elements and the callee's arity are static (+1 PASS)
+
+Sixteen programs named the bare word `SplatNode` as their only obstacle: a
+`f(*a)` call. Crystal's splat accepts only a Tuple (`words.push(*values)` is
+`argument to splat must be a tuple, not Array(String)`), and every Ruby array
+here is an `Array(T)`, so the splat can never be the emitted spelling. Ruby's
+other behaviour is splicing — the elements ARE the arguments — and that is both
+expressible and exactly what the analyzer already does for an arity-modelled
+builtin (`csrc/analyze_desugar.c: expand_static_splat_args`), which is why
+`test_case_when_splat_literal.rb` never reaches this arm at all.
+
+The emitter now splices the elements into the argument list when it can prove
+the whole expansion statically. The splatted expression is an array literal, or
+a local whose SINGLE write is one (`+.freeze` looked through: iteration 916's
+registry answers the same object); every element is a PURE READ when read back
+from that local, because the values are re-emitted at the call and anything with
+an effect would move relative to Ruby's order; the local read is not maybe-nil
+(Ruby's `f(*nil)` is `f()`); nothing in the program MUTATES that local
+(`a.push(4); f(*a)` must not splice the stale literal); the call carries no
+keyword or block argument beside the splat; and the callee takes the spliced
+count — either a resolved user method whose parameters are all plain positional
+with no default, checked with Ruby's own `required <= n <= nparams`, or a
+definite Array/Hash receiver whose method Crystal also spells variadic
+(`push`/`unshift`/`concat`/`insert`/`values_at`, `merge`/`merge!`/`update`/
+`except`/`slice`). `f(*a, b)` is refused before the splice is attempted: with
+arguments beside the splat the pre-splice count cannot answer Ruby's arity
+question, and only the analyzer expands a literal splat.
+
+`test_values_at_splat` goes REFUSED→PASS, byte-identical, and the manifest delta
+is exactly two programs. `test_splat_into_fixed_arity_builtin` moves
+REFUSED→BUILDFAIL at a parked seam, PROVEN not to be the splice's doing: the same
+program with its splats replaced BY HAND by their expanded arguments fails with
+the identical `sp_str_insert` overload error (`pos = i < 0 ? n + 1 + i.to_i64 :
+…`, a Symbol instantiation of the helper for a `String | SpStr |
+Array(SpValue)` receiver).
+
+Five programs sit behind one resolution, not the splat: `app(*[1, 2])`,
+`show(*[1, 2])`, `add3(*[…])`, `join2(*[…])`, `opt(*[…])` are TOP-LEVEL defs, and
+`cr_callee_scope_of_node` does not resolve a bare top-level method there, so the
+user-method route never fires. `test_track_splat_keyword` asks the wrong scope
+(a `Klass.new(*list)` arity lives in `initialize`, not the call name) and wants a
+keyword member anyway; `test_splat_in_pattern_capture` needs the `case` lowering's
+empty-`when` rule; `test_hash_merge_except_splat`'s element is a keyword-hash
+node; and `printf` / `File.join` / a block-parameter callee have no static callee
+at all. Gate green (agree=132 refuse=17 diverge=0, inventory 27 rows, manifest ok
+for 9,159 at 2,369 emitted / 6,790 refused); HEAD reads **2,244 PASS / DIFF 31 /
+EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,790** for the next run to confirm.
+`.agent-loop/experiments/2026-11-24-call-arg-splat.md` holds the probe, the
+sixteen-program obstacle table and the six refused rungs.
