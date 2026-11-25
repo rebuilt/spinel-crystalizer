@@ -1001,6 +1001,8 @@ typedef struct {
                            are appended then. */
   int uses_time_ctime;  /* ctime/asctime on a MAYBE-Time union receiver: the
                            Time/generic helper is appended only then. */
+  int uses_time_zone;   /* Time#zone was emitted: Ruby answers the zone NAME (or
+                           nil for a fixed offset), Crystal the Zone value. */
   int uses_times_any;   /* `times` with a block on a poly/union receiver went
                            through sp_times_any (Integer arm, else
                            NoMethodError). */
@@ -34806,6 +34808,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       return 1;
     }
   }
+  /* Ruby's Time#zone is the zone's NAME: "UTC" for a UTC instant, the local
+     abbreviation ("PST"/"PDT") for a local one, and NIL for a Time built at a
+     fixed UTC offset, which has no name (probed). Crystal's #zone answers the
+     whole `Time::Location::Zone`, so the raw call printed
+     `Time::Location::Zone(UTC +00:00 (0s) STD)`; and for a fixed location
+     Crystal's zone name IS the offset text, which is how the nil case is told
+     apart (the UTC zone is named "UTC" in both languages). Only a receiver the
+     emitter PROVES is a Time is claimed: a union receiver whose other member is
+     a program object with its own `zone` needs the parked member-list dispatch,
+     and claiming it there would silence the member's own method. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "zone") &&
+      !cr_user_method_ok(g, name, TY_TIME, 0) &&
+      (comp_ntype(g->c, recv) == TY_TIME || cr_expr_is_time_elem(g, recv) ||
+       cr_expr_is_time_result(g, recv) || may_time ||
+       comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN)) {
+    g->uses_time_zone = 1;
+    buf_puts(b, "sp_time_zone(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Time fields and rounding. Crystal's Time has `nanosecond`, `to_unix` and
      `location` but no `usec`/`nsec`/`to_f`/`round`/`floor`/`ceil`; the sub-second
      answers are derived from the nanosecond field, and the rounding helpers work
@@ -45530,6 +45554,25 @@ static int cr_splat_variadic_call(const char *nm, TyKind rt) {
   return 0;
 }
 
+/* The `initialize` a `Cls.new(...)` call runs, when the receiver is the constant
+   that names a program class. Ruby binds the constructor's arguments to that
+   scope's parameters, so it is the list the splice binds to. NULL for a builtin
+   class, a class VALUE receiver, or a class whose constructor the analyzer
+   SYNTHESIZES: a Struct takes its members by a generated list -- `keyword_init:
+   true` above all -- whose Crystal spelling this splice does not produce. */
+static Scope *cr_ctor_scope_of_new(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_ConstantReadNode) return NULL;
+  const char *rn = nt_str(g->nt, recv, "name");
+  if (!rn) return NULL;
+  for (int i = 0; i < g->c->nclasses; i++) {
+    if (!g->c->classes[i].name || !sp_streq(g->c->classes[i].name, rn)) continue;
+    Scope *ini = cr_ctor_scope_chain(g, i);
+    if (ini && scope_is_struct_synth(g->c, (int)(ini - g->c->scopes))) return NULL;
+    return ini;
+  }
+  return NULL;
+}
+
 /* The call's argument list with every statically-known SPLAT spliced into the
    elements it spreads, when the callee can take them: Ruby binds one element per
    parameter, and Crystal has no splat spelling for an Array. `argc` (the
@@ -45551,7 +45594,11 @@ static int cr_call_args_spliced(CrGen *g, int id, const int *argv, int argc,
   }
   if (!has_splat) return argc;
   int recv = nt_ref(g->nt, id, "receiver");
-  Scope *cs = cr_callee_scope_of_node(g, nt_str(g->nt, id, "name"), id);
+  const char *cnm = nt_str(g->nt, id, "name");
+  Scope *cs = cr_callee_scope_of_node(g, cnm, id);
+  /* A constructor: `new` is not a scope of its own, but the class's own (or
+     inherited) `initialize` is, and Ruby binds the splat's elements to IT. */
+  if (!cs && cnm && sp_streq(cnm, "new")) cs = cr_ctor_scope_of_new(g, recv);
   int lits = 0;
   if (cs) {
     /* A user method: only a plain positional parameter list answers the splice,
@@ -62724,6 +62771,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    raise NoMethodError.new(\"undefined method 'ctime' for #{sp_nmethod_recv_name(x)}\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* Ruby's Time#zone is the zone's NAME; Crystal's answers the whole
+     `Time::Location::Zone`. A fixed UTC offset has no name in Ruby (nil) and
+     Crystal names that zone by its offset text, which is how the two agree
+     (probed: UTC / PDT / PST match, `Time#zone` for the fixed +05:30 location
+     reads "+05:30" in Crystal where Ruby answers nil). */
+  cr_prelude_puts_recv_name(&g, &b, g.uses_time_zone,
+    "def sp_time_zone(t : Time)\n"
+    "  z = t.zone\n"
+    "  z.name == t.location.name && z.name != \"UTC\" ? nil : z.name\n"
+    "end\n"
+    "def sp_time_zone(x)\n"
+    "  x.is_a?(Time) ? sp_time_zone(x) : x.zone\n"
     "end\n\n");
 
   /* Time compared with a non-Time object (see cr_emit_call_special). */

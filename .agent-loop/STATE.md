@@ -6,31 +6,42 @@ claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-
 
 claim: pass=2247 diff=32 exitdiff=2 buildfail=92 refused=6786 measured=20261124-202359
 
-Last updated: 2026-11-24 (**iteration 55 -- phase n85, the call-argument SPLAT
-splice stops using its return count as its sentinel, and a HASH literal is a pure
-read-back element: +2 PASS, 0 exposures, 0 regressions; gate green agree=132
-refuse=17 diverge=0, manifest ok for 9,159 at 2,381 emitted / 6,778 refused,
-inventory 32 rows.** Two bugs in one rung, found by reading n82's splice rather
-than the corpus: (a) `cr_call_args_spliced` reported "not spliced" by returning the
-original `argc` and the caller tested `spliced_n != argc`, so a splat that splices
-to exactly ONE argument (`f(*[x])`, `h.except(*ks)` with `ks = [:a]`,
-`Track.new(*[3])`, `app(*[$g])`) spliced successfully and had its list thrown away,
-keeping the `SplatNode` refusal -- it now answers an explicit `int *spliced`;
-(b) `cr_splat_elem_pure`, which gates a splat read back through a local, walked a
-HASH literal's `elements` as if they were values -- they are ENTRIES (`AssocNode`s),
-so every hash element read impure and `h.merge(*hs)` with `hs = [{ b: 2 }]` refused
-while the inline `h.merge(*[{ b: 2 }])` spliced -- a hash literal is now tested key
-beside value per entry, and `{ **h }` still refuses. Discriminating probes:
-`p({a: 1}.merge(*[{b: 2}]))` emitted, `hs = [{b: 2}]; p({a: 1}.merge(*hs))`
-refused, which localised it to the purity rule and not the arity. Manifest delta is
-EXACTLY two rows, both REFUSED → emitted (`test_string_splat_global_toplevel`,
-`test_hash_merge_except_splat`), and both ran through the corpus harness byte-
-identical to CRuby, so HEAD reads **2,255 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL
-92 / REFUSED 6,778** with no new DIFF and no exposure. Two emitter commits (n84,
-n85) now sit on the measured ledger `20261124-202359`. The 12 remaining sole-
-`SplatNode` programs, each with the line and blocker it still refuses at, are
-tabulated in `## NEXT`; the measurement and the two probes are in
-`.agent-loop/experiments/2026-11-24-splat-splice-count.md`.)
+Last updated: 2026-11-24 (**iteration 56 -- phase n86, a SPLAT into a CLASS
+CONSTRUCTOR (`Track.new(*[3])`), and Ruby's `Time#zone` NAME: +1 PASS, 0 exposures,
+0 regressions; gate green agree=132 refuse=17 diverge=0, manifest ok for 9,159 at
+2,382 emitted / 6,777 refused, inventory 32 rows.** The `SplatNode` row n85 left in
+`## NEXT` was a missing CALLEE, not a missing gate: `cr_call_args_spliced` learns the
+parameter list from `cr_callee_scope_of_node`, which has nothing for `new` because a
+constructor is not a scope -- so `cr_ctor_scope_of_new` now asks the class the
+receiver names for its OWN or INHERITED `initialize` (the same `cr_ctor_scope_chain`
+the `keyword_init` rung walks), and every gate the splice already had still applies
+(no rest / keyword-rest / post-rest / keyword / forwarding parameter, no block beside
+the splat). A class whose constructor the analyzer SYNTHESIZES is refused BY NAME: a
+Struct's generated list -- whose `keyword_init: true` spelling this splice does not
+produce -- would match the arity and bind wrong. Probes byte-identical to CRuby for a
+plain and an inherited `initialize`; `def initialize(a, *rest)` and `Struct.new(:a)`
+still refuse by name. The same program's last line then diverged on an UNRELATED
+seam: Ruby's `Time#zone` is the zone's NAME ("UTC" / "PDT" / "PST", NIL for a Time at
+a fixed UTC offset, which has none) where Crystal answers the whole
+`Time::Location::Zone` and printed `Time::Location::Zone(UTC +00:00 (0s) STD)`, so a
+gated `sp_time_zone` renders `z.name == t.location.name && z.name != "UTC" ? nil :
+z.name` -- all five probed rows match CRuby (a fixed offset names its zone by the
+offset text in Crystal, which is how the nil case is told apart). That receiver is a
+UNION (`Time` beside a program object that OWNS `zone`) and the emitter cannot name a
+union's members (the parked dispatch), so the helper's generic arm DELEGATES
+(`x.is_a?(Time) ? sp_time_zone(x) : x.zone`): a member without the name fails to
+compile there exactly as it does in the raw call emitted today, so non-Time answers
+are preserved -- measured, the file's three program-object sites still print their
+own `Int64`. Manifest delta is EXACTLY one row (`test_boxed_reader_named_like_time_method`,
+un-emitted -> emitted): nothing else in 9,159 programs emits a `zone` call. The
+216-program `.zone`/`new(*`/`Time.at` subset through the corpus harness moved on that
+program ALONE, REFUSED -> PASS, 31 PASS / 1 BUILDFAIL / 184 REFUSED, 0 regressions.
+HEAD reads **2,256 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,777**; THREE
+emitter commits (n84, n85, n86) sit on the measured ledger `20261124-202359`, newest
+`kind=full` run `20261121-030624` (the 168-hour contract is due 2026-11-28, deltas
+admissible until then). The measurement, the five-row zone table and the
+delegating-generic-arm finding are in
+`.agent-loop/experiments/2026-11-24-ctor-splat-and-time-zone.md`.)
 
 # Loop state
 
@@ -5472,42 +5483,61 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-**Item: a splat into a CLASS CONSTRUCTOR -- `Track.new(*[3])` (1 program), with the
-`when *list` lowering (2 programs) as the recorded alternative.** HEAD is
-**2,255 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,778**. The measured
-ledger is still `20261124-202359` (2,247 PASS), so TWO emitter commits (n84, n85)
-sit on it; a fresh delta is owed at ten, and the newest `kind=full` run is
-`20261121-030624` (the 168-hour contract is due 2026-11-28, deltas admissible until
-then).
+**Item: the `when *LIST` lowering -- `test/case_when_splat_boxed_subject.rb` (1
+claimable program, 3 refusals) -- over the boxed subject its header names.** HEAD is
+**2,256 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,777** (manifest 2,382
+emitted / 6,777 refused). The measured ledger is still `20261124-202359` (2,247 PASS),
+so THREE emitter commits (n84, n85, n86) sit on it; a fresh delta is owed at ten, and
+the newest `kind=full` run is `20261121-030624` (the 168-hour contract is due
+2026-11-28, deltas admissible until then -- the driver's next run also confirms
+n84-n86's +9).
 
-Phase n85 took the `SplatNode` bucket and found the splice's own bug:
-`cr_call_args_spliced` reported failure by returning the original `argc` and the
-caller tested `spliced_n != argc`, so a splat that splices to exactly ONE argument
-(`f(*[x])`, `h.except(*ks)`, `Track.new(*[3])`) was silently thrown away. It now
-answers an explicit `int *spliced`. The second piece: a splat read back through a
-local re-tests the literal's purity, and `cr_splat_elem_pure` walked a HASH
-literal's `elements` as if they were values -- they are ENTRIES, so every hash
-element read impure; it now tests key-beside-value per entry and still refuses
-`{ **h }`. Both verified byte-identical to CRuby through the corpus harness; the
-manifest delta was exactly those two programs.
+Phase n86 closed the last claimable `SplatNode` call-argument row (`Track.new(*[3])`
+-- the splice now asks the class the receiver names for its own or inherited
+`initialize`; a Struct's synthesized constructor stays refused by NAME) and the
+`Time#zone` seam the same program exposed (a gated `sp_time_zone` whose GENERIC arm
+delegates to the receiver's own `zone`, which is what makes a `Time | Track` union
+answer Ruby without naming the union's members). One-program manifest delta, one
+REFUSED -> PASS, 0 regressions.
 
-The 12 sole-`SplatNode` programs that remain, each re-read with
-`SPINEL_CRYSTAL_WHYS=1` AFTER n85 (line = where it still refuses):
+Why `when *list` is the item -- the frontier was re-surveyed THIS turn and there is
+nothing larger: `crystal_buildfail_survey.sh` over `20261124-202359` gives 92
+BUILDFAILs as **88 singletons** and two 2-program clusters (both the parked nil
+extension / boxed-`copy_from` models), and the four singletons opened by hand each
+land on a parked rung, not a bug: `local_read_before_widen` re-types one local
+(String then Array), `fallback_block_gets_the_missing_key` is the immutable-String
+`<<` (`n__bp633.<<("?")`), `hash_store_via_local_from_param_element` is the poly-hash
+boxed container, `call_arg_int_to_obj_cast` is the union-member dispatch.
 
-| program | line | blocker |
-|---|---|---|
-| `boxed_reader_named_like_time_method` | 11 | `Track.new(*[3])` -- no callee scope for `new`, not in `cr_splat_variadic_call` |
-| `cls_fact_splat_arguments` | 11 | `a.concat(*l)` -- the read-back elements are `B.new(...)` (impure; n82's rule) |
-| `recv_method_splat` | 20 | `o.opt(*[1])` -- a DEFAULT parameter (Crystal defaults are not modelled) |
-| `issue_3208` | 4 | `words.push(*values.map { _1 })` -- runtime-length splat |
-| `boxed_file_printf` | 16 | `f.printf("%d %s %.1f\n", *a)` -- runtime-length splat |
-| `file_join_splat_unknown_length` | 7 | `File.join(*parts)` -- no callee scope, runtime length |
-| `class_value_yielding_cmethod_splat` | 12 | `p klass.pick(*args)` -- the callee is a CLASS VALUE |
-| `inline_yield_splat_operand_inline` | 8 | `blk(*pairs(3) { |a| a }) { |s| ... }` -- a call on a block parameter, a block beside the splat |
-| `instance_exec_direct_splat` | 20 | `b.instance_exec(*args) { |a, c| ... }` -- block beside the splat |
-| `case_when_splat_boxed_subject` | 12 | `when *ROLES` over a boxed subject |
-| `case_splat_when_case_eq` | 14 | `case x; when *klasses` -- the parked class-value model |
-| `splat_slice_keys` | -- | the ANALYZER's fixed-arity expansion of `slice` (analyzer change, blocked) |
+`case_when_splat_boxed_subject` refuses 3 times on `SplatNode`: `when *ROLES`,
+`when *NUMS`, `when *FLOATS` over the poly parameter `v` of `def kind(v)`, where the
+three constants are frozen LITERAL arrays -- statically known, so the elements can be
+spliced into the `when` list. Its header names the semantic point the lowering has to
+honour: each element's `===` answers false for a value of ANOTHER class (a typed
+array's `include?` handed the box itself was a C type error), so the expansion is one
+`===` per element -- `sp_case_eq`-shaped per-element tests, NOT an `include?` over the
+boxed subject -- and a `when` clause's `then` body must run once, so the elements
+OR together in an if-chain rather than a Crystal `case`. `case_splat_when_case_eq`
+(`when *klasses`, the parked class-value model) stays refused.
+
+Then the remaining `SplatNode` rows, each re-read AFTER n86 -- all multi-seam or
+analyzer-blocked, none claimable alone:
+
+| program | blocker |
+|---|---|
+| `cls_fact_splat_arguments` | `a.concat(*l)` -- the read-back elements are `B.new(...)` (impure; n82's rule) |
+| `recv_method_splat` | MEASURED DEAD: needs `o.add3(1, *rest)` (a leading positional + a runtime-length splat -- Crystal has no Array splat for a user method) AND default parameters, in one program |
+| `issue_3208` / `boxed_file_printf` / `file_join_splat_unknown_length` | runtime-LENGTH splat (no static list to splice) |
+| `class_value_yielding_cmethod_splat` | the callee is a CLASS VALUE (the parked class-value rung) |
+| `inline_yield_splat_operand_inline` / `instance_exec_direct_splat` | a block beside the splat |
+| `case_splat_when_case_eq` | `when *klasses` -- the parked class-value model |
+| `splat_slice_keys` | the ANALYZER's fixed-arity expansion of `slice` (analyzer change, blocked) |
+
+Also open, from earlier turns: the delegating-generic-arm shape n86 landed for
+`zone` is a template for a UNION receiver whose every member answers the name (it
+does NOT replace the member list where the helper's own arms swallow the value --
+iteration 670's regressions stand), and a fixed-offset `Time#zone` (Ruby's nil) is
+unreachable until `getlocal(offset)` has a Crystal form.
 
 **Cheapest slice: `Track.new(*[3])`.** The splat is static, pure and one element,
 so only the callee question refuses it: `cr_callee_scope_of_node` answers nothing

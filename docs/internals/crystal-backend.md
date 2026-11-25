@@ -29299,3 +29299,40 @@ one positional argument; the second prints Ruby's merge/except answers), so HEAD
 reads **2,255 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,778** with
 no new DIFF and no exposure. Gate green (agree=132 refuse=17 diverge=0, manifest
 ok for 9,159, inventory 32 rows).
+
+### Phase n86 (iteration 56, 2026-11-24): a SPLAT into a class constructor, and Ruby's `Time#zone` name (+1 PASS)
+
+`cr_call_args_spliced` binds a statically-known splat to the callee's parameter
+list, which it learns from `cr_callee_scope_of_node` — nothing for `new`, because
+a constructor is not a scope. `Track.new(*[3])` therefore kept n82's `SplatNode`
+refusal. It now asks a second question: when the receiver is a constant that names
+a program class, the list to bind is that class's own or inherited `initialize`
+(`cr_ctor_scope_of_new`, over the same `cr_ctor_scope_chain` the `keyword_init`
+rung uses). Every gate the splice already had still applies — no rest, keyword-rest,
+post-rest, keyword or forwarding parameter, no block beside the splat — and a
+class whose constructor the analyzer SYNTHESIZES is refused by name, because a
+Struct's generated list (its `keyword_init: true` spelling above all) is one this
+splice does not produce and whose arity would otherwise match and bind wrong.
+Verified byte-identical to CRuby for a plain and an inherited `initialize`, and
+still refused for a rest parameter and for `Struct.new(:a)`.
+
+The same program's last line exposed a second, unrelated divergence: Ruby's
+`Time#zone` is the zone's NAME (`"UTC"`, `"PDT"`, `"PST"`; nil for a Time at a
+fixed UTC offset, which has none), where Crystal's answers the whole
+`Time::Location::Zone` and printed `Time::Location::Zone(UTC +00:00 (0s) STD)`.
+Crystal names a fixed location's zone by its offset text, so
+`z.name == t.location.name && z.name != "UTC" ? nil : z.name` reproduces all five
+probed rows. The receiver there is a UNION — `Time` beside a program object with
+its own `zone` — and the emitter cannot name a union's members (the parked
+dispatch), so the helper's generic arm DELEGATES: `x.is_a?(Time) ? sp_time_zone(x)
+: x.zone`. A member with no `zone` fails to compile there exactly as it fails in
+the raw call emitted today, so the arm preserves every non-Time answer while
+correcting the Time one — measured: the program-object sites still print their own
+`Int64`.
+
+Manifest delta: exactly 1 row (`test_boxed_reader_named_like_time_method`,
+un-emitted → emitted); the 216-program `.zone`/`new(*`/`Time.at` subset through the
+corpus harness moved on that one program alone, **REFUSED → PASS**, 31 PASS / 1
+BUILDFAIL / 184 REFUSED, 0 regressions. Gate green (agree=132 refuse=17 diverge=0,
+manifest ok for 9,159, inventory 32 rows). HEAD reads **2,256 PASS / DIFF 32 /
+EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,777**.
