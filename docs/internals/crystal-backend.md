@@ -29504,3 +29504,40 @@ HEAD reads **2,261 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,772**
 (this step changes none of them); the ledger claim line stays at the measured run
 `20261124-202359` (2,247 PASS, 0 regressions) with seven emitter commits
 (n84–n90) on top.
+
+### Phase n91 (iteration 60, 2026-11-25): a top-level `include` of a constants-only module (+1 PASS)
+
+Ruby's top-level `include M` mixes `M` into `Object`, so `M`'s constants become
+bare-readable everywhere. For a module the program defines whose constants the
+analyzer already spells by their path, the Crystal emitter needs no alias at all:
+`Units::Metric::Scale` is the name the write gets and the name every read gets,
+so the statement carries no behaviour to translate. `cr_toplevel_include_consts_only`
+therefore consumes it — bare `include`, one argument, a constant the class table
+resolves to a program MODULE that defines no methods, is not reopened later, and
+declares no constant the analyzer registered under a bare name — and the top-level
+statement loop skips it, exactly as `include Math` is skipped.
+
+The last condition is the whole safety of the rung. `Parser::Acceptables::Octal`
+(the other constants-shaped program) is registered under its BARE name, so the
+emitter writes `Octal` inside the module's body and reads `Octal` at the top level
+where Crystal cannot see it: consuming that include emits `undefined constant
+Octal` (measured, build error). The named refusal stays until the constant naming
+model gives such a constant its path. A module with methods also keeps the refusal:
+Crystal has neither a top-level `self` nor a top-level `include`, so the method half
+is a separate rung (probed at n90).
+
+Manifest delta EXACTLY one program, `test_const_toplevel_include_from_bodies`,
+REFUSED→PASS byte-identical to CRuby (`1000`, `1000`, `10`). Gate green
+(agree=132, refuse=17, diverge=0, inventory clean at 32 rows); the 5-program
+`include` subset reports 1 PASS / 4 REFUSED, the refusals being the shapes the gate
+keeps. 0 regressions.
+
+HEAD reads **2,262 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,771**
+(manifest 2,388 emitted); the ledger claim line stays at the measured run
+`20261124-202359` (2,247 PASS, 0 regressions) with eight emitter commits (n84–n91)
+on top. The same turn re-surveyed the frontier at HEAD (all 9,159 programs,
+`SPINEL_CRYSTAL_WHYS=1`; 2,141 programs have exactly one obstacle) and measured
+`Float#rationalize` as needing CRuby's `float_round` itself — a
+simplest-rational-in-the-interval model reproduces the ordinary answers but not
+the below-ulp, float-bounded, or tiny-relative-eps rows (2,459 of 9,968 probed
+rows mismatch).

@@ -1912,7 +1912,7 @@ d6d29a7e54bda35ed011d2aed6945b81c575484b117ce372a36f3b09ca5b29d4	test_const_reop
 -	test_const_table_empty_row
 -	test_const_through_call_early
 -	test_const_toplevel_include_colliding_leaf
--	test_const_toplevel_include_from_bodies
+c31b94dfb7e6972e849c6201072eb0948ded4bc2989e4a6014e720e8ea7e4edc	test_const_toplevel_include_from_bodies
 -	test_const_two_classes_versions
 -	test_constant_multi_assign
 -	test_constant_path

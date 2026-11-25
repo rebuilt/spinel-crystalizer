@@ -5524,88 +5524,76 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-**Item: a top-level `include <program module>` -- its CONSTANTS half (11 programs
-carry that reason as their SOLE obstacle; the constants-only ones are reachable
-with one emission piece).** HEAD is **2,261 PASS / DIFF 32 / EXITDIFF 2 /
-BUILDFAIL 92 / REFUSED 6,772** (manifest 2,387 emitted / 9,159; n90 changed none of
-those counts). The measured ledger is still `20261124-202359` (2,247 PASS), so
-SEVEN emitter commits (n84-n90) sit on it and a fresh delta is owed at ten; the
-newest `kind=full` run is `20261121-030624` (the 168-hour contract is due
-**2026-11-28** -- the driver's next run also confirms n84-n89's +14). One stale row
-is inside that ledger: `test_argf_line_with_nul` is `REFUSED` in the baseline but
-PASSes at HEAD (checked with a rebuilt HEAD binary), so a run that reports one more
-PASS than the +14 is not reporting a new gain.
+**Item: `instance_variable_defined?` (3 programs carry `method
+'instance_variable_defined?' is not in the Crystal subset` as their SOLE
+obstacle; the ivar get/set rungs of n781/n785 already built the per-class reader
+and writer this mirrors).** HEAD is **2,262 PASS / DIFF 32 / EXITDIFF 2 /
+BUILDFAIL 92 / REFUSED 6,771** (manifest 2,388 emitted / 9,159). The measured
+ledger is still `20261124-202359` (2,247 PASS), so EIGHT emitter commits (n84-n91)
+sit on it and a fresh delta is owed at ten; the newest `kind=full` run is
+`20261121-030624` (the 168-hour contract is due **2026-11-28** -- the driver's next
+run confirms n84-n91's +15). Two counts inside that ledger are stale, so a run
+reporting MORE than +15 is not reporting a new gain: `test_argf_line_with_nul` is
+REFUSED in the baseline but PASSes at HEAD, and
+`test_const_toplevel_include_from_bodies` is REFUSED there and PASSes here.
 
-Phase n90 (this commit) landed the `gets` whole-line rung: the bare / `ARGF` /
-`STDIN` zero-argument `gets` arm passes `chomp: false` on every spelling and drops
-its `!g->nil_ok` precondition, keeping `.not_nil!` only where nil is unsafe.
-Probed directly: CRuby `p ARGF.gets` answers `"a\n"`, Crystal's `gets` answers
-`"a"`, Crystal's `gets(chomp: false)` answers `"a\n"`. Manifest delta EXACTLY 2
-programs (`argf_reads_whole_lines`, `argf_line_with_nul`, both PASS) and the
-33-program non-refused `gets` population reports 30 PASS / 3 BUILDFAIL with **zero**
-status moves, so the step is a latent-divergence close, not a PASS.
+Phase n91 (this commit) consumes a top-level `include <program module>` whose
+module defines no methods and whose constants the analyzer spells by their PATH:
+`cr_toplevel_include_consts_only` + one statement-loop skip. Manifest delta
+EXACTLY 1 program, which goes REFUSED->PASS byte-identically to CRuby
+(`1000 / 1000 / 10`); the gate is green (agree=132, diverge=0, inventory clean at
+32 rows) and the 5-program `include` subset reports 1 PASS / 4 REFUSED -- the
+refusals are the shapes the gate deliberately keeps.
 
-Why the top-level `include` is next: it is the largest NON-PARKED bucket one
-emission piece reaches. The frontier re-survey at HEAD (9,159 programs,
-`SPINEL_CRYSTAL_WHYS=1`, JOBS=22, ~30 s) gives 2,338 single-obstacle refusals:
-486 `method 'X' is not in the Crystal subset` (named: `proc` 51, `method` 39,
-`Complex` 29, `class` 23, the `ffi_*` family 35, `b` 17 -- that is `String#b`, the
-encoding model, NOT `Integer#b` -- `lambda` 11, `include` 11, `define_method` 11),
-191 exception-catch (PARKED), 172 poly/unknown ivar, 79 pattern matching, 79
-lambda/proc, 63 class-body statements, 63 64-bit overflow, 54 immutable-String `<<`,
-53 positional keyword hashes, 41 Object-has-no-such-method, 25 `Hash.new(default)`,
-15 `Crystal has no Enumerator`. The `include` bucket is the eleven
-`method 'include' is not in the Crystal subset` programs -- grep each of the 486
-subset-bucket programs' own `spinel-crystal-why` line for the name to split them,
-and the four leading ones are `cls_fact_toplevel_include_bare_call`,
-`const_toplevel_include_colliding_leaf`, `const_toplevel_include_from_bodies`,
-`bare_gets_defers_to_own_gets`, ...). Ruby's top-level `include M` mixes M into
-Object, so M's CONSTANTS become bare-readable at the top level *and* inside every
-class and method body.
+Why the gate keeps two of the three leftover `include` programs (do NOT re-derive):
+(a) `const_toplevel_include_colliding_leaf` -- `Parser::Acceptables::Octal` is
+registered under its BARE name, so the emitter writes it bare inside the module and
+reads it bare at the top level, where Crystal cannot see it: consuming the include
+there emits `undefined constant Octal` (measured). The fix belongs to the constant
+naming model (n729/n746/n858/n863 family), not to the include.
+(b) `cls_fact_toplevel_include_bare_call` and `bare_gets_defers_to_own_gets` need
+the module's METHODS at the top level, and Crystal has neither a top-level `self`
+nor a top-level `include` (`class Object; include M; end` compiles but a bare
+top-level call still fails -- probed at n90).
 
-The mechanism is PROBED AND WORKS for the constants half (`/tmp/exp/inc/d.cr`):
-emitting a top-level alias per constant the module owns -- `Scale =
-Units::Metric::Scale` -- reproduces CRuby byte-for-byte (`1000`, `1000`, `10` for
-`const_toplevel_include_from_bodies`'s three prints), because Crystal resolves a
-bare read inside a class body through that class's ancestors, `Object` among them,
-while a class that declares its own constant of the name keeps it (lexical scope
-wins -- also probed). The METHODS half does NOT: `class Object; include M; end`
-compiles but a bare top-level call still fails (`undefined method 'fill' for
-top-level`) and there is no `self` at Crystal's top level, so a program that bare-
-calls an included method needs its own rung. **Gate the rung on that split**: land
-the aliases only when nothing resolves to the module's methods, and keep the named
-refusal when something does -- a silently dropped method half is exactly the hidden
-divergence the rules forbid. Emit the alias at the `include` statement's own
-position (Ruby's constant is not visible above it), one per constant the module
-defines directly, and re-check `cr_const_visible` (n753) so a `const_defined?` fold
-follows the same fact.
+The frontier re-survey behind that nomination (fresh at HEAD: every one of the
+9,159 programs re-run with `SPINEL_CRYSTAL_WHYS=1`, logs in
+`/tmp/exp/inc60/logs`, single-obstacle list `/tmp/exp/inc60/sole.txt`, 2,141
+programs have exactly one obstacle). The `method 'X' is not in the Crystal subset`
+single-obstacle bucket is 346, named: `proc` 39, `method` 39, `Complex` 25, `class`
+23, `ffi_func` 15, `define_method` 10, `b` 9 (`String#b`, the encoding model),
+`lambda` 8, `rationalize` 5, `lazy` 4, `include` 4 (1 landed here), `eval` 4, `to_h`
+4, `clone` 4, `encoding` 4, `hash` 4, `class_eval` 4, then 3 each for `bsearch`,
+`pack`, `caller`, `printf`, `gsub!`, `Integer`, `pow`, `instance_variable_defined?`,
+`insert`. Other single-obstacle reasons: poly/unknown ivar 172, exception-catch 171
+(PARKED), pattern matching 79, lambda/proc 79, 64-bit overflow 63, class-body
+statements 63, immutable-String `<<` 54, positional keyword hash 53, keyword/rest
+parameters 38, poly-receiver yielder 36, multi-assign non-local target 29,
+`Hash.new(default)` 25. NOTE the previous handoff's numbers were inflated: they
+came from an aggregation that counted multi-obstacle programs (`proc` 51 -> 39,
+`include` 11 -> 4, `method` 39, `Complex` 29 -> 25).
 
-Two alternates, both smaller, if the gate turns out to cut the eleven down too far:
-`Array#bsearch` (5 sole obstacles -- Crystal's `bsearch` is find-MINIMUM only, so
-find-any mode needs `bsearch_index` plus the neighbour test, and the blockless form
-is the parked Enumerator value), and `Float#rationalize`/`to_r` (7 -- the
-`SpRational` value and `sp_rat_make` of n888 already render Ruby's `(n/d)` text;
-`nil#rationalize` landed at n892, so only the Float/Integer faces remain).
-
-Measured this turn, do NOT re-derive: (a) the boxed `Hash#key?` widening the last
-handoff queued -- its two named programs each list SEVEN obstacles and `key?` is not
-one of them, and dropping the literal gate over the ten programs in its delta gives
-**0 PASS / 8 DIFF / 2 BUILDFAIL**, every DIFF the parked `Index out of bounds` read;
-(b) `Hash.new(default)` in a boxed slot -- 1 PASS against 4 DIFF and 20 BUILDFAIL,
-because the carrier's KEY spelling comes from the store sites the parked
-boxed-container model owns (`cr_scan_poly_hash_pins` registers `poly_hashes` for a
-literal assignment or a literal `merge!` argument only); (c) the `proc` 51 -- the
-`proc`/`lambda`/`Proc.new` arm (codegen ~24679) already claims all three names, so
-what refuses these programs is the arm's own guards: five are `return` INSIDE the
-proc (`proc_return_scopes`, `toplevel_proc_return_ensure`, ...), the rest are the
-lenient-arity/auto-splat family (`proc_optional_params`, `proc_rest_post_params`,
-`proc_call_array_autosplat`, `curry_past_16_args`), i.e. the Proc value model; (d)
-the two remaining `LocalVariableWriteNode` programs are multi-rung:
-`test/if_arm_boxes_nullable_number` is an `&&`-LEFT binding beside the boxed if arm
-(two obstacles); `test/float_range_index_order` has one -- the binding sits in a
-`ParenthesesNode` under a `RangeNode`, so the value arm's PARENTHESISED branch needs
-`gpt == "RangeNode"` (the direct branch's `pt == "RangeNode"` changes nothing) -- and
-then fails to build on an Array Float-range `[]?` overload, a second rung.
+Measured this turn, do NOT re-derive: (a) `Float#rationalize` -- a model of
+"simplest rational in the closed interval ||v||-eps, ||v||+eps by smallest
+denominator then smallest numerator, negated for a negative receiver" reproduces
+CRuby on the ordinary rows (2.5.rationalize(0.75)=(2/1), 5.0.rationalize(10)=(-5/1),
+0.75.rationalize(2)=(-1/1), eps=0 -> the exact binary ratio, 0.0/-0.0 -> (0/1),
+Infinity/NaN -> FloatDomainError) but disagrees on 2,459 of 9,968 probed rows, for
+three named reasons: below the float's ulp CRuby answers the EXACT binary ratio
+(the interval degenerates), the interval bounds are computed in FLOAT (a+-e
+rounded) not exact rationals (visible at eps=1e30), and for a very small RELATIVE
+eps the answer is not the minimum-denominator rational in the interval
+(-0.011749917444006996.rationalize() -> -32127002/2734232147 while -2070995/176256132
+sits inside with a smaller denominator). The durable rung is a transcription of
+CRuby's `float_round`, not a heuristic; `/tmp/exp/inc60/model.rb` is the model with
+its mismatch report. (b) A subjectless `case` whose first `when` is a literal and a
+later `when` is `!obj.body` does NOT evaluate the condition twice (hypothesis
+tested at HEAD: `cr_case_double_eval` shape builds and prints `body` once, byte-
+identical to CRuby). The n90 `@obj.body` refusal stands as the whole 29-program
+bucket. (c) `SpFrz.key` keys a `Reference` by `object_id` and everything else by
+`hash` (src/codegen_crystal.c ~53895), so a plain immutable String's frozen bit is
+content-keyed -- irrelevant while mutability is SpStr-only, but note it before
+freezing a plain String.
 
 Environment notes for the next turn: build subset lists from
 `scripts/crystal_corpus_list.sh` (9,159 repo-relative PATHS), never from an

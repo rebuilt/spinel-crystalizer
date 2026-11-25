@@ -50275,6 +50275,58 @@ static int cr_name_reopened(CrGen *g, const char *name) {
   return 0;
 }
 
+/* A top-level `include M` where M is a program module that defines no methods:
+   Ruby makes M's constants Object's, and the analyzer has already resolved every
+   bare read of them at the module's own path, so the statement carries no
+   Crystal-visible behaviour and is consumed. A module with methods (or one the
+   program reopens, which would add methods after the include) keeps the named
+   refusal: Crystal has no top-level mixin to transplant them with. */
+static int cr_toplevel_include_consts_only(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "include") || nt_ref(g->nt, id, "receiver") >= 0)
+    return 0;
+  int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+  if (argc != 1 || !argv) return 0;
+  NodeKind ak = nt_kind(g->nt, argv[0]);
+  if (ak != NK_ConstantReadNode && ak != NK_ConstantPathNode) return 0;
+  const char *leaf = nt_str(g->nt, argv[0], "name");
+  int mod = leaf ? comp_class_index(g->c, leaf) : -1;
+  if (mod < 0 || mod >= g->c->nclasses || !g->c->classes[mod].name) return 0;
+  if (!comp_class_is_module(g->c, &g->c->classes[mod])) return 0;
+  if (cr_name_reopened(g, g->c->classes[mod].name)) return 0;
+  for (int s = 0; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->class_id == mod && sc->def_node >= 0) return 0;
+  }
+  /* And every constant the module's own body declares must be one the analyzer
+     spells by its PATH (`Units::Metric::Scale` -> `Units__Metric__Scale`), because
+     that is also how every READ of it is spelled. A module constant registered
+     under its BARE name (`Octal` in `Parser::Acceptables`) is emitted bare inside
+     the module's body and read bare at the top level, where Crystal cannot see it:
+     consuming the include there would emit an undefined constant, so the refusal
+     stays for that shape. */
+  {
+    const char *mname = g->c->classes[mod].name;
+    const char *mleaf = mname ? strrchr(mname, ':') : NULL;
+    mleaf = mleaf ? mleaf + 1 : mname;
+    for (int decl = 0; mleaf && decl < g->nt->count; decl++) {
+      NodeKind dk = nt_kind(g->nt, decl);
+      if (dk != NK_ModuleNode && dk != NK_ClassNode) continue;
+      int cp = nt_ref(g->nt, decl, "constant_path");
+      const char *dn = cp >= 0 ? nt_str(g->nt, cp, "name") : NULL;
+      if (!dn || !sp_streq(dn, mleaf)) continue;
+      for (int w = 0; w < g->nt->count; w++) {
+        if (nt_kind(g->nt, w) != NK_ConstantWriteNode) continue;
+        if (!cr_node_under(g, decl, w)) continue;
+        const char *wn = nt_str(g->nt, w, "name");
+        if (!wn || !strstr(wn, "__")) return 0;
+      }
+    }
+  }
+  return 1;
+}
+
 /* `include M` where M is a module the program defines: emit it so Crystal's own
    mixin makes the module's methods available to the includer (the emitter does
    NOT transplant them). A builtin mixin (`Comparable`, `Enumerable`, `Kernel`,
@@ -54343,6 +54395,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
             continue;
         }
       }
+      /* A top-level `include` of a program module with no methods only brings
+         its constants into Object, and those reads were resolved by the
+         analyzer; Crystal has no top-level mixin, so consume the statement. */
+      if (kk == NK_CallNode && cr_toplevel_include_consts_only(&g, tstmts[k]))
+        continue;
       if (cr_struct_def_ci(c, tstmts[k]) >= 0) continue;   /* emitted as a class in Pass 1 */
       cr_emit_stmt(&g, tstmts[k], &b, 0);
       if (g.uses_const_defined && kk == NK_ConstantWriteNode) {
