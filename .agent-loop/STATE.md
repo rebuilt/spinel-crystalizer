@@ -2,74 +2,107 @@
 
 claim: pass=2277 diff=33 exitdiff=2 buildfail=96 refused=6751 measured=20261125-054408
 
-## NEXT (iteration 72) — `Hash.new(default)` in value position: 17 one-obstacle programs, one pin the first store can answer
+## NEXT (iteration 73) — Item A: the `SpBox` hop in the boxed EQUALITY seams (`sp_eql`, `sp_ident`, the boxed `==`)
 
-Iteration 71 measured the driver's Item C (`freeze`/`frozen?` on a POLY/union receiver)
-and landed NO source change: the per-kind dispatch is not what the family is missing —
-`cr_scan_container_freeze` (src/codegen_crystal.c:8965) vetoes a container `freeze` for
-any `frozen?` read and for any mutator that is not the compound store, and 10 of the 15
-programs freeze a container and then mutate it inside `begin/rescue` and print the
-exception CLASS, so claiming the call without a mutator-side frozen-bit check turns
-each into a NEW DIFF (frozen `a.concat`/`f.pop`/`f.shift` answering where CRuby raises
-`FrozenError`). Full census, two probes and the three-piece unblock are in
-`experiments/2026-11-25-freeze-on-union-receiver.md`; step 1 there (the
-`sp_frz_check` at the ~20 `cr_container_mutator_name` call sites) is the follow-up for
-a later turn, steps 2-3 (the bit across a method hop/`clone`, then the
-`sp_freeze_any`/`sp_frozen_any` claim) follow it. Do not land the dispatch alone.
+Iteration 72 landed `Hash.new(default)` as phase **n102** (+2 PASS, 0 regressions,
+0 new DIFF): `cr_hash_dflt_claim` admits a concrete, nameable `Hash(K, V)` whose
+value type is exactly the default's own type and whose program reads neither
+`default_proc` nor `to_proc`; the construction spells
+`sp_hash_dflt(Hash(K, V).new, <default>)` (n911's `sp_default=` reopen, so
+`h[missing]` AND `#default` answer it — Crystal's positional `new(d)` would leave
+`#default` answering nil); and — the piece the first measurement proved is the
+actual rung — `cr_scan_default_hash_locals` marks every local a `Hash.new(d)`
+binds so its missing-key read is `[]` and not `[]?` (a nil-answering `[]?`
+bypasses Ruby's default), and `sp_gsub_hash`'s miss arm asks
+`h.has_key?(key) ? h[key] : h.default`, printing `""` only when the answer is
+nil. Over all 153 `Hash.new`-mentioning programs: PASS 13 (+2:
+`test_lrama_features`, `test_sub_hash_default`), BUILDFAIL 5 (+4 exposures at
+mixed-union compares and one cast), DIFF 0, 11 baselined PASSes held. Manifest
+delta exactly 10 programs (four `uses_gsub_hash` re-emissions, all held PASS).
+Census, both measurements and the spelling decision:
+`experiments/2026-11-25-hash-new-default.md`.
 
-The item now: **`Hash.new(default)` in value position** — 17 sole-obstacle programs
-(`/tmp/exp/n61/sole1.tsv`, grep `Hash.new(default)`), all baselined REFUSED, whose only
-obstacle is that refusal:
+**Item A — the `SpBox` hop in the boxed equality seams.** n94 landed it for
+`sp_cmp_any` (one unconditional unwrap per side above the kind dispatch,
+`x = x.raw if x.is_a?(SpValue)` then `x = x.val if x.is_a?(SpBox)`; +1 PASS, 0
+regressions over 274 programs, `experiments/2026-11-25-cmp-any-unwrap-spbox.md`).
+The sibling seams read the same `raw` and stop short of the box:
 
-    counts = Hash.new(0)          # test_issue_2876, test_hash_sort_by_key_rooted,
-    counts[w] += 1                # test_sym_int_hash_missing_key_nil, …
+* `sp_eql(a, b)` (src/codegen_crystal.c ~61313, gated `g->uses_eql`) unwraps
+  NEITHER side — its else arm is a plain `a == b`, so a `SpBox(Array)` against a
+  bare Array answers false where Ruby's `Array#eql?` compares element-wise.
+  n100 already routes a boxed side to Ruby's `eql?`; the hop the value still has
+  to make is the box.
+* the generic `sp_ident(a, b)` (~62114, gated `g->uses_ident`) recurses on
+  `a.raw` and then asks `Reference#same?`, which is false for two boxes around
+  the SAME array where Ruby's `equal?` answers true. Only
+  `sp_ident(a : SpValue, b)` (~62133, gated with `uses_frozen_error_receiver`)
+  already hops.
+* the boxed `==` arm of the same family is the third read of the same slot.
 
-`cr_missing_method` refuses it with "Crystal cannot infer the key type; only a
-first-binding local is pinned concretely". Seven programs re-emitted this turn in
-`/tmp/exp/inc72/` show the same three shapes: a literal default
-(`Hash.new(0)`, `Hash.new("?")`), a BLOCK default
-(`Hash.new { |h, k| k.to_s }`, `Hash.new { |h, k| h[k] = m }`), and the bare
-`Hash.new` / `Hash.new(n).default_proc` introspection row (`test_hash_new_default_proc`,
-`test_hash_default_proc_key`).
+Step 1 is a CENSUS, not a patch: which emitted programs hand a CONTAINER box to
+those helpers (`grep -l "def sp_eql"` over the emitted set, then look in the file
+for an `eql?`/`equal?` whose operand is a poly slot or a boxed container read).
+Step 2 is the discriminating program: hand-patch ONE emitted `.cr` with n94's two
+lines and see whether the answer moves. A divergence no corpus program reaches
+is still worth closing (n99's `sp_puts` SpStr arm is the precedent) but must be
+recorded as a 0-status-change step; a patch that changes no answer tells you the
+gate you want is narrower than the helper. `sp_dig_step` (~58256) spells the hop
+`x = x.val if x.responds_to?(:val)` and n94 spells it `x.is_a?(SpBox)` — both
+compile; pick one and say why in the phase entry. The gates are separate
+(`uses_eql`, `uses_ident`), so the manifest delta is the union of two gated
+families: re-run the same 274-program `*cmp*`/`*eq*`/`*eql*`/`*spaceship*`
+subset n94 used, plus the delta.
 
-Experiment FIRST (cheapest discriminating program, `/tmp/exp/<name>/`): emit
-`h = Hash.new(0); h["a"] += 1; p h, h["z"], h.default` and hand-patch the `.cr` —
-Crystal spells this `Hash(String, Int64).new(default: 0)`, so the two facts the emitter
-needs are (a) the KEY kind, only decidable from the first store into the local, and
-(b) Ruby's default, which n911 already carries at run time through the gated
-`sp_default=`/`default` Hash reopen (`test_poly_writer_builtin_default`). Check the
-answer for `h["z"]` BEFORE deciding whether the run-time default or Crystal's
-`default:` is the right spelling — n911's reopen is the piece that makes a computed
-default answer, so prefer it and leave Crystal's own `new(default:)` out if both work.
-
-Then implement one pin: a LOCAL whose binding value is `Hash.new(default)` or
-`Hash.new { … }` takes `K`/`V` from its first `[]=`/`[]` (the same evidence
-`cr_scan_hash_arg_boxing` / the `poly_hashes` pin already read in iteration 534) and
-emits the boxed or concrete `Hash(K, V)` with the default through
-`sp_hash_default_set`/`sp_default=`; a `Hash.new { |h, k| h[k] = … }` whose block
-ASSIGNS must keep Ruby's memoise (the block writes the key, so a later `h[k]` is a hit
-— probe it). Stand down (keep the refusal) when the local's key kind is never decided,
-when the value escapes to a callee (the parked poly-hash model), and for a
-`Hash.new(default)` that is NOT a local's binding — those are `test_class_var_builtin_new`
-and `test_builtin_class_const_call_skips_class_method`, which read a class value.
-
-Upper bound +17 PASS. The gate is `g->uses_hash_default`-style (a gated prelude arm
-only), so the manifest delta is the programs that emit the shape — run every
-`*hash*default*`/`Hash.new`-mentioning program, not just the 17, and expect
-REFUSED->PASS plus some REFUSED->BUILDFAIL exposures at each program's next seam.
+**Item B, if A stalls:** the Struct member whose type `cr_map_type` cannot name
+spells the literal `untyped` (four programs, `def initialize(@x : untyped, …)`
+and `include Enumerable(untypedSpValue)`); the mechanism and the hand-patch
+experiment are written out in the `## NEXT` block at the foot of this file.
+**Item C:** `freeze`/`frozen?` on a POLY/union receiver — n101 measured that this
+is NOT a missing dispatch: `cr_scan_container_freeze` (src/codegen_crystal.c:8965)
+vetoes a container `freeze` whenever a `frozen?` read or a non-compound mutator
+exists, and 10 of the 15 programs freeze a container and then mutate it inside
+`begin/rescue` and print the exception CLASS, so claiming the call before the
+mutator side checks the bit makes each a NEW DIFF. Step 1 of the three-piece
+unblock (a `sp_frz_check` at the ~20 `cr_container_mutator_name` call sites) is
+the follow-up; see `experiments/2026-11-25-freeze-on-union-receiver.md`.
 
 OWED at the NEXT adoption only (not now): REMOVE the inventory row
 `test_poly_compare_recv_before_operand` (n94 made it PASS and the committed
 baseline still records the DIFF — it is the single `fixable` row the gate prints
 today) and ADD `test_struct_block_anonymous_name` (BUILDFAIL->DIFF; family
 `class-value`, structural: the unemitted `Struct.new do ... end` body plus Ruby's
-anonymous `#<Class:0x...>`/`#<struct ...>` renderings). 33 rows -> 33 rows.
-The same run will show `test_toplevel_self_main` REFUSED->BUILDFAIL (n97: main's
-frozen bit now emits, and the program dies at its NEXT seam on `a = nil` after
-`a = []`) — a BUILDFAIL needs no row. Phases n97-n100 and iteration 71 move no corpus
-verdict (n100 re-hashes exactly 39 `uses_eql` programs, 0 status changes over the
-818-program equality/hash subset; iteration 71 lands no source change), so HEAD still
-expects **2,279 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED 6,750**.
+anonymous `#<Class:0x...>`/`#<struct ...>` renderings). 33 rows -> 33 rows, and
+the adoption then reports **0 fixable**. The same run will show
+`test_toplevel_self_main` REFUSED->BUILDFAIL (n97: main's frozen bit now emits,
+and the program dies at its NEXT seam on `a = nil` after `a = []`) — a BUILDFAIL
+needs no row. n102's four REFUSED->BUILDFAIL exposures
+(`test_hash_sort_by_key_rooted`, `test_issue_2876`,
+`test_index_opw_local_hash_recv_root`, `test_string_conformance_wave2`) need no
+row either.
+
+Last updated: 2026-11-25 (**iteration 72 — `Hash.new(default)` in value
+position, phase n102, +2 PASS / 0 regressions / 0 new DIFF over the 153-program
+`Hash.new` family, 10-program manifest delta**). The driver's handoff named the
+17 sole-obstacle programs; the refusal arm (`cr_missing_method`, "Hash.new
+(default) in value position (Crystal cannot infer the key type…)") rejected
+`argc == 1` unconditionally, even where the analyzer had already back-propagated
+the key kind. Two claim sites are needed because the analyzer resolves the LOCAL
+of `counts = Hash.new(0)` to `TY_STR_INT_HASH` while leaving the CALL node
+`TY_UNKNOWN` (debug print, since removed: `HND counts lt=24` /
+`ARM id=3 callty=0`). Measurement 1 — the claim alone — gave **0 PASS and 2 new
+DIFFs**, both the rung's own incompleteness: `puts counter["z"]` printed blank
+because the missing-key read is the nil-answering `[]?`, and
+`"hello".sub(/l/, Hash.new("?"))` printed `hello` because `sp_gsub_hash` (n842)
+substitutes `""` for a key the hash does not have, Ruby's rule only for a hash
+with NO default. Landing that would have shipped two hidden divergences for
+nothing. Both pieces are in this commit (`default_hashes` is NAME-keyed, so any
+binding shape is covered; the Hash reopen is now emitted for `uses_gsub_hash`
+too because the `default` reader lives there), and measurement 2 over the same
+153 programs reads PASS 13 / BUILDFAIL 5 / DIFF 0 / REFUSED 135. Note for the
+next person in this family: a poly-typed hash (key kind never decided, e.g.
+`test_sym_int_hash_missing_key_nil`, whose `c = Hash.new(0)` is only ever READ)
+and the `default_proc`/`to_proc` faces stay refused on purpose.
 
 Last updated: 2026-11-25 (**iteration 71 -- MEASUREMENT, NO SOURCE CHANGE: the driver's
 Item C, `freeze`/`frozen?` on a POLY/union receiver, is NOT a missing dispatch. Probe 1
@@ -5934,15 +5967,19 @@ was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
 ## NEXT
 
-HEAD expects **2,278 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,751**
-(manifest 2,408 emitted / 9,159). The committed baseline and the `claim:` line
+HEAD expects **2,280 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 100 / REFUSED 6,745**
+(manifest 2,415 emitted / 9,159). The committed baseline and the `claim:` line
 still read the adopted run `20261125-054408` (**2,277 / DIFF 33 / EXITDIFF 2 /
-BUILDFAIL 96 / REFUSED 6,751**), one emitter commit behind the tree: n94 turned
+BUILDFAIL 96 / REFUSED 6,751**), seven emitter commits behind the tree (only n94
+moved a verdict): n94 turned
 `test_poly_compare_recv_before_operand` DIFF->PASS over a 59-program manifest
 delta, so at the next adoption that row goes STALE and must be removed from
 `test/crystal_diff_inventory.tsv` (33 rows -> 32, and **0 fixable** again). Do
 not remove it now: `crystal_diff_inventory.sh` reads the committed baseline,
 which still records the DIFF, and the gate would call it an unclassified DIFF.
+Also owed then: ADD `test_struct_block_anonymous_name` (BUILDFAIL->DIFF; family
+`class-value`) -- 32 rows -> 33. n102's four REFUSED->BUILDFAIL exposures need no
+row.
 
 **Item A: the same `SpBox` hop in the boxed EQUALITY seams -- `sp_eql`,
 `sp_ident`, the boxed `==`.** n94 landed it for `sp_cmp_any` (one unconditional
@@ -5990,11 +6027,16 @@ the reads) and see whether it builds and answers CRuby -- that tells you whether
 are one rung or a value-model.
 
 **Item C, if A and B stall: `freeze` / `frozen?` on a POLY or union receiver** -- 15 of
-the 922 one-obstacle programs name them (11 `Crystal's Object has no such method`, 4
-`Crystal has no freeze; a Hash is not frozen at runtime`). n96 already builds `SpFrz`
-and the write-site checks; the missing piece is the per-kind dispatch AT THE CALL, in
-the shape of iteration 787's `sp_count0` (immediates answer self/true, containers and
-one arm per emitted class go through `SpFrz`).
+the 922 one-obstacle programs name them. n96 already builds `SpFrz` and the write-site
+checks, but n101 MEASURED that the missing piece is NOT the per-kind dispatch at the
+call: `cr_scan_container_freeze` (:8965) vetoes a container `freeze` for any `frozen?`
+read and any mutator that is not the compound store, and 10 of the 15 freeze a container
+and then mutate it inside `begin/rescue` and print the exception CLASS -- so claiming the
+call before the mutator side enforces the bit turns each into a NEW DIFF. Step 1 of the
+three-piece unblock is a `sp_frz_check` at the ~20 `cr_container_mutator_name` call
+sites (receiver evaluated once, Ruby's `can't modify frozen <Class>: <inspect>`), then
+carry the bit across a method hop and clear it on `dup`/`clone`, and only then claim the
+call. `experiments/2026-11-25-freeze-on-union-receiver.md`.
 
 Measured, do NOT re-derive: (a) `Hash#key?` on a boxed hash (9 programs, and the refusal
 names its own missing arm) is NOT the easy item it reads like -- iteration 59 built that
@@ -6028,7 +6070,7 @@ unwraps only `raw` sees a `SpBox` where it wanted the container. `sp_cmp_any` is
 compare family, for whoever takes it: the fix belongs ABOVE the kind dispatch as one
 unwrap per side -- a branch that tests the PAIR (both boxed / one boxed) cannot express
 that a slot read answers the box while the expression that overwrote it answers the bare
-container, which is exactly the shape that hid this one.
+container, which is exactly the shape that hid this one. (j) a nil-answering `[]?` BYPASSES a Ruby Hash default while `[]` runs it -- so any rung that claims a defaulted hash must also claim its missing-key READ (n102's `default_hashes`, name-keyed for exactly that reason).
 
 Frontier data, regenerable: the whole-corpus `-WHYS` logs live in
 `/tmp/exp/inc60/logs/*.log` (one line per obstacle KIND with the `(N total outside the

@@ -1073,6 +1073,10 @@ typedef struct {
                            the union spells as a Hash: the runtime reopens
                            Hash with sp_default=/default (Crystal has neither
                            a settable default nor a default reader). */
+  int uses_hash_dflt; /* a Hash.new(default) call: the construction rides the
+                           default through sp_default= (sp_hash_dflt) so a
+                           missing key AND `default` answer it; needs the
+                           reopen above regardless of uses_hash_default. */
   int uses_str_sub_nil; /* a definite String's sub/gsub got a maybe-nil pattern
                            or replacement and went through sp_str_sub_nil,
                            which raises Ruby's TypeError for the nil arm. */
@@ -2057,6 +2061,37 @@ static int cr_is_poly(TyKind t) { return t == TY_POLY; }
    (Crystal 1.21 removed `untyped`, so `Array(untyped)` was never a spelling --
    it only ever produced a parse error). TY_UNKNOWN stays non-concrete: it is
    "not inferred / unsupported", not a value with a boxed representation. */
+/* Can this `Hash.new(default)` call be translated? 1 when the given analyzer
+   type T names a CONCRETE Hash(K, V) — no boxed SpValue slot — whose value
+   type is exactly the default's own type, and when the program reads neither
+   `default_proc` nor `to_proc` (the Proc faces stay unmodelled). *HS receives
+   the Crystal spelling on success; the CALLER emits `sp_hash_dflt(<hs>.new,
+   <default>)`, which carries Ruby's default through the reopen's sp_default=
+   so a missing key AND `default` both answer it. Ask the LOCAL's type at a
+   declaration (the analyzer back-propagates the key there and leaves the
+   call node unresolved) and the call's own type in value position. */
+static int cr_hash_dflt_claim(CrGen *g, int call_id, TyKind t, Buf *hs) {
+  int n = 0; const int *av = call_args(g->nt, call_id, &n);
+  if (n != 1 || !av) return 0;
+  if (!cr_map_type(g, t, hs) || !hs->p) return 0;
+  if (strncmp(hs->p, "Hash(", 5) != 0 || strstr(hs->p, "SpValue")) return 0;
+  Buf hd; memset(&hd, 0, sizeof hd);
+  int ok = cr_map_type(g, comp_ntype(g->c, av[0]), &hd) && hd.p;
+  if (ok) { /* "Hash(K, V)" must END with ", <default type>)". */
+    const char *sep = strrchr(hs->p, ',');
+    size_t dl = strlen(hd.p);
+    if (!sep || strncmp(sep + 2, hd.p, dl) != 0 || sep[2 + dl] != ')') ok = 0;
+  }
+  free(hd.p);
+  if (!ok) return 0;
+  for (int i = 0; i < g->nt->count; i++) {
+    if (nt_kind(g->nt, i) != NK_CallNode) continue;
+    const char *m = nt_str(g->nt, i, "name");
+    if (m && (sp_streq(m, "default_proc") || sp_streq(m, "to_proc"))) return 0;
+  }
+  return 1;
+}
+
 static int cr_map_type(CrGen *g, TyKind t, Buf *b) {
   switch (t) {
     case TY_INT:        buf_puts(b, "Int64"); return 1;
@@ -24615,6 +24650,30 @@ static int cr_store_recv_boxed(CrGen *g, int recv) {
    sp_arr_fill, whose sp_fill_elem(a : Array(SpValue), v) boxes the value. Only
    a literal (or a local whose only write is one) can be re-spelled here.
    A compatible value (or an unknown kind) keeps the native spelling. */
+/* Every local a `Hash.new(default)` binds answers its DEFAULT for a missing
+   key, so its index read must be Crystal's `[]` (which runs the default) and
+   never the nil-answering `[]?` (which bypasses it). The set is NAME-keyed,
+   exactly like the block-default rule beside it, because the read site sees
+   only the name: it covers the declaration, a conditional arm, and a method's
+   return alike. `Hash.new` with no argument and the block form are not this
+   shape (the block form registers itself where it is emitted). */
+static void cr_scan_default_hash_locals(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_LocalVariableWriteNode) continue;
+    int val = nt_ref(nt, id, "value");
+    if (val < 0 || nt_kind(nt, val) != NK_CallNode) continue;
+    if (!sp_streq(nt_str(nt, val, "name"), "new")) continue;
+    int recv = nt_ref(nt, val, "receiver");
+    if (recv < 0 || nt_kind(nt, recv) != NK_ConstantReadNode) continue;
+    if (!sp_streq(nt_str(nt, recv, "name"), "Hash")) continue;
+    int argc = 0;
+    if (!call_args(nt, val, &argc) || argc != 1) continue;
+    const char *name = nt_str(nt, id, "name");
+    if (name) nameset_add(&g->default_hashes, name);
+  }
+}
+
 static void cr_scan_fill_boxing(CrGen *g) {
   const NodeTable *nt = g->nt;
   if (!CR_POLY_CONTAINERS) return;
@@ -41042,17 +41101,36 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     }
   }
 
-  /* Ruby's Hash.new(default): a default-valued hash taking ANY key type.
-     Crystal's Hash.new(d) infers only V from the default -- K has no source --
-     but a first-binding local is pinned concretely by the decl wedge (it reads
-     K from the first store), so the raw spelling only ever reaches here for
-     value-position defaults the analyzer could not back-propagate. Leave those
-     with their pre-existing (Crystal-checker) failure rather than widen the
-     hash silently: a defaulted `Hash.new("")` that flows into an unboxed store
-     would need store plumbing the rung does not ship. */
+  /* Ruby's Hash.new(default): a default-valued hash. When the ANALYZER
+     resolved the call to a concrete Hash(K, V) -- the key type has evidence
+     from the program's own stores and reads, which the back-propagation
+     followed -- the hash is nameable, and Ruby's default rides at RUN time
+     through the same reopen `h.default = v` uses, so a missing key AND
+     `default` both answer it (Crystal's positional `.new(d)` has no reader,
+     and its inspect renders the pairs exactly as Ruby's does). A default
+     whose type disagrees with V, a hash the analyzer left poly (K has no
+     source), and a program reading `default_proc`/`to_proc` keep the
+     refusal: those faces stay unmodelled rather than answer differently.
+     The same claim at a LOCAL binding asks the local's type (cr_hash_dflt_claim
+     callers in the decl wedge) because the analyzer leaves the CALL node of
+     `counts = Hash.new(0)` unresolved while the local is back-propagated. */
   if (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
       sp_streq(nt_str(g->nt, recv, "name"), "Hash") &&
       sp_streq(name, "new") && argc == 1) {
+    Buf hs; memset(&hs, 0, sizeof hs);
+    int na1 = 0; const int *av1 = call_args(g->nt, id, &na1);
+    if (na1 == 1 && av1 &&
+        cr_hash_dflt_claim(g, id, comp_ntype(g->c, id), &hs)) {
+      g->uses_hash_dflt = 1;
+      buf_puts(b, "sp_hash_dflt(");
+      buf_puts(b, hs.p);
+      buf_puts(b, ".new, ");
+      cr_emit_expr(g, av1[0], b);
+      buf_puts(b, ")");
+      free(hs.p);
+      return 1;
+    }
+    free(hs.p);
     cr_mark_unsupported(g, id,
       "Hash.new(default) in value position (Crystal cannot infer the key type; "
       "only a first-binding local is pinned concretely)");
@@ -49221,6 +49299,27 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
            tail; pin it explicitly. A store-only hash keeps the old rule. */
         int wedge_ok = lt == TY_UNKNOWN ||
                        (hblock >= 0 && lt == TY_POLY_POLY_HASH);
+        /* A defaulted `Hash.new(d)` whose type the analyzer DID back-propagate
+           (it reads the key type from the program's own stores) is nameable:
+           claim the binding here, where the local's type is in hand — the CALL
+           node itself stays unresolved, so the expression-position arm cannot
+           see it. Ruby's default rides at run time through sp_hash_dflt so a
+           missing key AND `default` both answer it. */
+        if (!wedge_ok && hdefarg >= 0 && hblock < 0) {
+          Buf hs; memset(&hs, 0, sizeof hs);
+          if (cr_hash_dflt_claim(g, val, lt, &hs)) {
+            g->uses_hash_dflt = 1;
+            cr_indent(b, indent);
+            buf_printf(b, "%s : %s = sp_hash_dflt(%s.new, ", cr_local(name),
+                       hs.p, hs.p);
+            cr_emit_expr(g, hdefarg, b);
+            buf_puts(b, ")\n");
+            free(hs.p);
+            nameset_add(&g->locals, name);
+            return;
+          }
+          free(hs.p);
+        }
         TyKind kt, vt;
         Buf kb, vb; memset(&kb, 0, sizeof kb); memset(&vb, 0, sizeof vb);
         {
@@ -54172,6 +54271,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_hash_store_boxing(&g);
   cr_scan_array_store_boxing(&g);
   cr_scan_array_concat_boxing(&g);
+  cr_scan_default_hash_locals(&g);
   cr_scan_fill_boxing(&g);
   cr_scan_slice_boxing(&g);
   cr_scan_store_box_widening(&g);
@@ -56462,7 +56562,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      e = mm.byte_end(0)\n"
     "      io << s.byte_slice(last, b - last)\n"
     "      key = mm[0]?\n"
-    "      v = key.nil? ? nil : h[key]?\n"
+    "      v = key.nil? ? nil : (h.has_key?(key) ? h[key] : h.default)\n"
     "      io << (v.nil? ? \"\" : v.to_s)\n"
     "      last = e\n"
     "      m = mm\n"
@@ -58006,7 +58106,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      reads it back; Crystal's Hash takes its default at construction only (a
      block) and has no reader, so both are added here. The block is set beside
      the stored value so Crystal's own `Hash#[]` answers the same value. */
-  if (g.uses_hash_default) buf_puts(&b,
+  if (g.uses_hash_default || g.uses_hash_dflt || g.uses_gsub_hash) buf_puts(&b,
     "class Hash(K, V)\n"
     "  @sp_def : V?\n"
     "  @sp_def_set : Bool = false\n"
@@ -58025,6 +58125,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_hash_default_set(h : Hash(K, SpValue), v) forall K\n"
     "  h.sp_default = sp_box(v)\n"
+    "end\n\n");
+
+  /* Ruby's `Hash.new(d)` carries d as the answer for a missing key AND as
+     `default`; Crystal's constructor takes the value but has no reader, and
+     its own `[]` would raise, so the construction hands the default to the
+     reopen's setter (which also installs the constant block) and answers the
+     hash. */
+  if (g.uses_hash_dflt) buf_puts(&b,
+    "def sp_hash_dflt(h : Hash(K, V), v : V) forall K, V\n"
+    "  h.sp_default = v\n"
+    "  h\n"
     "end\n\n");
 
   /* Ruby's IO#read(nil) reads the REST of the stream, answering "" at EOF;

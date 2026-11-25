@@ -30194,3 +30194,58 @@ Census, probes and the per-program sites:
 no emitter change**: gate green at HEAD (manifest unchanged, inventory 33 rows),
 HEAD still expects 2,279 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 /
 REFUSED 6,750.
+
+### Phase n102 (iteration 72, 2026-11-25): `Hash.new(default)` answers its default (+2 PASS, 0 regressions)
+
+`cr_missing_method` refused every one-argument `Hash.new(d)` — "Hash.new(default)
+in value position (Crystal cannot infer the key type; only a first-binding local
+is pinned concretely)" — and 17 one-obstacle programs named that refusal. The arm
+rejected `argc == 1` unconditionally, including where the analyzer had already
+back-propagated the key kind from the program's own stores: for
+`counts = Hash.new(0)` the LOCAL is `TY_STR_INT_HASH` while the CALL node stays
+`TY_UNKNOWN`, which is why `cr_hash_dflt_claim` is asked at two sites (the
+declaration wedge and the expression arm). The claim is deliberately narrow: the
+type spells `Hash(`…, carries no `SpValue` (the boxed carrier's key protocol is
+the parked model), its value type is exactly the default's own type, and the
+program reads neither `default_proc` nor `to_proc`.
+
+The spelling is `sp_hash_dflt(Hash(K, V).new, <default>)`, which hands the value
+to n911's gated `sp_default=` reopen — that stores it AND installs the constant
+block, so a missing key and `#default` agree. Crystal's positional
+`Hash(K, V).new(d)` was rejected: Crystal has no `default` reader of its own, so
+with it `h.default` answers nil.
+
+Measurement 1 — the claim alone, over all 153 programs that mention `Hash.new` —
+returned **0 PASS and 2 new DIFFs**, both the rung's own incompleteness rather
+than an unrelated seam: `puts counter["z"]` printed blank because a missing-key
+read is emitted as the nil-answering `[]?`, which bypasses the default, and
+`"hello".sub(/l/, Hash.new("?"))` printed `hello` because `sp_gsub_hash` (n842)
+substitutes `""` for a key the hash lacks — Ruby's rule only for a hash with no
+default. Both are fixed here: `cr_scan_default_hash_locals` registers every local
+a `Hash.new(d)` binds in the name-keyed `default_hashes` set so its index read is
+`[]` (name-keyed because a read site sees only the name, so the declaration, a
+conditional arm and a method return are all covered), and `sp_gsub_hash`'s miss
+arm is `h.has_key?(key) ? h[key] : h.default` with `""` only for a nil answer —
+which needs the `default` reader, so the Hash reopen is emitted for
+`uses_gsub_hash` as well.
+
+Measurement 2, same 153 programs: **PASS 13 (+2), BUILDFAIL 5 (+4), DIFF 0,
+REFUSED 135**. The gains are `test_lrama_features` and `test_sub_hash_default`;
+11 baselined PASSes hold. The four exposures are each at their own next seam —
+`test_hash_sort_by_key_rooted` and `test_issue_2876` (`Int64#>` against
+`Int64 | String`), `test_index_opw_local_hash_recv_root` (`Int64#+`, same union),
+`test_string_conformance_wave2` (`can't cast Nil to Int`) — the parked
+emitted-union-member dispatch and an unrelated cast, not this rung.
+
+Manifest 2,408 → **2,415 emitted**, exactly 10 programs changed; all 10 re-ran
+through the corpus harness and the only transitions are the two gains plus the
+four refusals (the four `uses_gsub_hash` re-emissions —
+`test_gsub_with_hash_replacement`, `test_poly_gsub_str_str_hash`,
+`test_regexp_sub_gsub_realloc`, `test_sub_gsub_hash_any_values` — held PASS).
+**0 PASS regressions, 0 new DIFF**; gate green (refusal gate, manifest,
+inventory 33 rows, ledger agree=132 refuse=17 diverge=0). A poly-typed hash whose
+key kind is never decided, a default whose type disagrees with `V`, `Hash.new`
+with no argument, and the `default_proc`/`to_proc` faces stay refused by name.
+Census, probes and both measurements: `experiments/2026-11-25-hash-new-default.md`.
+HEAD expects **2,280 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 100 / REFUSED
+6,745**.
