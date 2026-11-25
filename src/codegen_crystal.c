@@ -14468,6 +14468,83 @@ static int cr_recv_nilable_ivar(CrGen *g, int recv) {
   return nameset_has(&g->nilable_ivars, key);
 }
 
+/* Ruby's `defined?(@x)` and `instance_variable_defined?(:@x)` answer whether the
+   ivar was EVER ASSIGNED. The emitter spells "the class may leave this ivar
+   unset" as a nilable slot seeded to nil (`cr_ivar_decl_nilable`, registered in
+   `nilable_ivars`), so the slot's own nil test is Ruby's answer. Resolves `iv`
+   through the class that owns node `ctx` and its emitted ancestors: 1 when the
+   declaration carries the nil arm (it may be unset), 2 when every constructor
+   assigns it, 3 when no class in the chain declares it (Ruby has no such ivar on
+   the object), and 0 when the context cannot answer at all -- a class method,
+   where Crystal has no metaclass instance storage, or no enclosing class. */
+static int cr_ivar_defined_state(CrGen *g, int ctx, const char *iv) {
+  Scope *sc = comp_scope_of(g->c, ctx);
+  if (sc && sc->is_cmethod) return 0;
+  int cid = (sc && sc->class_id >= 0) ? sc->class_id : g->cur_class;
+  if (cid < 0 || cid >= g->c->nclasses || !iv) return 0;
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    ClassInfo *cl = &g->c->classes[c];
+    for (int i = 0; i < cl->nivars; i++) {
+      if (!cl->ivars[i] || !sp_streq(cl->ivars[i], iv)) continue;
+      char key[192];
+      snprintf(key, sizeof key, "c%d@%s", c, iv);
+      return nameset_has(&g->nilable_ivars, key) ? 1 : 2;
+    }
+  }
+  return 3;
+}
+
+/* Can a write hand ivar `iv` nil? Ruby calls an ivar ASSIGNED nil defined, and
+   the nilable slot holds exactly the same nil as one never assigned, so the nil
+   test stops being Ruby's answer there. Every assignment of the name is asked:
+   the plain write node, an `instance_variable_set(:@name, …)` site, and the
+   generated writer's call site (`w.origin = nil`). The operator/or/and forms
+   count as may-nil: their value field is not one this emitter reads, and a
+   false refusal is honest where a false claim is a divergence. The scan is
+   program-wide on purpose -- a same-named ivar of another class is a different
+   slot, but the shape is only claimed for `self`, where the classes that share
+   the name must all be clean. */
+static int cr_ivar_written_nil(CrGen *g, const char *iv) {
+  if (!iv) return 1;
+  size_t ivl = strlen(iv);
+  for (int id = 0; id < g->nt->count; id++) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_InstanceVariableWriteNode) {
+      const char *wn = nt_str(g->nt, id, "name");
+      if (wn && sp_streq(wn, iv) &&
+          cr_value_may_nil_arg(g, nt_ref(g->nt, id, "value"), 0)) return 1;
+      continue;
+    }
+    if (k == NK_InstanceVariableOrWriteNode ||
+        k == NK_InstanceVariableAndWriteNode ||
+        k == NK_InstanceVariableOperatorWriteNode) {
+      const char *wn = nt_str(g->nt, id, "name");
+      if (wn && sp_streq(wn, iv)) return 1;
+      continue;
+    }
+    if (k != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    int an = 0;
+    const int *av = call_args(g->nt, id, &an);
+    if (!nm || !av) continue;
+    if (an == 2 && sp_streq(nm, "instance_variable_set") &&
+        nt_kind(g->nt, av[0]) == NK_SymbolNode) {
+      const char *sn = nt_str(g->nt, av[0], "value");
+      if (sn && sp_streq(sn, iv) && cr_value_may_nil_arg(g, av[1], 0)) return 1;
+      continue;
+    }
+    size_t nl = strlen(nm);
+    if (an == 1 && iv[0] == '@' && nl == ivl && nm[nl - 1] == '=') {
+      int same = 1;
+      for (size_t z = 0; z + 1 < nl; z++)
+        if (nm[z] != iv[z + 1]) { same = 0; break; }
+      if (same && cr_value_may_nil_arg(g, av[0], 0)) return 1;
+    }
+  }
+  return 0;
+}
+
 /* A generated attr_reader whose ivar declaration is nilable answers `T?`:
    `c.block.x` must assert at the call site (Ruby raises on a nil receiver). */
 static int cr_recv_nilable_reader(CrGen *g, int recv) {
@@ -20475,7 +20552,23 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       }
       switch (vk) {
         case NK_LocalVariableReadNode:    buf_puts(b, "\"local-variable\""); return;
-        case NK_InstanceVariableReadNode: buf_puts(b, "\"instance-variable\""); return;
+        case NK_InstanceVariableReadNode: {
+          /* An ivar the object never ASSIGNED reads nil and `defined?` answers
+             nil there; the emitter's nilable slot spells that unset as a seeded
+             nil, so the slot's own nil test is Ruby's answer -- asked only while
+             nil cannot also mean "assigned nil" (cr_ivar_written_nil), and only
+             for a slot the enclosing class chain really declares. A slot every
+             constructor assigns, and any context the chain cannot resolve, keep
+             the static answer, which is Ruby's for an always-defined ivar. */
+          const char *ivn = nt_str(g->nt, v, "name");
+          if (cr_ivar_defined_state(g, v, ivn) == 1 &&
+              !cr_ivar_written_nil(g, ivn)) {
+            buf_printf(b, "(%s.nil? ? nil : \"instance-variable\")", ivn);
+            return;
+          }
+          buf_puts(b, "\"instance-variable\"");
+          return;
+        }
         case NK_ClassVariableReadNode:    buf_puts(b, "\"class variable\""); return;
         case NK_GlobalVariableReadNode: {
           const char *gn = nt_str(g->nt, v, "name");
@@ -35995,6 +36088,42 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       cr_emit_expr(g, argv[1], b);
       buf_puts(b, "))");
     }
+    return 1;
+  }
+  /* instance_variable_defined?(:@x) on self: Ruby answers whether the ivar was
+     ever ASSIGNED. The emitter's nilable slot seeds an ivar the class may leave
+     unset with nil, so the answer is the slot's own non-nil test; a slot every
+     constructor assigns is always defined, and a name no class in the chain
+     declares is no ivar on the object at all (Ruby answers false). An ivar a
+     write can hand nil is refused by name -- the slot holds the same nil whether
+     it was set to nil or never set -- and so is a receiver this emitter cannot
+     resolve ivars for (a class method has no instance storage, and an EXPLICIT
+     receiver's own method body is not where the slot is spelled). */
+  if (block < 0 && argc == 1 && sp_streq(name, "instance_variable_defined?") &&
+      comp_ntype(g->c, argv[0]) == TY_SYMBOL &&
+      nt_kind(g->nt, argv[0]) == NK_SymbolNode &&
+      (recv < 0 || nt_kind(g->nt, recv) == NK_SelfNode) &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      !cr_program_object_method(g, name)) {
+    const char *ivn = nt_str(g->nt, argv[0], "value");
+    int st = ivn ? cr_ivar_defined_state(g, id, ivn) : 0;
+    if (st == 1 && cr_ivar_written_nil(g, ivn)) st = 0;
+    /* A name the boxed writer creates is not a declared slot: the reader that
+       answers it belongs to the set rung, not to this static lookup. */
+    if (st == 3 && nameset_has(&g->ivar_set_names, ivn)) st = 0;
+    if (st == 0) {
+      cr_mark_unsupported(g, id, "instance_variable_defined? for an ivar this "
+                                 "emitter cannot resolve (Crystal's ivars are "
+                                 "static, and its nilable slot cannot tell "
+                                 "'set to nil' from 'never set')");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    if (st == 2) { buf_puts(b, "true"); return 1; }
+    if (st == 3) { buf_puts(b, "false"); return 1; }
+    buf_puts(b, "(!");
+    buf_puts(b, ivn);
+    buf_puts(b, ".nil?)");
     return 1;
   }
   /* An instance_variable_set/get whose NAME is not a literal Symbol the

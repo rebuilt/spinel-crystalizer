@@ -29541,3 +29541,55 @@ on top. The same turn re-surveyed the frontier at HEAD (all 9,159 programs,
 simplest-rational-in-the-interval model reproduces the ordinary answers but not
 the below-ulp, float-bounded, or tiny-relative-eps rows (2,459 of 9,968 probed
 rows mismatch).
+
+### Phase n92: `instance_variable_defined?` and `defined?(@ivar)` on a slot
+
+Three programs refused only for `method 'instance_variable_defined?' is not in
+the Crystal subset`. Ruby's question is "was this ivar EVER assigned", which
+Crystal's ivars cannot answer: an unset ivar and one assigned `nil` are the same
+slot. The emitter already keeps that distinction as a decision, though —
+`nilable_ivars` records the slot a program may leave unset (the same fact
+`cr_recv_nilable_ivar` reads to emit `.not_nil!`), and an ivar the initializer
+always assigns is declared concrete. So the call is claimed for `self` (or
+bare) inside an instance method, from the chain's declaration plus the ivar's
+own write nodes: always assigned answers `true`, never declared anywhere in the
+chain answers `false`, and a nilable slot answers `(!@x.nil?)` — which is
+Ruby's answer as long as no write can hand it nil. Any write that may answer
+nil (a call, an index read, a literal nil, an operator or `||`/`&&` whose value
+the emitter cannot read) keeps the named refusal, and so does a class-method
+context, where Crystal has no metaclass instance storage.
+
+The same probe showed `defined?(@ivar)` answering the static
+`"instance-variable"` for a slot the program may leave unset — a real divergence
+probed at `/tmp/exp/n61/defprob.rb` (CRuby `nil`, the emitted program
+`"instance-variable"`). That read is now dynamic for exactly the state the rung
+models (`@x.nil? ? nil : "instance-variable"`); every other shape keeps the
+static string so no other program's emission moves.
+
+Manifest delta EXACTLY three programs (`test_issue_3059`,
+`test_ivar_nullable_int_never_set`, `test_ivar_set_mark_long_class_name`), all
+REFUSED→PASS byte-identical to CRuby. Gate green (agree=132, refuse=17,
+diverge=0, inventory clean at 32 rows); the 36-program subset of ivar-named
+programs reports 6 PASS / 30 REFUSED with those three the only transitions,
+0 regressions.
+
+HEAD reads **2,265 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,768**
+(manifest 2,391 emitted); the ledger claim line stays at the measured run
+`20261124-202359` (2,247 PASS, 0 regressions) with nine emitter commits (n84–n92)
+on top. The same turn re-read the frontier over the whole corpus (`SPINEL_CRYSTAL
+_WHYS=1`, logs in `/tmp/exp/inc60/logs`, sole-obstacle list
+`/tmp/exp/n61/sole1.tsv`), correcting the filter the last two handoffs used: the
+`-WHYS` log prints ONE line per obstacle KIND annotated `(N total outside the
+subset)`, so "the log has one `spinel:` line" counts 6,767 programs, while
+"the program has one obstacle" — the line's own `(1 total ...)` annotation —
+counts **922** of the 6,768 refusals. Those 922: the poly/unknown ivar 103, the
+class-body statement 32, lambda/proc 27, the poly-receiver yielder 23, pattern
+matching 22, keyword/rest parameters 22, `Hash.new(default)` 17, the non-local
+multi-assign 15, a compiler-synthesized helper call 52 (spread over one entry per
+helper name); by name String `<<` 35, `proc` 26,
+class-value `new` 11, `lazy` and `Thread#join` 9 each, `method`, `freeze` and
+`class` 8 each. Nearly all of it is a parked value model; the bounded rungs the
+refusals name themselves are `Hash#key?` on a BOXED hash (9 programs, "Crystal
+defines only has_key?, and the dispatch seam has no arm for it" -- the
+iteration-70 remap, missing from that seam) and `File.stat` (Crystal's
+`File.info`).
