@@ -2,6 +2,39 @@
 
 claim: pass=2277 diff=33 exitdiff=2 buildfail=96 refused=6751 measured=20261125-054408
 
+## NEXT (iteration 66) — the Struct member whose type `cr_map_type` cannot name: it spells the literal `untyped`
+
+Four programs emit `def initialize(@x : untyped, ...)` and die in `crystal build`
+with `Error: unexpected token: "untyped"`; the same string also reaches the
+Struct's Enumerable surface as `include Enumerable(untypedSpValue)`. They are
+`test_issue_3112`, `test_poly_aref_struct_class_beside_instance_new`,
+`test_struct_block_anonymous_name`, `test_struct_class_aref_arity_guard_scope`,
+and they are the ONLY corpus programs that emit the token (`grep -lw untyped` over
+the last run's emitted set). Mechanism: `cr_map_type`
+(`src/codegen_crystal.c:2056`) APPENDS `untyped` and returns 0 for a kind it
+cannot name, and `cr_struct_elem_types` (:32253) APPENDS its own `SpValue`
+fallback on top of it -- the `untypedSpValue` text is that concatenation, so a
+`Buf` reset before the fallback is the first line. Second site: the synthesized
+constructor near :52270 -- `all_ivars_typed` admits a POLY member because n93
+spells the slot `SpValue`, so the ivar-parameter must spell `SpValue` too and
+`sp_box` the argument at the assignment; a member read that needs a concrete face
+keeps a named refusal. Cheapest experiment FIRST (record it): hand-patch one
+emitted `.cr` (`untyped` -> `SpValue` in the parameter, `sp_box` at the assign,
+`sp_unbox_as` at the reads) and see whether it builds and answers CRuby -- that
+says whether the four are one rung or a value model. Expect a small manifest
+delta (four programs plus the Struct prelude users).
+
+Fallback if that reads as a value model: the three boxed-equality seams n95
+measured but did not reach, with their probes and exact errors in
+`.agent-loop/experiments/2026-11-25-eql-ident-unwrap-spbox.md` -- (1) `kept[0]
+== x` emits the NATIVE `SpValue == Array` and answers false where Ruby answers
+true (an emission-side arm gap, the only WRONG ANSWER of the three, so first),
+(2) `kept.eql?(other)` emits Crystal's native `SpValue#eql?` (build error),
+(3) `kept[0].eql?(x)` reaches `sp_box_send`, whose catch-all raises
+`undefined method 'eql?' for an instance of SpBox(Array(Int64))`.
+`test_poly_compare_recv_before_operand`'s inventory row STAYS until the adoption
+whose run shows its PASS.
+
 Last updated: 2026-11-25 (**iteration 65 -- phase n95, THE BOXED EQUALITY SEAMS
 UNWRAP THEIR `SpBox`: n94's hop, applied to `sp_eql` and the generic `sp_ident`,
 both of which read `x.raw` and stop, leaving a CONTAINER box as a `SpBox` -- a
@@ -28,7 +61,8 @@ Gate green (build, refusal gate, manifest ok for 9,159 at 2,408 emitted / 6,751
 refused, inventory 33 rows, difference ledger agree=132 refuse=17 diverge=0). HEAD
 still expects **2,278 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED
 6,751**; the claim line stays at the adopted `20261125-054408` until the driver
-measures one. **THE NEXT ITEM is the equality family n95 measured but did NOT
+measures one. MEASURED BUT NOT REACHED (data for a later turn; the live item is
+the `## NEXT` block above) -- the equality family n95 measured but did NOT
 reach -- three separate seams, each in a different home, with their probes and
 exact errors in `experiments/2026-11-25-eql-ident-unwrap-spbox.md`: (1) the `==`
 of a boxed read beside the value it came from -- `kept[0] == x` emits the NATIVE
