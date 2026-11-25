@@ -1,10 +1,10 @@
 # Loop state
 
-claim: pass=2277 diff=33 exitdiff=2 buildfail=96 refused=6751 measured=20261125-054408
+claim: pass=2285 diff=33 exitdiff=2 buildfail=103 refused=6736 measured=20261125-153319
 
-## NEXT (iteration 75) — Item A: Ruby's `h.default(v)` SETTER (sets the default, answers the OLD one)
+## NEXT (iteration 76) — Item A: Ruby's `h.default(v)` SETTER (sets the default, answers the OLD one)
 
-Iteration 74 landed the shared-body index read as phase **n104** (+2 PASS, 0
+Iteration 75 was the ADOPTION turn: driver run `20261125-153319` (measured at the n104 HEAD) is the committed baseline now — **2,285 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED 6,736**, 0 regressions, 18 status moves, inventory reconciled to 33 rows / **0 fixable** — so HEAD equals the adopted run. Iteration 74 landed the shared-body index read as phase **n104** (+2 PASS, 0
 regressions, 0 new DIFF): n103's `cr_index_reads_param` veto is gone, because the
 divergence it stood for is not a "default" problem at all — hand-emitting past it
 showed the `Hash.new(d)` instantiations already answer correctly (n102's reopen
@@ -63,22 +63,38 @@ bit check makes each a NEW DIFF; the three-piece unblock is in
 **No new exposure from n104:** the manifest delta was exactly the two gained
 programs, so nothing moved to a next seam this turn.
 
-OWED at the NEXT adoption only (not now): REMOVE the inventory row
-`test_poly_compare_recv_before_operand` (n94 made it PASS and the committed
-baseline still records the DIFF — it is the single `fixable` row the gate prints
-today) and ADD `test_struct_block_anonymous_name` (BUILDFAIL->DIFF; family
-`class-value`, structural: the unemitted `Struct.new do ... end` body plus Ruby's
-anonymous `#<Class:0x...>`/`#<struct ...>` renderings). 33 rows -> 33 rows, and
-the adoption then reports **0 fixable**. The same run will show
-`test_toplevel_self_main` REFUSED->BUILDFAIL (n97: main's frozen bit now emits,
-and the program dies at its NEXT seam on `a = nil` after `a = []`) — a BUILDFAIL
-needs no row. n102's and n103's REFUSED->BUILDFAIL exposures need no row either:
+**No inventory rows owed:** the `20261125-153319` adoption reconciled them —
+`test_poly_compare_recv_before_operand`'s `boxed-slot`/`fixable` row is REMOVED (n94
+made it PASS) and `test_struct_block_anonymous_name` is ADDED as `class-value` /
+structural, measured in `experiments/2026-11-25-adoption-struct-define-block.md`: a
+`Struct.new`/`Data.define` block's EXECUTABLE statements are never emitted (probe:
+`Point = Struct.new(:x) do; p name; def show = "s#{x}"; end; end` prints CRuby's
+`nil`, `"Point"`, `"s1"`; the build prints only `"Point"`, `"s1"` — the block's `def`
+survives, its statements do not), which only the parked class-value model can run.
+33 rows: 0 fixable, 27 structural, 6 environmental. The adopted run's 9
+REFUSED→BUILDFAIL exposures need no row, each at its own next seam:
 `test_hash_sort_by_key_rooted`, `test_issue_2876`,
-`test_index_opw_local_hash_recv_root`, `test_string_conformance_wave2` (n102) and
+`test_index_opw_local_hash_recv_root`, `test_string_conformance_wave2`,
 `test_builtin_class_const_call_skips_class_method`,
-`test_cls_fact_hash_new_default`, `test_hash_default_block_string_mutated`,
-`test_hash_default_proc_key` (n103, each at its own next seam: class values, the
-boxed dispatch, a value-kind mismatch on a CONCRETE carrier, `default(v)`).
+`test_cls_fact_hash_new_default`, `test_hash_default_block_string_mutated` (a
+value-kind mismatch on a CONCRETE carrier — Item B), `test_hash_default_proc_key`
+(Item A's `default(v)`), `test_toplevel_self_main`.
+
+Last updated: 2026-11-25 (**iteration 75 — ADOPTION of driver run
+`20261125-153319`, measured at the iteration-74 HEAD**): 0 regressions against the
+2,277 baseline over 18 status moves — 8 PASS gains (`test_poly_aref_hash_default`,
+`test_sub_hash_default`, `test_sub_hash_default_interp`,
+`test_sym_hash_default_through_poly_receiver`, `test_sym_int_hash_missing_key_nil`,
+`test_lrama_features` REFUSED→PASS, `test_issue_3112` BUILDFAIL→PASS,
+`test_poly_compare_recv_before_operand` DIFF→PASS), 9 REFUSED→BUILDFAIL exposures and
+1 BUILDFAIL→DIFF — so `test/crystal_corpus_baseline.txt` is re-baselined in place (20
+rows, two of them only column padding) and the claim line reads the adopted run:
+**2,285 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED 6,736** (manifest 2,423
+emitted / 9,159), with zero emitter commits of drift. The DIFF inventory is clean at
+33 rows (0 fixable, 27 structural, 6 environmental). No emitter change this turn, so
+the emission manifest and `docs/internals/crystal-backend.md` are untouched; the
+measured cause of the new DIFF is in the experiment note.
+
 
 Last updated: 2026-11-25 (**iteration 74 — the shared-body index read answers Ruby's
 `Hash#[]`, phase n104, +2 PASS / 0 regressions / 0 new DIFF over the 153-program
