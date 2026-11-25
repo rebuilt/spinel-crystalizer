@@ -35570,6 +35570,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ")");
     return 1;
   }
+  /* `eql?` WITH A BOXED SIDE. Three shapes, all wrong without this arm: the
+     boxed CARRIER as receiver emits the native `kept.eql?(kept)`, and Crystal
+     has no `Array#eql?` at all (build error); a boxed ELEMENT read falls to
+     `sp_box_send`, whose catch-all raises NoMethodError for a method Ruby does
+     define on the boxed value; a boxed ARGUMENT reaches the generic refusal.
+     sp_eql unwraps each side through `SpValue` and `SpBox` (phase n95) and
+     answers per kind with Ruby's class strictness, so the call needs no static
+     kind. A program that defines `eql?` anywhere keeps its own dispatch: the
+     box's analyzer kind does not say which class the box holds, and
+     `sp_box_send` already has a per-class arm for it, so the guard is the flat
+     name scan rather than the receiver's pinned kind. */
+  if (recv >= 0 && sp_streq(name, "eql?") && argc == 1 && block < 0 &&
+      (cr_node_is_spvalue(g, recv) || cr_recv_boxed(g, recv) ||
+       cr_node_is_spvalue(g, argv[0]) || cr_recv_boxed(g, argv[0])) &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      !cr_program_defines_method(g, name)) {
+    g->uses_eql = 1;
+    buf_puts(b, "sp_eql(");
+    cr_emit_recv_nilok(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
 
   /* Ruby's `File.join` joins with exactly one separator and flattens nested
      Arrays; Crystal's `File.join` keeps empty/duplicate separators and does not
@@ -61542,14 +61566,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     /* An unwrapped pair arrives with a union static type, so Crystal cannot
        select the Array overload below; sp_eql_arr IS that overload's body. */
     "    sp_eql_arr(a, b)\n"
+    "  elsif a.is_a?(Hash) && b.is_a?(Hash)\n"
+    /* Ruby's Hash#eql? compares the size and then each pair's KEY and VALUE
+       with eql?; the `==` below compares the values with ==, so
+       {a: 1}.eql?({a: 1.0}) answers true where Ruby answers false (measured). */
+    "    sp_eql_hash(a, b)\n"
     "  else\n"
     "    a == b\n"
     "  end\n"
     "end\n"
     /* Ruby's Array#eql? compares element-wise with eql? (class-strict: 1 is
-       == to 1.0 but not eql?), while Crystal's Array#== compares with ==. A
-       non-Array operand answers false -- Array#eql? does NOT defer to to_ary
-       the way Array#== does. */
+       == to 1.0 but not eql?), while Crystal's Array#== compares with ==. */
     "def sp_eql_arr(a : Array, b : Array) : Bool\n"
     "  return false unless a.size == b.size\n"
     "  i = 0\n"
@@ -61559,11 +61586,37 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  true\n"
     "end\n"
+    /* Ruby's Hash#eql? is element-wise with eql? on BOTH sides of a pair: the
+       key that `eql?` matches picks the value, and that value must be `eql?`
+       too. Keys are compared rather than looked up because `Hash#[]` uses the
+       Hash protocol (eql? AND hash), which a boxed key carries differently. */
+    "def sp_eql_hash(a : Hash, b : Hash) : Bool\n"
+    "  return false unless a.size == b.size\n"
+    "  a.each do |k, v|\n"
+    "    matched = false\n"
+    "    b.each do |k2, v2|\n"
+    "      if sp_eql(k, k2)\n"
+    "        matched = true\n"
+    "        return false unless sp_eql(v, v2)\n"
+    "        break\n"
+    "      end\n"
+    "    end\n"
+    "    return false unless matched\n"
+    "  end\n"
+    "  true\n"
+    "end\n"
     "def sp_eql(a : Array, b : Array) : Bool\n"
     "  sp_eql_arr(a, b)\n"
     "end\n"
+    /* A non-Array operand answers false -- Array#eql? does NOT defer to to_ary
+       the way Array#== does -- but a BOXED operand is the value it carries
+       first, or `[1,2].eql?(kept[0])` answers false for the equal Array
+       (measured: this overload is the one Crystal selects for a boxed arg). */
     "def sp_eql(a : Array, b) : Bool\n"
-    "  false\n"
+    "  c = b\n"
+    "  c = c.raw if c.is_a?(SpValue)\n"
+    "  c = c.val if c.is_a?(SpBox)\n"
+    "  c.is_a?(Array) ? sp_eql_arr(a, c) : false\n"
     "end\n\n");
 
   /* `eql?` on a NILABLE receiver whose class defines its own: Ruby answers the

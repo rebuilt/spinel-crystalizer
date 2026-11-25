@@ -2,67 +2,108 @@
 
 claim: pass=2277 diff=33 exitdiff=2 buildfail=96 refused=6751 measured=20261125-054408
 
-## NEXT (iteration 70) — the `eql?` pair n95 left: the carrier as receiver, then the boxed element
+## NEXT (iteration 71) — `freeze`/`frozen?` on a POLY/union receiver; the driver's `untyped` item is already closed
 
-Items 2 and 3 of n95's three seams, in that order. Both measured AGAIN at HEAD
-with `/tmp/exp/inc69/eq3.rb` (CRuby prints `true / true / true` for
-`kept[0] == x`, `kept.eql?(kept)`, `kept[0].eql?(x)`; the emitted program does not
-BUILD at all, `Error: undefined method 'eql?' for Array(SpValue)` — so shape 1 is
-closed by phase n99, shape 2 hides shape 3, and the pair is one program's build):
+STEP 0 — Item B is DONE, landed before this handoff was written. Phase n96
+(`a Struct member the type map cannot name stops spelling untyped`) already fixed
+it; re-measured at HEAD (n100's turn, four fresh emissions + builds in
+`/tmp/exp/inc70/itemb`): `grep -c untyped` is 0 in all four programs.
+`test_issue_3112` builds and is byte-identical to CRuby (that is n96's +1, already
+credited); `test_struct_block_anonymous_name` builds and DIFFs on Ruby's anonymous
+`#<struct x=1, y=2>` / `Point` renderings (its inventory row is OWED at the next
+adoption); `test_poly_aref_struct_class_beside_instance_new` and
+`test_struct_class_aref_arity_guard_scope` are still BUILDFAIL but at a DIFFERENT
+seam — `Error: undefined method '[]' for Pair.class`, `... for S.class` — the
+parked CLASS-VALUE model, not the type map. Crystal here is 1.19.1 and `untyped`
+is a hard parse error (`unexpected token: "untyped"`; probe
+`/tmp/exp/inc70/untyped_probe.cr`), so keeping `cr_map_type`'s placeholder (:2122)
+unreachable matters: a cheap audit is `grep -l untyped <run>/work/*.cr` — the
+adopted run still has 4 such programs, all four being n96's, so the next full run
+should show ZERO. Do not re-implement Item B.
 
-1. `kept.eql?(other)` on the boxed carrier. Route the call to `sp_eql` when
-   `cr_recv_pin_kind`/`cr_recv_boxed` proves the receiver is the naked
-   `Array(SpValue)` or `Hash(K, SpValue)` carrier — n99's `cr_boxed_val_read` is
-   the sibling predicate for the ELEMENT side, and `sp_eql` already carries n94's
-   and n95's unwrap hops. Probe CRuby FIRST for what element-wise `eql?` means
-   across kinds (`[1,2].eql?([1.0,2])` is false because `1.eql?(1.0)` is, a
-   `Struct` and a `Hash` answer element-wise too), because `sp_eql`'s element-wise
-   array answer must be the one Ruby gives, not Crystal's `==`.
-2. `kept[0].eql?(x)` reaches `sp_box_send`, whose catch-all raises `undefined
-   method 'eql?' for an instance of SpBox(...)`: an `eql?` name in that dispatch
-   that unwraps the receiver and calls `sp_eql`. Gate it the way `sp_box_send`'s
-   other names are gated (a program class that defines `eql?` keeps its own), and
-   remember n95's trap — a program class defining `eql?` must not be swallowed.
+ITEM C — `freeze` / `frozen?` on a POLY or UNION receiver, the frontier's next
+coherent rung. From `/tmp/exp/n61/sole1.tsv` (first-obstacle rows), 17 programs
+name a freeze-family refusal; SIX are other subjects (a class value
+`C001.frozen?`, a boxed value's `frozen?`, two `IO#read` outbuf programs) and
+ELEVEN are this one, all baselined REFUSED in both the committed baseline and the
+adopted run: `test_array_concat_shared_operands`, `test_boxed_matchdata_string`,
+`test_cached_store_nilable_value`, `test_dispatch_raise_arms_fallback_param`,
+`test_each_with_index_map_interp_handle`, `test_hash_dup_recursive_poly_param`,
+`test_merge_boxed_source_block_through_param`, `test_obj_array_self_ref_walk`,
+`test_rbs_hash_return_box`, `test_share_poly_passthrough_literal`,
+`test_spliced_tail_case_published_call` (`test_struct_block_constant_init` and
+`test_toplevel_self_main` are the Hash/`main` wordings; `test_issue_2953`,
+`test_issue_3038`, `test_issue_3131` are the class-value/outbuf ones). The
+refusal is emitted from one site: `snprintf(why, ..., "method '%s' is not
+available on this receiver (%s)")` at :47315 — the receiver kind is POLY/UNKNOWN
+or a Crystal UNION, where neither `freeze` nor `frozen?` exists.
 
-Expect a small census: `grep -l "\.eql?(" .agent-loop/corpus/<newest>/work/*.cr`
-over the 2,409 emitted programs, and note which are baselined PASS before landing
-any arm. A divergence with no corpus program is still worth closing (n95's hop and
-n98's check-placement fix are both recorded as 0-status-change steps) but must be
-BOOKED as one.
+What already exists (do not rebuild it): the gated `SpFrz` identity registry plus
+`FrozenError` class (n916) with its `freeze`/`frozen?` call arms on a user object
+and its write-site checks on ivar/attr/Struct-member stores; Ruby's frozen bit on
+a container ELEMENT and the gated `sp_str_shovel_frz` overloads (n918); the
+statically frozen String receiver raising the exact `FrozenError` text (n917);
+`main`'s frozen bit (n97); the literal's `fzl` flag answering `"lit".frozen?`
+(n685). So the rung is only the DISPATCH: one gated `sp_freeze_any(v)` /
+`sp_frozen_any(v)` pair answering per emitted kind, with the immediate kinds
+(nil/Bool/Integer/Float/Symbol) answering true and themselves, and everything else
+going through `SpFrz` so a later write-site check still sees the bit.
 
-Fallback 1 (measured this turn, exactly one program): `test_issue_3148`'s NEXT
-seam, which n99 exposed — `first = arr[0_i64]` with `arr = []` is spelled RAW
-because the local is never read again, so the nil-use tally never sees an unsafe
-use and Crystal raises `Index out of bounds` where Ruby answers nil. Iterations
-592/604/607 measured that making such a read nilable REGRESSES six programs: only a
-nil-tolerant USE may accept `T?`. The cheapest discriminating program is a
-hand-edited `first = arr[0_i64]?` in the emitted `.cr` — check whether the rest of
-the program then agrees with CRuby (`res = arr[0_i64]? == mutate(arr, 99_i64)`
-should print `true`, `1`, `ok`) before designing a tally change around it.
+Probe FIRST (cheapest discriminating program, and the reason the last attempt at a
+union arm failed): what does each of the eleven actually ASK? `freeze` must answer
+the RECEIVER (identity preserved — a program that mutates it afterwards must then
+raise FrozenError, so the helper cannot return a copy), and `frozen?` must answer
+what the write-site model knows, not Crystal's `Object#frozen?` (which does not
+exist). Spell `x = [+"a", 1][0]; x.freeze; p x.frozen?` and the same over the
+`Array(SpValue)` carrier, emit both, hand-patch the emitted `.cr`, and build+run
+against CRuby BEFORE touching the emitter; the union-vs-carrier answer pair is the
+design question. A program class that defines `freeze` or `frozen?` of its own must
+keep its dispatch (`cr_user_method_ok` / `cr_program_defines_method`, the guard
+n100 used for `eql?`).
 
-Fallback 2, if both stall: re-survey. `bash scripts/crystal_buildfail_survey.sh
-.agent-loop/corpus/<newest>` over `20261125-054408` gives 96 BUILDFAILs whose
-largest cluster is `unexpected token: "untyped"` (4 programs; n96 took one, two
-remain at the parked class-value model) then two 2-program clusters —
-`Pointer(…)#copy_from` argument kind, and `Int64#>` over a union — with 88
-singletons. The refusal frontier is `/tmp/exp/n61/sole1.tsv` (922 sole-obstacle
-programs; regenerable with `SPINEL_CRYSTAL_WHYS=1` and JOBS=22); every large bucket
-there is a parked model, not a missing arm: 103 poly/unknown ivars, 35
-immutable-String `<<`, 32 class-body statements, 27 lambda + 26 `proc`, 22 pattern
-matching, 22 keyword/rest parameters.
-
-AT THE NEXT ADOPTION (both rows, in the same commit as the re-baseline): REMOVE
-`test_poly_compare_recv_before_operand` (n94 made it PASS, re-confirmed at n99; the
-committed baseline still records the DIFF, which is why the row must stay until
-then — it is the single `fixable` row the gate prints today) and ADD
-`test_struct_block_anonymous_name` (n96 moved it BUILDFAIL->DIFF; family
+OWED at the NEXT adoption only (not now): REMOVE the inventory row
+`test_poly_compare_recv_before_operand` (n94 made it PASS and the committed
+baseline still records the DIFF — it is the single `fixable` row the gate prints
+today) and ADD `test_struct_block_anonymous_name` (BUILDFAIL->DIFF; family
 `class-value`, structural: the unemitted `Struct.new do ... end` body plus Ruby's
-anonymous `#<Class:0x...>` names). 33 rows -> 33 rows, 0 fixable. The same run will
-show `test_toplevel_self_main` REFUSED->BUILDFAIL (phase n97: main's frozen bit now
-emits, and the program dies at its NEXT seam on `a = nil` after `a = []`) — no
-inventory row, a BUILDFAIL needs none. Phase n99 re-hashes 7 programs and moves no
-corpus verdict, so HEAD still expects **2,279 PASS / DIFF 33 / EXITDIFF 2 /
+anonymous `#<Class:0x...>`/`#<struct ...>` renderings). 33 rows -> 33 rows.
+The same run will show `test_toplevel_self_main` REFUSED->BUILDFAIL (n97: main's
+frozen bit now emits, and the program dies at its NEXT seam on `a = nil` after
+`a = []`) — a BUILDFAIL needs no row. Phases n97-n100 move no corpus verdict
+(n100 re-hashes exactly 39 `uses_eql` programs, 0 status changes over the 818-program
+equality/hash subset), so HEAD still expects **2,279 PASS / DIFF 33 / EXITDIFF 2 /
 BUILDFAIL 95 / REFUSED 6,750**.
+
+Last updated: 2026-11-25 (**iteration 70 -- phase n100, `eql?` WITH A BOXED SIDE answers
+RUBY'S `eql?`: three wrong emissions of one Ruby method, all closed with 0 corpus move.
+Step 0 re-measured the handoff and found its premise already fixed -- `git log -S` names
+`2033d487d` (n95) for the `sp_eql`/`sp_ident` SpBox hops, so the item was the CALL SITE:
+the boxed CARRIER as receiver emitted `kept.eql?(kept)` (BUILDFAIL `undefined method
+`'eql?' for Array(SpValue)`), a boxed ELEMENT read went to `sp_box_send` (run-time
+NoMethodError for a method Ruby does define), and a boxed ARGUMENT reached the generic
+`method 'eql?' is not in the Crystal subset` refusal -- CRuby answers true for all three
+(`/tmp/exp/inc70/{s1,s2,s3}.rb`). The census was empty, like n95/n99: 41 of 2,409 emitted
+programs call `.eql?`, none on an SpValue or a carrier; the four that pass `"eql?"` as a
+NAME to `sp_box_send` are baselined PASS; `logs/*.build` holds no `eql` error. The runtime
+half was MEASURED, not assumed: hand-patching an emitted prelude into a 12-shape harness
+byte-identical to CRuby and then REVERTING each change isolated two real gaps --
+`sp_eql(a : Array, b)` answered `false` unconditionally and Crystal selects it for
+`[1,2].eql?(kept[0])`, and the `else` arm's Crystal `Hash#==` compares values with `==`, so
+`{"a"=>1}.eql?({"a"=>1.0})` answered TRUE where Ruby says false; hence the argument unwrap
+and a new `sp_eql_hash` (size, then each pair's KEY and VALUE with `eql?`). The call-site
+arm sits after the `equal?` SpValue arm, gated on either side being boxed
+(`cr_node_is_spvalue`/`cr_recv_boxed`) and standing down when the program defines `eql?`
+anywhere (`cr_user_method_ok` + `cr_program_defines_method`: a box's analyzer kind does not
+say which class it holds, and `sp_box_send` owns the per-class arms; the first version
+called a `cr_class_answers_name` helper that does not exist and failed to link). Manifest
+delta exactly the 39 `uses_eql` prelude users, 2,409 emitted / 6,750 refused unchanged,
+the new arm firing on no corpus program; the 818-program run (all 804 equality/hash-family
+keys + those 39) reports 283 PASS / 5 DIFF / 14 BUILDFAIL / 516 REFUSED with ZERO status
+transitions, so **0 PASS, 0 regressions, 0 new DIFF**. The union-receiver refusal stays
+honest: claiming it would need Ruby's `Range#eql?` AND `Range#hash` in `uniq` and Hash
+keys, which `test_boxed_range_eql`, `test_boxed_range_eq_float_range` and
+`test_hash_range_key` all exercise. Gate green, ledger `agree=132 refuse=17 diverge=0`.)
+
 
 Last updated: 2026-11-25 (**iteration 69 -- phase n99, `==` ON A BOXED VALUE ASKS
 RUBY'S EQUALITY, NOT CRYSTAL'S: the first of n95's three equality seams, and the

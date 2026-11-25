@@ -30089,3 +30089,69 @@ never read again, so the nil-use tally never sees an unsafe use (iterations
 Gate green: build, refusal gate, manifest ok for 9,159 at 2,409 emitted / 6,750
 refused, inventory 33 rows (the one `fixable` row is `test_poly_compare_recv_before_operand`,
 owed its removal at the next adoption), ledger `agree=132 refuse=17 diverge=0`.
+
+### Phase n100 (iteration 70, 2026-11-25): `eql?` with a boxed side answers Ruby's `eql?` (0 PASS, 0 regressions)
+
+The same family's third member. n95 gave `sp_eql` and `sp_ident` their `SpValue`
+and `SpBox` hops, n99 claimed `==`; what was left is `eql?` AT THE CALL SITE,
+where every existing arm excludes a boxed side
+(`!cr_node_is_spvalue(recv) && !cr_node_is_spvalue(argv[0])`, and the poly-but-
+unboxed arm additionally `!cr_recv_boxed(recv)`). Ruby's one method therefore had
+three wrong emissions (`experiments/2026-11-25-eql-boxed-sides.md`):
+
+| shape (`/tmp/exp/inc70`) | CRuby 4.0.9 | emitted before this phase | before, at run time |
+|---|---|---|---|
+| `kept.eql?(kept)` — the boxed CARRIER as receiver | true | `p(kept.eql?(kept))` | BUILDFAIL `undefined method 'eql?' for Array(SpValue)` |
+| `kept[0].eql?(h)` — a boxed ELEMENT read | true | `sp_unbox_b(kept[0].sp_send("eql?", [sp_box(h)]))` | NoMethodError from `sp_box_send`'s catch-all |
+| `h.eql?(kept[0])` — a boxed ARGUMENT | true | — | refused: `method 'eql?' is not in the Crystal subset` |
+
+Two of the three were wrong in a way no corpus program reaches, and the census
+says so: over the run's 2,409 emitted programs, 41 call `.eql?` and none hands it
+an `SpValue` or a carrier; the four that pass `"eql?"` as a NAME to `sp_box_send`
+are all baselined PASS (the per-class arms for a program class that defines
+`eql?`) and `grep -l "undefined method 'eql'" logs/*.build` finds nothing. This is
+the n95/n99 precedent again: the value is closing three wrong answers, not a PASS.
+
+The RUNTIME half is where the measurement mattered, because both changes are ones
+a reviewer could call taste. Hand-patching the prelude of an emitted program that
+already carries `sp_eql` (`/tmp/exp/inc70/harness.cr`, 12 shapes byte-identical to
+CRuby) and then REVERTING each change in turn (`control.cr`, `hp_ctl.cr`) isolated
+two real gaps: the typed overload `sp_eql(a : Array, b)` answered `false`
+unconditionally, and Crystal selects it for `[1,2].eql?(kept[0])` — true where Ruby
+says true only once the argument is unwrapped first; and the `else` arm's Crystal
+`Hash#==` compares VALUES with `==`, so `{"a"=>1}.eql?({"a"=>1.0})` answered TRUE
+where Ruby answers false. Ruby's `Hash#eql?` compares the size and then, for each
+pair, the KEY with `eql?` and the VALUE with `eql?` — so a new `sp_eql_hash` walks
+both sides (keys by comparison, not lookup, because `Hash#[]` uses the full Hash
+protocol, `eql?` AND `hash`, which a boxed key carries differently). Both live in
+the `uses_eql` block, so the manifest only re-hashes programs that already call
+`eql?`.
+
+The call-site arm sits with the equality family, after the `equal?`-on-`SpValue`
+arm and so before `sp_box_send` and before the generic refusal. Its gate is
+"either side is boxed" — `cr_node_is_spvalue` (a boxed element read or argument)
+or `cr_recv_boxed` (a pinned carrier local, ivar or constant) — and it stands down
+when the program defines `eql?` anywhere: `!cr_user_method_ok` plus
+`cr_program_defines_method`, the flat name scan rather than the receiver's pinned
+kind, because a box's analyzer kind does not say which class the box holds and
+`sp_box_send` already has a per-class `eql?` arm for the four programs above.
+(The first version called a `cr_class_answers_name` helper that does not exist and
+failed to link; `cr_program_defines_method` is the fact the emitter actually has.)
+
+Measured: manifest delta **exactly 39 programs** (2,409 emitted / 6,750 refused
+unchanged, and every one of the 39 carries `def sp_eql(a, b)`, i.e. the delta is
+precisely the `uses_eql` prelude users — the new arm fires on no corpus program,
+as the census predicted). The 818-program run through the corpus harness — all
+804 programs whose key matches `cmp|eq|eql|spaceship|equal|hash|unique|uniq` plus
+those 39 — reports 283 PASS / 5 DIFF / 14 BUILDFAIL / 516 REFUSED with **zero
+status transitions** against the committed baseline. **0 PASS, 0 regressions,
+0 new DIFF.**
+
+Deliberately untouched: the union-receiver `eql?` refusal, which is the sole
+obstacle of `test_boxed_range_eql`, `test_boxed_range_eq_float_range` and
+`test_hash_range_key`. Claiming that shape would need Ruby's `Range#eql?` AND
+`Range#hash` in `uniq` and in Hash keys — each of those three programs does both —
+so the refusal stays honest.
+
+Gate green: build, refusal gate, manifest ok for 9,159 at 2,409 emitted / 6,750
+refused, inventory 33 rows, ledger `agree=132 refuse=17 diverge=0`.
