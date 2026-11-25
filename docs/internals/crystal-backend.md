@@ -30006,3 +30006,86 @@ re-hashes here. This phase's own transitions are therefore **zero** — a latent
 wrong-answer closed with no corpus program in its shape. **0 PASS, 0 regressions.**
 The gate is green (build, refusal gate, manifest ok for 9,159 at 2,409 emitted / 6,750
 refused, inventory 33 rows, difference ledger `agree=132 refuse=17 diverge=0`).
+### Phase n99 (iteration 69, 2026-11-25): `==` on a boxed value asks Ruby's equality, not Crystal's (0 PASS, 0 regressions)
+
+The item came from n95's own leftovers: of the three equality seams that note
+measured, `kept[0] == x` was the only silently-WRONG one. Over the boxed carrier
+the emitter spells `Array(SpValue)`, an element read is an `SpValue` and the site
+emits the native compare, for which Crystal's generic `Object#==(other)` answers
+false:
+
+| line (`/tmp/exp/inc69/eq2.rb`) | CRuby 4.0.9 | emitted before this phase | emitted now |
+|---|---|---|---|
+| `kept[0] == x` | true | **false** | true |
+| `x == kept[0]` | true | **false** | true |
+| `kept[0] != x` | false | **true** | false |
+| `kept[0].equal?(x)` | true | true (n95's `sp_ident` hop) | true |
+
+The census (`experiments/2026-11-25-boxed-eq-emission-arm.md`) is a grep over the
+newest run's `work/*.cr` for a `==`/`!=` whose operand is a nil-tolerant index
+read: 24 sites across 16 emitted programs, the read on the left 13 times and on
+the right 11. Every one but one reads a CONCRETE carrier (`Array(Int64)`, `ENV`,
+a String, a `Hash(Symbol, Time)`), where the element's emitted type is not an
+`SpValue` and the native compare is already Ruby's answer — 15 of the 16 are
+baselined PASS. **Exactly one corpus program hands a boxed `SpValue` to `==`**:
+`test_issue_3148`, whose `unless obj.add(Crash.new()) == obj.foo()[0_i64]`
+compares a `SpValue(SpBox(Crash))` with the `Crash` it holds, so the guard fires
+and the program raises where CRuby prints `false / 1 / ok` — which is why that
+run's `got.out` for it is empty.
+
+The design question was decided against the obvious reuse. `sp_cmp_any(a, b) == 0`
+is one line, but Ruby defines `==` on objects where it defines no `<=>` — Hash,
+Struct, MatchData, and any program class with only `==` — and every one of those
+pairs would answer false where Ruby says true. So the rung is its own dispatch,
+`sp_val_eq`, emitted only when used, in the shape of n922's `sp_rel_any`: unwrap
+each side once (`__x = __x.raw if __x.is_a?(SpValue)`, then
+`__x = __x.val if __x.is_a?(SpBox)` — n94's spelling, NOT `sp_dig_step`'s
+`responds_to?(:val)`, which also hops a user object that defines a `val`
+reader), then the nil pair, then a String/mutable-String pair by `to_s`, then one
+`if __x.is_a?(C) && __y.is_a?(C)` arm per top-level program class, then
+Array / Hash / numeric / Symbol / Bool / Time, then `false`. A class takes the
+class's OWN `==` when the narrowed pair satisfies its parameter (unannotated, or
+an object parameter naming the class or an ancestor, as `sp_rel_any` requires),
+and a Struct takes Crystal's generated member equality, which is Ruby's
+`Struct#==`. A class with no `==` anywhere in its chain takes `same?` — Ruby's
+`Object#==` IS identity, and this also drops the ivar-comparing
+`Object#==(other : self)` Crystal would otherwise hand it. Two exclusions: an
+exception-derived class is not named, because the emitter already gives it Ruby's
+message-comparing `==` (`sp_exc_eq`), and a class whose written superclass is a
+builtin is not named either, because its Ruby `==` is that class's (String
+content, Array elements), which this helper cannot spell. A pair no arm names
+falls through to `false`, exactly what the site emitted before the phase, so no
+arm can regress an existing answer.
+
+The call-site gate is `cr_boxed_val_read` — an expression the emitter already
+spells `SpValue`, or a one-index read of a container `cr_recv_pin_kind` reports
+as the naked `Array(SpValue)` carrier — plus `!cr_user_method_ok` for the
+receiver's class, so a program's own `==` keeps its dispatch. Hash carriers and
+mixed array literals are deliberately out: a mixed literal emits a Crystal UNION
+of concrete elements, and a boxed hash widens only the slots its scan marked, so
+neither is a value the emitter owns. Both operands are emitted with `nil_ok` set,
+as iteration 621 established for equality, so `"abc"[5] == nil` still reads
+nil-tolerantly instead of asserting.
+
+Measured: manifest delta **exactly 7 programs** (2,409 emitted / 6,750 refused
+unchanged), and the 7-program run through the corpus harness reports 5 PASS / 1
+DIFF / 1 BUILDFAIL — `test_hash_eq_empty_literal`, `test_nil_typed_call_equality`,
+`test_poly_array_range_aref` and `test_primitive_eq_user_class` (n455/n491's
+canary) all hold PASS, `test_poly_compare_recv_before_operand` reads PASS as
+phase n94 recorded, `test_issue_3148` stays DIFF, and
+`test_user_eq_hash_operand` stays BUILDFAIL with the SAME error text the adopted
+run has (`Expect.new(self)` — expected `SpValue`, not `Hash(String, String)`), so
+the helper is not its cause. **0 PASS, 0 regressions, 0 new DIFF.**
+
+`test_issue_3148`'s divergence moved rather than closed, which is what the
+experiment predicted from the hand patch: both `==` guards stop firing and the
+program dies one line later, `first = arr[0_i64]` with `arr = []` — Ruby answers
+nil for a past-the-end read and the emitter spells it raw because the local is
+never read again, so the nil-use tally never sees an unsafe use (iterations
+592/604/607 sized this family). Its inventory row therefore changes family from
+`boxed-slot` to `nil-extension`, the same `structural` disposition, joining
+`test_loop_bounded_index_read` and `test_each_params_literal_empty_row`.
+
+Gate green: build, refusal gate, manifest ok for 9,159 at 2,409 emitted / 6,750
+refused, inventory 33 rows (the one `fixable` row is `test_poly_compare_recv_before_operand`,
+owed its removal at the next adoption), ledger `agree=132 refuse=17 diverge=0`.

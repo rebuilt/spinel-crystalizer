@@ -1022,6 +1022,10 @@ typedef struct {
                            strings compare, a program class answers its own
                            operator, a kind with no operator raises Ruby's
                            NoMethodError). */
+  int uses_val_eq;      /* `==`/`!=` with an operand that EMITS a boxed SpValue
+                           went through sp_val_eq (unwrap each side, then Ruby's
+                           `==`: a program class's own `==` where it has one, a
+                           Struct's value equality, identity otherwise). */
   int uses_readpartial; /* IO#readpartial went through sp_readpartial (Ruby's
                            negative-length ArgumentError before any read, ""
                            for 0, available bytes otherwise). */
@@ -9609,6 +9613,24 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
     return 0;
   }
   return cr_empty_literal_kind(g, recv);
+}
+
+/* An expression whose EMITTED value is the boxed SpValue: a boxed local/ivar/
+   call the emitter already spells boxed, or an element read of a container the
+   emitter pins as the naked Array(SpValue) carrier. Crystal's `==` on such a
+   value against the unboxed object it holds (or against any other kind) is the
+   generic Object#== answer, false, where Ruby compares the VALUES -- so an
+   equality site has to unwrap both sides first. Only the carrier kinds the
+   emitter really spells `SpValue` are asked here: a mixed array literal emits a
+   Crystal UNION (its elements are concrete), and a boxed hash carrier holds its
+   values as SpValue only for slots the scan widened, so neither is claimed. */
+static int cr_boxed_val_read(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (cr_node_is_spvalue(g, id)) return 1;
+  if (nt_kind(g->nt, id) == NK_CallNode && argc_1_index_read(g, id) &&
+      cr_recv_pin_kind(g, nt_ref(g->nt, id, "receiver")) == 1)
+    return 1;
+  return 0;
 }
 
 /* The truthiness of a LITERAL operand: 1 truthy, 0 falsy, -1 unknown. Only
@@ -24198,6 +24220,31 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")");
+      return 1;
+    }
+    /* `==`/`!=` with an operand that EMITS the boxed SpValue (a boxed read, or
+       an element of the naked Array(SpValue) carrier): Crystal compares that
+       value with its generic Object#== and answers FALSE for the pair Ruby
+       calls equal -- `kept << x` then `kept[0] == x` is true in Ruby and false
+       here, and the same for a program object or a container the box holds.
+       `sp_val_eq` unwraps both sides and asks Ruby's `==`: a class's own method
+       where it defines one, a Struct's value equality, identity for a plain
+       object, and the kinds' own compare otherwise. A program-defined `==` on
+       the receiver's class keeps its own dispatch; a pair the helper names no
+       arm for answers false, exactly what the site emits today. */
+    if ((sp_streq(name, "==") || sp_streq(name, "!=")) && argc == 1 &&
+        block < 0 && recv >= 0 &&
+        (cr_boxed_val_read(g, recv) || cr_boxed_val_read(g, argv[0])) &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+      int keep_nil = g->nil_ok;
+      g->uses_val_eq = 1;
+      buf_puts(b, sp_streq(name, "!=") ? "(!sp_val_eq(" : "sp_val_eq(");
+      g->nil_ok = 1;
+      cr_emit_operand(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_operand(g, argv[0], b);
+      g->nil_ok = keep_nil;
+      buf_puts(b, sp_streq(name, "!=") ? "))" : ")");
       return 1;
     }
     /* Ruby's Integer#== / Float#== DELEGATE to the other operand's `==` when it
@@ -55174,6 +55221,77 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  else\n"
       "    raise NoMethodError.new(\"undefined method '#{op}' for #{sp_rel_recv_name(x)}\")\n"
       "  end\n"
+      "end\n\n");
+  }
+
+  /* `==`/`!=` where an operand EMITS the boxed SpValue (a boxed read, or an
+     element of the naked Array(SpValue) carrier). Ruby compares the VALUES the
+     boxes hold; Crystal sees `SpValue == Crash`, for which its generic
+     Object#== answers false -- `kept << x` then `kept[0] == x` is true in Ruby
+     and false at the site. Unwrap both sides (the box, then the container the
+     box holds), then ask Ruby's `==`: a class's own method where it defines one
+     the narrowed pair satisfies, a Struct's member equality, Ruby's Object#==
+     IDENTITY (`same?`) for a plain program object -- which also drops
+     Crystal's ivar-comparing `Object#==(other : self)` a class that defines no
+     `==` would otherwise inherit. Exception-derived classes are not named: the
+     emitter already gives them Ruby's message-comparing `==` (sp_exc_eq), and a
+     class whose written superclass is a builtin is left out because its Ruby
+     `==` is that class's (String content, Array elements), which this helper
+     cannot spell. A pair no arm names falls through to false, which is exactly
+     what the call site emitted before this rung. Appended only when used. */
+  if (g.uses_val_eq) {
+    buf_puts(&b,
+      "def sp_val_eq(a, b) : Bool\n"
+      "  __x = a\n"
+      "  __x = __x.raw if __x.is_a?(SpValue)\n"
+      "  __x = __x.val if __x.is_a?(SpBox)\n"
+      "  __y = b\n"
+      "  __y = __y.raw if __y.is_a?(SpValue)\n"
+      "  __y = __y.val if __y.is_a?(SpBox)\n"
+      "  return __x.nil? && __y.nil? if __x.nil? || __y.nil?\n"
+      "  return __x.to_s == __y.to_s if (__x.is_a?(String) || __x.is_a?(SpStr)) &&\n"
+      "    (__y.is_a?(String) || __y.is_a?(SpStr))\n");
+    for (int ci = 0; ci < g.c->nclasses; ci++) {
+      ClassInfo *cl = &g.c->classes[ci];
+      if (!cl->name || !cl->name[0] || cl->name[0] == '_') continue;
+      if (cl->def_node < 0 || cl->enclosing_class >= 0) continue;
+      if (cl->is_native_class || comp_class_is_module(g.c, cl)) continue;
+      if (is_builtin_reopen(cl->name)) continue;
+      if (cr_exception_superclass(&g, cl)) continue;
+      if (cl->parent >= 0 && cr_emitted_parent(&g, cl) < 0) continue;
+      char cb[CR_CLASSNAME_CAP];
+      if (!cr_emitted_class_name(g.c, ci, cb, sizeof cb) || !cb[0]) continue;
+      /* The class's own `==` (its own or an ancestor's, as Ruby inherits) is
+         used when the pair this arm narrows satisfies its parameter: an
+         unannotated one takes anything, an object one an ancestor of (or the
+         class itself), anything else would not type check. */
+      int own_eq = 0;
+      Scope *sc = cr_method_scope_in_chain(&g, "==", ci);
+      if (sc && sc->nparams == 1 && sc->rest_idx < 0 && sc->npost_rest == 0 &&
+          sc->kwrest_idx < 0 && !sc->blk_param) {
+        LocalVar *lv = sc->pnames && sc->pnames[0] ? scope_local(sc, sc->pnames[0]) : NULL;
+        TyKind pt = lv ? lv->type : TY_UNKNOWN;
+        if (pt == TY_POLY || pt == TY_UNKNOWN) own_eq = 1;
+        else if (ty_is_object(pt)) {
+          int dc = ty_object_class(pt);
+          if (dc == ci || cr_class_ancestor(&g, ci, dc)) own_eq = 1;
+        }
+      }
+      buf_printf(&b, "  if __x.is_a?(%s) && __y.is_a?(%s)\n", cb, cb);
+      buf_puts(&b, (own_eq || cl->is_struct || cl->is_data)
+                 ? "    return __x == __y\n"
+                 : "    return __x.same?(__y)\n");
+      buf_puts(&b, "  end\n");
+    }
+    buf_puts(&b,
+      "  return __x == __y if __x.is_a?(Array) && __y.is_a?(Array)\n"
+      "  return __x == __y if __x.is_a?(Hash) && __y.is_a?(Hash)\n"
+      "  return __x == __y if (__x.is_a?(Int) || __x.is_a?(Float)) &&\n"
+      "    (__y.is_a?(Int) || __y.is_a?(Float))\n"
+      "  return __x == __y if __x.is_a?(Symbol) && __y.is_a?(Symbol)\n"
+      "  return __x == __y if __x.is_a?(Bool) && __y.is_a?(Bool)\n"
+      "  return __x == __y if __x.is_a?(Time) && __y.is_a?(Time)\n"
+      "  false\n"
       "end\n\n");
   }
 
