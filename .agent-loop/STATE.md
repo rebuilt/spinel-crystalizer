@@ -38,11 +38,16 @@ mutable-String model says a `String#dup`, `+"s"` or an escaping iterator value I
   read byte-identical before landing.
 - `Widget#code=` (1) and `K0.new` (1): `test_share_stub_raise_target_handle`,
   `test_string_handle_initialize_arms` — a SETTER/CONSTRUCTOR parameter typed
-  `String`. That is iteration 742's parked `share_stub` prototype (base stub →
-  override SpStr, base/override setter widening), which produced a BUILDFAIL→CRASH
-  there because Crystal bound the un-widened override; it waits on the class-value /
-  virtual-dispatch rung unless a probe shows both the base and the override take the
-  widened annotation from the same scan.
+  `String`. Measured at the emitted file: `test_string_handle_initialize_arms`'s
+  site is `ks[65_i64 + ARGV.size()].new(t)` — a CLASS VALUE read from an array, so
+  no parameter widening can reach it (the parked class-value model owns it), and the
+  program's own `p m.size` after `raise EA, m` proves a `to_s` at the boundary would
+  answer the WRONG size, because the callee mutates the caller's buffer.
+  `test_share_stub_raise_target_handle` is the one that may take a widened
+  annotation: iteration 742's parked `share_stub` prototype (base stub → override
+  SpStr, base/override setter widening) produced a BUILDFAIL→CRASH there because
+  Crystal bound the un-widened override, so it needs BOTH the base and the override
+  to take the widened annotation from the same scan — probe that before editing.
 
 Do ONE kind per turn (the hash first). A BUILDFAIL exposure is acceptable, a new
 DIFF is not.
