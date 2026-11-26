@@ -82,6 +82,40 @@ The four remaining lines are NOT more type spelling. Two distinct model gaps:
   the block stored, and here the wrap and the store order are what differ from the
   literal case.
 
+## The helper, verified (this is what the next turn lands)
+
+`check_default` does NOT exist in Crystal 1.19 (`undefined method 'check_default'
+for Hash(Symbol, String)` — measured). What does work is a method inside n102's
+`class Hash(K, V)` reopen, where Crystal's own `@block` ivar and n102's
+`@sp_def`/`@sp_def_set` are both readable:
+
+```crystal
+class Hash(K, V)
+  def sp_ruby_read(key) : V?
+    return fetch(key, nil.as(V?)) if has_key?(key)
+    return @block.not_nil!.call(self, key) if @block
+    @sp_def_set ? @sp_def : nil
+  end
+end
+```
+
+```crystal
+# probe: a plain hash, a default-block hash, a default-value hash
+raw = Hash(Symbol, String).new
+p raw.sp_ruby_read(:x)                                    # nil       == CRuby nil
+h = Hash(Symbol, String).new { |hh, k| hh[k] = "d" }
+v = h.sp_ruby_read(:q).not_nil!
+h.sp_ruby_read(:q).not_nil!
+p h                                                       # {q: "d"}   == CRuby {q: "d"}
+dv = Hash(Symbol, String).new("z")
+p dv.sp_ruby_read(:nope)                                  # "z"       == CRuby "z"
+```
+
+Built with Crystal 1.19.1 and run beside CRuby: identical on all three lines. Note
+the answer is `V?`, so on a CONCRETE carrier the read's type widens — land it on
+the boxed carrier (`Hash(SpValue, SpValue)`, where nil is `SpValue.new(nil)`)
+first.
+
 ## Conclusion for the next turn
 
 The family is ONE rung, and it is the rung two `## NEXT` entries have now circled:

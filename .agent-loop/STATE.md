@@ -16,14 +16,25 @@ SpValue.new(nil))`, and Crystal's `[]?` never runs a default BLOCK — so
 `Log#add`'s `@by[k] << s` appends to a fresh nil box (`p(@by)` prints `{}` where
 CRuby prints `{a: "xy", b: "z"}`) and a `Hash.new(+"d")` boxed default crashes in
 `sp_shovel_boxed` on `SpValue.new(nil)`. The shape is n103's `sp_gsub_hash` miss
-arm lifted into a helper, and the cheapest spelling to try FIRST is a method inside
-n102's `class Hash(K, V)` reopen, where Crystal's own `protected def
-check_default(key)` is callable on `self`: `has_key?(k) ? fetch(k) : check_default(k)`
-— Crystal's `check_default` already runs the default block AND answers the default
-value AND raises `MissingHashKeyError`, which is Ruby's behaviour for a true miss.
-(If a Crystal version renames it, the fallback is the reopen's own
-`@block`/`@sp_def` arms, which n102 already maintains for the value case.) Three
-consumers, all already in the tree as refusals or crashes:
+arm lifted into a helper. **Measured spelling** (probe `dflt.cr` in
+`/tmp/opencode/exp/n108b/`, answers CRuby exactly on all three shapes — a plain
+hash answers `nil`, a default BLOCK runs and stores, a default VALUE answers
+itself) — a method inside n102's `class Hash(K, V)` reopen, which may read
+Crystal's own `@block` ivar beside n102's `@sp_def`/`@sp_def_set`:
+
+```crystal
+def sp_ruby_read(key) : V?
+  return fetch(key, nil.as(V?)) if has_key?(key)
+  return @block.not_nil!.call(self, key) if @block
+  @sp_def_set ? @sp_def : nil
+end
+```
+
+`check_default` does NOT exist in Crystal 1.19 (measured: `undefined method
+'check_default' for Hash(Symbol, String)`) — do not reach for it. The answer is
+`V?`, so for a CONCRETE carrier the read's type widens: land it on the BOXED
+carrier first (`Hash(SpValue, SpValue)`, where nil is a box). Three consumers, all
+already in the tree as refusals or crashes:
 
 1. the boxed carrier's `(h[box(k)]? || SpValue.new(nil))` site;
 2. a SHARED method body that index-reads its own parameter — retire
