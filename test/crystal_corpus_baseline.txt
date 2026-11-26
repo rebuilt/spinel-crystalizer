@@ -302,7 +302,7 @@ REFUSED     test_array_push_recv_root
 REFUSED     test_array_push_stmt_ctor_aliased
 PASS        test_array_push_stmt_ivar_set_by_name
 REFUSED     test_array_push_stmt_operand_order
-BUILDFAIL   test_array_push_value_poly_elem
+PASS        test_array_push_value_poly_elem
 REFUSED     test_array_random_keyword
 REFUSED     test_array_reduce_search_methods
 REFUSED     test_array_repeat_float_count
@@ -992,7 +992,7 @@ REFUSED     test_builtin_arity_reach
 REFUSED     test_builtin_array_method_capture
 REFUSED     test_builtin_block_beside_user_yield
 REFUSED     test_builtin_class_const_call_keeps_marking
-BUILDFAIL   test_builtin_class_const_call_skips_class_method
+PASS        test_builtin_class_const_call_skips_class_method
 REFUSED     test_builtin_class_mixin_call
 REFUSED     test_builtin_class_singleton_methods
 REFUSED     test_builtin_class_singleton_override
@@ -2409,7 +2409,7 @@ REFUSED     test_enumerable_via_each
 REFUSED     test_enumerator_bare_yield
 REFUSED     test_enumerator_block_break
 REFUSED     test_enumerator_block_driving
-BUILDFAIL   test_enumerator_blockless_regroup
+PASS        test_enumerator_blockless_regroup
 PASS        test_enumerator_block_returns_self
 REFUSED     test_enumerator_boxed_endless_walk
 REFUSED     test_enumerator_chain_new
@@ -3178,7 +3178,7 @@ REFUSED     test_hash_array_string_batch8
 REFUSED     test_hash_blockless_enumerator
 PASS        test_hash_block_methods_variants
 BUILDFAIL   test_hash_block_valued_next
-BUILDFAIL   test_hash_boxed_with_nullable_user_hash
+PASS        test_hash_boxed_with_nullable_user_hash
 PASS        test_hash_brackets_mixed_pairs
 REFUSED     test_hash_brackets_own_cmethod
 REFUSED     test_hash_brackets_splat
@@ -7030,7 +7030,7 @@ REFUSED     test_rescued_missing_method
 REFUSED     test_rescued_user_exception_class_chain
 REFUSED     test_rescue_local_write_kept
 PASS        test_rescue_modifier_assign
-BUILDFAIL   test_rescue_modifier_empty_container
+PASS        test_rescue_modifier_empty_container
 REFUSED     test_rescue_modifier_next_block_value
 REFUSED     test_rescue_modifier_next_into_typed_slot
 REFUSED     test_rescue_modifier_stmt_std_only
@@ -7391,7 +7391,7 @@ PASS        test_setter_temp_beside_block_alias
 PASS        test_setter_value_nil_into_typed_writer
 PASS        test_setter_value_nil_int_param_returned
 PASS        test_setter_value_oint_temp_per_call
-BUILDFAIL   test_setter_value_poly_root
+PASS        test_setter_value_poly_root
 PASS        test_setter_value_temp_many_inlines
 REFUSED     test_setter_yields_assigned_value
 REFUSED     test_sg_reader_object_after_respond_to
@@ -7861,7 +7861,7 @@ REFUSED     test_string_conformance_batch3
 REFUSED     test_string_conformance_batch4
 PASS        test_string_conformance_batch6
 PASS        test_string_conformance_batch
-BUILDFAIL   test_string_conformance_wave2
+PASS        test_string_conformance_wave2
 REFUSED     test_string_container_store_unaffected
 REFUSED     test_string_crypt
 REFUSED     test_string_cvar_boxed_param
@@ -8540,7 +8540,7 @@ REFUSED     test_system_splat_kernel_receiver
 REFUSED     test_syswrite_poly
 REFUSED     test_table_row_copy_push
 REFUSED     test_tail_iter_call_receiver
-BUILDFAIL   test_tail_iter_receiver_more
+DIFF        test_tail_iter_receiver_more
 REFUSED     test_tail_iter_receiver_poly_return
 PASS        test_tail_ivar_write_nullable_number
 REFUSED     test_tail_system_p_value

@@ -31407,3 +31407,40 @@ while the COMMITTED baseline still reads **2,296 / DIFF 33 / BUILDFAIL 92** —
 the next run carries phases n115–n124's steps, and
 `test_tail_iter_receiver_more`'s inventory row is owed there. See
 `experiments/2026-11-26-split-with-block-dropped.md`.
+
+## Adoption: corpus run 20261126-074627 (2,303 PASS, 2026-11-26)
+
+`.agent-loop/ADOPT` named the loop-owned run `20261126-074627` (`kind=delta`,
+measured at the iteration-97 HEAD `17e152ff9`) and its inventory check blocked
+the adoption over one unclassified DIFF, `test_tail_iter_receiver_more`. Its
+cause was measured from the run's own log plus a re-emit at HEAD, not guessed:
+the diff is one line, `-[3, 1, 2, nil, 9]` against `+[3, 1, 2]`, and the emitted
+`Rows#grow` is `c = sp_nilable(all()); sp_arr_gap_store(c, c.size + 1, 9)` —
+`sp_nilable` builds a COPY, so the gap store never reaches `@rows`, which is in
+any case declared `Array(Int64)` and could not hold Ruby's nil pad. Both halves
+are the parked nil-extension element model (BLOCKERS 2026-11-26, seam 2); seam
+1, the combinator block form answering its receiver, is what phase n122 landed
+and what moved this program from BUILDFAIL to DIFF. It enters the inventory as
+`nil-extension` / `structural`, beside the three rows that family already owns.
+
+`crystal_corpus_gate.sh` against the pre-adoption baseline reported 0
+regressions over its 2,296 baselined PASSes, and eight status rows moved, all
+forward and all already-known work — nothing here is a new seam, so exactly one
+inventory row was owed and it is the one above:
+
+- **7** BUILDFAIL→PASS: `test_array_push_value_poly_elem`,
+  `test_builtin_class_const_call_skips_class_method`,
+  `test_enumerator_blockless_regroup`, `test_hash_boxed_with_nullable_user_hash`,
+  `test_rescue_modifier_empty_container`, `test_setter_value_poly_root`,
+  `test_string_conformance_wave2` — phases n115–n123's gains, none yet credited.
+- **1** BUILDFAIL→DIFF: `test_tail_iter_receiver_more` (phase n122's step).
+
+`test/crystal_corpus_baseline.txt` is re-baselined in place from the run's
+`results.txt` (9,159 rows, key order identical to the replaced file's):
+**PASS 2,303 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED 6,736**. The
+inventory is clean at 34 rows (0 fixable, 28 structural, 6 environmental) both
+standalone and against the run, and `crystal_corpus_gate.sh` re-reads PASS with
+2,303 baselined. No source changed this iteration, so no manifest regeneration
+was owed: `crystal_agent_gate.sh` is green (refusal gate PASS, manifest 2,423
+emitted / 9,159, inventory PASS, ledger agree=133 refuse=17 diverge=0) and HEAD
+equals the adopted run. See `experiments/2026-11-26-adoption-20261126-074627.md`.
