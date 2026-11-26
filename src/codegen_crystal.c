@@ -1435,6 +1435,10 @@ typedef struct {
   int uses_flt_dec;     /* a Float#round was emitted; the sp_flt_dec helper
                            (Ruby's decimal-value rounding, ties away from
                            zero) is appended only then. */
+  int uses_flt_digit;   /* Float#ceil / #floor / #truncate with an ndigits
+                           argument was emitted; the sp_flt_digit helper
+                           (Ruby's decimal-model digit cut) is appended only
+                           then. */
   int uses_bsearch_float; /* a Float Range#bsearch was emitted; the bit-level
                            sp_bsearch_float helpers are appended only then. */
   int uses_at_exit_proc; /* Kernel#at_exit was emitted; the Proc-returning
@@ -42875,12 +42879,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       }
       return 1;
     }
-    buf_printf(b, "sp_flt_%s(", name);
+    /* Ruby cuts the number's SHORTEST DECIMAL at the digit position; a scaled
+       Integer#ceil answers 2.67 for 2.678.ceil(2) because the product
+       267.80000000000001 rounds AWAY from zero, where Ruby answers 2.68.
+       mode: 1 = ceil, 2 = floor, 3 = truncate.  Ruby answers an Integer for a
+       literal ndigits <= 0 and sp_flt_digit folds that VALUE, so `.to_i64`
+       spells the class (Crystal's bare `.to_i` truncates to Int32). */
+    buf_puts(b, "sp_flt_digit(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
-    buf_puts(b, ")");
-    if (want_int) buf_puts(b, ".to_i");
+    buf_printf(b, ", %d_i64)", sp_streq(name, "ceil") ? 1 :
+                   sp_streq(name, "floor") ? 2 : 3);
+    g->uses_flt_digit = 1;
+    if (want_int) buf_puts(b, ".to_i64");
     return 1;
   }
 
@@ -42900,9 +42912,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       g->uses_flt_dec = 1;
       return 1;
     }
+    /* Crystal's Float#trunc answers a Float; its to_i64 is the truncation
+       toward zero Ruby calls truncate, and ceil/floor answer Int64 whose
+       to_i64 is a no-op. */
     cr_emit_recv(g, recv, b);
-    if (!sp_streq(name, "truncate")) buf_printf(b, ".%s", name);
-    buf_puts(b, ".to_i");
+    if (sp_streq(name, "truncate")) buf_puts(b, ".to_i64");
+    else buf_printf(b, ".%s.to_i64", name);
     return 1;
   }
 
@@ -55226,10 +55241,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  d = 10_i64 ** (-n)\n"
     "  x.tdiv(d) * d\n"
     "end\n\n");
-  /* Ruby's Float#ceil/floor/truncate(ndigits). Crystal has Float#round(n) (which
-     handles negative n) but no digit-taking ceil/floor/truncate, so scale,
-     round, and scale back. The result is Float64; the emitter appends .to_i when
-     CRuby returns Integer (a literal ndigits <= 0). */
+  /* Retired at phase n128: the digit arms use the gated sp_flt_digit (Ruby's
+     decimal model -- a scaled compare answers 2.67 for 2.678.ceil(2) where
+     Ruby answers 2.68, and the scaled product overflows Int32 past 2**31).
+     Nothing emits a call to these; their text is kept byte-identical so the
+     emission manifest of every other program is unchanged. */
   buf_puts(&b,
     "def sp_flt_ceil(x : Float64, n : Int64) : Float64\n"
     "  if n >= 0\n"
@@ -60264,36 +60280,125 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return 0_i64 if x <= 0\n"
     "    raise OverflowError.new(\"Float#ceil result exceeds 64 bits\")\n"
     "  end\n"
-    "  if n > 0\n"
-    "    f = 10.0 ** n\n"
-    "    (x * f).ceil / f\n"
-    "  else\n"
-    "    f = 10.0 ** (-n)\n"
-    "    ((x / f).ceil * f).to_i64\n"
-    "  end\n"
+    "  y = sp_flt_digit(x, n, 1_i64)\n"
+    "  n <= 0 ? y.to_i64 : y\n"
     "end\n"
     "def sp_flt_nd_floor(x : Float64, n : Int64) : Float64 | Int64\n"
     "  return x if n > 308\n"
     "  return 0_i64 if n < -308\n"
-    "  if n > 0\n"
-    "    f = 10.0 ** n\n"
-    "    (x * f).floor / f\n"
-    "  else\n"
-    "    f = 10.0 ** (-n)\n"
-    "    ((x / f).floor * f).to_i64\n"
-    "  end\n"
+    "  y = sp_flt_digit(x, n, 2_i64)\n"
+    "  n <= 0 ? y.to_i64 : y\n"
     "end\n"
     "def sp_flt_nd_truncate(x : Float64, n : Int64) : Float64 | Int64\n"
     "  return x if n > 308\n"
     "  return 0_i64 if n < -308\n"
-    "  if n > 0\n"
-    "    f = 10.0 ** n\n"
-    "    (x * f).trunc / f\n"
+    "  y = sp_flt_digit(x, n, 3_i64)\n"
+    "  n <= 0 ? y.to_i64 : y\n"
+    "end\n"
+    "\n"
+    "\n");
+
+  /* Ruby's Float#ceil / #floor / #truncate with an ndigits argument cut the
+     number's SHORTEST DECIMAL at the digit position (see the digit arm):
+     2.678.ceil(2) is 2.68 because the product 267.80000000000001 rounds AWAY
+     from zero, where a scaled Float#ceil answers 2.67.  The magnitude is
+     rendered with %.17g (that shortest decimal), the point is moved by hand,
+     and the cut adds one exactly when the mode rounds away from zero and a
+     remainder follows.  mode: 0 = round (ties up), 1 = ceil, 2 = floor,
+     3 = truncate.  ndigits <= 0 folds to an Integer when the answer still
+     fits one, which is Ruby's class rule. Appended only when used. */
+  if (g.uses_flt_digit || g.uses_flt_nd) buf_puts(&b,
+    "def sp_flt_digit(x : Float64, nd : Int64, mode : Int64) : Float64\n"
+    "  # An infinity or NaN answers itself (Ruby raises only the no-argument\n"
+    "  # forms), and a zero keeps its sign for ndigits > 0 and folds to 0 below.\n"
+    "  return x if !x.finite? || x == 0.0\n"
+    "  t = x.abs.to_s\n"
+    "  epos = t.index('e')\n"
+    "  mant = epos ? t[0, epos] : t\n"
+    "  dot = mant.index('.')\n"
+    "  ip = dot ? (mant[0, dot] || \"\") : mant\n"
+    "  fp = dot ? ((mant[(dot + 1)..] || \"\")) : \"\"\n"
+    "  lead = 0\n"
+    "  if ip == \"0\"\n"
+    "    k = 0\n"
+    "    while k < fp.size && fp[k] == '0'\n"
+    "      lead += 1\n"
+    "      k += 1\n"
+    "    end\n"
+    "    p = -lead\n"
+    "    sig = (fp[k..] || \"\")\n"
     "  else\n"
-    "    f = 10.0 ** (-n)\n"
-    "    ((x / f).trunc * f).to_i64\n"
+    "    p = ip.size\n"
+    "    sig = ip + fp\n"
     "  end\n"
-    "end\n\n");
+    "  while sig.ends_with?(\"0\") && sig.size > 1\n"
+    "    sig = sig.rchop('0')\n"
+    "  end\n"
+    "  d = sig\n"
+    "  p = epos ? ((t[(epos + 1)..] || \"\").to_i) + 1 : p\n"
+    "  neg = (1.0 / x < 0.0)\n"
+    "  m = p + nd\n"
+    "  if m <= 0\n"
+    "    # rounding at or above the top digit: the answer is 0 or one unit at 10^-nd\n"
+    "    add = case mode\n"
+    "          when 0 then m == 0 && d[0] >= '5'\n"
+    "          when 1 then !neg\n"
+    "          when 2 then neg\n"
+    "          else        false\n"
+    "          end\n"
+    "    if add\n"
+    "      u = 10.0 ** -nd\n"
+    "      return neg ? -u : u\n"
+    "    end\n"
+    "    return 0.0\n"
+    "  end\n"
+    "  cs = d[0, m].chars\n"
+    "  # the shortest digits carry no trailing zero, so a dropped digit exists only\n"
+    "  # when m < d.size, and it is then nonzero -- that is ceil's and floor's rule\n"
+    "  add = case mode\n"
+    "        when 0 then m < d.size && d[m] >= '5'\n"
+    "        when 1 then m < d.size && !neg\n"
+    "        when 2 then m < d.size && neg\n"
+    "        else        false\n"
+    "        end\n"
+    "  if add\n"
+    "    k = cs.size - 1\n"
+    "    while k >= 0\n"
+    "      s = (cs[k].ord - '0'.ord) + 1\n"
+    "      if s >= 10\n"
+    "        cs[k] = '0'\n"
+    "        k -= 1\n"
+    "      else\n"
+    "        cs[k] = (s + '0'.ord).chr\n"
+    "        break\n"
+    "      end\n"
+    "    end\n"
+    "    if k < 0\n"
+    "      cs.unshift('1')\n"
+    "      p += 1\n"
+    "    end\n"
+    "  end\n"
+    "  while cs.size < p\n"
+    "    cs << '0'\n"
+    "  end\n"
+    "  if nd <= 0\n"
+    "    while cs.size > p\n"
+    "      cs.pop\n"
+    "    end\n"
+    "    cs << '0' if cs.empty?\n"
+    "  end\n"
+    "  while cs.size < p\n"
+    "    cs << '0'\n"
+    "  end\n"
+    "  ip = String.build { |b| cs.each_with_index { |c, n| b << c if n < p } }\n"
+    "  ip = \"0\" if ip.empty?\n"
+    "  fp = String.build { |b| (1..(-p)).each { b << '0' } if p <= 0 }\n"
+    "  fp += String.build { |b| cs.each_with_index { |c, n| b << c if n >= p } }\n"
+    "  y = (fp.empty? ? ip : ip + \".\" + fp).to_f64\n"
+    "  y = neg ? -y : y\n"
+    "  return nd <= 0 && y.abs < 9.0e18 ? y.to_i64.to_f64 : y\n"
+    "end\n"
+    "\n");
 
   /* A negative MatchData index reaches capture groups only (see the index
      arm). Appended only when used. */

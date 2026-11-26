@@ -73,7 +73,24 @@ emit_cr() {
 # byte-compare; optional |-separated substrings must appear in the emitted .cr.
 expect_agree() {
   local label="$1" src="$2" needles="${3:-}"
-  if [ "$COLLECT" = 1 ]; then
+  # Ruby's Float#ceil/#floor/#truncate(ndigits) cut the SHORTEST DECIMAL at the
+# digit position: 2.678.ceil(2) is 2.68 (the product 267.80000000000001 rounds
+# away from zero) where a scaled Float#ceil answers 2.67, and the answer keeps
+# Ruby's class -- Integer for ndigits <= 0, Float above it.  Crystal has no
+# such method at all.
+expect_agree "float_decimal_ceil_floor" 'p 2.678.ceil(2)
+p(-2.678).floor(2)
+p 2.678.truncate(2)
+p 2.00099.ceil(4)
+p(-2.678).truncate(2)
+p 1234.5.truncate(-2)
+p 1234.5.ceil(-2)
+p 1234.5.floor(-2)
+p 4.9.ceil(0)
+p(-0.0).ceil(1)
+p 2.678.ceil(20)' 'sp_flt_digit'
+
+if [ "$COLLECT" = 1 ]; then
     new_case agree "$label"
     printf '%s\n' "$src" > "$CASE_PATH/src.rb"
     [ -n "$needles" ] && printf '%s\n' "$needles" > "$CASE_PATH/needles"

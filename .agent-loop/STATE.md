@@ -4,35 +4,14 @@ claim: pass=2303 diff=34 exitdiff=2 buildfail=84 refused=6736 measured=20261126-
 
 ## NEXT
 
-Status: iteration 101 landed **phase n127 — `Float#round` rounds the DECIMAL
-value, ties away from zero** (0 PASS, 0 regressions; a latent-divergence rung).
-`1.005.round(2)` had answered `1.0` and `2.5.round` `2`: the emitter rounded the
-exact BINARY value with Crystal's banker's default, where Ruby rounds the value's
-SHORTEST DECIMAL — what `Float#to_s` prints — away from zero. The gated
-`sp_flt_dec(x, nd)` parses `x.abs.to_s`, rounds the digit string at `m = p + nd`
-with the `>= '5'` rule, and re-parses; the literal-ndigits and zero-argument
-`round` arms call it (ndigits <= 0 spells Ruby's Integer with `.to_i64`, the
-helper folds `to_i64.to_f64` below 9e18 — Crystal's bare `to_i` is Int32), and
-`sp_round_neg` / `sp_flt_nd_round` route their Float arms through it (the latter
-keeps `Float64 | Int64` so `rnd(x, 0).class` stays Integer). A 432-row unit probe
-and a 245-row EMITTER grid are byte-identical to CRuby 4.0.9; residuals (Bignum
-magnitudes at ndigits <= 0, Infinity, above-granularity signed zero, and the
-untouched `ceil`/`floor`/`truncate` binary model) are in
-`experiments/2026-11-26-float-decimal-rounding.md`. Manifest delta **exactly 11
-programs** (the round users), all re-run: 10 PASS + 1 BUILDFAIL held, zero moves;
-a run over all 83 round-mentioning corpus programs moved nothing. New ledger case
-`float_decimal_round` (agree=135 refuse=17 diverge=0). Gate green.
+Status: iteration 102 landed **phase n128 — `Float#ceil`/`#floor`/`#truncate` model Ruby's DECIMAL digit form** (0 PASS, 0 regressions; the second latent-divergence rung in the same family). The digit forms had gone through Float scaling plus Crystal's **Int32** `to_i`: measured over a 1,944-row exact-bit grid against CRuby 4.0.9, **570 of 1,458 non-round rows were wrong** — 396 `OverflowError: Int32 overflow` crashes (`(1e30).ceil(2)`; this is also the `sp_flt_truncate(0.5, 17)` crash the previous NEXT named) and 174 value divergences. One gated `sp_flt_digit(x, mode, nd)` now places the shortest-round-trip digits on the decimal grid (Int64 arithmetic) and takes the mode's away-from-zero step; zero-argument `ceil`/`floor` answer Int64; `round`'s n127 path and the three old scaling helpers' prelude text are byte-identical, so the manifest moves for exactly **9 programs** (the round family), all re-run PASS. New ledger case `float_decimal_ceil_floor` (agree=135 refuse=17 diverge=0). Gate green. n128 residuals — above-granularity exact-binary cuts (28 of 4,180 in-situ rows) and the 2**63 Bignum boundary — are in `experiments/2026-11-26-float-digit-ceil-floor-truncate.md`; n127's full prose is in `docs/internals/crystal-backend.md`.
 
-**Next fresh candidate, already measured:** HEAD's `sp_flt_truncate(0.5, 17)`
-crashes with `OverflowError` — the prelude helper converts through bare `.to_i`
-(Int32); Ruby answers `0.5`. The same `.to_i` shape likely sits in
-`sp_flt_ceil`/`sp_flt_floor` at large ndigits; a fix must also keep Ruby's
-class rule (truncate(n>0) answers Float, n<=0 Integer). Probe it fresh.
+**Next fresh candidate:** none is measured live. Iteration 99 rebuilt ALL BUILDFAIL rows and every one sits at a parked model rung, and the float-rounding family's residuals (above-granularity exact-binary cuts needing a Dragon4/BigDecimal expansion, `SpRational` arithmetic, the 2**63 Bignum boundary, the parked `SpIterRange` source) are value-model work. Probe a fresh surface per Item A step 2; the surfaces n125 and n128 probed clean are listed in their notes.
 
-HEAD is **one PASS above the claimed run**: expect **PASS 2,304 / DIFF 34 /
+HEAD is **one PASS above the claimed run** (n128 adds none): expect **PASS 2,304 / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,736**, so **the next run is an ADOPTION,
 not a fresh measurement** — re-baseline `test/crystal_corpus_baseline.txt` from it
-and drop the claim's `pass=`/`buildfail=` to what it measures. Drift is **3 emitter
+and drop the claim's `pass=`/`buildfail=` to what it measures. Drift is **4 emitter
 commits** since the claimed run `20261126-074627`; the FULL backstop is due
 ~2026-11-28 (last full `20261121-030624`).
 
