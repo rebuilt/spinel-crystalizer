@@ -4,80 +4,115 @@ claim: pass=2296 diff=33 exitdiff=2 buildfail=92 refused=6736 measured=20261125-
 
 ## NEXT
 
-Status: iteration 87 was the **ADOPTION** turn. Driver run `20261125-221854`
-(`kind=delta`, measured at the iteration-86 HEAD `370a27be4`, Crystal 1.19.1 /
-ruby 4.0.9) is the committed baseline now: **2,296 PASS / DIFF 33 / EXITDIFF 2 /
-BUILDFAIL 92 / REFUSED 6,736**, same keys in the same order, **11** status rows
-changed — **all of them BUILDFAIL→PASS, 0 regressions**
-(`crystal-corpus-gate: PASS (2296 PASS baselined, 0 regressions)`); the DIFF
-inventory is clean at 33 rows (0 fixable, 27 structural, 6 environmental) and
-`crystal_status.sh --check` passes. Those 11 gains are exactly the work that
-landed after the previous adoption (`20261125-153319`, 2,285): n113's
-`test_poly_write_nilable_int_io_converted`, n114's `test_map_bang_fresh_receiver`
-and `test_array_fresh_frozen_push`, plus eight BUILDFAIL→PASS the ledger
-predates (`test_empty_hash_poly_keys`, `test_hash_default_proc_key`,
-`test_hash_sort_by_key_rooted`, `test_issue_2876`, `test_multi_assign_ivar_type`,
-`test_poly_str_hash_keys_boxed`, `test_safe_nav_iter_stmt`,
-`test_string_boxed_local_iterator_element`). **HEAD now equals the adopted run at
-2,296.** No emitter change: the full gate is green (manifest 2,423 emitted /
-9,159 unchanged, ledger agree=132 refuse=17 diverge=0). The FULL backstop is
-approaching (115h of the 168h limit elapsed; last full `20261121-030624`).
+Status: iteration 88 landed **phase n115** — a compound Integer bitwise
+assignment whose operand may answer nil (`total ^= x.hash()` where `x` is the
+`String | Nil` element of a mixed literal) now emits
+`total = total ^ sp_nil_arg(x.hash(), "nil can't be coerced into Integer")`, the
+prelude helper the arithmetic operators already use, gated by a NEW narrow
+predicate `cr_bitop_operand_may_nil` (`cr_operand_nilable` is untouched). The
+build error was `expected argument #1 to 'Int64#^' to be Int32 or UInt64, not
+(Int32 | UInt64 | Nil)`. `test_hash_boxed_with_nullable_user_hash`
+BUILDFAIL→**PASS** byte-identical to CRuby; manifest delta exactly ONE program;
+the 101 programs that emit a compound bit-op or a `.hash` call re-ran with
+**0 PASS regressions, 0 new DIFF, 0 exposures**; gate green (refusal gate,
+manifest 2,423 emitted / 9,159, inventory 33 rows, ledger agree=132 refuse=17
+diverge=0). **HEAD expects 2,297 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 91 /
+REFUSED 6,736** for the next run to confirm (the committed baseline is still
+`20261125-221854` at 2,296; this step is +1 emitter commit of drift). The FULL
+backstop is at 116h of the 168h limit (last full `20261121-030624`) --
+expect the driver to force one.
 
-**Standing rule, re-confirmed three times: re-emit and `crystal build` a
-BUILDFAIL row at HEAD before treating it as work.** The adopted run's verdict is
-a cache entry, not a measurement of the current tree.
+**Standing rule, re-confirmed four times: re-emit and `crystal build` a BUILDFAIL
+row at HEAD before treating it as work.** The adopted run's verdict is a cache
+entry, not a measurement of the current tree. Iteration 84 rebuilt all 103
+BUILDFAIL rows from HEAD: 8 built fine (stale rows) and 95 were real build errors
+whose LARGEST first-error cluster is ONE program — every row is a singleton. The
+adoption then credited 11 more as stale; n115 closes one live row, so ~90 remain
+and a turn should budget for FINDING a live error, not for fixing a cluster.
 
-**Measured this iteration -- do not re-derive it.** (a) n114: the value form of
-`String#scan` with a no-capture literal pattern now answers `Array(String)`
-(`sp_scan_ruby_str`), which was `test_map_bang_fresh_receiver`'s blocker; the
-`SpScanEnt` union is only right for a pattern WITH captures. (b) An UNTYPED
-catch-all overload beside typed ones is safe only when its BODY is
-member-agnostic (`raise`, `sp_no_method_error`). Crystal type-checks that body
-over the WHOLE union, so `def f(recv, arg); recv.write(arg); end` fails with
-`undefined method 'write' for IO::FileDescriptor` even though the per-member
-split picks the `IO` arm at run time (a `forall` signature reports `must: IO,
-fixed: (IO | Int64)` instead). Where the fallback must call the receiver, emit a
-run-time TEST with the receiver and the argument each bound once -- n113's
-`__sp.is_a?(IO) ? sp_io_write(__sp, a) : __sp.write(a)` is the model
-(`experiments/2026-11-25-io-union-write-runtime-dispatch.md`).
+**Measured this iteration — do not re-derive it.**
+(a) CRuby's bitwise-operator coercion surface: `1 ^ nil` raises `TypeError: nil
+can't be coerced into Integer`; `nil ^ 1` answers `true` (that pair is
+`Object#^`); `1 ^ :s`, `1 ^ "a"`, `1 ^ [1]` raise `:s` / `String` / `Array`
+"can't be coerced into Integer"; and `1 ^ 2.0` raises as well — the bitwise
+operators take NO Numeric coercion.
+(b) `cr_callee_scope()` resolves a callee ONLY for a bare call or a call whose
+receiver is a LOCAL READ, so a POLY receiver has no callee and `cr_call_may_nil`
+(gated off operator names anyway) cannot make an operator operand nilable. Add a
+narrow predicate for the question a specific operator asks; do NOT widen
+`cr_operand_nilable`, which feeds every arithmetic operand.
+(c) A probe whose class is only ever built as `Tag.new(nil)` is REFUSED for an
+unrelated reason (the ivar becomes poly/unknown) — construct it with a String
+AND a nil to get a `String | Nil` slot.
 
-**Item A: the M3 frontier is 91 singletons** (iteration 84 rebuilt all 103
-BUILDFAIL rows from HEAD: 8 build -- stale -- and 95 build errors whose LARGEST
-first-error cluster is one program; n113 and n114 close three, leaving 91).
-
-- `test_hash_boxed_with_nullable_user_hash` (10 statements) -- re-measured at
-  HEAD this turn: `expected argument #1 to 'Int64#^' to be Int32 or UInt64, not
-  (Int32 | UInt64 | Nil)`, at `total = total ^ x.hash()` where the mixed-literal
-  element's `hash` may answer nil. CRuby's measured surface: `1 ^ nil` raises
-  `TypeError: nil can't be coerced into Integer` (NOT a NoMethodError -- the
-  handoff's earlier wording), `nil ^ 1` answers `true` (`Object#^`), `1 ^ :s`
-  raises `TypeError: :s can't be coerced into Integer`. The program never
-  reaches the nil arm (`p total.is_a?(Integer)` / `2` / `nil` is CRuby's
-  answer), so the smallest correct spelling is a gated test on the operand with
-  the TypeError else arm, the Int arms staying native.
+**Item A: the M3 frontier, ~90 singletons.** Rebuild the live list from
+`.agent-loop/corpus/20261125-221854/results.txt` (92 BUILDFAIL rows; the 11 the
+adoption credited, `test_hash_boxed_with_nullable_user_hash` and n114's pair are
+not work any more), then re-emit + `crystal build` from the top. Candidates whose
+status at HEAD is UNKNOWN: `test_anon_superclass_user_reflection_method`,
+`test_array_concat_boxed_symbol`, `test_array_const_aset_reaches_no_user_aset`,
+`test_array_ops_boxed_to_ary`, `test_array_push_value_poly_elem`,
+`test_bare_call_subclass_reader_over_inherited_def`,
+`test_block_autosplat_collectors`, `test_boxed_pair_sym_proc_in_proc`,
+`test_builtin_class_const_call_skips_class_method`,
+`test_call_arg_int_to_obj_cast`, `test_class_object_dispatch_order`,
+`test_coerce_factory_and_explicit_call`, `test_combination_each_spread_value`,
+`test_const_alias_class_case_when`. Take the first whose re-emitted error is a
+SPELLING gap; a value-model gap is parked, not forced.
 
 Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
 782), `test_scan_subject_yield_in_block` and `test_scan_subject_coerce_in_block`
 (parked).
 
-**Item B, if A stalls:** the same union-receiver family by grep -- a failing
-emitted `.cr` whose error names `for (… | …)` on a builtin method now has a
-known translation (one `is_a?` test per call, receiver and arguments bound once,
-the else arm re-emitting today's spelling). `print`/`puts`/`close`/`sync=`
-already have that form from phases 655, 829 and 903; `write` joined it at n113.
+**Item B, if A stalls:** the union-receiver builtin-method family — a failing
+emitted `.cr` whose error names `for (… | …)` on a builtin method has a known
+translation (one `is_a?` test per call, receiver and arguments bound once, the
+else arm re-emitting today's spelling). `print`/`puts`/`close`/`sync=` have it
+from phases 655, 829 and 903; `write` joined at n113. Note (b) above: an untyped
+catch-all OVERLOAD whose body touches a member the union lacks will not compile.
 
 **Item C: parked** (do not re-measure without its named unblock):
-`test_step_boxed_nil_limit_endless` (endless `step` + the
-`sp_each_slice_enum` `.to_a` TIMEOUT), `freeze`/`frozen?` on a POLY/union
-receiver, `Array#flatten(depth)`, `test_srange_step_enum_roots`,
-`test_cls_fact_hash_new_default`, the `to be String, not SpStr` pair,
-iteration 81's two-rung pair, `test_array_concat_boxed_into_nilable_number`
+`test_step_boxed_nil_limit_endless` (endless `step` + the `sp_each_slice_enum`
+`.to_a` TIMEOUT), `freeze`/`frozen?` on a POLY/union receiver,
+`Array#flatten(depth)`, `test_srange_step_enum_roots`,
+`test_cls_fact_hash_new_default`, the `to be String, not SpStr` pair, iteration
+81's two-rung pair, `test_array_concat_boxed_into_nilable_number`
 (callee-parameter widening), and the long-standing value-model rungs (class
-values, the emitted-union MEMBER LIST, the nil-extension element model, the
-masgn index-store lowering, boxed containers) -- see `.agent-loop/BLOCKERS.md`.
+values, the emitted-union MEMBER LIST, the nil-extension element model, the masgn
+index-store lowering, boxed containers) — see `.agent-loop/BLOCKERS.md`.
+
+**Environment note (cost one restart):** a gate launched as a shell-tool
+background job whose log lived under `/tmp/opencode` had its log and output file
+deleted mid-run; `setsid nohup … > /tmp/<name>.log 2>&1 &` (top-level `/tmp`)
+survived. Use that form for the gate.
+
+reads: STATE.md:3 and this block | docs/internals/crystal-backend.md's last phase entry | BLOCKERS.md by test name (grep -n), never whole
+rows -- targeted sed/grep only, never a whole-file dump
 
 ## History (per-iteration log, newest first)
 
+
+Last updated: 2026-11-26 (**iteration 88 -- phase n115, an Integer bitwise
+operator reads a nil-answering operand through `sp_nil_arg`: +1 PASS, 0
+exposures, 0 regressions; gate green agree=132 refuse=17 diverge=0, manifest
+2,423 emitted / 9,159, inventory clean at 33 rows**).
+`test/hash_boxed_with_nullable_user_hash.rb` BUILDFAIL->PASS byte-identical.
+`total ^= x.hash()` emitted the operand raw and Crystal refuses
+`Int64#^(Int32 | UInt64 | Nil)`; CRuby raises `TypeError: nil can't be coerced
+into Integer` for `1 ^ nil` -- and for a Symbol, String, Array AND Float operand,
+since the bitwise operators take no Numeric coercion -- which this program never
+reaches. `cr_nil_arg_typeerror()` -> `sp_nil_arg(<expr>, "<text>")` already spells
+that for the arithmetic operators, but `cr_operand_nilable` reports "not nilable"
+because `cr_callee_scope()` resolves a callee only for a bare call or a
+local-receiver call, and `cr_call_may_nil` is gated off operator names. A NEW
+narrow predicate `cr_bitop_operand_may_nil` (an operand that is a
+program-undefined call with no literal receiver, or a local/ivar read whose
+writes include nil or whose type is poly/unknown) drives the arm on the
+compound-assignment node only; the Int arms stay native and `cr_operand_nilable`
+is untouched so no other operand churns. Manifest delta exactly ONE program; the
+101 programs emitting a compound bit-op or a `.hash` call re-ran with 13 PASS and
+the target the only transition. A `Tag.new(nil)` probe confirmed the nil arm exits
+1 with an empty stdout and `nil can't be coerced into Integer (TypeError)`.
 
 Last updated: 2026-11-26 (**iteration 87 -- ADOPTION of driver run
 `20261125-221854`, measured at the iteration-86 HEAD `370a27be4`**): the

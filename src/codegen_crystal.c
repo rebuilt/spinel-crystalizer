@@ -12942,6 +12942,37 @@ static int cr_num_foreign_name(CrGen *g, int id, char *out, size_t cap) {
   return 0;
 }
 
+/* Whether the EMITTED value of a `&`/`|`/`^` OPERAND may hold nil: a nil the
+   emitter already carries (a nil literal, a pinned nilable local or ivar, a
+   resolved call whose answer may be nil), or a zero-argument call on a receiver
+   it cannot resolve to one class -- a POLY/UNKNOWN receiver, so the site emits
+   one call Crystal resolves per instantiation -- where SOME program method of
+   that name answers nil. The `may` direction is all the gate needs: an operand
+   that cannot hold nil keeps the native operator. */
+static int cr_bitop_operand_may_nil(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (cr_arg_may_emit_nil(g, id)) return 1;
+  if (nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (argc != 0) return 0;
+  int rrecv = nt_ref(g->nt, id, "receiver");
+  if (rrecv < 0) return 0;
+  TyKind rt = comp_ntype(g->c, rrecv);
+  if (rt != TY_POLY && rt != TY_UNKNOWN) return 0;
+  if (cr_call_may_nil(g, id)) return 1;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (!sc->name || sc->is_cmethod || sc->body < 0) continue;
+    if (!sp_streq(sc->name, nm)) continue;
+    if (an_tail_answers_nil(g->c, s) || sc->ret_obj_may_nil) return 1;
+  }
+  return 0;
+}
+
 /* True for a call node that emits as an infix or prefix operator rather than a
    `recv.method` form. Crystal binds `.` (and `[`) tighter than these, so such a
    node must be parenthesized wherever it is used as a receiver or as an operand
@@ -50557,6 +50588,26 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         buf_printf(b, "%s = sp_str_plus(%s, ", cr_local(name), cr_local(name));
         cr_emit_expr(g, val, b);
         buf_puts(b, ")\n");
+        return;
+      }
+      /* `total ^= x.hash` where the operand's Crystal type carries a NIL arm
+         (one class's `#hash` answers `Int32 | Nil`): Ruby reads the operand and
+         raises `TypeError: nil can't be coerced into Integer`, where Crystal has
+         no `&`/`|`/`^` overload for the union and the program did not build at
+         all. The operand goes through sp_nil_arg, which raises exactly that and
+         otherwise answers the non-nil value, so every integer arm keeps the
+         NATIVE operator (Crystal resolves the call per union member). A foreign
+         kind the union may also hold stays the build error it is today: the
+         static folds name the ones whose kind is known. */
+      if (name && op && val >= 0 && lvt == TY_INT &&
+          (sp_streq(op, "&") || sp_streq(op, "|") || sp_streq(op, "^")) &&
+          !cr_operand_nilable(g, val, 0) && cr_bitop_operand_may_nil(g, val)) {
+        g->uses_nil_arg = 1;
+        cr_indent(b, indent);
+        buf_printf(b, "%s = %s %s sp_nil_arg(", cr_local(name),
+                   cr_local(name), op);
+        cr_emit_expr(g, val, b);
+        buf_puts(b, ", \"nil can't be coerced into Integer\")\n");
         return;
       }
       cr_indent(b, indent);

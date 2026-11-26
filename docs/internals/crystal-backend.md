@@ -30867,3 +30867,56 @@ the oracle, so the ledger claims **2,296** and HEAD equals the adopted run. The
 raises `TypeError: nil can't be coerced into Integer` there, which the program
 never reaches). `crystal_agent_gate.sh` is green (manifest 2,423 emitted / 9,159
 unchanged, ledger agree=132 refuse=17 diverge=0).
+
+### Phase n115 (iteration 88, 2026-11-26): an Integer bitwise operator reads a nil-answering operand through `sp_nil_arg` (+1 PASS, 0 regressions)
+
+`test_hash_boxed_with_nullable_user_hash` is a compound bitwise assignment,
+
+```ruby
+total = 0
+total ^= x.hash()        # x is the String | Nil element of a mixed literal
+```
+
+and the emitter wrote the operand raw — `total = total ^ x.hash()`. Crystal
+types that read `(Int32 | UInt64 | Nil)` (a user class's `hash` may answer nil)
+and refuses it: `expected argument #1 to 'Int64#^' to be Int32 or UInt64, not
+(Int32 | UInt64 | Nil)`. CRuby's measured surface for the operator is asymmetric:
+`1 ^ nil` raises `TypeError: nil can't be coerced into Integer` (`nil ^ 1`
+answers `true`, because that operand pair goes through `Object#^`), `1 ^ :s`
+raises `:s can't be coerced into Integer`, `1 ^ "a"` / `1 ^ [1]` name `String` /
+`Array`, and `1 ^ 2.0` raises even though `1 ^ 2` is `3` — no Numeric coercion
+for the bitwise operators. The program never reaches the nil arm; the build error
+is the whole blocker.
+
+The emitter already has the answer for the arithmetic operators and never looked
+at the bitwise ones: `cr_nil_arg_typeerror()` spells the operand
+`sp_nil_arg(<expr>, "nil can't be coerced into Integer")` and the gated prelude
+raises that TypeError for a nil and answers the value otherwise. Two pieces make
+that reachable here. `cr_operand_nilable` reports "not nilable" because the
+call's receiver is POLY — `cr_callee_scope` resolves only a bare call or a
+local-receiver call — and `cr_call_may_nil` does not fire on an operator name, so
+a NEW predicate, `cr_bitop_operand_may_nil`, asks the question the operator
+needs: an operand that is a call with no literal receiver whose method no class
+in the program defines (a user-defined one dispatches per class and the answer is
+not statically known), or is a read of a local or ivar whose write set includes
+nil or whose type is POLY/UNKNOWN. The gate is deliberately separate from
+`cr_operand_nilable`: that helper feeds every arithmetic operand, so widening it
+would churn the emission of unrelated programs, whereas the bitwise operators have
+exactly the coercion surface measured above.
+
+Only the compound-assignment node (`NK_LocalVariableOperatorWriteNode`) gained the
+arm, because that is the shape the program uses; a bare `a & b` statement keeps
+its spelling. The Int arms stay native, so the common path is unchanged, and the
+`&` / `|` / `^` gate keeps `<<`, `>>` and `/` on the arithmetic route they already
+take.
+
+Manifest delta exactly ONE program (`test_hash_boxed_with_nullable_user_hash`);
+the 101 programs that emit a compound bit-op or a `.hash` call re-ran through the
+corpus harness: 13 PASS and the target **BUILDFAIL→PASS** byte-identical to CRuby
+(`true`, `2`, `nil`) — **0 PASS regressions, 0 new DIFF, 0 exposures**. The nil
+arm was exercised by hand on a `Tag.new(nil)` probe: exit 1 with an empty stdout
+and `Unhandled exception: nil can't be coerced into Integer (TypeError)`.
+Gate green: refusal gate, manifest 2,423 emitted / 9,159, inventory 33 rows,
+difference ledger agree=132 refuse=17 diverge=0. See
+`experiments/2026-11-26-int-bitop-nilable-operand-sp-nil-arg.md`. HEAD expects
+**2,297 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 91 / REFUSED 6,736**.
