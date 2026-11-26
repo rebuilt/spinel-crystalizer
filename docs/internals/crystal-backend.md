@@ -31444,3 +31444,68 @@ standalone and against the run, and `crystal_corpus_gate.sh` re-reads PASS with
 was owed: `crystal_agent_gate.sh` is green (refusal gate PASS, manifest 2,423
 emitted / 9,159, inventory PASS, ledger agree=133 refuse=17 diverge=0) and HEAD
 equals the adopted run. See `experiments/2026-11-26-adoption-20261126-074627.md`.
+
+### Phase n125 (iteration 99, 2026-11-26): `String#to_f` is Ruby's float scan (0 PASS, 0 regressions)
+
+The frontier screen over the 84 BUILDFAIL rows (all 84 rebuilt at HEAD: the
+largest cluster is the two-program `Hash(…)#[]=` value-kind pair, 82 are
+singletons, each at a parked representation rung) and a fresh sole-obstacle
+histogram over the 6,736 REFUSED programs (poly/unknown ivar 94, `rescue
+NoMethodError` 64, immutable-String `<<` 35, `rescue TypeError` 34, class-body
+side effects 32) turned up no one-item rung, so this phase takes the sanctioned
+fallback and closes a measured latent divergence in an area the loop had already
+touched once: the String→Float conversion.
+
+```sh
+$ printf 'p "inf".to_f\np "1e999".to_f\np "1__0.5".to_f\n' > p.rb
+$ ruby p.rb                     # CRuby 4.0.9
+0.0
+Infinity
+1.0
+$ bin/spinel --target crystal p.rb -S > p.cr && crystal build --release -o p.bin p.cr && ./p.bin
+Infinity                        # Crystal reads the word
+0.0                             # and raises on the overflow, so the rescue answers 0.0
+10.5                            # and treats "__" as one separator
+```
+
+The prelude spelled every such conversion through one helper whose body was
+`s.delete('_').to_f64(strict: false) rescue 0.0`. Crystal's parser accepts the
+words `inf`/`nan` (Ruby's `String#to_f` reads no words — only `Float()` and
+`Float::INFINITY` do), refuses a value too large for a Float (Ruby's scan
+saturates to ±Infinity), and allows a doubled underscore (Ruby requires a digit
+on both sides of every `_`). It also differs on the bare dot: Ruby keeps `.`
+only when a digit or a whole exponent follows it, which is why `"1.e5"` is
+100000.0 while `"1.e"` is 1.0.
+
+The helper now scans Ruby's grammar itself and hands the text it consumed to
+`to_f64`: skip Ruby's whitespace set, take the sign, read the integer run and
+the fraction run through one loop that only steps over an `_` when a digit
+follows it, consume `.` under Ruby's rule, read the exponent the same way, and
+parse `s[0, i]` with the underscores deleted. The one rescue path is overflow
+and underflow, where the digits, the leading zeros and the exponent give the
+decimal point Ruby used — `dp = (digs > lead ? digs - lead : -fz) ± expv`, with
+`dp > 309` answering ±Infinity and anything else Ruby's signed zero. Crystal's
+regex engine has no look-behind, so the underscore rule cannot be a pattern:
+the first attempt was a single regexp and it made `1__0.5` *more* wrong (105.0).
+
+Verified table-driven, not by reasoning: 66 values (`inf`/`nan` in six
+spellings and both signs, hex float, every underscore position, empty and
+fraction-only forms, denormals, `"1.7976931348623157e309"`, junk and trailing
+junk, `\t\n\v\f\r` padding, non-ASCII prefix and suffix) and then 19 harder
+ones (`"9"*400`, `"0."+"0"*400+"1"`, `"4.9e-324"`, `"-"+"1e400"`, `"1_1e1_0"`)
+diff CRuby against the built helper: **both tables byte-identical**. An earlier
+reading that `1e-323` came out `9.99988867182683e-323` was Crystal's compile-time
+LITERAL parser, not `to_f64`; the run-time scan answers `1.0e-323` like CRuby,
+so the String→Float scan has no known residual. `Kernel#Float(str)` is a
+separate, stricter path (`sp_float_parse`) and was left alone.
+
+The manifest delta is **92 programs, the same set before and after** (the
+`uses_conv_any`-gated users; no program changed emitted↔refused), and all 92
+were re-run through the corpus harness: 84 PASS / 7 BUILDFAIL / 1 DIFF — **zero
+transitions**, so no baseline row moves and the claim stays measured at
+`20261126-074627`. The rung is pinned in the ledger as
+`expect_agree "string_to_f_scan"` over fifteen forms. Gate green: refusal gate
+PASS, manifest 2,423 emitted / 9,159, inventory 34 rows, ledger agree=134
+refuse=17 diverge=0. HEAD reads **2,303 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL
+84 / REFUSED 6,736**, equal to the committed baseline. See
+`experiments/2026-11-26-string-to-f-cruby-scan.md`.

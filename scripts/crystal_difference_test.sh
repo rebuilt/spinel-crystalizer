@@ -1685,6 +1685,26 @@ end
 p store([])
 p store(["a", "b"])'
 
+# Ruby's Float scan, not Crystal's: the words "inf"/"nan" answer 0.0, an
+# underscore must sit between two digits, a "." is read only when a digit or a
+# whole exponent follows it, and an overflow answers +-Infinity where Crystal's
+# to_f64 raises (and its underflow answers 0.0 with the sign kept).
+expect_agree "string_to_f_scan" 'p "inf".to_f
+p "-Infinity".to_f
+p "nan".to_f
+p "1__0.5".to_f
+p "1_0.5".to_f
+p "_1.5".to_f
+p "1.e5".to_f
+p "1.e".to_f
+p "1e999".to_f
+p "-1e999".to_f
+p "1e-999".to_f
+p "3.2.4".to_f
+p "  2.5  ".to_f
+p "1.5e1_0".to_f
+p "0x1.8p1".to_f'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

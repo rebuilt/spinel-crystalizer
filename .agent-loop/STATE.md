@@ -4,76 +4,89 @@ claim: pass=2303 diff=34 exitdiff=2 buildfail=84 refused=6736 measured=20261126-
 
 ## NEXT
 
-Status: iteration 98 was an **ADOPTION turn** and lands no source change — driver
-run **`20261126-074627`** (delta, measured at the iteration-97 HEAD) is adopted:
-`test/crystal_corpus_baseline.txt` is re-baselined in place from its
-`results.txt` at **PASS 2,303 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED
-6,736** over 9,159 programs, `crystal_corpus_gate.sh` PASS with **0 regressions**
-against the 2,296 baseline, and its eight status moves are exactly phases
-n115–n124 (seven BUILDFAIL→PASS plus `test_tail_iter_receiver_more`
-BUILDFAIL→DIFF). The one unclassified DIFF was classified from the run's own log
-plus a HEAD re-emit — `c = sp_nilable(all())` COPIES the array so the gap store
-misses `@rows`, whose slot is `Array(Int64)` and cannot hold Ruby's nil pad —
-and enters `test/crystal_diff_inventory.tsv` as `nil-extension` / `structural`,
-cleaning the inventory at **34 rows (0 fixable, 28 structural, 6
-environmental)**. Drift is back to **0 emitter commits** since the claimed run.
-Gate green: refusal gate PASS, manifest 2,423 emitted / 9,159, inventory PASS,
-**ledger agree=133 refuse=17 diverge=0**. The FULL backstop is due ~2026-11-28
-(last full `20261121-030624`). See
-`experiments/2026-11-26-adoption-20261126-074627.md`.
+Status: iteration 99 landed **phase n125 — `String#to_f` is Ruby's float scan**
+(0 PASS, 0 regressions). The prelude's `sp_to_f_arg(s : String)` was
+`s.delete('_').to_f64(strict: false) rescue 0.0`, which is Crystal's parser, not
+Ruby's: it read the words `inf`/`nan` (Ruby answers 0.0), refused an overflow
+(Ruby saturates to ±Infinity, and the rescue turned that into 0.0), let `__`
+through (`"1__0.5"` was 10.5, Ruby's is 1.0) and by luck only got `"1.e5"` and
+`"1_"` right. It now scans Ruby's grammar (Ruby's whitespace set, sign, digit
+runs that only step over `_` when a digit follows, the `.` kept only when a
+digit or a whole exponent follows, the exponent, then `to_f64` on the consumed
+text) and derives Ruby's under/overflow from the decimal point the scan read
+(`dp > 309` → ±Infinity). Verified over **two tables — 66 and 19 values —
+byte-identical to CRuby 4.0.9** (`experiments/2026-11-26-string-to-f-cruby-scan.md`,
+which also lists the probes that found NO divergence — do not re-probe those).
+Manifest delta **exactly 92 programs, the same set before and after** (the
+`uses_conv_any`-gated users), all 92 re-run: 84 PASS / 7 BUILDFAIL / 1 DIFF,
+**zero transitions**, so `test/crystal_corpus_baseline.txt` does not move and the
+claim stays measured at `20261126-074627`. Pinned as the new ledger case
+`expect_agree "string_to_f_scan"`. Gate green: refusal gate PASS, manifest 2,423
+emitted / 9,159, inventory 34 rows, **ledger agree=134 refuse=17 diverge=0**.
+HEAD = committed baseline = **PASS 2,303 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 84 /
+REFUSED 6,736**. Drift is **1 emitter commit** since the claimed run; the FULL
+backstop is due ~2026-11-28 (last full `20261121-030624`).
 
-Baseline and HEAD are now the same tree, so **the next run is a fresh
-measurement, not a reconciliation**: expect whatever it measures, and add a row
-for any DIFF it names. (The two names that had no baseline row at previous
-adoptions — `test_promote_bigint_operands_rooted`,
-`test_promote_range_sum_overflow` — now have rows, both REFUSED.)
+Baseline and HEAD are the same tree, so **the next run is a fresh measurement,
+not a reconciliation**: expect whatever it measures, and add a row for any DIFF
+it names.
 
-**Standing rule, re-confirmed twelve times: re-emit and `crystal build` a
+**Standing rule, re-confirmed thirteen times: re-emit and `crystal build` a
 BUILDFAIL row at HEAD before treating it as work.** The adopted run's verdict is
-a cache entry, not a measurement of the current tree. Iteration 96 rebuilt ALL
-then-92 rows: 85 live build errors, 6 PASS again, 1 DIFF. n123 moved one to PASS
-and n124 and this adoption moved none, so **84** live errors remain at HEAD; the
-largest first-error cluster is still ONE 2-program pair (`Hash(…)#[]=` value
-kind — the parked mutable-String-identity family) and the rest are singletons.
-A turn should budget for FINDING a live error, not for fixing a cluster. The
-cheap rebuild: `awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed
-'s/^test_/test\//; s/$/.rb/' > /tmp/subset.txt` then `bash
-scripts/crystal_corpus.sh /tmp/subset.txt /tmp/screen 16` (~2 min) and `bash
-scripts/crystal_buildfail_survey.sh /tmp/screen`. **Type the list from that
-file, never from memory**: `crystal_corpus.sh` reports REFUSED for a file it
-cannot read, which reads as a batch of false sibling regressions. The manifest
-delta is the authoritative sibling measurement.
+a cache entry, not a measurement of the current tree. Iteration 99 rebuilt ALL
+84 rows (`/tmp/screen99`, ~80 s): all 84 are still live, the largest first-error
+cluster is still ONE 2-program pair (`Hash(…)#[]=` value kind SpStr — the parked
+mutable-String-identity family) and the other 82 are singletons. A turn should
+budget for FINDING a live error, not for fixing a cluster. The cheap rebuild:
+`awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//;
+s/$/.rb/' > /tmp/subset.txt` then `bash scripts/crystal_corpus.sh /tmp/subset.txt
+/tmp/screen 16` and `bash scripts/crystal_buildfail_survey.sh /tmp/screen`.
+**Type the list from that file, never from memory**: `crystal_corpus.sh` reports
+REFUSED for a file it cannot read, which reads as a batch of false sibling
+regressions. The manifest delta is the authoritative sibling measurement.
 
 **Item A: the M3 frontier, 84 live singletons.** Take a SPELLING gap; a
 value-model gap is parked, not forced.
-1. **Re-screen before choosing** (the command above, ~2 min) and read the
-   survey's biggest first-error cluster yourself — cluster keys like `#[]=` key
-   kind and `Array(SpValue)` store are the parked model, so skim past them for a
-   builtin method that simply does not exist in Crystal, a wrong arity, or a
-   missing error. `grep -c` the build logs for `undefined constant` too: at
-   iteration 92 that named exactly one row and it is oracle drift. **Read the
-   whole program before sizing it: the survey's FIRST error understates badly.**
-   Iterations 95 and 97 hand-patched six rows the survey made look like
-   one-liners; each turned out to be two or three independent seams (see the
-   Do-NOT-re-pick list).
+1. **Re-screen before choosing** (the command above) and read the survey's
+   biggest first-error cluster yourself — cluster keys like `#[]=` key kind and
+   `Array(SpValue)` store are the parked model, so skim past them for a builtin
+   method that simply does not exist in Crystal, a wrong arity, or a missing
+   error. **Read the whole program before sizing it: the survey's FIRST error
+   understates badly.** Iterations 95, 97 and 99 hand-patched rows the survey
+   made look like one-liners; each was two or three independent seams.
 2. If the screen yields only value-model rows, land a **measured
-   latent-divergence rung** — the pattern n120/n121/n122/n124 used (a probe
+   latent-divergence rung** — the pattern n120/n121/n122/n124/n125 used (a probe
    byte-identical to CRuby, a manifest delta you can name, a zero-or-small corpus
    move, the residual seam written down, and where possible a new `expect_agree`
    ledger case so it cannot regress silently). The next candidate must be probed
-   fresh. The n124 residual is measured but is NOT a quick pick:
-   `u.split(sep) { }` where `sep` is a union value (a `String | Int64`, or even
-   `String | Nil`) leaves the special arms, forwards to Crystal, yields the
-   pieces correctly and answers **nil** where Ruby answers the receiver — its
-   right translation also has to raise Ruby's `TypeError` for a non-String
-   separator, so it belongs with the parked coercion/union-member model
-   (`experiments/2026-11-26-split-with-block-dropped.md`).
+   fresh, and the surfaces n125 already probed clean are listed in its note.
+   The n124 residual is measured but is NOT a quick pick: `u.split(sep) { }`
+   where `sep` is a union value leaves the special arms, yields the pieces
+   correctly and answers **nil** where Ruby answers the receiver; its right
+   translation also has to raise Ruby's `TypeError` for a non-String separator,
+   so it belongs with the parked coercion/union-member model.
+
+Triage done at iteration 99 that the next turn should NOT repeat:
+`test_hash_block_valued_next` + `test_merge_block_value_setup_per_pair` — the
+`update`→`merge!` rename works per site but both then fail inside Crystal's
+`hash.cr` (`yield expected to be SpValue, not (Int64 | SpValue)`), because
+`sp_hash_merge_any`'s `forall K` cannot unify `Hash(SpValue, SpValue)` with
+`Hash(Symbol, Int64)`: three pieces, not one. `test_const_alias_class_case_when`
+— after deduping the duplicate `when`, `undefined constant Shop::Money` (the
+constant-alias naming rung). `test_poly_blockless_map_enum` — 4–6 seams, and the
+blockless-select arm misses the analyzer's `(__enum_src_N = recv; …select())`
+wrap. `test_fallback_block_argument` — needs Proc/lambda VALUES as block
+arguments. And the histogram's biggest coherent family: `rescue NoMethodError`
+(64 sole obstacles) + `rescue TypeError` (34) + `rescue NameError` (10) is ONE
+rung — a `rescue` operand that is not a program class must lower to a run-time
+class-name test on the rescued exception, not a Crystal type test — which is a
+value-model piece, sized here so nobody picks it as a one-liner.
 
 Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
 782), `test_scan_subject_yield_in_block` and `test_scan_subject_coerce_in_block`
 (parked), `test_int_step_blockless_enumerator` (needs an `SpIntEnum` value
 model), `test_float_range_index_boxed` (parked), `test_array_fill_*` (done),
-`test_range_overlap_array_flatten_depth` (`flatten(depth)`, parked),
+`test_range_overlap_array_flatten_depth` / `Array#flatten(depth)` (parked),
 `test_hash_store_boxed_returns` / `test_hash_one_class_values_param` /
 `test_poly_aset_bool_into_typed_int` / `test_regexp_hash_flags` /
 `test_issue_3187` (boxed-container / `SpValue::Raw` value model, measured at
@@ -82,8 +95,7 @@ below), and the programs measured to be multi-seam:
 `test_struct_class_aref_arity_guard_scope` (Struct `[]`-with-no-`new` + a
 zero-argument `String#[]` `ArgumentError` + the `sp_poly_hash_index` String-key
 overload), `test_harness_batch_2453_2456` (`Time - (String | Time)` needs a
-Float-answering union helper AND a `(Time | Float64)` arm in `sp_to_i_any`,
-because Crystal's own `Time - Time` answers a `Time::Span`),
+Float-answering union helper AND a `(Time | Float64)` arm in `sp_to_i_any`),
 `test_poly_operator_param_held_classes` (a three-form union-operator program:
 `1 + q`, `q + 1`, and a `Money | String` `==`),
 `test_combination_each_spread_value` (the union receiver plus nine
@@ -104,7 +116,8 @@ emitted `.cr` whose error names `for (… | …)` on a builtin method has a know
 translation (one `is_a?` test per call, receiver and arguments bound once, the
 else arm re-emitting today's spelling). `print`/`puts`/`close`/`sync=` have it
 from phases 655, 829 and 903; `write` joined at n113; `split` gained the
-nilable-parameter receiver at n116 (the pattern: extend the arm's "is the
+nilable-parameter receiver at n116; n125's `to_f` scan reaches the union through
+`sp_to_f_any`'s delegating overloads (the pattern: extend the arm's "is the
 receiver unionish" predicate with the fact about the EMITTED spelling, which the
 analyzer type does not carry). Note (b) from iteration 88: an untyped catch-all
 OVERLOAD whose body touches a member the union lacks will not compile.
@@ -112,15 +125,16 @@ OVERLOAD whose body touches a member the union lacks will not compile.
 **Item C: parked** (do not re-measure without its named unblock):
 `test_step_boxed_nil_limit_endless` (endless `step` + the `sp_each_slice_enum`
 `.to_a` TIMEOUT), `freeze`/`frozen?` on a POLY/union receiver,
-`Array#flatten(depth)`, `test_srange_step_enum_roots`,
-`test_cls_fact_hash_new_default`, the `to be String, not SpStr` pair, iteration
-81's two-rung pair, `test_array_concat_boxed_into_nilable_number`
-(callee-parameter widening), `test_tail_iter_receiver_more` — **DIFF at HEAD and
-inventoried `nil-extension`/`structural`; its last line is the gap store behind
-a method-return alias: `sp_nilable` copies and `@rows : Array(Int64)` cannot hold
+`test_srange_step_enum_roots`, `test_cls_fact_hash_new_default`, the
+`to be String, not SpStr` pair, iteration 81's two-rung pair,
+`test_array_concat_boxed_into_nilable_number` (callee-parameter widening),
+`test_tail_iter_receiver_more` — **DIFF at HEAD and inventoried
+`nil-extension`/`structural`; its last line is the gap store behind a
+method-return alias: `sp_nilable` copies and `@rows : Array(Int64)` cannot hold
 the pad** — and the long-standing value-model rungs (class values, the
 emitted-union MEMBER LIST, the nil-extension element model, the masgn index-store
-lowering, boxed containers) — see `.agent-loop/BLOCKERS.md`.
+lowering, boxed containers, `Hash#update`/`merge!` with a conflict block) — see
+`.agent-loop/BLOCKERS.md`.
 
 **Measured — do not re-derive it.**
 (a) `SpStr`'s three OTHER `[]=` overloads (integer index, index+count, pattern)
@@ -142,12 +156,16 @@ lowering, boxed containers) — see `.agent-loop/BLOCKERS.md`.
     break value, Crystal's `each` block `break` yields it from the call.
     `cr_node_has_kind(g->nt, block, NK_BreakNode, 0)` is the gate n121 used.
 (e) The **manifest delta is the authoritative blast radius**: an arm change that
-    moves 2 hashes needs exactly those 2 programs re-measured (the corpus cache
+    moves 92 hashes needs exactly those 92 programs re-measured (the corpus cache
     keys on the emitted `.cr` plus its source). A family subset run is
     confirmation, not evidence.
 (f) `sp_nilable` and `sp_arr_gap_store` are NOT identity-preserving: any rung
     that walks a Ruby alias must keep the receiver object, and the slot it reads
-    back must be `T?` (this adoption's measured `test_tail_iter_receiver_more`).
+    back must be `T?` (the measured `test_tail_iter_receiver_more`).
+(g) Crystal's **compile-time float literal** and its run-time `to_f64` can
+    disagree: the literal `1e-323` renders `9.99988867182683e-323` while
+    `"1e-323".to_f64` answers `1.0e-323` (CRuby's answer). A float-parse probe
+    must go through a STRING, or it measures the wrong path.
 
 **Gate launch:** `scripts/crystal_agent_gate.sh` takes ONLY `--fast` — a
 `--jobs N` argument makes it print usage and exit 0-ish, so the "gate" you
