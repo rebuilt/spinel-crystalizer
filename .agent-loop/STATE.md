@@ -4,62 +4,70 @@ claim: pass=2296 diff=33 exitdiff=2 buildfail=92 refused=6736 measured=20261125-
 
 ## NEXT
 
-Status: iteration 93 landed **phase n120** — a constant ALIAS now names a nested
-class by its leaf. `Cash = Support::Money` makes the analyzer rewrite every read of
-`Cash` to the aliased class's LEAF (`Money`), which at top level spells nothing the
-emitted program declares, and `crystal build` stopped at `undefined constant Money`.
-Only one fold still spelled its type from that leftover name — the `Klass === x`
-narrowing arm (`cr_class_type_name(cn, 0, …)`); `is_a?`, `instance_of?` and `.name`
-already emitted the full path. `cr_class_by_alias_leaf` (src/codegen_crystal.c:15820)
-resolves a bare leaf ONLY when a `ConstantWriteNode` points at that class and the
-class's Ruby name ends in the leaf. **The alias write is the whole gate**: the cheap
-rule ("some nested class has this leaf") broke the baselined PASS
-`test/namespaced_class_named_like_builtin_module`, because `comp_class_index` matches
-the class table BY LEAF, so a declared `class Reports::Math` makes a bare `Math` read
-resolve to it and `Math.sqrt(16)` became `Reports::Math.sqrt(16)`. Neither
-`cr_is_builtin_class_name` nor `cr_core_class_name` can guard that — both answer "not
-a builtin" exactly when a program class carries the name. Manifest delta **ZERO
-programs** (9,159 / 2,423 emitted / 6,736 refused, byte-identical to the committed
-manifest): no corpus program aliases a class constant, so this is a latent-divergence
-rung in the shape of 499 / 558 / 680 / 734 and the PASS count does not move. Gate
-green (refusal gate, manifest, inventory 33 rows, ledger agree=132 refuse=17
-diverge=0). **HEAD stays at 2,301 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 87 /
-REFUSED 6,736** (the committed baseline is still `20261125-221854` at 2,296;
-n115–n120 are +6 emitter commits of drift). The FULL backstop is at ~143h of the
-168h limit at this commit (last full `20261121-030624`, due ~2026-11-28) — expect the
-driver to force one.
+Status: iteration 94 landed **phase n121** — `String#split` with a block answers
+the RECEIVER, and `SpStr`'s range store reads nil bounds as open. Two unrelated
+gaps in one program (`test/string_conformance_wave2`), both hand-verified before
+landing: (1) `SpStr#[]=(r : Range, v)` cast BOTH bounds `r.begin.as(Int)` /
+`r.end.as(Int)` unconditionally, so `y[2..] = "LLO!"` — Ruby's open-ended store,
+the program's whole second surface — died with `can't cast Nil to Int`; nil now
+means the edge (`0` / `s.size`), the read side's rule. (2) Ruby's block form
+`str.split(pat) { }` iterates and **answers the receiver**, while the emitter
+spelled `sp_ruby_split(…).each { }` and Crystal's `each` answers `Nil`, so the
+last two lines printed `nil`. The call site now binds the subject once into a
+`__spsbN` temp and answers that temp after the loop; a block that can `break`
+keeps the old spelling because Ruby answers the BREAK value there. +1 PASS
+(BUILDFAIL→PASS, byte-identical), and because piece 1 is in the unconditional
+`CR_RUNTIME` prelude the manifest moved **all 2,423 emitted hashes** with the
+emitted/refused NAME SET unchanged (9,159 / 2,423 / 6,736) — so **the driver's
+next run re-measures every emitted program** (even a delta run: its cache key
+carries the emitted `.cr`) and the baseline must be re-baselined from it.
+Measured over the 421 programs mentioning `.split`, a `..` range or
+`SpStr`/scan/grapheme: 112 PASS / 6 BUILDFAIL / 303 REFUSED, **0 PASS
+regressions**; the run's only other move (`test_rescue_modifier_empty_container`
+BUILDFAIL→PASS) was already PASS in this turn's re-screen, so it is not
+credited. Gate green (refusal gate, manifest, inventory 33 rows, ledger
+agree=132 refuse=17 diverge=0). **HEAD expects 2,302 PASS / DIFF 33 / EXITDIFF
+2 / BUILDFAIL 86 / REFUSED 6,736** (the committed baseline is still
+`20261125-221854` at 2,296; n115–n121 are +7 emitter commits of drift). The
+FULL backstop is at ~166h of the 168h limit at this commit (last full
+`20261121-030624`, due ~2026-11-28) — the driver will force one, and it must be
+re-baselined from.
 
-**Standing rule, re-confirmed nine times: re-emit and `crystal build` a BUILDFAIL
+**Standing rule, re-confirmed ten times: re-emit and `crystal build` a BUILDFAIL
 row at HEAD before treating it as work.** The adopted run's verdict is a cache
-entry, not a measurement of the current tree. Iteration 89 rebuilt ALL 92 rows and
-found 91 real build errors; n115–n119 each closed one, so **87** live errors remain
-and the largest first-error cluster is still ONE 2-program pair (`Hash(…)#[]=` value
-kind — the parked mutable-String-identity family) with the rest singletons. Iteration
-92 re-ran that screen at HEAD and confirmed it: 87 live, 5 of the 92 rows are PASS
-again. A turn should budget for FINDING a live error, not for fixing a cluster. The
-cheap rebuild: `awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//; s/$/.rb/' > /tmp/subset.txt`
-then `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/screen 16` (~2 min) and
-`bash scripts/crystal_buildfail_survey.sh /tmp/screen`. **Type the list from that
-file, never from memory**: `crystal_corpus.sh` reports REFUSED for a file it cannot
-read, which reads as a batch of false sibling regressions. The manifest delta is the
-authoritative sibling measurement.
+entry, not a measurement of the current tree. This iteration rebuilt ALL 92
+rows: **87 live build errors and 5 rows PASS again** (`test_rescue_modifier_
+empty_container` among them). n121 closed one, so **86** live errors remain and
+the largest first-error cluster is still ONE 2-program pair (`Hash(…)#[]=` value
+kind — the parked mutable-String-identity family) with the rest singletons. A
+turn should budget for FINDING a live error, not for fixing a cluster. The cheap
+rebuild: `awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//; s/$/.rb/' > /tmp/subset.txt`
+then `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/screen 16` (~2 min)
+and `bash scripts/crystal_buildfail_survey.sh /tmp/screen`. **Type the list from
+that file, never from memory**: `crystal_corpus.sh` reports REFUSED for a file it
+cannot read, which reads as a batch of false sibling regressions. The manifest
+delta is the authoritative sibling measurement. (Note: two corpus names —
+`test_promote_bigint_operands_rooted`, `test_promote_range_sum_overflow` — have
+no baseline row at all; both REFUSED, ignore them in a comparison.)
 
-**Item A: the M3 frontier, 87 live singletons.** Take a SPELLING gap; a value-model
-gap is parked, not forced.
-1. **Re-screen before choosing** (the command above, ~2 min) and read the survey's
-   biggest first-error cluster yourself — cluster keys like `#[]=` key kind and
-   `Array(SpValue)` store are the parked model, so skim past them for a builtin
-   method that simply does not exist in Crystal, a wrong arity, or a missing error.
-   `grep -c` the build logs for `undefined constant` too: at iteration 92 that named
-   exactly one row and it is oracle drift.
+**Item A: the M3 frontier, 86 live singletons.** Take a SPELLING gap; a
+value-model gap is parked, not forced.
+1. **Re-screen before choosing** (the command above, ~2 min) and read the
+   survey's biggest first-error cluster yourself — cluster keys like `#[]=` key
+   kind and `Array(SpValue)` store are the parked model, so skim past them for a
+   builtin method that simply does not exist in Crystal, a wrong arity, or a
+   missing error. `grep -c` the build logs for `undefined constant` too: at
+   iteration 92 that named exactly one row and it is oracle drift.
 2. If the screen yields only value-model rows, the combinator block-form
-   self-return is a legitimate measured latent-divergence rung (like this iteration's,
-   with a zero-or-small corpus move): probe
-   `def all = [3, 1, 2].repeated_combination(1) { |q| q }; p all` against CRuby, land
-   the wrap for the analyzer's `combinations/permutations/repeated_* .each` lowering,
-   and measure the `combination|permutation` subset for regressions before landing.
-   `repeated_permutation` ALREADY has the wrap (src/codegen_crystal.c ~26995–27027),
-   so the shape exists to copy.
+   self-return is a legitimate measured latent-divergence rung (like n120 and
+   n121, with a zero-or-small corpus move): probe
+   `def all = [3, 1, 2].repeated_combination(1) { |q| q }; p all` against CRuby,
+   land the wrap for the analyzer's `combinations/permutations/repeated_* .each`
+   lowering, and measure the `combination|permutation` subset for regressions
+   before landing. `repeated_permutation` ALREADY has the wrap
+   (src/codegen_crystal.c ~26995–27027), so the shape exists to copy — and
+   n121's `__spsbN` subject-binding in the `split` arm (~src/codegen_crystal.c
+   42962) is the same shape at a call site.
 
 Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
 782), `test_scan_subject_yield_in_block` and `test_scan_subject_coerce_in_block`
@@ -69,7 +77,8 @@ model), `test_float_range_index_boxed` (parked), `test_array_fill_*` (done),
 `test_hash_store_boxed_returns` / `test_hash_one_class_values_param` /
 `test_poly_aset_bool_into_typed_int` / `test_regexp_hash_flags` /
 `test_issue_3187` (boxed-container / `SpValue::Raw` value model, measured at
-iteration 92).
+iteration 92), `test_string_range_overlap_bsearch` (needs TWO rungs: see (c)
+below), `test_string_conformance_wave2` (done at n121).
 
 **Item B, if A stalls:** the union-receiver builtin-method family — a failing
 emitted `.cr` whose error names `for (… | …)` on a builtin method has a known
@@ -92,15 +101,23 @@ behind a method-return alias), and the long-standing value-model rungs (class
 values, the emitted-union MEMBER LIST, the nil-extension element model, the masgn
 index-store lowering, boxed containers) — see `.agent-loop/BLOCKERS.md`.
 
-**Measured at iteration 93 — do not re-derive it.**
-(a) `cr_class_by_alias_leaf`'s gate is the ALIAS WRITE; leaf-uniqueness is wrong
-    (the `Reports::Math` trap above), and the class table is keyed by LEAF, so any
-    "resolve a bare constant to a class" helper has the same trap. `comp_class_index`
-    succeeding is NOT evidence the analyzer meant that class.
-(b) A ZERO-row manifest delta is a real result: it means the corpus never reaches the
-    shape, so the rung lands with no PASS move and no subset run is owed — only the
-    gate. Verify it with `git diff --numstat test/crystal_emission_manifest.txt`
-    (empty) after `crystal_emission_manifest.sh generate`.
+**Measured at iteration 94 — do not re-derive it.**
+(a) `SpStr`'s three OTHER `[]=` overloads (integer index, index+count, pattern)
+    do not take a Range and are unaffected by the nil-bound crash; only the
+    `[]=(r : Range, v)` form had it. Ruby's `9..` store raises
+    `RangeError: 9.. out of range` where that helper clamps — no corpus program
+    writes an index past the end, so it is recorded, not fixed.
+(b) `sp_regex_split` and every union `split` case arm **drop the block**
+    entirely: a latent divergence, NOT reachable in the corpus (only
+    `string_conformance_wave2` splits with a block, on a String literal).
+(c) `Range#bsearch` on a non-numeric range must raise Ruby's `TypeError: can't
+    do binary search for String` (a beginless range names `NilClass`); the
+    emitter has the numeric arms only. `test/string_range_overlap_bsearch` needs
+    that PLUS the union dispatch, so it is a two-rung program — measured, left.
+(d) A block form that must answer its receiver needs the SUBJECT bound once
+    (`__spsbN`), and a block that can `break` must be excluded: Ruby answers the
+    break value, Crystal's `each` block `break` yields it from the call.
+    `cr_node_has_kind(g->nt, block, NK_BreakNode, 0)` is the gate n121 used.
 
 **Gate launch, corrected the hard way:** `scripts/crystal_agent_gate.sh` takes
 ONLY `--fast` -- a `--jobs N` argument makes it print usage and exit 0-ish, so the
@@ -109,20 +126,23 @@ file under `/tmp/opencode` can hold a PREVIOUS session's lines, which read as
 fresh progress. Launch it as `setsid nohup bash scripts/crystal_agent_gate.sh >
 /tmp/gate.log 2>&1 &` and watch that log's own `ok:` lines (and `GATE: green`),
 never `pgrep -f crystal_agent_gate` (it matches the driver's own command line).
-The full gate (including the difference ledger) took ~7 minutes at iterations 91–93,
-and it re-checks the manifest — regenerate the manifest BEFORE launching it, or the
-manifest leg fails.
+The full gate (including the difference ledger) took ~7 minutes at iterations
+91–94, and it re-checks the manifest — regenerate the manifest BEFORE launching
+it, or the manifest leg fails.
 
-**Environment notes (each cost a restart or a redo):** (1) a gate launched as a
+**Environment notes (each has now cost a redo):** (1) a gate launched as a
 shell-tool background job whose log lived under `/tmp/opencode` had its log and
 output file deleted mid-run; `setsid nohup … > /tmp/<name>.log 2>&1 &` (top-level
-`/tmp`) survived. (2) At iteration 92 the working tree was restored to HEAD
-mid-turn with NO `git` command of mine — the emitter edits and the experiment note
-written earlier in the turn were simply gone (`git stash list` held only an
-unrelated 2026-11-23 stash). Cheap protection: write the experiment note FIRST
-(the note is what re-applies the change), and run `git diff --stat` immediately
-before every `make` and before trusting any verdict. Iteration 93 hit the same loss
-and recovered from the note plus the diff it recorded.
+`/tmp`) survived — and a gate log written under `/tmp/opencode` at iteration 94
+survived too, so treat that as luck, not a pattern. (2) **The working tree is
+restored to HEAD mid-turn at random**: it happened at iterations 92, 93 AND 94 —
+at 94 it took the emitter edits, the runtime edit AND the regenerated manifest
+after `make`, the corpus subset run and a GREEN GATE had all finished, leaving
+`git status` clean and nothing committed. The ONLY protection that works is the
+note: write `.agent-loop/experiments/<date>-<slug>.md` with the EXACT diff text
+(old and new) as the FIRST write of the turn, before touching a source file, and
+run `git diff --stat` immediately before every `make` and before trusting any
+verdict. Re-applying from the note at iteration 94 cost three tool calls.
 
 ## History (per-iteration log, newest first)
 

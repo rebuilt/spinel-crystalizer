@@ -544,7 +544,7 @@ static const char *CR_RUNTIME =
   "  end\n"
   "  def []=(r : Range, v)\n"
   "    s = @io.to_s\n"
-  "    b = r.begin.as(Int); e = r.end.as(Int)\n"
+  "    b = r.begin.nil? ? 0 : r.begin.as(Int); e = r.end.nil? ? s.size : r.end.as(Int)\n"
   "    b += s.size if b < 0; e += s.size if e < 0\n"
   "    e -= 1 if r.excludes_end?\n"
   "    @io.clear\n"

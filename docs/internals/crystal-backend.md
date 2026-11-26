@@ -31169,3 +31169,65 @@ was caught before any corpus run. Gate green: refusal gate, manifest, inventory
 33 rows, difference ledger agree=132 refuse=17 diverge=0. See
 `experiments/2026-11-26-class-alias-leaf-naming.md`. HEAD stays at
 **2,301 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 87 / REFUSED 6,736**.
+
+### Phase n121 (iteration 94, 2026-11-26): `String#split` with a block answers the receiver; `SpStr`'s range store reads nil bounds as open (+1 PASS, 0 regressions)
+
+`test/string_conformance_wave2.rb` is the conformance wave's three-surface
+program, and it stopped the build in its first surface:
+
+```
+In …/test_string_conformance_wave2.cr:532:9
+ 532 | b = r.begin.as(Int); e = r.end.as(Int)
+Error: can't cast Nil to Int
+```
+
+`SpStr`'s range store (the program's `y[2..] = "LLO!"`, `v[..-4] = "AB"`,
+`u[...2] = "Q"`) cast both bounds to `Int` before doing anything with them, so
+an open-ended or beginningless Range — which Ruby's `String#[]=` takes, and
+which the program's whole second surface is — could not even compile. Reading
+the bound as nil-means-the-edge is the rule the READ side (`sp_mut_slice`)
+already implements, and the probe table pins the answers: `hello` with `2..` is
+`heX`, with `..1` or `...2` is `Xllo`, with `nil..nil` is `X`, with `5..` is
+`helloX`, with `3..1` inserts at 3 (`helXlo`), with `1..-5` is `hX`, and with
+`9..` CRuby raises `RangeError: 9.. out of range` where this helper still
+clamps — no corpus program reaches that (the largest index written is 5), so it
+is recorded rather than glossed.
+
+The program's third surface is a wrong ANSWER the cast hid from the compiler.
+Ruby's block form iterates and **answers the receiver** (`x.split("-") { |p|
+… }` is `x`); the emitter spelled `sp_ruby_split(…).each { … }` and Crystal's
+`Iterator#each` answers `Nil`, so the program's last two lines printed `nil`
+where CRuby prints `hello` and `a-b-c`. The fix is the self-return shape of
+phase 483, applied at the call site: the subject is bound once into a temp
+(read once, evaluated once), the block runs over the split of that temp, and
+the expression answers the temp. A block that can `break` keeps today's
+spelling on purpose, because Ruby answers the BREAK value there
+(`cr_node_has_kind(g->nt, block, NK_BreakNode, 0)`).
+
+```crystal
+(__spsb1 = "hello"
+sp_ruby_split(__spsb1, ",").each do |piece|
+  piece
+end
+__spsb1)
+```
+
+Piece 1 is in the unconditional `CR_RUNTIME` prelude, so the manifest re-emits
+EVERY emitted program (2,423 hashes moved) while the emitted/refused NAME SET
+is identical — 9,159 programs, 2,423 emitted, 6,736 refused, as before — and
+the next FULL run must re-baseline (iterations 577, 866 and 886 were the same
+situation). Measured over the 421 programs that mention `.split`, a `..` range
+or `SpStr`/scan/grapheme: 112 PASS / 6 BUILDFAIL / 303 REFUSED, **0 PASS
+regressions**, and `test_string_conformance_wave2` **BUILDFAIL→PASS**
+byte-identical to CRuby. The run's only other move, `test_rescue_modifier_
+empty_container` BUILDFAIL→PASS, was already PASS in this turn's live re-screen
+at HEAD, so it is not credited here. `sp_regex_split` and the union `split`
+case arms still drop a block entirely (a latent divergence, untouched: no
+corpus program combines a block with a Regexp separator or a union subject),
+and `Range#bsearch` on a non-numeric range still lacks Ruby's `TypeError:
+can't do binary search for String` — `test/string_range_overlap_bsearch` needs
+that plus the union dispatch and stays BUILDFAIL. Gate green: refusal gate,
+manifest 2,423 emitted / 9,159, inventory 33 rows, difference ledger
+agree=132 refuse=17 diverge=0. See
+`experiments/2026-11-26-string-conformance-wave2.md`. HEAD expects
+**2,302 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 86 / REFUSED 6,736**.

@@ -42959,8 +42959,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                     "to integer\"))");
       return 1;
     }
+    /* Ruby's block form yields each field and ANSWERS the receiver, where
+       Crystal's `each` answers Nil: bind the subject in a temp (read once)
+       and answer that temp once the loop is over. A block that can `break`
+       answers the BREAK value in Ruby, so it keeps today's spelling. */
+    char sp_sub_tn[32] = "";
+    int sp_blk = block >= 0 &&
+                 !cr_node_has_kind(g->nt, block, NK_BreakNode, 0);
+    if (sp_blk) {
+      snprintf(sp_sub_tn, sizeof sp_sub_tn, "__spsb%d", g->tmp_seq++);
+      buf_printf(b, "(%s = ", sp_sub_tn);
+      cr_emit_str_subject(g, recv, b);
+      buf_puts(b, "\n");
+    }
     buf_puts(b, "sp_ruby_split(");
-    cr_emit_str_subject(g, recv, b);
+    if (sp_blk) buf_puts(b, sp_sub_tn); else cr_emit_str_subject(g, recv, b);
     buf_puts(b, ", ");
     if (argc >= 1) cr_emit_expr(g, argv[0], b); else buf_puts(b, "nil");
     if (argc == 2) {
@@ -42974,7 +42987,11 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       }
     }
     buf_puts(b, ")");
-    if (block >= 0) { buf_puts(b, ".each"); cr_emit_block(b, g, block, 0, recv, "each"); }
+    if (block >= 0) {
+      buf_puts(b, ".each");
+      cr_emit_block(b, g, block, 0, recv, "each");
+      if (sp_blk) buf_printf(b, "\n%s)", sp_sub_tn);
+    }
     return 1;
   }
 
