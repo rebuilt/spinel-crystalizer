@@ -4,34 +4,39 @@ claim: pass=2296 diff=33 exitdiff=2 buildfail=92 refused=6736 measured=20261125-
 
 ## NEXT
 
-Status: iteration 89 landed **phase n116** — two spelling rungs, one program.
-(1) `cr_split_recv_unionish` now also reads the fact the `&&` arm reads: a
-`TY_STRING` local read whose name is a parameter `cr_scan_nilable_params` marked
-(a call site hands it a literal nil) is emitted `String?`, so the definite-String
-`sp_ruby_split` call cannot take it and the call takes the runtime `case` whose
-`else` raises Ruby's `NoMethodError` (a StandardError — the program's modifier
-`rescue` catches it, and Crystal's bare `rescue` catches `Exception` while
-`sp_std_error?` filters only a program class outside StandardError). (2)
-`NK_RescueModifierNode` spells an EMPTY `[]`/`{}` fallback as `<type>.new` with
-the PROTECTED expression's own type when `cr_map_type` spells it `Array(…)` or
-`Hash(…)` — `(begin body rescue Array(SpValue).new end)` is a Crystal union that
-no slot the first arm typed can hold. `test_rescue_modifier_empty_container`
-BUILDFAIL→**PASS** byte-identical to CRuby; manifest delta exactly ONE program
-(so nothing else can move); gate green (refusal gate, manifest 2,423 emitted /
-9,159, inventory 33 rows, ledger agree=132 refuse=17 diverge=0). **HEAD expects
-2,298 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 90 / REFUSED 6,736** for the next
-run to confirm (the committed baseline is still `20261125-221854` at 2,296; this
-and n115 are +2 emitter commits of drift). The FULL backstop is at ~118h of the
-168h limit (last full `20261121-030624`) — expect the driver to force one.
+Status: iteration 90 landed **phase n117** — one rung, one program. A user-method
+PARAMETER whose body performs an element write (`<<`/`push`/`append`/`unshift`/
+`prepend`, or `[]=`/`insert` at value index 1) whose stored VALUE the analyzer
+types `TY_POLY` IS the boxed carrier: `cr_scan_param_store_boxing` marks it
+`poly_array_params` (so `cr_emit_param_ann` emits `: Array(SpValue)` AND
+`cr_recv_pin_kind` answers the carrier for the parameter inside the body, which is
+what makes the callee's own push box its argument) and marks each call-site
+argument's array literal into `arr_box_lits` (`([sp_box(…)] of SpValue)` wherever
+it appears, so a single-write local's declaration follows its own value — no extra
+pin). Guarded three ways: a concrete array type with no RBS seed and no outranking
+annotation; a body value that is `TY_POLY` (a CONCRETE foreign kind is the shape
+the analyzer already widens); and EVERY call site handing that index a literal (or
+a local whose one write is one) — one method-answer/ivar/splat site declines the
+whole parameter, because widening then moves the error from the store to the call.
+`test/array_push_value_poly_elem.rb` BUILDFAIL→**PASS** byte-identical to CRuby;
+manifest delta exactly ONE program (so nothing else can move); the ten-program
+push/lift/store neighbourhood re-ran with every other verdict equal to the baseline
+(5 PASS, 4 REFUSED); gate green (refusal gate, manifest 2,423 emitted / 9,159,
+inventory 33 rows, ledger agree=132 refuse=17 diverge=0). **HEAD expects 2,299
+PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,736** for the next run to
+confirm (the committed baseline is still `20261125-221854` at 2,296; n115, n116 and
+n117 are +3 emitter commits of drift). The FULL backstop is at ~119h of the 168h
+limit (last full `20261121-030624`) — expect the driver to force one.
 
-**Standing rule, re-confirmed five times: re-emit and `crystal build` a BUILDFAIL
+**Standing rule, re-confirmed six times: re-emit and `crystal build` a BUILDFAIL
 row at HEAD before treating it as work.** The adopted run's verdict is a cache
 entry, not a measurement of the current tree. Iteration 89 rebuilt ALL 92 rows
-through the corpus harness: **91 are real build errors** (the 92nd is n115's
-step), whose LARGEST first-error cluster is ONE 2-program pair (`Hash(…)#[]=`
-value kind — the parked mutable-String-identity family) and 89 singletons. A turn
-should budget for FINDING a live error, not for fixing a cluster. The cheap
-rebuild: `awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//; s/$/.rb/' > /tmp/subset.txt`
+through the corpus harness and found **91 real build errors**; n116 and n117 each
+closed one, so the live count is **89** and the largest first-error cluster is
+still ONE 2-program pair (`Hash(…)#[]=` value kind — the parked
+mutable-String-identity family) with the rest singletons. A turn should budget for
+FINDING a live error, not for fixing a cluster. The cheap rebuild:
+`awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//; s/$/.rb/' > /tmp/subset.txt`
 then `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/screen 16` (~1 min) and
 `bash scripts/crystal_buildfail_survey.sh /tmp/screen`.
 
@@ -54,23 +59,33 @@ without changing evaluation order — it has no side effects.
 fold / slice-nil / `cr_call_may_nil` argument, and the emitter spells the slot
 `T?` from `(lv && lv->nullable_int) || cr_param_is_nilable(...)` — read both
 facts when a call site's argument is nil (see the `&&` arm near line 20255).
+(f) Marking `poly_array_params` is ENOUGH for the callee: `cr_recv_pin_kind` reads
+that set for a parameter (`lv->is_param && owner` → `cr_param_is_poly_array`) and
+answers the boxed carrier, so the body's `x << v` emits `sp_box(v)` with no extra
+mark; and a caller local whose one write is an `arr_box_lits` literal needs no
+`poly_arrays` pin — element read, `each`, `size`, `first`, an out-of-range read and
+`dup` all followed the boxed literal, byte-identical to CRuby
+(experiments/2026-11-26-callee-param-boxed-store-widening.md).
+(g) Guard 3's `cr_find_pushed_elem` is keyed by NAME, so a callee parameter that
+SHARES the caller's local name (`def f(a)` with `a = [1, 2]`) reads the callee's
+push as element evidence and the widening declines. Over-decline, not a wrong
+answer; fixing it needs an owner-scope walk `NameSet` does not give.
+(h) Probe programs for this rung must use `{}[3]` as the boxed value: `BOX =
+{"k" => 9}; BOX[3]` is NOT `TY_POLY` to the analyzer, so guard 2 does not fire on
+it. A literal nil value (`x << nil`) is the nil-extension element model's, not this
+rung's: the analyzer types it `TY_NIL`.
 
-**Item A: the M3 frontier, 91 live singletons.** Take a SPELLING gap; a
-value-model gap is parked, not forced. Ranked by the error measured at HEAD:
-1. `test_array_push_value_poly_elem` — `expected argument #1 to 'Array(Int64)#<<'
-   to be Int64, not SpValue`. Its header: the STATEMENT form already pushes a
-   boxed nil (`{}[3]`) into an Integer/Float/String array as that array's nil;
-   the VALUE form (`def add(x) = x << {}[3]`, `(r << {}[1])`) does not widen the
-   receiver's literal, so the parameter stays `Array(Int64)`. Work out which
-   push-evidence scan misses the value position (`cr_lit_push_needs_lift`,
-   `cr_find_pushed_elem`, `cr_recv_is_fresh_array`, the n880/n884 widening arms).
-2. `test_setter_value_poly_root` — `expected argument #1 to 'Sp_Box#v=' to be
+**Item A: the M3 frontier, 89 live singletons.** Take a SPELLING gap; a
+value-model gap is parked, not forced. Ranked by iteration 89's screen at HEAD,
+minus the two rows n116 and n117 closed and re-ranked by the error the SAME
+`/tmp/screen` rebuild measured — re-screen before trusting the order:
+1. `test_setter_value_poly_root` — `expected argument #1 to 'Sp_Box#v=' to be
    String, not Nil`: a setter's nilable argument at a definite writer parameter,
    the 885 assert-or-widen trade-off for a WRITER.
-3. `test_tail_iter_receiver_more` — `expected argument #1 to 'sp_nilable' to be
+2. `test_tail_iter_receiver_more` — `expected argument #1 to 'sp_nilable' to be
    Array(T), not Nil` (the self-returning-iterator receiver; check whether it is
    the parked nil-extension model before starting).
-4. `test_hash_store_boxed_returns` / `test_poly_aset_bool_into_typed_int` /
+3. `test_hash_store_boxed_returns` / `test_poly_aset_bool_into_typed_int` /
    `test_hash_one_class_values_param` — a foreign kind stored into a typed
    `Hash`/`Array` slot: the boxed-container model, PARKED unless a program reaches
    it as its last seam.

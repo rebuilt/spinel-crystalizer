@@ -30973,3 +30973,62 @@ green: refusal gate, manifest 2,423 emitted / 9,159, inventory 33 rows,
 difference ledger agree=132 refuse=17 diverge=0. See
 `experiments/2026-11-26-nilable-param-split-rescue-empty-fallback.md`. HEAD
 expects **2,298 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 90 / REFUSED 6,736**.
+
+### Phase n117 (iteration 90, 2026-11-26): a callee parameter a boxed value is pushed into is the boxed carrier (+1 PASS, 0 regressions)
+
+`test/array_push_value_poly_elem.rb` is the VALUE form of a push the statement
+form already answers: `def add(x) = x << {}[3]` with `a = [5, 6]; add(a); p a`
+prints `[5, 6, nil]`, and `x.push({}[3])` on a Float and a String array agree.
+Its build error was
+
+```
+ 1873 | x.<<((Hash(SpValue, SpValue).new[sp_box(3_i64)]? || SpValue.new(nil)))
+Error: expected argument #1 to 'Array(Int64)#<<' to be Int64, not SpValue
+```
+
+The push on a LOCAL (`q = (r << {}[1])`) in the same program is already widened,
+so the gap is that the push sits in a CALLEE on its PARAMETER, whose annotation
+the emitter spells from the analyzer's call-site inference. The analyzer's join
+widens a parameter for a CONCRETE foreign kind (measured: `def add(x); x << "s";
+end` already emits `Array(SpValue)`), but a boxed value has no Crystal spelling of
+its own, so the parameter keeps `Array(Int64)` and the store cannot type.
+
+`cr_scan_param_store_boxing` lands the rung on the emitter side, with the other
+boxed-parameter scans before Pass 1. A user-method parameter is marked
+`poly_array_params` (so `cr_emit_param_ann` emits `: Array(SpValue)`, and
+`cr_recv_pin_kind` answers the boxed carrier for the parameter inside the body,
+which is what makes the callee's own push box its argument) when three things
+hold: its analyzer type is a CONCRETE array with no RBS seed (`rbs_type ==
+TY_UNKNOWN`, the contract `cr_param_takes_boxed_arg` protects) and no outranking
+annotation (SpStr-array, poly-array, gap, poly-hash, SpStr, nilable,
+`nullable_int`); its body performs an element write (`<<`, `push`, `append`,
+`unshift`, `prepend`, and `[]=`/`insert` at value index 1; a block or a
+safe-nav call does not count) whose stored value's analyzer type IS `TY_POLY`;
+and EVERY visible call site (`cr_poly_site_callee`, so the implied-self and
+constructor shapes are seen too) hands that index a value the emitter can
+re-spell as the carrier — a non-empty, splat-free array literal of boxable
+elements, or a local whose ONE write is such a literal and which carries no pin
+and no element evidence of its own. Each such literal goes into `arr_box_lits`,
+so the literal emits `([sp_box(…)] of SpValue)` wherever it appears and the
+local's own declaration picks the carrier up through its value expression — no
+extra pin. One site that hands a method's answer, an ivar, a splat or an omitted
+argument declines the WHOLE parameter, because that would move the error from the
+store to the call.
+
+Guard 3 is keyed by NAME, so a callee parameter sharing the caller's local name
+(`def f(a)` with `a = [1, 2]`) declines: `cr_find_pushed_elem` reads the callee's
+push as element evidence on the caller's slot. That is an over-decline, measured
+and left, not a wrong answer. An `x << nil` with a literal nil is the nil-extension
+element model's, not this rung's: the analyzer types the value `TY_NIL`, so guard
+2 does not fire.
+
+Manifest delta exactly ONE program (`test_array_push_value_poly_elem`), which the
+corpus harness reports **BUILDFAIL→PASS** byte-identical to CRuby; the
+ten-program neighbourhood of push/lift/store widening programs re-ran with every
+other verdict equal to the baseline (5 PASS, 4 REFUSED). A widened-parameter
+probe past the target — `p a`, `a[0]`, `a.each`, `a.size`, `a.first`, an
+out-of-range read, `a.dup` — is byte-identical too. Gate green: refusal gate,
+manifest 2,423 emitted / 9,159, inventory 33 rows, difference ledger agree=132
+refuse=17 diverge=0. See
+`experiments/2026-11-26-callee-param-boxed-store-widening.md`. HEAD expects
+**2,299 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,736**.

@@ -26287,6 +26287,150 @@ static void cr_scan_callee_store_widening(CrGen *g) {
   }
 }
 
+/* True when the callee's body hands parameter `pn` an element write whose VALUE
+   is the boxed carrier: `def add(x) = x << {}[3]` stores an SpValue. A CONCRETE
+   foreign kind is not this case -- the analyzer widens the parameter for it
+   (measured, experiments/2026-11-26-callee-param-boxed-store-widening.md) -- so
+   only a value with no Crystal spelling of its own asks for the carrier. */
+static int cr_body_stores_boxed_into_param(CrGen *g, Scope *sc, const char *pn) {
+  const NodeTable *nt = g->nt;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm) continue;
+    /* Which argument holds the stored VALUE: `[]=`/`insert` take the index
+       first; the push names store every argument they have. */
+    int vi = -2;
+    if (sp_streq(nm, "[]=") || sp_streq(nm, "insert")) vi = 1;
+    else if (!(sp_streq(nm, "<<") || sp_streq(nm, "push") ||
+               sp_streq(nm, "append") || sp_streq(nm, "unshift") ||
+               sp_streq(nm, "prepend")))
+      continue;
+    if (nt_ref(nt, id, "block") >= 0 || nt_safe_nav(nt, id)) continue;
+    int recv = cr_seq_value(g, nt_ref(nt, id, "receiver"));
+    if (recv < 0 || nt_kind(nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(nt, recv, "name");
+    if (!rn || !sp_streq(rn, pn)) continue;
+    /* The write may sit inside a block: resolve the read to the parameter's
+       OWNER scope, as cr_param_element_written does. */
+    Scope *rs = comp_scope_of(g->c, recv);
+    LocalVar *lv = rs ? scope_local(rs, rn) : NULL;
+    if (!lv || !lv->is_param || lv->owner != sc->idx) continue;
+    int sargc = 0;
+    const int *sargv = call_args(nt, id, &sargc);
+    if (!sargv) continue;
+    int from = vi >= 0 ? vi : 0, to = vi >= 0 ? vi + 1 : sargc;
+    for (int k = from; k < to; k++) {
+      int v = cr_seq_value(g, sargv[k]);
+      if (v >= 0 && nt_kind(nt, v) != NK_SplatNode &&
+          comp_ntype(g->c, v) == TY_POLY)
+        return 1;
+    }
+  }
+  return 0;
+}
+
+/* The argument a call site can widen into the boxed carrier: a non-empty,
+   splat-free array literal whose every element boxes, or a local whose ONE
+   write in its own scope is such a literal. Answers that LITERAL node, which
+   the emitter spells as the carrier wherever it appears -- so the local's own
+   declaration follows it and no extra pin is needed. -1 for what the widening
+   cannot reach: a method's answer, an ivar, a splat, a rebound or unread local,
+   a slot whose carrier its own pushes or the gap model already decided. */
+static int cr_arg_widen_literal_slot(CrGen *g, int arg) {
+  const NodeTable *nt = g->nt;
+  if (arg < 0) return -1;
+  int lit = arg;
+  if (nt_kind(nt, arg) == NK_LocalVariableReadNode) {
+    const char *rn = nt_str(nt, arg, "name");
+    Scope *rs = comp_scope_of(g->c, arg);
+    if (!rn || !rs) return -1;
+    int val = cr_local_single_write_value(g, arg);
+    if (val < 0) return -1;
+    lit = cr_seq_value(g, val);
+    if (lit < 0 || nt_kind(nt, lit) != NK_ArrayNode) return -1;
+    if (cr_pin_has(g, &g->poly_arrays, arg, rn) ||
+        cr_pin_has(g, &g->gap_arrays, arg, rn) ||
+        nameset_has(&g->spstr_arrays, rn))
+      return -1;
+    TyKind et = TY_UNKNOWN, refuse_kind = TY_UNKNOWN;
+    int widen = 0, refuse_id = -1, allarr = 0;
+    const char *refuse_why = NULL;
+    cr_find_pushed_elem(g, rn, rs, &et, &widen, &refuse_id, &refuse_kind,
+                        &refuse_why, &allarr);
+    if (refuse_id >= 0 || et != TY_UNKNOWN || widen) return -1;
+  }
+  if (nt_kind(nt, lit) != NK_ArrayNode) return -1;
+  int en = 0;
+  const int *els = nt_arr(nt, lit, "elements", &en);
+  if (en <= 0) return -1;
+  for (int i = 0; i < en; i++) {
+    if (nt_kind(nt, els[i]) == NK_SplatNode) return -1;
+    if (!cr_boxable_elem(comp_ntype(g->c, els[i]))) return -1;
+  }
+  return lit;
+}
+
+/* Ruby widens an Array in place when a value of another kind joins it, and the
+   store that says so may sit in a CALLEE whose parameter IS the caller's array:
+   `def add(x) = x << {}[3]` with `a = [5, 6]; add(a); p a` prints `[5, 6, nil]`.
+   Crystal's Array(Int64) cannot widen, so the PARAMETER is emitted as the boxed
+   `Array(SpValue)` carrier and every call site hands that carrier too -- which
+   is only exact while each argument is a literal the emitter can re-spell (or a
+   local whose one write is one): an argument that is a method's answer, an ivar,
+   or a slot somebody else typed would break the CALL instead of the store, so
+   one such site declines the whole parameter.
+   The parameter must carry the analyzer's own inferred array (an `--rbs` seed's
+   declaration is a contract, and an outranking annotation wins in
+   cr_emit_param_ann), and the value the body stores must be the boxed carrier
+   itself: a concrete foreign kind is the shape the analyzer already widens. */
+static void cr_scan_param_store_boxing(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  if (!CR_POLY_CONTAINERS) return;
+  for (int si = 1; si < g->c->nscopes; si++) {
+    Scope *sc = &g->c->scopes[si];
+    if (sc->def_node < 0 || !sc->pnames || sc->nparams <= 0 || !sc->body) continue;
+    if (sc->name && sc->name[0] == '_' && sc->name[1] == '_') continue;
+    for (int pi = 0; pi < sc->nparams; pi++) {
+      const char *pn = sc->pnames[pi];
+      if (!pn) continue;
+      LocalVar *plv = scope_local(sc, pn);
+      if (!plv || plv->rbs_type != TY_UNKNOWN) continue;
+      if (!ty_is_array(plv->type) || cr_is_poly(plv->type)) continue;
+      if (cr_param_is_spstr_array(g, sc, pn) || cr_param_is_poly_array(g, sc, pn) ||
+          cr_param_is_gap_array(g, sc, pn) || cr_param_is_poly_hash(g, sc, pn) ||
+          cr_param_is_spstr(g, sc, pn) || plv->nullable_int ||
+          cr_param_is_nilable(g, sc, pn))
+        continue;
+      if (!cr_body_stores_boxed_into_param(g, sc, pn)) continue;
+      int lits[32];
+      int nlits = 0, total = 0, ok = 1;
+      for (int id = 0; id < nt->count && ok; id++) {
+        if (nt_kind(nt, id) != NK_CallNode) continue;
+        const char *nm = nt_str(nt, id, "name");
+        if (!nm || (nm[0] == '_' && nm[1] == '_')) continue;
+        if (cr_poly_site_callee(g, id, nm) != sc) continue;
+        int argc = 0;
+        const int *argv = call_args(nt, id, &argc);
+        if (!argv || pi >= argc) { ok = 0; break; }
+        int lit = cr_arg_widen_literal_slot(g, argv[pi]);
+        if (lit < 0) { ok = 0; break; }
+        total++;
+        if (nlits < 32) lits[nlits++] = lit;
+      }
+      if (!ok || total == 0) continue;
+      char key[192];
+      cr_pin_scope_key(key, sizeof key, sc, pn);
+      cr_ns_add_key(&g->poly_array_params, key, NULL);
+      for (int i = 0; i < nlits; i++) {
+        char lk[24];
+        snprintf(lk, sizeof lk, "n%d", lits[i]);
+        nameset_add_copy(&g->arr_box_lits, lk);
+      }
+    }
+  }
+}
+
 /* The array literal that a zero-argument call's callee BODY is, for either a
    bare or a class-constant receiver (`def self.make = ["k"]`): the value is a
    fresh array nothing else holds. */
@@ -55117,6 +55261,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_spstr_array_params(&g);
   cr_scan_poly_array_arg_locals(&g);
   cr_scan_poly_array_params(&g);
+  /* A parameter a boxed value joins: the carrier the callee takes and the
+     carrier its call sites hand, decided after the other boxed-parameter scans
+     so an outranking annotation wins, and before Pass 1 emits the defs. */
+  cr_scan_param_store_boxing(&g);
   cr_scan_merge_param_family(&g);
   /* The engine constants a program READS (`RUBY_DESCRIPTION.class`) are defined
      once, only then: a program that writes its own keeps it. */
