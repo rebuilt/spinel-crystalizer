@@ -1432,6 +1432,9 @@ typedef struct {
   int uses_flt_nd;      /* a Float rounding call with a runtime ndigits was
                            emitted; the union-returning sp_flt_nd_* helpers are
                            appended only then. */
+  int uses_flt_dec;     /* a Float#round was emitted; the sp_flt_dec helper
+                           (Ruby's decimal-value rounding, ties away from
+                           zero) is appended only then. */
   int uses_bsearch_float; /* a Float Range#bsearch was emitted; the bit-level
                            sp_bsearch_float helpers are appended only then. */
   int uses_at_exit_proc; /* Kernel#at_exit was emitted; the Proc-returning
@@ -42853,17 +42856,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       return 1;
     }
     if (sp_streq(name, "round")) {
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, ".round(");
-      cr_emit_expr(g, argv[0], b);
-      buf_puts(b, ")");
-    } else {
-      buf_printf(b, "sp_flt_%s(", name);
+      /* Ruby rounds the value's SHORTEST DECIMAL (exactly what Float#to_s
+         prints) with ties away from zero; Crystal rounds the exact binary
+         value and defaults to banker's rounding, so `1.005.round(2)` answers
+         1.0 and `2.5.round(0)` answers 2 where Ruby answers 1.01 and 3.
+         sp_flt_dec is Ruby's model; it folds ndigits <= 0 to an integer
+         VALUE, and the Integer class Ruby answers is spelled `.to_i64`
+         (Crystal's bare `.to_i` truncates to Int32). */
+      buf_puts(b, "sp_flt_dec(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")");
+      g->uses_flt_dec = 1;
+      if (want_int) {
+        buf_puts(b, ".to_i64");
+        return 1;
+      }
+      return 1;
     }
+    buf_printf(b, "sp_flt_%s(", name);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
     if (want_int) buf_puts(b, ".to_i");
     return 1;
   }
@@ -42873,6 +42889,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   if (recv >= 0 && argc == 0 && comp_ntype(g->c, recv) == TY_FLOAT &&
       (sp_streq(name, "round") || sp_streq(name, "ceil") ||
        sp_streq(name, "floor") || sp_streq(name, "truncate"))) {
+    if (sp_streq(name, "round")) {
+      /* Ruby's zero-argument round is `round(0)` on the decimal value (ties
+         away from zero); Crystal's `.round` is the binary banker's rounding
+         and answers a Float. sp_flt_dec already folds the integer VALUE;
+         `.to_i64` spells Ruby's Integer class. */
+      buf_puts(b, "sp_flt_dec(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", 0).to_i64");
+      g->uses_flt_dec = 1;
+      return 1;
+    }
     cr_emit_recv(g, recv, b);
     if (!sp_streq(name, "truncate")) buf_printf(b, ".%s", name);
     buf_puts(b, ".to_i");
@@ -59981,6 +60008,110 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  satisfied\n"
     "end\n\n");
 
+  /* Ruby's Float#round rounds the DECIMAL value, ties away from zero (see
+     cr_emit_call_special's round arm). sp_flt_dec models it; the direct
+     round arms call it, and sp_round_neg and sp_flt_nd_round below route
+     their Float arms through it. Appended only when used. */
+  if (g.uses_flt_dec || g.uses_round_neg || g.uses_flt_nd) buf_puts(&b,
+    "# Ruby's Float#round: the value is the shortest decimal that identifies it\n"
+    "# (exactly what Float#to_s prints -- the model Ruby's own round uses),\n"
+    "# rounded to `nd` digits with ties away from zero.  Crystal's Float#round(nd)\n"
+    "# rounds the exact binary value with banker's rounding, so `1.005.round(2)`\n"
+    "# answers 1.0 and `2.5.round` answers 2 where Ruby answers 1.01 and 3.\n"
+    "def sp_flt_dec(x : Float64, nd : Int64) : Float64\n"
+    "  return x if !x.finite? || x == 0.0\n"
+    "  return x if nd > 400 || nd < -400 # no decimal reaching that far ever rounds\n"
+    "  # Ruby's Float#to_s rendering: the shortest decimal that round-trips to\n"
+    "  # this Float64, fixed (\"25.0\") for ordinary magnitudes and \"<d>[.<d>]e<expo>\"\n"
+    "  # for extreme ones.  Collect its significant digits and the place of the\n"
+    "  # first one: d has p digits before the decimal point.\n"
+    "  t = x.abs.to_s\n"
+    "  epos = t.index('e')\n"
+    "  mant = epos ? t[0, epos] : t\n"
+    "  dot = mant.index('.')\n"
+    "  ip = dot ? (mant[0, dot] || \"\") : mant\n"
+    "  fp = dot ? ((mant[(dot + 1)..] || \"\")) : \"\"\n"
+    "  lead = 0\n"
+    "  if ip == \"0\"\n"
+    "    k = 0\n"
+    "    while k < fp.size && fp[k] == '0'\n"
+    "      lead += 1\n"
+    "      k += 1\n"
+    "    end\n"
+    "    p = -lead                        # first sig digit stands at 10^(-lead-1)\n"
+    "    sig = (fp[k..] || \"\")\n"
+    "  else\n"
+    "    p = ip.size\n"
+    "    sig = ip + fp\n"
+    "  end\n"
+    "  while sig.ends_with?(\"0\") && sig.size > 1\n"
+    "    sig = sig.rchop('0')             # a bare \".0\" carries no information\n"
+    "  end\n"
+    "  d = sig\n"
+    "  p = epos ? ((t[(epos + 1)..] || \"\").to_i) + 1 : p\n"
+    "  m = p + nd          # the first digit rounded off\n"
+    "  if m <= 0\n"
+    "    # rounding at or above the top digit: Ruby answers 0 or one unit at 10^nd\n"
+    "    # (a negative value that rounds to zero answers a POSITIVE zero, measured)\n"
+    "    if m == 0 && d[0] >= '5'\n"
+    "      return (1.0 / x < 0.0) ? -(10.0 ** -nd) : (10.0 ** -nd)\n"
+    "    end\n"
+    "    return 0.0\n"
+    "  end\n"
+    "  # keep d[0, m] as an integer, +1 when the first dropped digit is 5 or more\n"
+    "  # (the shortest digits carry no trailing zero, so that digit decides, with\n"
+    "  # ties going away from zero just as Ruby's do)\n"
+    "  cs = d[0, m].chars\n"
+    "  if m < d.size && d[m] >= '5'\n"
+    "    k = cs.size - 1\n"
+    "    while k >= 0\n"
+    "      s = (cs[k].ord - '0'.ord) + 1\n"
+    "      if s >= 10\n"
+    "        cs[k] = '0'\n"
+    "        k -= 1\n"
+    "      else\n"
+    "        cs[k] = (s + '0'.ord).chr\n"
+    "        break\n"
+    "      end\n"
+    "    end\n"
+    "    if k < 0\n"
+    "      cs.unshift('1')\n"
+    "      p += 1\n"
+    "    end\n"
+    "  end\n"
+    "  # render the kept digits as a fixed-point decimal with the point after p\n"
+    "  # of them, and read it back -- Crystal's Float rendering of the same double\n"
+    "  # prints the same shortest decimal Ruby's answer renders to.  The kept\n"
+    "  # digits stand at 10^(p-1) and below, so integer places past them are 0.\n"
+    "  while cs.size < p\n"
+    "    cs << '0'\n"
+    "  end\n"
+    "  # the first kept digit stands at 10^(p-1): with p <= 0 the fraction starts\n"
+    "  # with that many zeros before the first kept digit\n"
+    "  if nd <= 0\n"
+    "    # Ruby's ndigits <= 0 answer is an Integer; rounding a float never turns\n"
+    "    # a dropped digit into a nonzero one, so the dropped places can simply be\n"
+    "    # dropped here (keeping them as padding overflows the Int64 conversion\n"
+    "    # for magnitudes that Ruby's Bignum Integer answers happily)\n"
+    "    while cs.size > p\n"
+    "      cs.pop\n"
+    "    end\n"
+    "    cs << '0' if cs.empty?\n"
+    "  end\n"
+    "  while cs.size < p\n"
+    "    cs << '0'\n"
+    "  end\n"
+    "  ip = String.build { |b| cs.each_with_index { |c, n| b << c if n < p } }\n"
+    "  ip = \"0\" if ip.empty?\n"
+    "  fp = String.build { |b| (1..(-p)).each { b << '0' } if p <= 0 }\n"
+    "  fp += String.build { |b| cs.each_with_index { |c, n| b << c if n >= p } }\n"
+    "  y = (fp.empty? ? ip : ip + \".\" + fp).to_f64\n"
+    "  y = (1.0 / x < 0.0) ? -y : y\n"
+    "  # the emitter turns ndigits <= 0 into Ruby's Integer answer where Int64\n"
+    "  # holds it (its own gate); Crystal's to_i raises past that bound\n"
+    "  return nd <= 0 && y.abs < 9.0e18 ? y.to_i64.to_f64 : y\n"
+    "end\n\n");
+
   /* A poly `.round(<=0)` dispatches on the runtime tag (see
      cr_emit_call_special). Appended only when used. */
   if (g.uses_round_neg) buf_puts(&b,
@@ -59989,13 +60120,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "\n"
     "def sp_round_neg(x : Float64, n : Int64) : Int64\n"
-    "  x.round(n, mode: :ties_away).to_i64\n"
+    "  sp_flt_dec(x, n).to_i64\n"
     "end\n"
     "\n"
     "def sp_round_neg(x : SpValue, n : Int64) : Int64\n"
     "  case v = x.raw\n"
     "  when Int64   then sp_int_round(v, n)\n"
-    "  when Float64 then v.round(n, mode: :ties_away).to_i64\n"
+    "  when Float64 then sp_flt_dec(v, n).to_i64\n"
     "  else raise ArgumentError.new(\"undefined method 'round'\")\n"
     "  end\n"
     "end\n\n");
@@ -60125,10 +60256,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
   if (g.uses_flt_nd) buf_puts(&b,
     "def sp_flt_nd_round(x : Float64, n : Int64) : Float64 | Int64\n"
-    "  return x if n > 308\n"
-    "  return 0_i64 if n < -308\n"
-    "  return x.round(n, mode: :ties_away).to_i64 if n <= 0\n"
-    "  x.round(n, mode: :ties_away)\n"
+    "  sp_flt_dec(x, n)\n"
     "end\n"
     "def sp_flt_nd_ceil(x : Float64, n : Int64) : Float64 | Int64\n"
     "  return x if n > 308\n"
