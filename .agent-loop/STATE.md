@@ -2,130 +2,84 @@
 
 claim: pass=2285 diff=33 exitdiff=2 buildfail=103 refused=6736 measured=20261125-153319
 
-## NEXT (iteration 80) — Item A: Ruby's DEFAULT-AWARE hash read (the rung two items converge on)
+## NEXT (iteration 81) — Item A: the String-not-SpStr family's NO-DEFAULT members
 
-Iteration 79 measured the `to be String, not SpStr` family and landed no source
-change, because the measurement DISPROVED the obvious first move: widening the
-carrier is a **wrong answer** without a default-aware read. The whole probe, the
-hand-patch's 6-of-10 correct lines and the reason are in
-`experiments/2026-11-25-spstr-into-string-slot.md`. Read that first.
+Iteration 80 (phase n108) landed `each_pair` on a receiver whose class is not
+statically known plus the `&.` nil-skip fix: **+1 PASS**, manifest delta exactly
+`test_safe_nav_iter_stmt`, 9-program `each_pair` subset all PASS, gate green.
+`experiments/2026-11-25-each-pair-poly-and-safe-nav.md`.
 
-**The piece to build: one Ruby-faithful read of a hash that may carry a default.**
-Today the boxed carrier's index read is emitted as `(h[sp_box(k)]? ||
-SpValue.new(nil))`, and Crystal's `[]?` never runs a default BLOCK — so
-`Log#add`'s `@by[k] << s` appends to a fresh nil box (`p(@by)` prints `{}` where
-CRuby prints `{a: "xy", b: "z"}`) and a `Hash.new(+"d")` boxed default crashes in
-`sp_shovel_boxed` on `SpValue.new(nil)`. The shape is n103's `sp_gsub_hash` miss
-arm lifted into a helper. **Measured spelling** (probe `dflt.cr` in
-`/tmp/opencode/exp/n108b/`, answers CRuby exactly on all three shapes — a plain
-hash answers `nil`, a default BLOCK runs and stores, a default VALUE answers
-itself) — a method inside n102's `class Hash(K, V)` reopen, which may read
-Crystal's own `@block` ivar beside n102's `@sp_def`/`@sp_def_set`:
+**Read this before picking work: the adopted run's BUILDFAIL rows are partly
+STALE.** Both items the driver handed iteration 80 were already landed (n104,
+n105) and the survey's largest cluster (`Int64#>` against a union, 4 programs) is
+three already-fixed programs plus one parked TIMEOUT. So before spending a turn:
+`bin/spinel --target crystal test/<x>.rb -S > /tmp/x.cr && crystal build -o /tmp/x.bin /tmp/x.cr`.
+A BUILDFAIL that builds at HEAD is a cached verdict, not work.
 
-```crystal
-def sp_ruby_read(key) : V?
-  return fetch(key, nil.as(V?)) if has_key?(key)
-  return @block.not_nil!.call(self, key) if @block
-  @sp_def_set ? @sp_def : nil
-end
-```
-
-`check_default` does NOT exist in Crystal 1.19 (measured: `undefined method
-'check_default' for Hash(Symbol, String)`) — do not reach for it. The answer is
-`V?`, so for a CONCRETE carrier the read's type widens: land it on the BOXED
-carrier first (`Hash(SpValue, SpValue)`, where nil is a box). Three consumers, all
-already in the tree as refusals or crashes:
-
-1. the boxed carrier's `(h[box(k)]? || SpValue.new(nil))` site;
-2. a SHARED method body that index-reads its own parameter — retire
-   `cr_index_reads_param` (n103's veto) and `test_poly_aref_hash_default` plus
-   `test_sym_hash_default_through_poly_receiver` come back (both refused ONLY
-   because of it; the veto exists because the default-preserving `[]` raised
-   Crystal's `Missing hash key` for the call site passing a plain hash);
-3. the mutator read of a default-block hash (`kh[:ab] << "!"`, whose append the
-   hand-patch lost even with the carrier widened).
-
-**Then, and only then, the carrier widening** (`Hash(K, String)` ->
-`Hash(K, String | SpStr)` + `SpStr.wrap` on the stored value) turns
-`test_hash_default_block_string_mutated` and
-`test_hash_each_value_into_mutable_string_param` green. Landing the widening alone
-is measured to print six right lines and four wrong ones — a DIFF, never a
-BUILDFAIL, so do NOT ship it before the read.
-
-**Cheaper half, if A stalls:** the family's two members that need NO default model
-— `Array(String)#<<` (`test_scan_subject_yield_in_block`) and `Widget#code=`
-(`test_share_stub_raise_target_handle`) — same evidence (an `SpStr` value reaches a
-slot whose element/parameter type the pin chose as `String`; the fix is the slot
-type plus `SpStr.wrap` at the store) but with plain reads. Neither probed yet.
-
-**Census of the `to be String, not SpStr` family** (the largest un-parked BUILDFAIL
-family, five programs, four carrier kinds — all measured in
-`experiments/2026-11-25-spstr-into-string-slot.md`):
-
-- `Hash(K, String)#[]=` (2): `test_hash_default_block_string_mutated`
-  (`Hash(Symbol, String)` + `Hash(String, String)` + `Hash(Int64, String)`),
-  `test_hash_each_value_into_mutable_string_param` (`Hash(String, String)`). These
-  two are the ones that need Item A's read before the widening. Gate any widening on
-  STORE evidence (a scan beside `cr_scan_hash_arg_boxing`, n102's family) so no
-  baselined PASS's carrier changes kind; `test_hash_each_value_into_mutable_string_param`'s
-  `Flashy#[]`/`#[]=` are already `String | SpStr` at the PARAMETER, so only its
-  `@h` slot's V is left.
-- `Array(String)#<<` (1): `test_scan_subject_yield_in_block` — the array twin.
-  Iteration 884 (`cr_scan_array_store_boxing`) and n103's fresh-literal lift already
-  box a FRESH literal; this receiver is not fresh, so check whether a widened
-  `Array(String | SpStr)` keeps every read byte-identical before landing (iteration
-  714 measured the boxed-carrier variant and deferred it).
-- `Widget#code=` (1): `test_share_stub_raise_target_handle` — iteration 742's parked
-  prototype produced a BUILDFAIL→CRASH because Crystal bound the un-widened override,
-  so base AND override must take the widened annotation from the SAME scan.
-- `K0.new` (1): `test_string_handle_initialize_arms` — PARKED, the class-value model
-  owns it (`ks[65_i64 + ARGV.size()].new(t)`), and a `to_s` at the boundary would
-  answer the wrong `p m.size`.
-
-Do ONE kind per turn. A BUILDFAIL exposure is acceptable, a new DIFF is not.
+**Item A: the two members of the `to be String, not SpStr` family that need NO
+hash-DEFAULT model** — `test_scan_subject_yield_in_block` (an `Array(String)`
+pushed a mutable `SpStr`) and `test_share_stub_raise_target_handle`
+(`Widget#code=`). The default-dependent pair
+(`test_hash_default_block_string_mutated`,
+`test_hash_each_value_into_mutable_string_param`) stays blocked on the
+default-aware read — iteration 79's hand-patch printed 6 of 10 lines, so widening
+the carrier WITHOUT that read is a DIFF. Evidence and the four carrier kinds:
+`experiments/2026-11-25-spstr-into-string-slot.md`. Gate the widening on STORE
+evidence (a scan beside `cr_scan_hash_arg_boxing` / `cr_scan_array_store_boxing`)
+so no baselined PASS's carrier changes kind, and re-run every program the delta
+touches before landing. n100's fix is ALREADY in `cr_scan_ivar_written_spstr`, so
+verify each member's remaining error at HEAD first — do not redo the 79 probe.
 
 **Item B, if A stalls: the two `Pointer#copy_from` programs** —
 `test_array_concat_boxed_into_nilable_number` and `test_array_fresh_frozen_push`
-(`Error: expected argument #1 to 'Pointer(String)#copy_from' to be
-Pointer(NoReturn) or Pointer(String), not Pointer(…)`; the source's element type is
-inferred `NoReturn`/`Nil` from a `to_unsafe` on an empty or nil-typed buffer).
-Hand-patch the emitted files first: the fix is spelling BOTH pointers through ONE
-element type (`(other.to_unsafe).as(Pointer(String))` beside the destination's
-declared element type), which stays local to the `copy_from` emitter arm if the
-destination kind is what the analyzer declared. Measure both members before editing:
-each may stop on its next seam, and a member that only reaches another error is a
-neutral step, still worth landing if it names nothing new.
+(`expected argument #1 to 'Pointer(String)#copy_from' to be Pointer(NoReturn) or
+Pointer(String)`; the source's element type is inferred from a `to_unsafe` on an
+empty or nil-typed buffer). Hand-patch the emitted files first: spell BOTH pointers
+through ONE element type. A member that only reaches another error is a neutral step.
 
-**Item C (parked, both with their unblock named):**
-- `test_step_boxed_nil_limit_endless` — TWO rungs. Ruby reads a nil step LIMIT as
-  ENDLESS with the direction still ASCENDING (probed on 4.0.9: `1.step(nil)` is
-  `[1,2,3,4]`, `5.step(nil)` is `[5,6,7]`), and `sp_each_slice_enum` materialises its
-  receiver with `.to_a`, which on an endless iterator never returns. Landing only the
-  direction test converts a BUILDFAIL into a corpus TIMEOUT, which is worse. The
-  unblock is a lazy `each_slice` path (or an endless-aware guard in that arm) plus
-  `limit.nil? ? recv.step : (recv > limit ? downto : step)`.
-- `freeze`/`frozen?` on a POLY/union receiver — n101: `cr_scan_container_freeze`
-  (:8965) vetoes it because 10 of 15 programs mutate AFTER freezing and print the
-  exception CLASS, so claiming the call without a mutator-side bit check makes each
-  a NEW DIFF; the three-piece unblock is in
-  `experiments/2026-11-25-freeze-on-union-receiver.md`.
+**Item C (parked, each with its unblock named):**
+- `test_step_boxed_nil_limit_endless` — Ruby reads a nil step LIMIT as ENDLESS
+  (probed on 4.0.9) and `sp_each_slice_enum` `.to_a`s its receiver, so landing only
+  the direction test turns a BUILDFAIL into a corpus TIMEOUT. Needs a lazy
+  `each_slice` path.
+- `freeze`/`frozen?` on a POLY/union receiver — n101's veto stands (10 of 15
+  programs mutate after freezing and print the exception CLASS); the three-piece
+  unblock is in `experiments/2026-11-25-freeze-on-union-receiver.md`.
+- `test_range_overlap_array_flatten_depth` — `Array#flatten(depth)` is refused ON
+  PURPOSE (n83: it is a no-op on a heterogeneous Crystal array, so the helper needs
+  Ruby's element-wise bounded walk over every kind).
+- `test_srange_step_enum_roots` — Crystal's own `Range#step` compares `SpStr`
+  bounds (`@current > end_value`): the parked mutable-String representation.
+- `test_cls_fact_hash_new_default` — `compile-time type is (A | SpValue)`: the
+  parked boxed-dispatch family.
 
-**No new exposure from n107:** the manifest delta was four programs and all four are
-PASS, so nothing moved to a next seam this turn. Six of the adopted run's
-REFUSED→BUILDFAIL exposures remain, each at its own next seam:
-`test_hash_default_block_string_mutated` (Item A),
-`test_index_opw_local_hash_recv_root`, `test_string_conformance_wave2`,
-`test_builtin_class_const_call_skips_class_method` (`undefined method 'sqrt' for
-Int.class`), `test_cls_fact_hash_new_default`, `test_toplevel_self_main`.
+**No new exposure from n108:** the manifest delta was one program and it is PASS.
+Six adopted-run REFUSED→BUILDFAIL exposures remain, each at its own next seam:
+`test_hash_default_block_string_mutated`, `test_index_opw_local_hash_recv_root`,
+`test_string_conformance_wave2`, `test_builtin_class_const_call_skips_class_method`
+(`undefined method 'sqrt' for Int.class`), `test_cls_fact_hash_new_default`,
+`test_toplevel_self_main`.
 
-**No inventory rows owed:** 33 rows, 0 fixable, 27 structural, 6 environmental, and
-n107 added no DIFF, so `crystal_diff_inventory.sh` stays clean. The next adoption
-should read **2,289 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 99 / REFUSED 6,736**.
+**No inventory rows owed:** 33 rows, 0 fixable, 27 structural, 6 environmental;
+`crystal_diff_inventory.sh` clean. The next adoption should read **2,290 PASS /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,736**.
 
-**One corpus note for the driver:** `test/promote_bigint_operands_rooted.rb`
-exists but is NOT in `scripts/crystal_corpus_list.sh` (9,159 keys) nor in the
-baseline, so an ad-hoc `grep -l` subset list carries one row the baseline cannot
-join. Nothing to fix here — the corpus gate is unaffected.
+Last updated: 2026-11-25 (**iteration 80 — phase n108, `each_pair` on a receiver
+whose class is not statically known, and `&.` keeps its nil skip: +1 PASS, 0
+exposures, 0 regressions; gate green agree=132 refuse=17 diverge=0, manifest 2,423
+emitted / 9,159, inventory clean at 33 rows**). `test_safe_nav_iter_stmt`
+BUILDFAIL→PASS byte-identical to CRuby: Crystal spells Hash's pair iterator `each`
+while a Struct's or a user class's own method is `each_pair`, so an unannotated
+parameter (instantiated per call site) has no single spelling — `cr_each_pair_dispatch`
+routes it through a gated `sp_each_pair` that answers the receiver as Ruby's
+`each_pair` does, and under `&.` the call goes INSIDE the `try` so a nil receiver
+still skips. The same turn found and fixed a latent bug: the poly `times` dispatch
+was claimed for `x&.times`, whose generic arm raises `undefined method 'times' for
+nil` where Ruby skips (no corpus program reached it — the baselined users all go
+through the `try` form). The turn also DISPROVED both handoff items and three of the
+survey's largest cluster as stale cached verdicts.
+Details: `experiments/2026-11-25-each-pair-poly-and-safe-nav.md`, phase n108.
+
 
 Last updated: 2026-11-25 (**iteration 79 — measured the `to be String, not SpStr`
 family, NO source change, counts unchanged**): the hand-patch of

@@ -1019,6 +1019,9 @@ typedef struct {
   int uses_times_any;   /* `times` with a block on a poly/union receiver went
                            through sp_times_any (Integer arm, else
                            NoMethodError). */
+  int uses_each_pair;   /* `each_pair` with a block on a receiver whose class
+                           is not statically known went through sp_each_pair
+                           (Hash pair arm, receiver's own method otherwise). */
   int uses_mul_any;     /* `*` on a poly/union receiver went through
                            sp_mul_any (numeric product, String repeat,
                            NoMethodError for a nil/other receiver). */
@@ -30191,6 +30194,26 @@ static int cr_block_is_plain_pair(CrGen *g, int block) {
   return reqn == 2 && optn == 0 && postn == 0 && rest < 0;
 }
 
+/* True when `each_pair` with a plain pair block needs the RUN-TIME pair
+   dispatch: the receiver's EMITTED type is not concrete (an unannotated
+   parameter instantiated per call site, a poly value), so no single spelling
+   resolves the union -- Crystal's Hash spells the pair iterator `each`, while
+   a Struct or a user class spells it `each_pair`. A hash-typed receiver takes
+   the direct rewrite, and a receiver with a concrete emitted type already
+   names its own method. */
+static int cr_each_pair_dispatch(CrGen *g, int recv, const char *name,
+                                 int block, int argc) {
+  if (recv < 0 || block < 0 || argc != 0 || !name ||
+      !sp_streq(name, "each_pair")) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (ty_is_hash(rt) || !cr_block_is_plain_pair(g, block)) return 0;
+  Buf pb;
+  memset(&pb, 0, sizeof pb);
+  int conc = cr_map_type(g, rt, &pb);
+  free(pb.p);
+  return !conc;
+}
+
 /* True when a block takes exactly one required parameter and no optional,
    rest or keyword parameters: the shape that wants Ruby's whole zip pair (a
    block with two or more parameters asks Crystal's auto-splat instead, and a
@@ -34763,7 +34786,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      helper yields Int64 (Ruby's index is an Integer). */
   if (recv >= 0 && block >= 0 && argc == 0 && sp_streq(name, "times") &&
       (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
-      !cr_user_method_ok(g, name, srt, 0)) {
+      !cr_user_method_ok(g, name, srt, 0) &&
+      /* `x&.times` skips a nil receiver in Ruby; the dispatch's generic arm
+         would raise on it, and the safe-nav path's own `try` already skips. */
+      !nt_safe_nav(g->nt, id)) {
     g->uses_times_any = 1;
     g->uses_no_method_error = 1;
     buf_puts(b, "sp_times_any(");
@@ -39640,6 +39666,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     }
     cr_emit_block(b, g, block, 0, recv, "each_pair");
     if (selfret) buf_puts(b, " }");
+    return 1;
+  }
+
+  /* The same call on a receiver whose EMITTED type is not concrete (see
+     cr_each_pair_dispatch): the helper picks the Hash at run time and
+     otherwise calls the receiver's own method, and answers the receiver as
+     Ruby's each_pair does, so no `tap` is needed. */
+  if (cr_each_pair_dispatch(g, recv, name, block, argc) &&
+      /* `x&.each_pair` skips a nil receiver in Ruby; the safe-nav path's own
+         `try` carries the dispatch inside it. */
+      !nt_safe_nav(g->nt, id)) {
+    g->uses_each_pair = 1;
+    buf_puts(b, "sp_each_pair(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    cr_emit_block(b, g, block, 0, recv, "each_pair");
     return 1;
   }
 
@@ -48066,10 +48108,18 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       int selfenum = block < 0 && argc == 0 &&
                      (sp_streq(name, "select") || sp_streq(name, "reject") ||
                       sp_streq(name, "find_all") || sp_streq(name, "filter_map"));
+      /* `x&.each_pair { |k, v| }` over a receiver whose class is not
+         statically known: the pair dispatch goes inside the `try`, where a nil
+         receiver never reaches it, and the helper answers the receiver, so the
+         `tap` the self-returning iterators need is not needed here. */
+      int eppair = cr_each_pair_dispatch(g, recv, name, block, argc);
       char srtmp[48];
       srtmp[0] = '\0';
       buf_printf(b, ".try { |%s| ", tmp);
-      if (selfret) {
+      if (eppair) {
+        g->uses_each_pair = 1;
+        buf_printf(b, "sp_each_pair(%s)", tmp);
+      } else if (selfret) {
         snprintf(srtmp, sizeof srtmp, "__cr_sr%d", g->tmp_seq++);
         buf_printf(b, "%s.tap { |%s| ", tmp, srtmp);
         buf_printf(b, "%s.%s(", srtmp, mname);
@@ -48079,7 +48129,7 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       } else {
         buf_printf(b, "%s.%s(", tmp, mname);
       }
-      if (!selfenum) {
+      if (!selfenum && !eppair) {
         int sav2 = g->nil_ok;
         int savcr = g->ctx.class_render;
         if (sp_streq(name, "p") || sp_streq(name, "puts") || sp_streq(name, "print") ||
@@ -48100,7 +48150,7 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
          after the closing brace gave `try { |t| t.m() } do ... end`, which is a
          parse error (`expecting identifier 'end', not 'do'`). */
       if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
-      if (selfret) buf_puts(b, " }");
+      if (selfret && !eppair) buf_puts(b, " }");
       buf_puts(b, " }");
       return;
     }
@@ -58571,6 +58621,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_times_any(n, &)\n"
     "  raise NoMethodError.new(\"undefined method 'times' for #{sp_nmethod_recv_name(n)}\")\n"
+    "end\n\n");
+
+  /* `each_pair` with a block on a receiver whose class is not statically
+     known: Crystal's Hash pair iterator is `each`, a Struct's or a user
+     class's own method is `each_pair`. The Hash arm is chosen for a Hash and
+     the generic arm calls the receiver's own method; both answer the receiver,
+     as Ruby's each_pair does. Appended only when used. */
+  if (g.uses_each_pair) buf_puts(&b,
+    "def sp_each_pair(h : Hash(K, V)) forall K, V\n"
+    "  h.each { |k, v| yield k, v }\n"
+    "  h\n"
+    "end\n"
+    "def sp_each_pair(x)\n"
+    "  x.each_pair { |k, v| yield k, v }\n"
+    "  x\n"
     "end\n\n");
 
   /* Ruby's Integer#<< / #>> take a Float count through to_int (truncated), and

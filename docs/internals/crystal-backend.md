@@ -30469,3 +30469,111 @@ and why a hand-patch cannot test a gated helper (`sp_cmp_any` calls the per-clas
 `sp_cmp_user` overloads only the program itself emits):
 `experiments/2026-11-25-nilable-reader-operand.md`. HEAD expects **2,289 PASS /
 DIFF 33 / EXITDIFF 2 / BUILDFAIL 99 / REFUSED 6,736**.
+
+### Phase n108 (iteration 80, 2026-11-25): `each_pair` on a non-static receiver, and `&.` keeps its nil skip (+1 PASS, 0 regressions)
+
+Two things had to be true for `test_safe_nav_iter_stmt` to build, and the first
+one was a latent bug rather than a missing translation:
+
+```ruby
+def h(x) = x&.each_pair { |k, v| print k, v }   # x is a Hash at one site, nil at another
+h(nil); h({k: 1})
+x = [nil, 2][0]
+x&.times { print _1 }
+```
+
+`x&.times` on a poly value went through the phase-n635 `sp_times_any` dispatch,
+which is emitted for the CALL — outside the `try` the safe-navigation path builds.
+The dispatch's generic arm then raises `undefined method 'times' for nil` where
+Ruby's `&.` skips the body entirely. The arm is now gated `!nt_safe_nav`, so a
+safe-navigated `times` keeps `x.try { |t| t.times { } }`. No corpus program reached
+it (the baselined users all go through the `try` form already), so the fix is a
+correctness guard, not a gain.
+
+The second seam is a name no single spelling resolves: Crystal calls Hash's pair
+iterator `each`, while a Struct's or a user class's own method is `each_pair`. For
+a receiver whose EMITTED type is not concrete — an unannotated parameter that
+Crystal instantiates per call site — `cr_mangle_method_name` refuses the rename,
+but the safe-nav path had already committed to `.each_pair`. `cr_each_pair_dispatch`
+(name, plain two-parameter block, non-hash static type, `cr_map_type` answering
+"not concrete") now routes the call through a gated helper:
+
+```crystal
+def sp_each_pair(h : Hash(K, V)) forall K, V
+  h.each { |k, v| yield k, v }
+  h                                             # Ruby's each_pair answers the receiver
+end
+def sp_each_pair(x)
+  x.each_pair { |k, v| yield k, v }             # a Struct's or a user class's own
+  x
+end
+```
+
+Under `&.` the helper is emitted INSIDE the `try`, where a nil receiver never
+reaches it, and because it answers the receiver itself the `tap` the
+self-returning iterators need is skipped.
+
+**+1 PASS** (`test_safe_nav_iter_stmt` BUILDFAIL→PASS, byte-identical to CRuby),
+manifest delta exactly that one program, **0 PASS regressions** over the nine
+programs that mention `each_pair`, **0 new DIFF, 0 new EXITDIFF**; gate green
+(refusal gate, manifest 2,423 emitted / 9,159, inventory 33 rows, difference ledger
+agree=132 refuse=17 diverge=0).
+
+The turn began by disproving both items the driver's handoff named: `default` with
+a key argument (n105) and the hash default read (n104) are already landed, and
+re-emitting `test_hash_default_proc_key` plus the survey's largest BUILDFAIL cluster
+(`Int64#>` against a union) at HEAD shows four stale cached verdicts. A run's
+status column is a pointer to work, not the work itself. See
+`experiments/2026-11-25-each-pair-poly-and-safe-nav.md`. HEAD expects **2,290 PASS /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,736**.
+
+### Phase n108 (iteration 80, 2026-11-25): `each_pair` on a non-static receiver, and `&.` keeps its nil skip (+1 PASS, 0 regressions)
+
+Crystal spells Hash's pair iterator `each`; a Struct's or a user class's own method
+is `each_pair`. For a receiver whose EMITTED type is concrete, `cr_mangle_method_name`
+picks one name. For a receiver Crystal instantiates per call site — an unannotated
+parameter — no single spelling works, and the safe-navigation path had already
+committed to `.each_pair`:
+
+```ruby
+def h(x) = x&.each_pair { |k, v| print k, v }   # Hash at one site, nil at another
+h(nil); h({k: 1})
+```
+
+    x.try { |t| t.tap { |s| s.each_pair() do |k, v| ... } }   # undefined method 'each_pair' for Hash(Symbol, Int64)
+
+`cr_each_pair_dispatch` (the name, a plain two-required-parameter block, a non-hash
+static type, and `cr_map_type` answering "not concrete") now routes the call through a
+gated helper that decides at run time. It answers the RECEIVER, as Ruby's `each_pair`
+does, so the `tap` the self-returning iterators need is skipped; under `&.` the call
+goes INSIDE the `try`, where a nil receiver never reaches it.
+
+```crystal
+def sp_each_pair(h : Hash(K, V)) forall K, V
+  h.each { |k, v| yield k, v }
+  h
+end
+def sp_each_pair(x)
+  x.each_pair { |k, v| yield k, v }   # a Struct's or a user class's own method
+  x
+end
+```
+
+The program's second seam was a latent BUG rather than a missing translation: the
+phase-n635 poly `times` dispatch was claimed for `x&.times` and emitted OUTSIDE the
+`try`, so its generic arm raised `undefined method 'times' for nil` where Ruby's `&.`
+skips the body. The arm is gated `!nt_safe_nav` now; no corpus program had reached it,
+because every baselined user already goes through the `try` form.
+
+**+1 PASS** (`test_safe_nav_iter_stmt` BUILDFAIL→PASS, byte-identical to CRuby),
+manifest delta exactly that one program, **0 PASS regressions** over the nine programs
+that mention `each_pair`, **0 new DIFF, 0 new EXITDIFF**; gate green (refusal gate,
+manifest 2,423 emitted / 9,159, inventory 33 rows, difference ledger agree=132
+refuse=17 diverge=0).
+
+The turn opened by DISPROVING the work it was handed: both named items (the default
+read of n104 and `hash.default(key)` of n105) are already landed, and re-emitting and
+building at HEAD showed the run's BUILDFAIL rows for them — and three of the survey's
+largest cluster — are stale cached verdicts. A run's status column points at work; it
+is not the work. See `experiments/2026-11-25-each-pair-poly-and-safe-nav.md`. HEAD
+expects **2,290 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,736**.
