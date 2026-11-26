@@ -81,6 +81,15 @@ catch-all OVERLOAD whose body touches a member the union lacks will not compile.
 values, the emitted-union MEMBER LIST, the nil-extension element model, the masgn
 index-store lowering, boxed containers) — see `.agent-loop/BLOCKERS.md`.
 
+**Gate launch, corrected the hard way:** `scripts/crystal_agent_gate.sh` takes
+ONLY `--fast` -- a `--jobs N` argument makes it print usage and exit 0-ish, so the
+"gate" you thought was running never ran; and the shell tool's own session output
+file under `/tmp/opencode` can hold a PREVIOUS session's lines, which read as
+fresh progress. Launch it as `setsid nohup bash scripts/crystal_agent_gate.sh >
+/tmp/gate.log 2>&1 &` and watch that log's own `ok:` lines (and `GATE: green`),
+never `pgrep -f crystal_agent_gate` (it matches the driver's own command line).
+
+
 **Environment note (cost one restart):** a gate launched as a shell-tool
 background job whose log lived under `/tmp/opencode` had its log and output file
 deleted mid-run; `setsid nohup … > /tmp/<name>.log 2>&1 &` (top-level `/tmp`)
