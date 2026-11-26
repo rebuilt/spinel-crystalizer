@@ -2,41 +2,55 @@
 
 claim: pass=2285 diff=33 exitdiff=2 buildfail=103 refused=6736 measured=20261125-153319
 
-## NEXT (iteration 83) — Item A: the two `Pointer#copy_from` programs
+## NEXT (iteration 84) — Item A: the `<=>` lowering with a union operand
 
-Iteration 82 (phase n110) landed the mixed-literal HASH element cast: `hs =
-[{...}, {1=>2}]; h = hs[2]` gave `h` Crystal's union of ALL five hash types, so
-`h.keys` was a union of arrays and `sp_store_any` had no overload for a String
-beside `Array(Int64)`. The read now casts to the literal's own
-`Hash(<key union>, <value union>)` when the array local never escapes to another
-name (`cr_local_never_escapes`), and every downstream line types itself:
-**+1 PASS**, manifest delta exactly 5 programs (the target PASS byte-identical,
-two baselined PASSes held, two BUILDFAILs held at their own next seams), gate
-green. `experiments/2026-11-25-hash-literal-element-cast.md`.
+Iteration 83 (phase n111) was one word: `dup` joins `cr_recv_is_fresh_array`'s
+list of calls whose array VALUE nothing else holds, so a foreign element pushed
+onto `x.split.dup` is copied into the boxed carrier (`sp_concat_boxed`) instead
+of widening a typed `Array(T)` in place — Crystal dies inside its own
+`Array#concat` body's `copy_from`. `clone` deliberately stays out (Ruby copies
+the frozen bit through it, so boxing the copy could drop a `FrozenError`).
+**+1 PASS** (`test_array_fresh_frozen_push` BUILDFAIL→PASS, byte-identical over
+all fourteen lines), manifest delta exactly that one program, 0 exposures, 0 new
+DIFF, gate green (agree=132 refuse=17 diverge=0). The handoff's OTHER
+`Pointer#copy_from` program, `test_array_concat_boxed_into_nilable_number`, is
+the parked callee-parameter widening: its error is inside the SHARED body
+`def feed(into : Array(Int64), bytes)` against the site `feed(a, [3_i64, nil])`,
+so the parameter annotation, the caller's `a = [1, 2]` slot and the argument have
+to move to the boxed carrier together. `experiments/2026-11-25-dup-is-a-fresh-array.md`.
 
 **Read this before picking work: the adopted run's BUILDFAIL rows are partly
-STALE.** Several programs the ledger still calls BUILDFAIL build at HEAD, and the
-driver's newest run (`20261125-153319`) is now seven emitter commits and about two
-days behind the tree. So before spending a turn:
+STALE.** Several programs the ledger still calls BUILDFAIL build at HEAD. Before
+spending a turn:
 `bin/spinel --target crystal test/<x>.rb -S > /tmp/x.cr && crystal build -o /tmp/x.bin /tmp/x.cr`.
 A BUILDFAIL that builds at HEAD is a cached verdict, not work.
 
-**Item A: the two `Pointer#copy_from` programs** —
-`test_array_concat_boxed_into_nilable_number` and `test_array_fresh_frozen_push`
-(`expected argument #1 to 'Pointer(String)#copy_from' to be Pointer(NoReturn) or
-Pointer(String)`; the source's element type is inferred from a `to_unsafe` on an
-empty or nil-typed buffer). Hand-patch the emitted files FIRST: spell BOTH
-pointers through ONE element type. A member that only reaches another error is a
-neutral step, and neither program has been re-verified at HEAD yet — confirm it is
-still a build error before editing anything.
+**Item A: the emitted spaceship body compared against a UNION operand.** The
+largest cluster of the newest run's BUILDFAIL survey (4 programs) is
+`expected argument #1 to 'Int64#>' to be Int64 or Number, not (Int64 | String)`
+(`(Int64 | Nil)` in one), every one of them from the emitted
+`<=>` body `self > other ? 1 : (self < other ? -1 : 0)` where `self` is Int64
+and `other` is the union a call site brings: `test_hash_sort_by_key_rooted`,
+`test_issue_2876`, `test_multi_assign_ivar_type`, plus the parked
+`test_step_boxed_nil_limit_endless`. Iteration 922's `sp_rel_any`/`sp_cmp_any`
+already carry Ruby's answers (and Ruby's `comparison of X with Y failed`) for an
+EXPLICIT relational call on a poly/union value; this lowering emits the raw
+Crystal operators instead. Hand-patch ONE emitted file first and read the
+program's own expected answer before choosing the spelling — route the body's
+two compares through the existing helper, or answer Ruby's `nil` where the
+operand is not comparable. A BUILDFAIL exposure is acceptable, a DIFF is not.
 
 **Item B, if A stalls: re-survey the BUILDFAIL frontier at HEAD.**
 `bash scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261125-153319`
-names the clusters, but every candidate must be re-emitted and built at HEAD (see
-above) before it becomes work; the last three surveys each contained several
+names the clusters (the next is the 2-program `Hash(…)#[]=` "to be String, not
+SpStr" one, already in Item C), but every candidate must be re-emitted and built
+at HEAD before it becomes work; the last four surveys each contained several
 already-fixed programs. A rung that moves a whole error family beats a singleton.
 
 **Item C (parked, each with its unblock named):**
+- the callee-parameter widening — `test_array_concat_boxed_into_nilable_number`
+  (above): one emitted body, several call sites whose element kinds disagree;
+  the same wall iteration 537 (hash), 537's array twin at 557, 607 and 884 hit.
 - `test_step_boxed_nil_limit_endless` — Ruby reads a nil step LIMIT as ENDLESS
   (probed on 4.0.9) and `sp_each_slice_enum` `.to_a`s its receiver, so landing only
   the direction test turns a BUILDFAIL into a corpus TIMEOUT. Needs a lazy
@@ -66,22 +80,34 @@ already-fixed programs. A rung that moves a whole error family beats a singleton
   widening the carrier WITHOUT that read is a DIFF. Carrier kinds:
   `experiments/2026-11-25-spstr-into-string-slot.md`.
 
-**No new exposure from n110:** the manifest delta was five programs — the target
-BUILDFAIL→PASS, `test_nil_hash_param_boxed_as_nil` and
-`test_poly_struct_long_class_name_aset` held PASS, and
-`test_method_object_poly_builtin_receiver` (`undefined method 'method' for
-Array(Int64)`) and `test_object_array_walk_param` (`undefined method '[]?' for H`)
-were already BUILDFAIL and stayed so. Six adopted-run REFUSED→BUILDFAIL exposures
-remain, each at its own next seam: `test_hash_default_block_string_mutated`,
+**No new exposure from n111:** the manifest delta was exactly one program, and it
+went PASS. Six adopted-run REFUSED→BUILDFAIL exposures remain, each at its own
+next seam: `test_hash_default_block_string_mutated`,
 `test_index_opw_local_hash_recv_root`, `test_string_conformance_wave2`,
 `test_builtin_class_const_call_skips_class_method` (`undefined method 'sqrt' for
 Int.class`), `test_cls_fact_hash_new_default`, `test_toplevel_self_main`.
 
 **No inventory rows owed:** 33 rows, 0 fixable, 27 structural, 6 environmental;
-`crystal_diff_inventory.sh` clean. The next adoption should read **2,292 PASS /
-DIFF 33 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,736**. The claim line is seven
-emitter commits old, so the driver's next run adopts; the newest run is also past
-~112h, so a FULL run is due soon (the 168h backstop).
+`crystal_diff_inventory.sh` clean. The next adoption should read **2,293 PASS /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED 6,736**. The claim line is seven
+emitter commits old (limit 10) and the newest run 5h (limit 24h), so the driver's
+next run adopts; the newest FULL run is 113h old, so the 168h backstop is due
+within two days.
+
+Last updated: 2026-11-25 (**iteration 83 — phase n111, `x.dup` joins the
+fresh-array receivers: +1 PASS, 0 exposures, 0 regressions; gate green
+agree=132 refuse=17 diverge=0, manifest 2,423 emitted / 9,159, inventory clean at
+33 rows**). `test_array_fresh_frozen_push` BUILDFAIL→PASS byte-identical to CRuby:
+`cr_recv_is_fresh_array` lists the calls whose array VALUE nothing else holds so a
+foreign element is copied into the boxed carrier, and `dup` — Ruby's own
+"answer a copy" — was missing, so `p "a b".split.dup.concat([1, :x])` emitted the
+native `concat` and died in Crystal's `copy_from`. Both `Pointer#copy_from`
+programs were re-verified at HEAD first (standing rule: an adopted BUILDFAIL row
+can be a stale verdict); the other one is the parked callee-parameter widening,
+measured this turn and NOT touched. `clone` stays out of the list on the
+frozen-bit argument, and a program's own `dup` is still answered by the
+`cr_any_method_named` branch ahead of it. Details:
+`experiments/2026-11-25-dup-is-a-fresh-array.md`, phase n111.
 
 Last updated: 2026-11-25 (**iteration 82 — phase n110, a mixed array literal read
 through a local casts its HASH element to the literal's own type: +1 PASS, 0

@@ -25616,10 +25616,13 @@ static int cr_recv_is_fresh_array(CrGen *g, int recv) {
   if (cr_any_method_named(g, nm))
     return cr_call_literal_array(g, recv) >= 0 ||
            cr_call_body_literal_array(g, recv) >= 0;
+  /* `dup` answers a copy nothing else holds, so the same widening applies to it.
+     `clone` stays out: Ruby copies the frozen bit through `clone`, and boxing
+     the copy could drop a FrozenError no other site sees. */
   static const char *const fresh[] = {
     "split", "chars", "lines", "scan", "map", "collect", "select", "filter",
     "reject", "sort", "sort_by", "uniq", "compact", "flatten", "to_a",
-    "entries", "bytes", "values", "keys", NULL };
+    "entries", "bytes", "values", "keys", "dup", NULL };
   for (int i = 0; fresh[i]; i++) if (sp_streq(nm, fresh[i])) return 1;
   return 0;
 }

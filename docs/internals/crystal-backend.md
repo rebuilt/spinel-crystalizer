@@ -30663,3 +30663,35 @@ EXITDIFF**; gate green (refusal gate, manifest 2,423 emitted / 9,159, inventory
 33 rows, difference ledger agree=132 refuse=17 diverge=0). See
 `experiments/2026-11-25-hash-literal-element-cast.md`. HEAD expects
 **2,292 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,736**.
+
+### Phase n111 (iteration 83, 2026-11-25): `x.dup` is a fresh array too
+
+Two BUILDFAILs shared one first error, inside Crystal's own `Array#concat`
+body: `(@buffer + index).copy_from(other.to_unsafe, other.size)` refuses a
+`Pointer(Int64 | Nil)` source. Hand-patching both emitted files split them into
+one parked rung and one line. `test_array_concat_boxed_into_nilable_number` is
+the callee-parameter widening the loop has parked since iteration 537 — its
+error is inside the shared body `def feed(into : Array(Int64), bytes)` against
+the site `feed(a, [3_i64, nil])`, so the parameter annotation, the caller's
+`a = [1, 2]` slot and the argument have to move to the boxed carrier together.
+`test_array_fresh_frozen_push` was one name.
+
+`cr_recv_is_fresh_array` lists the calls whose array VALUE nothing else holds
+(`split`, `map`, `to_a`, `values`, …) so a foreign element pushed onto one is
+copied into the boxed carrier (`sp_concat_boxed`) instead of widening a typed
+`Array(T)` in place. Ruby's `Array#dup` answers exactly such a copy, and `dup`
+was missing from the list: `p "a b".split.dup.concat([1, :x])` emitted the
+native `concat` and died in `copy_from`. One word joins the list. `clone`
+deliberately does not: Ruby copies the frozen bit through `clone`, so boxing
+the copy could drop a `FrozenError` no other site sees. The same predicate feeds
+`cr_self_hold_value_ok`, which makes a local bound to `x.dup` self-holding —
+also right, since the copy is unheld by construction.
+
+Manifest delta exactly 1 program: the target BUILDFAIL→**PASS**, byte-identical
+to CRuby over all fourteen lines (its frozen `concat`/`<<` arms, the
+`splat`-expanded form, and the non-frozen foreign-kind stores all already
+routed correctly) — **0 PASS regressions, 0 new DIFF, 0 new EXITDIFF, 0 new
+exposures**; gate green (refusal gate, manifest 2,423 emitted / 9,159, inventory
+33 rows, difference ledger agree=132 refuse=17 diverge=0). See
+`experiments/2026-11-25-dup-is-a-fresh-array.md`. HEAD expects
+**2,293 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED 6,736**.
