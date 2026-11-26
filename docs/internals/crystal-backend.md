@@ -31231,3 +31231,63 @@ manifest 2,423 emitted / 9,159, inventory 33 rows, difference ledger
 agree=132 refuse=17 diverge=0. See
 `experiments/2026-11-26-string-conformance-wave2.md`. HEAD expects
 **2,302 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 86 / REFUSED 6,736**.
+
+### Phase n122 (iteration 95, 2026-11-26): `combination`/`permutation`/`repeated_*` with a block answer the RECEIVER (0 PASS, 0 regressions, 1 BUILDFAIL→DIFF)
+
+`Array#combination`, `#permutation`, `#repeated_combination` and
+`#repeated_permutation` **answer the receiver when given a block** — the same
+self-returning-iterator rule phases 483 and 121 model for `each`, `each_slice`
+and `split`. The emitter routed the block form to Crystal's `combinations(n).each
+{ }` and an `Iterator#each` answers `Nil`, so a value use of the call — a method
+tail, a `p` argument — printed `nil` where CRuby prints the array. The probe
+`p a.combination(2) { |x| x }; p a.permutation(1) { |x| x }; p
+a.repeated_combination(1) { |x| x }` printed `nil` three times; the blockless
+`…combinations(2).each { }` chain the analyzer builds beside it already answered
+the array, which is why the gap was invisible in the materialize arms.
+
+The wrap is the phase-483 shape at the call site, beside the `repeated_permutation`
+Array arm that already used it: bind the receiver into a `__crcbN` temp, run the
+`each` over it, answer the temp. Three gates, each measured:
+
+* `block >= 0 && g->cur_ctx.value` — the statement form keeps the plain
+  spelling (Crystal's `each` answer is discarded there anyway);
+* `ty_is_array(comp_ntype(g, recv))` — a **definite** array receiver only. The
+  first version omitted this and fired on `b = [[3, 1, 2], 1][0]` in
+  `test/combination_each_spread_value`, whose analyzer type is
+  `(Array(Int64) | Int64)`: the wrap cannot make `.combinations` resolve on that
+  union, so it only renamed the build error. With the type test the union site
+  keeps today's spelling and refuses at its real seam;
+* no `break` in the block (phase 121's rule — Ruby answers the break value).
+
+The manifest delta is exactly the two programs that put one of these calls in
+VALUE position: `test_tail_iter_receiver_more` **BUILDFAIL→DIFF** and
+`test_combination_each_spread_value` **BUILDFAIL→BUILDFAIL**. Neither reaches
+PASS, and both stop at a seam this phase does not own: the first's last line is
+`c[c.size + 1] = 9` through a method-tail receiver — the parked nil-extension
+gap store (it now prints `[3, 1, 2]` where CRuby prints `[3, 1, 2, nil, 9]`, a
+DIFF row owed at the next adoption) — and the second's remaining build errors are
+the union receiver above plus the nine block-parameter spread shapes
+(`|x, y|`, `|x, *r|`, `|*r, y|`, `|x, y = 9|`, `|x, y, z|`) the program mixes in,
+so it is the parked union-member rung. **No corpus PASS is credited**: the rung
+closes a latent divergence (any value-position block form answered `nil`) whose
+corpus members are all one parked seam away, exactly the shape of phases 734
+and 742. Measured over the 30 programs naming these four methods: 9 PASS /
+1 DIFF / 1 BUILDFAIL / 19 REFUSED, **0 PASS regressions**; gate green — refusal
+gate, manifest 2,423 emitted / 9,159, inventory 33 rows, ledger agree=132
+refuse=17 diverge=0.
+
+Three BUILDFAIL singletons were ruled out by hand-patch before choosing this
+item, so the next turn does not re-cost them: `test_struct_class_aref_arity_guard_scope`
+needs Struct `[]`-with-no-`new` plus a zero-argument `String#[]` `ArgumentError`
+plus the `sp_poly_hash_index` String-key overload (three independent seams);
+`test_harness_batch_2453_2456` needs a Float-answering `Time - (String | Time)`
+helper **and** a `(Time | Float64)` arm in `sp_to_i_any`, because Crystal's
+`Time - Time` already yields a `Time::Span` the generic overload does not read;
+and `test_poly_operator_param_held_classes` is a three-form union-operator program
+(`1 + q`, `q + 1`, and a `Money | String` `==`), not a coercion arm. See
+`experiments/2026-11-26-combinator-block-self-return.md`. Measured live at HEAD
+(the 92 BUILDFAIL rows re-screened: 86 BUILDFAIL / 6 PASS before this phase), HEAD
+reads **2,302 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 85 / REFUSED 6,736**, while
+the COMMITTED baseline still reads **2,296 / DIFF 33 / BUILDFAIL 92** — so the
+next run carries this phase's and phases n115–n121's steps, and
+`test_tail_iter_receiver_more`'s inventory row is owed there.

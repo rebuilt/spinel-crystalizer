@@ -42313,7 +42313,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
          comp_ntype(g->c, recv) == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
         !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
         !cr_any_method_named(g, name)) {
-      cr_emit_recv(g, recv, b);
+      /* Ruby's BLOCK form answers the RECEIVER while Crystal's `each` answers
+         nil, so a value use binds the receiver once and answers it after the
+         iteration -- the same wrap the `repeated_permutation` Array arm uses.
+         A block that can `break` keeps the plain spelling: Ruby answers the
+         break value out of the call there (n121's rule). */
+      int combw = block >= 0 && g->cur_ctx.value &&
+                  ty_is_array(comp_ntype(g->c, recv)) &&
+                  !cr_node_has_kind(g->nt, block, NK_BreakNode, 0);
+      char combt[48];
+      if (combw) {
+        snprintf(combt, sizeof combt, "__crcb%d", g->tmp_seq++);
+        buf_printf(b, "(%s = ", combt);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, "; %s", combt);
+      } else {
+        cr_emit_recv(g, recv, b);
+      }
       if (comb0) {
         buf_puts(b, ".permutations");
       } else {
@@ -42331,6 +42347,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       if (block >= 0) {
         buf_puts(b, ".each");
         cr_emit_block(b, g, block, 0, recv, name);
+        if (combw) buf_printf(b, "; %s)", combt);
       }
       return 1;
     }

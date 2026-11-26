@@ -4,43 +4,42 @@ claim: pass=2296 diff=33 exitdiff=2 buildfail=92 refused=6736 measured=20261125-
 
 ## NEXT
 
-Status: iteration 94 landed **phase n121** — `String#split` with a block answers
-the RECEIVER, and `SpStr`'s range store reads nil bounds as open. Two unrelated
-gaps in one program (`test/string_conformance_wave2`), both hand-verified before
-landing: (1) `SpStr#[]=(r : Range, v)` cast BOTH bounds `r.begin.as(Int)` /
-`r.end.as(Int)` unconditionally, so `y[2..] = "LLO!"` — Ruby's open-ended store,
-the program's whole second surface — died with `can't cast Nil to Int`; nil now
-means the edge (`0` / `s.size`), the read side's rule. (2) Ruby's block form
-`str.split(pat) { }` iterates and **answers the receiver**, while the emitter
-spelled `sp_ruby_split(…).each { }` and Crystal's `each` answers `Nil`, so the
-last two lines printed `nil`. The call site now binds the subject once into a
-`__spsbN` temp and answers that temp after the loop; a block that can `break`
-keeps the old spelling because Ruby answers the BREAK value there. +1 PASS
-(BUILDFAIL→PASS, byte-identical), and because piece 1 is in the unconditional
-`CR_RUNTIME` prelude the manifest moved **all 2,423 emitted hashes** with the
-emitted/refused NAME SET unchanged (9,159 / 2,423 / 6,736) — so **the driver's
-next run re-measures every emitted program** (even a delta run: its cache key
-carries the emitted `.cr`) and the baseline must be re-baselined from it.
-Measured over the 421 programs mentioning `.split`, a `..` range or
-`SpStr`/scan/grapheme: 112 PASS / 6 BUILDFAIL / 303 REFUSED, **0 PASS
-regressions**; the run's only other move (`test_rescue_modifier_empty_container`
-BUILDFAIL→PASS) was already PASS in this turn's re-screen, so it is not
-credited. Gate green (refusal gate, manifest, inventory 33 rows, ledger
-agree=132 refuse=17 diverge=0). **HEAD expects 2,302 PASS / DIFF 33 / EXITDIFF
-2 / BUILDFAIL 86 / REFUSED 6,736** (the committed baseline is still
-`20261125-221854` at 2,296; n115–n121 are +7 emitter commits of drift). The
-FULL backstop is at ~166h of the 168h limit at this commit (last full
-`20261121-030624`, due ~2026-11-28) — the driver will force one, and it must be
-re-baselined from.
+Status: iteration 95 landed **phase n122** — `Array#combination`, `#permutation`,
+`#repeated_combination` and `#repeated_permutation` **answer their receiver when
+given a block** (phases 483/121's rule, which the emitter only applied to `each`,
+`each_slice` and `split`): the block form routed to Crystal's `….combinations(n).each
+{ }`, and `Iterator#each` answers `Nil`, so any VALUE use printed `nil` where CRuby
+prints the array. The call site now binds the receiver into a `__crcbN` temp and
+answers it after the loop, gated on a **definite** array receiver
+(`ty_is_array(comp_ntype(...))` — the first version fired on the
+`(Array(Int64) | Int64)` element read in `test/combination_each_spread_value` and
+only renamed its build error) and on a block that cannot `break`. **0 PASS, 0 PASS
+regressions**: the manifest delta is exactly the 2 programs that put such a call
+in value position, and both stop at a seam n122 does not own —
+`test_tail_iter_receiver_more` **BUILDFAIL→DIFF** (its last line is the parked
+nil-extension gap store) and `test_combination_each_spread_value` BUILDFAIL→BUILDFAIL
+(union receiver + the nine `|x, y|` / `|x, *r|` / `|*r, y|` spread shapes). Its
+inventory row is **OWED at the next adoption** (the committed baseline still calls
+that program BUILDFAIL, so the inventory is clean at 33 rows today). Gate green
+(refusal gate, manifest 2,423 emitted / 9,159, inventory 33 rows, ledger agree=132
+refuse=17 diverge=0). Measured live at HEAD: **2,302 PASS / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 85 / REFUSED 6,736** (committed baseline still `20261125-221854` at
+2,296 / 33 / 92; n115–n122 are +8 emitter commits of drift, limit 10 — **the next
+turn should expect the driver's run and be ready to adopt**). n121's prelude edit
+still re-hashes every emitted program, so the next run — delta or full — measures
+all 2,423 and must be re-baselined from. The FULL backstop is due ~2026-11-28
+(last full `20261121-030624`; `crystal_status.sh --check` reported 122h/168h at
+this commit) — the driver will force one, and it must be re-baselined from.
 
 **Standing rule, re-confirmed ten times: re-emit and `crystal build` a BUILDFAIL
 row at HEAD before treating it as work.** The adopted run's verdict is a cache
-entry, not a measurement of the current tree. This iteration rebuilt ALL 92
-rows: **87 live build errors and 5 rows PASS again** (`test_rescue_modifier_
-empty_container` among them). n121 closed one, so **86** live errors remain and
-the largest first-error cluster is still ONE 2-program pair (`Hash(…)#[]=` value
-kind — the parked mutable-String-identity family) with the rest singletons. A
-turn should budget for FINDING a live error, not for fixing a cluster. The cheap
+entry, not a measurement of the current tree. Iteration 95 rebuilt ALL 92 rows
+again: **86 live build errors and 6 rows PASS again** (the +6 is exactly phases
+n115–n121). n122 moved one of the 86 to DIFF (`test_tail_iter_receiver_more`), so
+**85** live errors remain and the largest first-error cluster is still ONE
+2-program pair (`Hash(…)#[]=` value kind — the parked mutable-String-identity
+family) with the rest singletons. A turn should budget for FINDING a live error,
+not for fixing a cluster. The cheap
 rebuild: `awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//; s/$/.rb/' > /tmp/subset.txt`
 then `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/screen 16` (~2 min)
 and `bash scripts/crystal_buildfail_survey.sh /tmp/screen`. **Type the list from
@@ -50,24 +49,28 @@ delta is the authoritative sibling measurement. (Note: two corpus names —
 `test_promote_bigint_operands_rooted`, `test_promote_range_sum_overflow` — have
 no baseline row at all; both REFUSED, ignore them in a comparison.)
 
-**Item A: the M3 frontier, 86 live singletons.** Take a SPELLING gap; a
+**Item A: the M3 frontier, 85 live singletons.** Take a SPELLING gap; a
 value-model gap is parked, not forced.
 1. **Re-screen before choosing** (the command above, ~2 min) and read the
    survey's biggest first-error cluster yourself — cluster keys like `#[]=` key
    kind and `Array(SpValue)` store are the parked model, so skim past them for a
    builtin method that simply does not exist in Crystal, a wrong arity, or a
    missing error. `grep -c` the build logs for `undefined constant` too: at
-   iteration 92 that named exactly one row and it is oracle drift.
-2. If the screen yields only value-model rows, the combinator block-form
-   self-return is a legitimate measured latent-divergence rung (like n120 and
-   n121, with a zero-or-small corpus move): probe
-   `def all = [3, 1, 2].repeated_combination(1) { |q| q }; p all` against CRuby,
-   land the wrap for the analyzer's `combinations/permutations/repeated_* .each`
-   lowering, and measure the `combination|permutation` subset for regressions
-   before landing. `repeated_permutation` ALREADY has the wrap
-   (src/codegen_crystal.c ~26995–27027), so the shape exists to copy — and
-   n121's `__spsbN` subject-binding in the `split` arm (~src/codegen_crystal.c
-   42962) is the same shape at a call site.
+   iteration 92 that named exactly one row and it is oracle drift. **Read the
+   whole program before sizing it: the survey's FIRST error understates badly.**
+   Iteration 95 hand-patched four rows the survey made look like one-liners and
+   each turned out to be three independent seams (see the Do-NOT-re-pick list).
+2. If the screen yields only value-model rows, land a **measured
+   latent-divergence rung** instead — the pattern n120/n121/n122 used (a probe
+   byte-identical to CRuby, a manifest delta you can name, a zero-or-small
+   corpus move, and the residual seam written down). The next one is already
+   measured (iteration 94, note (b)): **`sp_regex_split` and every union `split`
+   case arm DROP THE BLOCK ENTIRELY** — `str.split(/re/) { }` and
+   `v.split(pat) { }` on a union subject iterate and must answer the RECEIVER
+   (n121's `__spsbN` subject binding and n122's `combw` gate are the two shapes
+   to copy: `g->cur_ctx.value`, a definite receiver type, and a block that
+   cannot `break`). No corpus program reaches it today, so probe it by hand and
+   expect a zero-move step.
 
 Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
 782), `test_scan_subject_yield_in_block` and `test_scan_subject_coerce_in_block`
@@ -78,7 +81,21 @@ model), `test_float_range_index_boxed` (parked), `test_array_fill_*` (done),
 `test_poly_aset_bool_into_typed_int` / `test_regexp_hash_flags` /
 `test_issue_3187` (boxed-container / `SpValue::Raw` value model, measured at
 iteration 92), `test_string_range_overlap_bsearch` (needs TWO rungs: see (c)
-below), `test_string_conformance_wave2` (done at n121).
+below), `test_string_conformance_wave2` (done at n121), and the four iteration-95
+hand-patch measurements: `test_struct_class_aref_arity_guard_scope` (Struct
+`[]`-with-no-`new` + a zero-argument `String#[]` `ArgumentError` + the
+`sp_poly_hash_index` String-key overload — three seams),
+`test_harness_batch_2453_2456` (`Time - (String | Time)` needs a Float-answering
+union helper AND a `(Time | Float64)` arm in `sp_to_i_any`, because Crystal's own
+`Time - Time` answers a `Time::Span`: `undefined method 'to_i' for
+Time::Span`), `test_poly_operator_param_held_classes` (a three-form union-operator
+program: `1 + q`, `q + 1`, and a `Money | String` `==`),
+`test_combination_each_spread_value` (the union receiver plus nine block-parameter
+spread shapes — the parked union-member rung),
+`test_yield_receiver_builtin_array_hash_string_more_shared` (one call site per
+method: 15 builtin names on a `yield`-bound receiver) and
+`test_hash_chunk_pair_params` (ten block-parameter spread shapes over a poly
+Hash).
 
 **Item B, if A stalls:** the union-receiver builtin-method family — a failing
 emitted `.cr` whose error names `for (… | …)` on a builtin method has a known
@@ -96,8 +113,10 @@ OVERLOAD whose body touches a member the union lacks will not compile.
 `Array#flatten(depth)`, `test_srange_step_enum_roots`,
 `test_cls_fact_hash_new_default`, the `to be String, not SpStr` pair, iteration
 81's two-rung pair, `test_array_concat_boxed_into_nilable_number`
-(callee-parameter widening), `test_tail_iter_receiver_more` seam 2 (the gap store
-behind a method-return alias), and the long-standing value-model rungs (class
+(callee-parameter widening), `test_tail_iter_receiver_more` — **DIFF at HEAD since
+n122**, its one remaining line is the gap store behind a method-return alias (the
+nil-extension element model), and its DIFF inventory row is OWED at the next
+adoption — and the long-standing value-model rungs (class
 values, the emitted-union MEMBER LIST, the nil-extension element model, the masgn
 index-store lowering, boxed containers) — see `.agent-loop/BLOCKERS.md`.
 
@@ -118,6 +137,17 @@ index-store lowering, boxed containers) — see `.agent-loop/BLOCKERS.md`.
     (`__spsbN`), and a block that can `break` must be excluded: Ruby answers the
     break value, Crystal's `each` block `break` yields it from the call.
     `cr_node_has_kind(g->nt, block, NK_BreakNode, 0)` is the gate n121 used.
+(e) A value-position self-return wrap must ALSO test the receiver's STATIC type:
+    `cr_array_literal_length` reads through a mixed-literal element select, so it
+    is NOT a type proof — n122's first version accepted the
+    `(Array(Int64) | Int64)` receiver of `b = [[3, 1, 2], 1][0]` and only renamed
+    the error (`undefined method 'combinations' for Int64 (compile-time type is
+    (Array(Int64) | Int64))`). Use `ty_is_array(comp_ntype(g->c, recv))`.
+(f) The **manifest delta is the authoritative blast radius**: an arm change that
+    moves 2 hashes needs exactly those 2 programs re-measured (the corpus cache
+    keys on the emitted `.cr` plus its source). The 30-program family run n122
+    also did is confirmation, not evidence — and its one move
+    (`test_tail_iter_receiver_more`) was already visible in the 2-row delta.
 
 **Gate launch, corrected the hard way:** `scripts/crystal_agent_gate.sh` takes
 ONLY `--fast` -- a `--jobs N` argument makes it print usage and exit 0-ish, so the
@@ -147,10 +177,19 @@ verdict. Re-applying from the note at iteration 94 cost three tool calls.
 ## History (per-iteration log, newest first)
 
 
-Last updated: 2026-11-26 (**iteration 88 -- phase n115, an Integer bitwise
-operator reads a nil-answering operand through `sp_nil_arg`: +1 PASS, 0
-exposures, 0 regressions; gate green agree=132 refuse=17 diverge=0, manifest
-2,423 emitted / 9,159, inventory clean at 33 rows**).
+Last updated: 2026-11-26 (**iteration 95 -- phase n122, the combinatorial
+iterators answer their receiver in the block form: 0 PASS, 0 regressions, 1
+BUILDFAIL->DIFF; gate green agree=132 refuse=17 diverge=0, manifest 2,423
+emitted / 9,159, inventory clean at 33 rows with one row OWED at the next
+adoption**). The claim line still names the adopted delta `20261125-221854` at
+**PASS 2,296 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,736**; HEAD
+measures **PASS 2,302 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 85 / REFUSED 6,736**
+-- derived, not projected: the 92 baseline BUILDFAIL rows were rebuilt live at
+this HEAD (86 still fail, 6 are the n115-n121 gains) before n122 moved one of
+them to DIFF, and n122's own emission delta is exactly 2 programs. 8 emitter
+commits of drift since the measured run (limit 10); the FULL backstop is due by
+2026-11-28 (last full `20261121-030624`). See
+`experiments/2026-11-26-combinator-block-self-return.md`.
 `test/hash_boxed_with_nullable_user_hash.rb` BUILDFAIL->PASS byte-identical.
 `total ^= x.hash()` emitted the operand raw and Crystal refuses
 `Int64#^(Int32 | UInt64 | Nil)`; CRuby raises `TypeError: nil can't be coerced
