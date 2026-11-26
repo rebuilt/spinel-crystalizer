@@ -5927,6 +5927,68 @@ static void cr_scan_str_iter_block_risk(CrGen *g) {
   }
 }
 
+/* The ivar a WRITE node stores into has a DECLARATION that holds nil (an
+   initialize seeds it with nil, the class leaves it unset, or a nilable
+   parameter already feeds it). Resolves through the class that owns the write
+   and its emitted ancestors -- the same walk cr_ivar_recv_decl_nilable uses for
+   a READ, asked of the write node's own scope. */
+static int cr_ivar_write_slot_nilable(CrGen *g, int w) {
+  if (w < 0 || nt_kind(g->nt, w) != NK_InstanceVariableWriteNode) return 0;
+  const char *name = nt_str(g->nt, w, "name");
+  if (!name) return 0;
+  int cid = g->cur_class;
+  Scope *sc = comp_scope_of(g->c, w);
+  if (sc && sc->class_id >= 0) cid = sc->class_id;
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    ClassInfo *cl = &g->c->classes[c];
+    for (int i = 0; i < cl->nivars; i++)
+      if (cl->ivars[i] && sp_streq(cl->ivars[i], name) &&
+          cr_ivar_decl_nilable(g, cl, i, 0))
+        return 1;
+  }
+  return 0;
+}
+
+/* Counts the reads of `name` the body uses as the VALUE of a store into a slot
+   that holds nil, and sets *other when the body reads the name anywhere else --
+   a predicate, a receiver, a call argument. A body that only stores is the one
+   shape where nil cannot go wrong: Ruby's `@v = nil` is not an error and the
+   store type-checks against a declaration that already carries the nil arm, so
+   such a parameter widens where the call site would otherwise assert (and where
+   a value-position setter, whose argument is a temporary, cannot assert at all). */
+static int cr_body_nilable_store_reads(CrGen *g, int id, const char *name,
+                                       int depth, int *other) {
+  if (id < 0 || depth > 64 || !name) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_DefNode || k == NK_ClassNode || k == NK_ModuleNode ||
+      k == NK_SingletonClassNode)
+    return 0;
+  if (k == NK_InstanceVariableWriteNode) {
+    /* The value is the only position that may read the name here; descending
+       into it would count the same read as a use elsewhere. */
+    if (!cr_reads_local_name(g, nt_ref(g->nt, id, "value"), name)) return 0;
+    if (cr_ivar_write_slot_nilable(g, id)) return 1;
+    *other = 1;
+    return 0;
+  }
+  if (k == NK_LocalVariableReadNode && nt_str(g->nt, id, "name") &&
+      sp_streq(nt_str(g->nt, id, "name"), name)) {
+    *other = 1;
+    return 0;
+  }
+  int n = 0;
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    n += cr_body_nilable_store_reads(g, nt_ref_at(g->nt, id, i), name,
+                                     depth + 1, other);
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int c = 0; const int *a = nt_arr_at(g->nt, id, i, &c);
+    for (int j = 0; j < c; j++)
+      n += cr_body_nilable_store_reads(g, a[j], name, depth + 1, other);
+  }
+  return n;
+}
+
 static void cr_scan_nilable_params(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
@@ -5971,13 +6033,24 @@ static void cr_scan_nilable_params(CrGen *g) {
          nilable annotation (the guard narrows it). A parameter that uses the
          value unconditionally keeps its definite type and the CALL asserts
          instead (cr_emit_arg1), because Ruby's own use is what raises there. */
+      /* A body that does nothing but store the value into a slot whose
+         declaration holds nil accepts nil exactly as Ruby's assignment does
+         (`(b.v = pick(i))` with `def v=(x) = @v = x` and `@v : String?`). It
+         matters most for a VALUE-position setter, whose argument is the
+         emitter's own temporary and so cannot assert at the call. */
+      int stores_only = 0, reads_other = 0;
+      if (!lit_nil &&
+          cr_body_nilable_store_reads(g, callee->body, cpn, 0, &reads_other) > 0 &&
+          !reads_other)
+        stores_only = 1;
       if (!lit_nil && !cr_body_tests_local(g, callee->body, cpn, 0) &&
           /* Ruby's String#slice! miss carries nil for a slice outside the
              String; a body that only RENDERS the value answers Ruby's nil, so
              the annotation widens (the same rule cr_scan_nil_default_params
              uses: a body that USES it as a receiver keeps the definite type
              and the assertion at the call). */
-          !(slice && !cr_body_uses_local_recv(g, callee->body, cpn, 0)))
+          !(slice && !cr_body_uses_local_recv(g, callee->body, cpn, 0)) &&
+          !stores_only)
         continue;
       char ck[192];
       cr_pin_scope_key(ck, sizeof ck, callee, cpn);

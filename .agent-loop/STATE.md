@@ -4,97 +4,102 @@ claim: pass=2296 diff=33 exitdiff=2 buildfail=92 refused=6736 measured=20261125-
 
 ## NEXT
 
-Status: iteration 90 landed **phase n117** — one rung, one program. A user-method
-PARAMETER whose body performs an element write (`<<`/`push`/`append`/`unshift`/
-`prepend`, or `[]=`/`insert` at value index 1) whose stored VALUE the analyzer
-types `TY_POLY` IS the boxed carrier: `cr_scan_param_store_boxing` marks it
-`poly_array_params` (so `cr_emit_param_ann` emits `: Array(SpValue)` AND
-`cr_recv_pin_kind` answers the carrier for the parameter inside the body, which is
-what makes the callee's own push box its argument) and marks each call-site
-argument's array literal into `arr_box_lits` (`([sp_box(…)] of SpValue)` wherever
-it appears, so a single-write local's declaration follows its own value — no extra
-pin). Guarded three ways: a concrete array type with no RBS seed and no outranking
-annotation; a body value that is `TY_POLY` (a CONCRETE foreign kind is the shape
-the analyzer already widens); and EVERY call site handing that index a literal (or
-a local whose one write is one) — one method-answer/ivar/splat site declines the
-whole parameter, because widening then moves the error from the store to the call.
-`test/array_push_value_poly_elem.rb` BUILDFAIL→**PASS** byte-identical to CRuby;
-manifest delta exactly ONE program (so nothing else can move); the ten-program
-push/lift/store neighbourhood re-ran with every other verdict equal to the baseline
-(5 PASS, 4 REFUSED); gate green (refusal gate, manifest 2,423 emitted / 9,159,
-inventory 33 rows, ledger agree=132 refuse=17 diverge=0). **HEAD expects 2,299
-PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,736** for the next run to
-confirm (the committed baseline is still `20261125-221854` at 2,296; n115, n116 and
-n117 are +3 emitter commits of drift). The FULL backstop is at ~119h of the 168h
-limit (last full `20261121-030624`) — expect the driver to force one.
+Status: iteration 91 landed **phase n118** — one rung, one program. A user-method
+parameter whose body's ONLY read of it is as the value of a store into a slot that
+holds nil accepts nil: `cr_body_nilable_store_reads` walks the callee body counting
+those stores and sets `other` for a read anywhere else (a predicate, a receiver, a
+call argument, an `op=` target), and `cr_ivar_write_slot_nilable` asks
+`cr_ivar_decl_nilable` through the WRITE node's own class chain — so the slot must
+be nilable ALREADY (`cr_scan_nilable_ivar_writes` runs after this scan and owns
+declaration widening on its own terms; a concrete `@v` is declined, never widened
+here). `cr_scan_nilable_params` takes the widening on `stores > 0 && !other`,
+beside its nil-test and render-only acceptances. The third acceptance was needed
+because a VALUE-position setter's argument is the emitter's own temporary (576's
+`.tap { |__spset| … }`), so NO call-site nil predicate can see it: for
+`(b.v = pick(i))` the missing nil arm was a build error with no Ruby raise to
+reproduce, and 885's assert branch cannot fire. `test/setter_value_poly_root.rb`
+BUILDFAIL→**PASS** byte-identical to CRuby; manifest delta exactly ONE program (so
+nothing else can move); the 25-program setter / `def …=` neighbourhood re-ran with
+that one move and 24 rows equal to the baseline. Gate green (refusal gate,
+manifest 2,423 emitted / 9,159, inventory 33 rows, ledger agree=132 refuse=17
+diverge=0). **HEAD expects 2,300 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 88 /
+REFUSED 6,736** for the next run to confirm (the committed baseline is still
+`20261125-221854` at 2,296; n115, n116, n117 and n118 are +4 emitter commits of
+drift). The FULL backstop is at ~145h of the 168h limit (last full
+`20261121-030624`) — expect the driver to force one.
 
-**Standing rule, re-confirmed six times: re-emit and `crystal build` a BUILDFAIL
+**Standing rule, re-confirmed seven times: re-emit and `crystal build` a BUILDFAIL
 row at HEAD before treating it as work.** The adopted run's verdict is a cache
 entry, not a measurement of the current tree. Iteration 89 rebuilt ALL 92 rows
-through the corpus harness and found **91 real build errors**; n116 and n117 each
-closed one, so the live count is **89** and the largest first-error cluster is
-still ONE 2-program pair (`Hash(…)#[]=` value kind — the parked
+through the corpus harness and found **91 real build errors**; n115, n116, n117 and
+n118 each closed one, so the live count is **88** and the largest first-error
+cluster is still ONE 2-program pair (`Hash(…)#[]=` value kind — the parked
 mutable-String-identity family) with the rest singletons. A turn should budget for
 FINDING a live error, not for fixing a cluster. The cheap rebuild:
 `awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//; s/$/.rb/' > /tmp/subset.txt`
-then `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/screen 16` (~1 min) and
+then `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/screen 16` (~2 min) and
 `bash scripts/crystal_buildfail_survey.sh /tmp/screen`.
 
 **Measured this iteration — do not re-derive it.**
-(a) The frontier's first errors, screened at HEAD: `to_ary` (`array_ops_boxed_to_ary`
-— `Array(Int64)#+` takes `W`), the union member list (`anon_superclass_user_reflection_method`,
-`combination_each_spread_value`, `array_concat_boxed_symbol`), mutable-String
-identity through a container store (`array_const_aset_reaches_no_user_aset`,
-`hash_default_block_string_mutated` — the 2-program cluster) are VALUE-MODEL
-gaps; the ones whose error is a SPELLING gap are listed in Item A.
-(b) `SpNamedError < Exception`, Crystal's bare `rescue` catches `Exception`, and
-`sp_std_error?` returns true for anything but a program class outside
-StandardError — so a helper that raises `SpNamedError` IS caught by a Ruby
-modifier `rescue`, which is what makes the nil-arm translations rescuable.
-(c) `cr_map_type(g, TyKind, Buf*)` spells a Crystal type (`Array(String)`,
-`Hash(K, V)`); gate on its `Array(`/`Hash(` prefix before appending `.new`.
-(d) An empty literal's fallback spelling may be pre-rendered in an emitter arm
-without changing evaluation order — it has no side effects.
-(e) `cr_scan_nilable_params` marks a parameter only for a LITERAL nil / seedless
-fold / slice-nil / `cr_call_may_nil` argument, and the emitter spells the slot
-`T?` from `(lv && lv->nullable_int) || cr_param_is_nilable(...)` — read both
-facts when a call site's argument is nil (see the `&&` arm near line 20255).
-(f) Marking `poly_array_params` is ENOUGH for the callee: `cr_recv_pin_kind` reads
-that set for a parameter (`lv->is_param && owner` → `cr_param_is_poly_array`) and
-answers the boxed carrier, so the body's `x << v` emits `sp_box(v)` with no extra
-mark; and a caller local whose one write is an `arr_box_lits` literal needs no
-`poly_arrays` pin — element read, `each`, `size`, `first`, an out-of-range read and
-`dup` all followed the boxed literal, byte-identical to CRuby
-(experiments/2026-11-26-callee-param-boxed-store-widening.md).
-(g) Guard 3's `cr_find_pushed_elem` is keyed by NAME, so a callee parameter that
-SHARES the caller's local name (`def f(a)` with `a = [1, 2]`) reads the callee's
-push as element evidence and the widening declines. Over-decline, not a wrong
-answer; fixing it needs an owner-scope walk `NameSet` does not give.
-(h) Probe programs for this rung must use `{}[3]` as the boxed value: `BOX =
-{"k" => 9}; BOX[3]` is NOT `TY_POLY` to the analyzer, so guard 2 does not fire on
-it. A literal nil value (`x << nil`) is the nil-extension element model's, not this
-rung's: the analyzer types it `TY_NIL`.
+(a) The frontier's three ranked rows, each re-emitted AND built at HEAD: the two
+    remaining Item-A candidates are NOT spelling-only.
+    `test_hash_store_boxed_returns` (`Hash(String, Int64)#[]=` given a String),
+    `test_hash_one_class_values_param` (`#[]=` given `Sp_Box`) and
+    `test_poly_aset_bool_into_typed_int` (`Memory#[]=` given Bool against a
+    parameter the analyzer typed `(Int64 | Nil)`) are the **boxed-container
+    model** — PARKED. `test_tail_iter_receiver_more` (`c = sp_nilable(all())` →
+    `expected argument #1 to 'sp_nilable' to be Array(T), not Nil`) has TWO
+    seams: (1) spelling — `def all = @rows.repeated_combination(1 { })` emits
+    `@rows.repeated_combinations(1.to_i32).each { }` and Crystal's `Iterator#each`
+    answers **Nil** where Ruby answers the receiver, so the 483 self-return wrap
+    does not cover the analyzer's `<n>combinations(k).each` lowering; (2) the
+    parked gap store behind an ALIAS that is a method's return value (`c[c.size
+    + 1] = 9` grows `@rows` itself). Row in BLOCKERS with the unblock order; seam
+    (1) alone buys no PASS because the program's last line needs seam (2).
+(b) The nilable-parameter map as of n118. `cr_emit_param_ann` spells `T?` from
+    `LocalVar.nullable_int || cr_param_is_nilable`. A parameter joins
+    `nilable_params` from `cr_scan_nilable_params` (a literal-nil / seedless-fold /
+    slice-nil / may-nil CALL argument, accepted when the body tests it for nil, or
+    renders a slice, or — new — only stores it into a nil-holding slot),
+    `cr_scan_nil_default_params` (a `= nil` default: widen unless the body uses it
+    as a receiver), `cr_scan_gap_params`, or the analyzer's own nil bit.
+    `cr_ivar_nilable_write` reads `cr_param_is_nilable` BACK, so a param an
+    `initialize` stores propagates to the ivar's declaration; `cr_scan_nilable_ivar_writes`
+    does the same for other methods but retracts when `cr_ivar_reads_accept_nil`
+    rejects a read (a plain getter's read has a `DefNode` parent and is rejected).
+(c) `cr_ivar_decl_nilable(g, ci, i, 0)` is the ONE place the declared nil arm is
+    decided and is pure enough to call from a pre-Pass-1 scan (it only ADDS the
+    later `nilable_ivars` keys, so an early caller merely over-declines). Prefer it
+    over `nameset_has(&g->nilable_ivars)` before `cr_scan_nilable_ivar_writes`.
+(d) A value-position setter's argument is the emitter's temporary, so
+    `cr_arg_needs_nn`/`cr_fold_nil_at_definite_param` see a local read of a name
+    they do not own — never expect a call-site nil arm to rescue that shape.
+(e) Iteration 885's trade-off still holds everywhere else: a may-nil CALL argument
+    at a parameter whose body can raise on nil keeps its definite type and asserts
+    at the call. Do not widen it just because the program builds afterwards.
 
-**Item A: the M3 frontier, 89 live singletons.** Take a SPELLING gap; a
-value-model gap is parked, not forced. Ranked by iteration 89's screen at HEAD,
-minus the two rows n116 and n117 closed and re-ranked by the error the SAME
-`/tmp/screen` rebuild measured — re-screen before trusting the order:
-1. `test_setter_value_poly_root` — `expected argument #1 to 'Sp_Box#v=' to be
-   String, not Nil`: a setter's nilable argument at a definite writer parameter,
-   the 885 assert-or-widen trade-off for a WRITER.
-2. `test_tail_iter_receiver_more` — `expected argument #1 to 'sp_nilable' to be
-   Array(T), not Nil` (the self-returning-iterator receiver; check whether it is
-   the parked nil-extension model before starting).
-3. `test_hash_store_boxed_returns` / `test_poly_aset_bool_into_typed_int` /
-   `test_hash_one_class_values_param` — a foreign kind stored into a typed
-   `Hash`/`Array` slot: the boxed-container model, PARKED unless a program reaches
-   it as its last seam.
+**Item A: the M3 frontier, 88 live singletons.** Take a SPELLING gap; a
+value-model gap is parked, not forced.
+1. **Re-screen before choosing** — the three rows iteration 90 ranked are now
+   consumed (n118) or parked (this iteration's (a)), so the next live spelling gap
+   is unknown. Cost: the rebuild above (~2 min) plus
+   `scripts/crystal_buildfail_survey.sh /tmp/screen`; then re-emit the survey's
+   biggest cluster and read its first error yourself.
+2. If the screen yields only value-model rows, the combinator block-form
+   self-return (item A(a) seam 1) is a legitimate measured latent-divergence rung:
+   probe `def all = [3, 1, 2].repeated_combination(1) { |q| q }; p all` against
+   CRuby, land the wrap for the analyzer's `combinations/permutations/
+   repeated_*` `.each` lowering, and expect the corpus move to be ZERO
+   (`test_tail_iter_receiver_more` stays BUILDFAIL on seam 2) — measure the
+   `combination|permutation` subset for regressions before landing.
 
 Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
 782), `test_scan_subject_yield_in_block` and `test_scan_subject_coerce_in_block`
 (parked), `test_int_step_blockless_enumerator` (needs an `SpIntEnum` value
 model), `test_float_range_index_boxed` (parked), `test_array_fill_*` (done),
-`test_range_overlap_array_flatten_depth` (`flatten(depth)`, parked).
+`test_range_overlap_array_flatten_depth` (`flatten(depth)`, parked),
+`test_hash_store_boxed_returns` / `test_hash_one_class_values_param` /
+`test_poly_aset_bool_into_typed_int` (boxed containers, measured this iteration).
 
 **Item B, if A stalls:** the union-receiver builtin-method family — a failing
 emitted `.cr` whose error names `for (… | …)` on a builtin method has a known
@@ -112,7 +117,8 @@ OVERLOAD whose body touches a member the union lacks will not compile.
 `Array#flatten(depth)`, `test_srange_step_enum_roots`,
 `test_cls_fact_hash_new_default`, the `to be String, not SpStr` pair, iteration
 81's two-rung pair, `test_array_concat_boxed_into_nilable_number`
-(callee-parameter widening), and the long-standing value-model rungs (class
+(callee-parameter widening), `test_tail_iter_receiver_more` seam 2 (the gap store
+behind a method-return alias), and the long-standing value-model rungs (class
 values, the emitted-union MEMBER LIST, the nil-extension element model, the masgn
 index-store lowering, boxed containers) — see `.agent-loop/BLOCKERS.md`.
 
@@ -123,7 +129,7 @@ file under `/tmp/opencode` can hold a PREVIOUS session's lines, which read as
 fresh progress. Launch it as `setsid nohup bash scripts/crystal_agent_gate.sh >
 /tmp/gate.log 2>&1 &` and watch that log's own `ok:` lines (and `GATE: green`),
 never `pgrep -f crystal_agent_gate` (it matches the driver's own command line).
-
+The full gate (including the difference ledger) took ~7 minutes at iteration 91.
 
 **Environment note (cost one restart):** a gate launched as a shell-tool
 background job whose log lived under `/tmp/opencode` had its log and output file

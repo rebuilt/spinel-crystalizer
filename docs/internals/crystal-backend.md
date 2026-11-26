@@ -31032,3 +31032,55 @@ manifest 2,423 emitted / 9,159, inventory 33 rows, difference ledger agree=132
 refuse=17 diverge=0. See
 `experiments/2026-11-26-callee-param-boxed-store-widening.md`. HEAD expects
 **2,299 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,736**.
+
+### Phase n118 (iteration 91, 2026-11-26): a parameter whose body only stores it into a nil-holding slot accepts nil (+1 PASS, 0 regressions)
+
+`test/setter_value_poly_root.rb` assigns through a setter in VALUE position with
+a right-hand side that may answer nil: `r = (b.v = pick(i))` with
+`def pick(i) = i.odd? ? "s#{i}" : nil` and `def v=(x) = (@v = x)`. Its build
+error, re-measured at HEAD rather than trusted from the adopted run, was
+
+```
+ 1899 | r = (pick(i__bp9)).tap { |__spset| b.v=(__spset) }
+Error: expected argument #1 to 'Sp_Box#v=' to be String, not Nil
+```
+
+The slot is already right — `@v : String?`, because `initialize` seeds it with
+nil — so only the writer's PARAMETER annotation was definite. Iteration 885's
+rule for a may-nil argument is widen-if-the-body-tests-nil, else assert at the
+call; here neither half fires. `cr_scan_nilable_params` classifies the argument
+correctly (`cr_call_may_nil(pick(i))` — the callee's tail is an `if` with a nil
+arm) but `def v=(x); @v = x; end` tests nothing, and the value-position setter
+arm (iteration 576) wraps the argument in `.tap { |__spset| … }`, so the node at
+the call is the emitter's own temporary and `cr_arg_needs_nn` asserts nothing:
+the build error is the whole story, there is no Ruby raise to reproduce. Hand-
+patching that one annotation and building gave CRuby byte-identically, which
+settled the design: the parameter's nil arm is the entire gap.
+
+The gate on the widening is the shape nil cannot go wrong in: **the body's only
+read of the parameter is as the value of a store into a slot that holds nil.**
+Ruby's `@v = nil` is not an error, and the store type-checks against a
+declaration that already carries the nil arm. `cr_ivar_write_slot_nilable` asks
+`cr_ivar_decl_nilable` through the write node's own class chain — the walk
+`cr_ivar_recv_decl_nilable` uses for a READ — so a concrete `@v` is NOT widened:
+declaration widening stays `cr_scan_nilable_ivar_writes'` business (it runs
+after this scan, on its own terms), and this rung admits only what is already
+typeable. `cr_body_nilable_store_reads` walks the body counting such stores and
+sets `other` for any read elsewhere — a predicate, a receiver, a call argument,
+an `op=` target — so a body that could raise on nil keeps iteration 885's
+assertion. `cr_scan_nilable_params` takes the widening on `stores > 0 && !other`
+beside its existing nil-test and render-only acceptances.
+
+Manifest delta exactly ONE program (`test_setter_value_poly_root`), which the
+corpus harness reports **BUILDFAIL→PASS** byte-identical to CRuby (`100000`,
+`"s199999"`); the 25-program setter / `def …=` neighbourhood re-ran with that one
+move and 24 rows equal to the baseline. The same screen confirmed the frontier's
+next three rows live at HEAD: `test_tail_iter_receiver_more` is a spelling gap
+(Crystal's `Iterator#each` answers Nil where Ruby's `Array#repeated_combination`
+with a block answers the receiver) behind the parked gap-store-behind-a-method-
+alias model, now in BLOCKERS; `test_hash_store_boxed_returns`,
+`test_poly_aset_bool_into_typed_int` and `test_hash_one_class_values_param` are
+the boxed-container model. Gate green: refusal gate, manifest 2,423 emitted /
+9,159, inventory 33 rows, difference ledger agree=132 refuse=17 diverge=0. See
+`experiments/2026-11-26-writer-param-nilable-store.md`. HEAD expects
+**2,300 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 88 / REFUSED 6,736**.
