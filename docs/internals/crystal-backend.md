@@ -30792,3 +30792,42 @@ new DIFF, 0 exposures**; gate green (refusal gate, manifest 2,423 emitted /
 9,159, inventory 33 rows, difference ledger agree=132 refuse=17 diverge=0). See
 `experiments/2026-11-25-io-union-write-runtime-dispatch.md`. HEAD expects
 **2,295 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,736**.
+
+### Phase n114 (iteration 86, 2026-11-26): `String#scan` in value position answers `Array(String)` when the pattern cannot capture (+2 PASS, 0 regressions)
+
+`test/map_bang_fresh_receiver.rb` held a BUILDFAIL on `expected argument #2 to
+'sp_match_p' to be String, not (Array(String | Nil) | String)` — the pattern
+argument of `/\A\d/.match?(s)` inside a `map` block over
+`"1.2.a".scan(/\d+|[a-z]+/i)`. The two sides disagreed about the entry type: the
+analyzer types a scan entry as the String Ruby gives for a pattern with NO
+capture group, while the emitter spelled every value-position `scan` with
+`sp_scan_ruby`, whose declared answer is `Array(SpScanEnt)` — the
+`String | Array(String | Nil)` union a pattern WITH captures needs. The block
+parameter was therefore a union in Crystal, and no `sp_match_p` overload takes
+one.
+
+The union belongs to the capture case only. `cr_scan_nocap_pattern()` already
+proves "this literal pattern has zero capture groups" (conservatively `-1` for
+anything unmodelled) and the BLOCK form already uses that proof to pick
+`sp_scan_ruby_nocap`; the value form ignored it. The fix is the same proof, not a
+wider `sp_match_p` overload set — an untyped arm there would have rewritten the
+unconditional prelude for every emitted program and only moved the union one
+call later. Hand-patching the emitted `.cr` first (the experiment note) showed
+the program builds and prints CRuby's answer, and that Crystal's
+`Array(T)#map!` accepts a block answering a wider type, so the type change has no
+second seam.
+
+The arm now picks three spellings: no-capture + block → `sp_scan_ruby_nocap`
+(as before), no-capture + no block → the new gated `sp_scan_ruby_str` answering
+`Array(String)`, otherwise `sp_scan_ruby`. The new helper carries the same two
+overloads `sp_scan_ruby` has (`String` receiver, and a `String` pattern
+Ruby-converted verbatim), so a receiver that could not build before still cannot.
+
+Manifest delta exactly the 25 programs that emit a value-position `scan`, all
+run: 23 baselined PASSes **held** and 2 BUILDFAIL→PASS
+(`test_map_bang_fresh_receiver`, `test_array_fresh_frozen_push`) — **0 PASS
+regressions, 0 new DIFF, 0 exposures**; gate green (refusal gate, manifest 2,423
+emitted / 9,159, inventory 33 rows, difference ledger agree=132 refuse=17
+diverge=0). See
+`experiments/2026-11-26-scan-nocap-value-answers-array-string.md`. HEAD expects
+**2,297 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 91 / REFUSED 6,736**.

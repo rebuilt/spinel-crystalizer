@@ -4,51 +4,53 @@ claim: pass=2285 diff=33 exitdiff=2 buildfail=103 refused=6736 measured=20261125
 
 ## NEXT
 
-Status: iteration 85 (phase n113) committed; gate green (agree=132 refuse=17
+Status: iteration 86 (phase n114) committed; gate green (agree=132 refuse=17
 diverge=0, manifest 2,423 emitted / 9,159, inventory 33 rows, 0 rows owed).
-HEAD expects **2,295 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED
-6,736**. The committed baseline and the `claim:` line still read the adopted run
-`20261125-153319` (**2,285 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED
-6,736**); that run records SEVEN programs that build and answer byte-identical
-at HEAD (`test_empty_hash_poly_keys`, `test_hash_default_proc_key`,
+HEAD expects **2,297 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 91 / REFUSED
+6,736** (= iteration 85's 2,295 plus n114's two measured gains). The committed
+baseline and the `claim:` line still read the adopted run `20261125-153319`
+(**2,285 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED 6,736**); that run
+records NINE programs that build and answer byte-identical at HEAD
+(`test_empty_hash_poly_keys`, `test_hash_default_proc_key`,
 `test_hash_sort_by_key_rooted`, `test_issue_2876`,
 `test_multi_assign_ivar_type`, `test_poly_str_hash_keys_boxed`,
-`test_safe_nav_iter_stmt`) -- all already credited by earlier phases, so the
-driver's next run credits them. A FULL run is now due (114h of the 168h
+`test_safe_nav_iter_stmt` -- already credited by earlier phases -- plus
+n114's `test_map_bang_fresh_receiver` and `test_array_fresh_frozen_push`), so
+the driver's next run credits them. A FULL run is now due (117h of the 168h
 backstop at this writing).
 
 **Standing rule, re-confirmed three times: re-emit and `crystal build` a
 BUILDFAIL row at HEAD before treating it as work.** The adopted run's verdict is
 a cache entry, not a measurement of the current tree.
 
-**Measured this iteration -- do not re-derive it.** An UNTYPED catch-all
-overload beside typed ones is safe only when its BODY is member-agnostic
-(`raise`, `sp_no_method_error`). Crystal type-checks that body over the WHOLE
-union, so `def f(recv, arg); recv.write(arg); end` fails with `undefined method
-'write' for IO::FileDescriptor` even though the per-member split picks the `IO`
-arm at run time (a `forall` signature reports `must: IO, fixed: (IO | Int64)`
-instead). Where the fallback must call the receiver, emit a run-time TEST with
-the receiver and the argument each bound once -- n113's
+**Measured this iteration -- do not re-derive it.** (a) n114: the value form of
+`String#scan` with a no-capture literal pattern now answers `Array(String)`
+(`sp_scan_ruby_str`), which was `test_map_bang_fresh_receiver`'s blocker; the
+`SpScanEnt` union is only right for a pattern WITH captures. (b) An UNTYPED
+catch-all overload beside typed ones is safe only when its BODY is
+member-agnostic (`raise`, `sp_no_method_error`). Crystal type-checks that body
+over the WHOLE union, so `def f(recv, arg); recv.write(arg); end` fails with
+`undefined method 'write' for IO::FileDescriptor` even though the per-member
+split picks the `IO` arm at run time (a `forall` signature reports `must: IO,
+fixed: (IO | Int64)` instead). Where the fallback must call the receiver, emit a
+run-time TEST with the receiver and the argument each bound once -- n113's
 `__sp.is_a?(IO) ? sp_io_write(__sp, a) : __sp.write(a)` is the model
 (`experiments/2026-11-25-io-union-write-runtime-dispatch.md`).
 
-**Item A: the M3 frontier is 93 singletons** (iteration 84 rebuilt all 103
+**Item A: the M3 frontier is 91 singletons** (iteration 84 rebuilt all 103
 BUILDFAIL rows from HEAD: 8 build -- stale -- and 95 build errors whose LARGEST
-first-error cluster is one program; n113 closes one, leaving 93). Both
-candidates below were re-measured at HEAD this turn.
+first-error cluster is one program; n113 and n114 close three, leaving 91).
 
-- `test_map_bang_fresh_receiver` (9 statements) -- `expected argument #2 to
-  'sp_match_p' to be String, not (Array(String | Nil) | String)`: the pattern
-  argument of a `select`/`reject` block over a mixed receiver. Phases 640/653's
-  `sp_strx_*` overload set is the precedent, and per the rule above the new arm
-  has to TEST its argument (`x.is_a?(String) ? sp_match_p(p, x) : raise Ruby's
-  NoMethodError`) rather than pass the union through. Validate over every
-  `sp_match_p` user (~40 programs).
-- `test_hash_boxed_with_nullable_user_hash` (10 statements) -- `expected
-  argument #1 to 'Int64#^' to be Int32 or UInt64, not (Int32 | UInt64 | Nil)`:
-  a `^` whose operand the emitter narrowed to a nilable index. Ruby raises for
-  the nil operand, so a gated `sp_xor_any`-style helper with Ruby's
-  `NoMethodError: undefined method '^' for nil` plus the Int arms is the shape.
+- `test_hash_boxed_with_nullable_user_hash` (10 statements) -- re-measured at
+  HEAD this turn: `expected argument #1 to 'Int64#^' to be Int32 or UInt64, not
+  (Int32 | UInt64 | Nil)`, at `total = total ^ x.hash()` where the mixed-literal
+  element's `hash` may answer nil. CRuby's measured surface: `1 ^ nil` raises
+  `TypeError: nil can't be coerced into Integer` (NOT a NoMethodError -- the
+  handoff's earlier wording), `nil ^ 1` answers `true` (`Object#^`), `1 ^ :s`
+  raises `TypeError: :s can't be coerced into Integer`. The program never
+  reaches the nil arm (`p total.is_a?(Integer)` / `2` / `nil` is CRuby's
+  answer), so the smallest correct spelling is a gated test on the operand with
+  the TypeError else arm, the Int arms staying native.
 
 Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
 782), `test_scan_subject_yield_in_block` and `test_scan_subject_coerce_in_block`
@@ -72,6 +74,25 @@ masgn index-store lowering, boxed containers) -- see `.agent-loop/BLOCKERS.md`.
 
 ## History (per-iteration log, newest first)
 
+
+Last updated: 2026-11-26 (**iteration 86 -- phase n114, `String#scan` in value
+position answers `Array(String)` when the pattern cannot capture: +2 PASS, 0
+exposures, 0 regressions; gate green agree=132 refuse=17 diverge=0, manifest
+2,423 emitted / 9,159, inventory clean at 33 rows**).
+`test/map_bang_fresh_receiver.rb` and `test/array_fresh_frozen_push.rb`
+BUILDFAIL->PASS byte-identical. The analyzer types a scan entry as the String
+Ruby answers for a pattern with NO capture group, but every value-position
+`scan` was spelled with `sp_scan_ruby`, whose answer is the
+`String | Array(String | Nil)` capture-row union -- so a block over the result
+bound that union and `/\A\d/.match?(s)` had no `sp_match_p` overload to land on.
+`cr_scan_nocap_pattern()` already proves the fact and the BLOCK form already
+uses it (`sp_scan_ruby_nocap`); the value form now takes the new gated
+`sp_scan_ruby_str` -> `Array(String)`. Hand-patching the emitted `.cr` first
+proved there is no second seam (Crystal's `Array(T)#map!` takes a block that
+answers a wider type), and the alternative -- an untyped `sp_match_p` arm --
+would have rewritten the unconditional prelude for every program and only moved
+the union one call later. Manifest delta exactly the 25 programs that emit a
+value-position `scan`; all 25 re-ran PASS (23 baselined PASSes held).
 
 Last updated: 2026-11-25 (**iteration 85 -- phase n113, `IO#write` on a union
 receiver tests with `is_a?(IO)`: +1 PASS, 0 exposures, 0 regressions; gate

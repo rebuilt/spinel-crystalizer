@@ -1326,6 +1326,9 @@ typedef struct {
   int uses_scan_nocap; /* a String#scan with a no-capture literal pattern and a
                            block: the entry-yielding helper (SpStr entries) is
                            appended then. */
+  int uses_scan_str_val; /* a String#scan with a no-capture literal pattern and
+                           NO block: the answer is Array(String) (the entry is
+                           provably the whole match), appended then. */
   int uses_str_getbyte; /* String#getbyte was emitted; the byte-answering
                            helper (negative index, nil out of range) is
                            appended then. */
@@ -44383,10 +44386,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     }
     /* With a block and a no-capture literal pattern the entry is always the
        whole match, so the helper can yield a mutable SpStr entry (Ruby's match
-       Strings are mutable) instead of the union the value form answers. */
-    int nocap = block >= 0 && cr_scan_nocap_pattern(g, argv[0]);
-    if (nocap) { g->uses_scan_nocap = 1; g->uses_no_method_error = 1; }
-    buf_puts(b, nocap ? "sp_scan_ruby_nocap(" : "sp_scan_ruby(");
+       Strings are mutable) instead of the union the value form answers. With NO
+       block the same proof types the ANSWER: a no-capture scan is Array(String)
+       in Ruby -- which is also what the analyzer types it as -- and the union
+       spelling makes the first call on an element of the result (`x.match?(s)`
+       in a `map` block) fail to pick an overload. */
+    int nocap = cr_scan_nocap_pattern(g, argv[0]);
+    const char *scan_fn = "sp_scan_ruby(";
+    if (nocap && block >= 0) {
+      g->uses_scan_nocap = 1; g->uses_no_method_error = 1;
+      scan_fn = "sp_scan_ruby_nocap(";
+    } else if (nocap) {
+      g->uses_scan_str_val = 1;
+      scan_fn = "sp_scan_ruby_str(";
+    }
+    buf_puts(b, scan_fn);
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
@@ -61949,6 +61963,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_scan_ruby_nocap(s : SpStr, pat : String, &)\n"
     "  sp_scan_ruby_nocap(s, Regex.new(pat)) { |e| yield e }\n"
+    "end\n\n");
+
+  /* String#scan of a no-capture pattern, in value position: Ruby answers one
+     String per match, so the element type is String, not the capture-row union
+     the general helper answers. */
+  if (g.uses_scan_str_val) buf_puts(&b,
+    "def sp_scan_ruby_str(s : String, re : Regex) : Array(String)\n"
+    "  entries = [] of String\n"
+    "  s.scan(re) { |m| entries << m[0].not_nil! }\n"
+    "  entries\n"
+    "end\n"
+    "def sp_scan_ruby_str(s : String, pat : String) : Array(String)\n"
+    "  sp_scan_ruby_str(s, Regex.new(pat))\n"
     "end\n\n");
 
   if (g.uses_then) buf_puts(&b,
