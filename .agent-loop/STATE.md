@@ -1,23 +1,27 @@
 # Loop state
 
-claim: pass=2285 diff=33 exitdiff=2 buildfail=103 refused=6736 measured=20261125-153319
+claim: pass=2296 diff=33 exitdiff=2 buildfail=92 refused=6736 measured=20261125-221854
 
 ## NEXT
 
-Status: iteration 86 (phase n114) committed; gate green (agree=132 refuse=17
-diverge=0, manifest 2,423 emitted / 9,159, inventory 33 rows, 0 rows owed).
-HEAD expects **2,297 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 91 / REFUSED
-6,736** (= iteration 85's 2,295 plus n114's two measured gains). The committed
-baseline and the `claim:` line still read the adopted run `20261125-153319`
-(**2,285 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED 6,736**); that run
-records NINE programs that build and answer byte-identical at HEAD
-(`test_empty_hash_poly_keys`, `test_hash_default_proc_key`,
-`test_hash_sort_by_key_rooted`, `test_issue_2876`,
-`test_multi_assign_ivar_type`, `test_poly_str_hash_keys_boxed`,
-`test_safe_nav_iter_stmt` -- already credited by earlier phases -- plus
-n114's `test_map_bang_fresh_receiver` and `test_array_fresh_frozen_push`), so
-the driver's next run credits them. A FULL run is now due (117h of the 168h
-backstop at this writing).
+Status: iteration 87 was the **ADOPTION** turn. Driver run `20261125-221854`
+(`kind=delta`, measured at the iteration-86 HEAD `370a27be4`, Crystal 1.19.1 /
+ruby 4.0.9) is the committed baseline now: **2,296 PASS / DIFF 33 / EXITDIFF 2 /
+BUILDFAIL 92 / REFUSED 6,736**, same keys in the same order, **11** status rows
+changed — **all of them BUILDFAIL→PASS, 0 regressions**
+(`crystal-corpus-gate: PASS (2296 PASS baselined, 0 regressions)`); the DIFF
+inventory is clean at 33 rows (0 fixable, 27 structural, 6 environmental) and
+`crystal_status.sh --check` passes. Those 11 gains are exactly the work that
+landed after the previous adoption (`20261125-153319`, 2,285): n113's
+`test_poly_write_nilable_int_io_converted`, n114's `test_map_bang_fresh_receiver`
+and `test_array_fresh_frozen_push`, plus eight BUILDFAIL→PASS the ledger
+predates (`test_empty_hash_poly_keys`, `test_hash_default_proc_key`,
+`test_hash_sort_by_key_rooted`, `test_issue_2876`, `test_multi_assign_ivar_type`,
+`test_poly_str_hash_keys_boxed`, `test_safe_nav_iter_stmt`,
+`test_string_boxed_local_iterator_element`). **HEAD now equals the adopted run at
+2,296.** No emitter change: the full gate is green (manifest 2,423 emitted /
+9,159 unchanged, ledger agree=132 refuse=17 diverge=0). The FULL backstop is
+approaching (115h of the 168h limit elapsed; last full `20261121-030624`).
 
 **Standing rule, re-confirmed three times: re-emit and `crystal build` a
 BUILDFAIL row at HEAD before treating it as work.** The adopted run's verdict is
@@ -73,6 +77,29 @@ values, the emitted-union MEMBER LIST, the nil-extension element model, the
 masgn index-store lowering, boxed containers) -- see `.agent-loop/BLOCKERS.md`.
 
 ## History (per-iteration log, newest first)
+
+
+Last updated: 2026-11-26 (**iteration 87 -- ADOPTION of driver run
+`20261125-221854`, measured at the iteration-86 HEAD `370a27be4`**): the
+committed baseline is that run's `results.txt` -- **2,296 PASS / DIFF 33 /
+EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,736** over 9,159 programs, same keys in
+the same order, **11** status rows changed and **all of them BUILDFAIL->PASS**
+(`crystal-corpus-gate: PASS (2296 PASS baselined, 0 regressions)`). The 11 are
+exactly the work the previous adoption (`20261125-153319`, 2,285) predates:
+n113's `test_poly_write_nilable_int_io_converted`, n114's
+`test_map_bang_fresh_receiver` + `test_array_fresh_frozen_push`, and eight
+BUILDFAIL->PASS the ledger had not yet credited
+(`test_empty_hash_poly_keys`, `test_hash_default_proc_key`,
+`test_hash_sort_by_key_rooted`, `test_issue_2876`,
+`test_multi_assign_ivar_type`, `test_poly_str_hash_keys_boxed`,
+`test_safe_nav_iter_stmt`, `test_string_boxed_local_iterator_element`). No
+emitter change: manifest 2,423 emitted / 9,159 unchanged, inventory clean at 33
+rows (0 fixable, 27 structural, 6 environmental), full gate green (ledger
+agree=132 refuse=17 diverge=0), `crystal_status.sh --check` green. The
+`claim:` line moves to `20261125-221854` with zero emitter commits of drift;
+HEAD equals the adopted run and the next item is Item A,
+`test_hash_boxed_with_nullable_user_hash`. The FULL backstop is approaching
+(115h of the 168h limit elapsed; last full `20261121-030624`).
 
 
 Last updated: 2026-11-26 (**iteration 86 -- phase n114, `String#scan` in value

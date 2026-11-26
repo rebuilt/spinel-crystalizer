@@ -193,7 +193,7 @@ REFUSED     test_array_flat_map_scalar_block
 PASS        test_array_flatten_typed_elements
 REFUSED     test_array_float_conformance
 PASS        test_array_fold_delete_flatten_rindex
-BUILDFAIL   test_array_fresh_frozen_push
+PASS        test_array_fresh_frozen_push
 REFUSED     test_array_frozen_delete_clear
 REFUSED     test_array_frozen_mutate_no_change
 REFUSED     test_array_frozen_mutate_raises
@@ -2324,7 +2324,7 @@ REFUSED     test_empty_hash_literal_kwsplat
 REFUSED     test_empty_hash_method_return
 REFUSED     test_empty_hash_nonscalar_key
 REFUSED     test_empty_hash_param_default
-BUILDFAIL   test_empty_hash_poly_keys
+PASS        test_empty_hash_poly_keys
 PASS        test_empty_hash_receiver_call
 PASS        test_empty_hash_takes_return_type
 REFUSED     test_empty_hash_yield_wrapper_seed
@@ -3197,7 +3197,7 @@ REFUSED     test_hash_default_other_class
 REFUSED     test_hash_default_proc_assign
 REFUSED     test_hash_default_proc_assign_value
 REFUSED     test_hash_default_proc_gc_scan
-BUILDFAIL   test_hash_default_proc_key
+PASS        test_hash_default_proc_key
 REFUSED     test_hash_default_proc_lambda_body
 REFUSED     test_hash_default_proc_lambda_next
 PASS        test_hash_default_proc
@@ -3394,7 +3394,7 @@ PASS        test_hash_shorthand_str
 PASS        test_hash_simple_returns
 PASS        test_hash_slice
 REFUSED     test_hash_solo_block_pair
-BUILDFAIL   test_hash_sort_by_key_rooted
+PASS        test_hash_sort_by_key_rooted
 PASS        test_hash_sort_by
 REFUSED     test_hash_sort_pairs
 REFUSED     test_hash_spaceship_equal
@@ -4069,7 +4069,7 @@ REFUSED     test_issue_2872
 PASS        test_issue_2873
 REFUSED     test_issue_2874
 PASS        test_issue_2875
-BUILDFAIL   test_issue_2876
+PASS        test_issue_2876
 REFUSED     test_issue_2877
 PASS        test_issue_2878
 PASS        test_issue_2879
@@ -4810,7 +4810,7 @@ DIFF        test_main_singleton_versions
 REFUSED     test_main_thread_name_survives_gc
 REFUSED     test_map_bang_element_kind
 PASS        test_map_bang_empty_receiver
-BUILDFAIL   test_map_bang_fresh_receiver
+PASS        test_map_bang_fresh_receiver
 BUILDFAIL   test_map_bang_nil_elem
 PASS        test_map_bang_widens_element_type
 REFUSED     test_map_bang_with_index
@@ -5182,7 +5182,7 @@ PASS        test_more_truthies_nil_compare
 PASS        test_multi_arg_lambda
 REFUSED     test_multi_arg_yield
 PASS        test_multi_assign_array_underfill
-BUILDFAIL   test_multi_assign_ivar_type
+PASS        test_multi_assign_ivar_type
 REFUSED     test_multi_assign_operand_gc_root
 PASS        test_multi_assign_poly_rhs
 REFUSED     test_multi_assign_rest_from_splat
@@ -6216,7 +6216,7 @@ REFUSED     test_poly_step_int_and_float
 REFUSED     test_poly_store_lifted_string
 REFUSED     test_poly_str_append
 PASS        test_poly_str_delete_chain
-BUILDFAIL   test_poly_str_hash_keys_boxed
+PASS        test_poly_str_hash_keys_boxed
 PASS        test_poly_string_append_integer
 PASS        test_poly_string_aref_regexp
 REFUSED     test_poly_string_arm
@@ -6305,7 +6305,7 @@ REFUSED     test_poly_value_into_str_str_hash
 REFUSED     test_poly_values_at_range
 PASS        test_poly_walk_array_kinds
 PASS        test_poly_when_user_case_eq
-BUILDFAIL   test_poly_write_nilable_int_io_converted
+PASS        test_poly_write_nilable_int_io_converted
 REFUSED     test_poly_write_nilable_int_native_arms
 REFUSED     test_poly_writer_arm_default_reads_receiver
 REFUSED     test_poly_writer_arm_fills_default
@@ -7170,7 +7170,7 @@ REFUSED     test_safe_nav_class_value_hoisted_arg
 REFUSED     test_safe_nav_hash_face_boxed
 PASS        test_safe_navigation_returns_nil
 REFUSED     test_safe_nav_int_into_nullable_slot
-BUILDFAIL   test_safe_nav_iter_stmt
+PASS        test_safe_nav_iter_stmt
 REFUSED     test_safe_nav_no_c_nil_result
 PASS        test_safe_nav_or_nil
 REFUSED     test_safe_nav_poly_builtin_surface
@@ -7816,7 +7816,7 @@ REFUSED     test_string_block_param_store_unaffected
 REFUSED     test_string_block_tail_nested_parens
 REFUSED     test_string_block_tail_runtime_elem_bang
 PASS        test_string_boxed_local_container_element
-BUILDFAIL   test_string_boxed_local_iterator_element
+PASS        test_string_boxed_local_iterator_element
 REFUSED     test_string_boxed_reader_copied_too_late
 REFUSED     test_string_boxed_reader_copy_reopened_dup
 REFUSED     test_string_boxed_reader_mutation

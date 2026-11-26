@@ -30831,3 +30831,39 @@ emitted / 9,159, inventory 33 rows, difference ledger agree=132 refuse=17
 diverge=0). See
 `experiments/2026-11-26-scan-nocap-value-answers-array-string.md`. HEAD expects
 **2,297 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 91 / REFUSED 6,736**.
+
+## Adoption: corpus run 20261125-221854 (2,296 PASS, 2026-11-26)
+
+No emitter change. `test/crystal_corpus_baseline.txt` is re-baselined in place from
+the loop-owned run `20261125-221854` (`kind=delta`, measured at the iteration-86
+HEAD `370a27be4`, 9,159 programs, Crystal 1.19.1, ruby 4.0.9): **PASS 2,296 /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,736**. Same keys in the same
+order, **11** status rows changed, every one of them **BUILDFAIL→PASS**, **0 PASS
+regressions** (`crystal-corpus-gate: PASS (2296 PASS baselined, 0 regressions)`);
+the full backstop is approaching (115h of the 168h limit; last full `20261121-030624`).
+
+The 11 transitions are exactly the work the previous adoption (`20261125-153319`,
+2,285) predates — the ledger having been taken at that HEAD — and none of them is
+a new seam, so no inventory row is owed and the 33-row ledger (0 fixable, 27
+structural, 6 environmental) is unchanged:
+
+- **2** are the two phases that landed after that adoption: n113's
+  `test_poly_write_nilable_int_io_converted` (`IO#write` on a union receiver
+  tests with `is_a?(IO)`) and n114's `test_map_bang_fresh_receiver` +
+  `test_array_fresh_frozen_push` (`String#scan` in value position answers
+  `Array(String)` for a no-capture pattern).
+- **8** are earlier phases' gains the ledger had not yet credited, all now
+  building and answering byte-identical: `test_empty_hash_poly_keys`,
+  `test_hash_default_proc_key`, `test_hash_sort_by_key_rooted`,
+  `test_issue_2876`, `test_multi_assign_ivar_type`,
+  `test_poly_str_hash_keys_boxed`, `test_safe_nav_iter_stmt`,
+  `test_string_boxed_local_iterator_element`.
+
+The measured count lands one short of n114's hand-estimate of 2,297; the run is
+the oracle, so the ledger claims **2,296** and HEAD equals the adopted run. The
+`claim:` line moves to `20261125-221854` with zero emitter commits of drift, and
+`## NEXT` points at the frontier item, `test_hash_boxed_with_nullable_user_hash`
+(a mixed-literal element's `hash` may answer `nil` at `total ^ x.hash()` — Ruby
+raises `TypeError: nil can't be coerced into Integer` there, which the program
+never reaches). `crystal_agent_gate.sh` is green (manifest 2,423 emitted / 9,159
+unchanged, ledger agree=132 refuse=17 diverge=0).
