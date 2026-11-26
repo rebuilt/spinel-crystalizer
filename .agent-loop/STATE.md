@@ -4,32 +4,30 @@ claim: pass=2303 diff=34 exitdiff=2 buildfail=84 refused=6736 measured=20261126-
 
 ## NEXT
 
-Status: iteration 99 landed **phase n125 — `String#to_f` is Ruby's float scan**
-(0 PASS, 0 regressions). The prelude's `sp_to_f_arg(s : String)` was
-`s.delete('_').to_f64(strict: false) rescue 0.0`, which is Crystal's parser, not
-Ruby's: it read the words `inf`/`nan` (Ruby answers 0.0), refused an overflow
-(Ruby saturates to ±Infinity, and the rescue turned that into 0.0), let `__`
-through (`"1__0.5"` was 10.5, Ruby's is 1.0) and by luck only got `"1.e5"` and
-`"1_"` right. It now scans Ruby's grammar (Ruby's whitespace set, sign, digit
-runs that only step over `_` when a digit follows, the `.` kept only when a
-digit or a whole exponent follows, the exponent, then `to_f64` on the consumed
-text) and derives Ruby's under/overflow from the decimal point the scan read
-(`dp > 309` → ±Infinity). Verified over **two tables — 66 and 19 values —
-byte-identical to CRuby 4.0.9** (`experiments/2026-11-26-string-to-f-cruby-scan.md`,
-which also lists the probes that found NO divergence — do not re-probe those).
-Manifest delta **exactly 92 programs, the same set before and after** (the
-`uses_conv_any`-gated users), all 92 re-run: 84 PASS / 7 BUILDFAIL / 1 DIFF,
-**zero transitions**, so `test/crystal_corpus_baseline.txt` does not move and the
-claim stays measured at `20261126-074627`. Pinned as the new ledger case
-`expect_agree "string_to_f_scan"`. Gate green: refusal gate PASS, manifest 2,423
-emitted / 9,159, inventory 34 rows, **ledger agree=134 refuse=17 diverge=0**.
-HEAD = committed baseline = **PASS 2,303 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 84 /
-REFUSED 6,736**. Drift is **1 emitter commit** since the claimed run; the FULL
-backstop is due ~2026-11-28 (last full `20261121-030624`).
+Status: iteration 100 landed **phase n126 — `sum` over an Integer array whose
+element may be nil** (+1 PASS, 0 regressions). Crystal's `Enumerable#sum` refuses
+a Union element type, so `[1, 2, nil, 5].map { |v| … }.sum` — an
+`Array(Int64 | Nil)` — was a build error where CRuby folds from an Integer 0 and
+meets `TypeError: nil can't be coerced into Integer` only when it actually reads
+a nil. The arm, after the `sp_sum_f` float arm of `cr_emit_call_special`, emits
+`(<recv>).sum(0_i64) { |__sn| __sn || sp_sum_nil_raise }`: Crystal's block form
+folds `init += yield element`, so the guard sees the ELEMENT, Ruby's `+` still
+runs once per element, `0` stays truthy, an empty array answers 0, and the gated
+helper raises Ruby's text (beside the `class TypeError < Exception` declaration
+every such rung carries — Crystal has no `TypeError`). Float arrays keep the
+compensated `sp_sum_f` and `sum(seed)` keeps today's path; both residuals are in
+the note, which also carries the CRuby probes. Manifest delta **exactly 30
+programs** (all hash changes, none emitted↔refused), all 30 re-run: 29 PASS / 1
+baseline BUILDFAIL, the single move `test_map_bang_nil_elem` **BUILDFAIL → PASS**,
+0 regressions, 0 new DIFF. Gate green: refusal gate PASS, manifest 2,423 emitted /
+9,159, inventory 34 rows, **ledger agree=134 refuse=17 diverge=0**.
 
-Baseline and HEAD are the same tree, so **the next run is a fresh measurement,
-not a reconciliation**: expect whatever it measures, and add a row for any DIFF
-it names.
+HEAD is **one PASS above the claimed run**: expect **PASS 2,304 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,736**, so **the next run is an ADOPTION,
+not a fresh measurement** — re-baseline `test/crystal_corpus_baseline.txt` from it
+and drop the claim's `pass=`/`buildfail=` to what it measures. Drift is **2 emitter
+commits** since the claimed run `20261126-074627`; the FULL backstop is due
+~2026-11-28 (last full `20261121-030624`).
 
 **Standing rule, re-confirmed thirteen times: re-emit and `crystal build` a
 BUILDFAIL row at HEAD before treating it as work.** The adopted run's verdict is
@@ -45,8 +43,8 @@ s/$/.rb/' > /tmp/subset.txt` then `bash scripts/crystal_corpus.sh /tmp/subset.tx
 REFUSED for a file it cannot read, which reads as a batch of false sibling
 regressions. The manifest delta is the authoritative sibling measurement.
 
-**Item A: the M3 frontier, 84 live singletons.** Take a SPELLING gap; a
-value-model gap is parked, not forced.
+**Item A: the M3 frontier, 83 live BUILDFAIL rows (one 2-program pair + 81
+singletons).** Take a SPELLING gap; a value-model gap is parked, not forced.
 1. **Re-screen before choosing** (the command above) and read the survey's
    biggest first-error cluster yourself — cluster keys like `#[]=` key kind and
    `Array(SpValue)` store are the parked model, so skim past them for a builtin
@@ -66,7 +64,11 @@ value-model gap is parked, not forced.
    translation also has to raise Ruby's `TypeError` for a non-String separator,
    so it belongs with the parked coercion/union-member model.
 
-Triage done at iteration 99 that the next turn should NOT repeat:
+Triage done at iterations 99–100 that the next turn should NOT repeat:
+the exception-constructor candidate (`test_exception_bare_new_in_class_method`)
+was BUILT and measured at iteration 100 — 0 PASS, and the target lands on two
+parked rungs (Errno's strerror text, Ruby's builtin-exception ancestry for
+`is_a?`) — so it is in BLOCKERS with its diff kept verbatim; do not re-derive it.
 `test_hash_block_valued_next` + `test_merge_block_value_setup_per_pair` — the
 `update`→`merge!` rename works per site but both then fail inside Crystal's
 `hash.cr` (`yield expected to be SpValue, not (Int64 | SpValue)`), because

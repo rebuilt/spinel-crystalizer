@@ -1415,6 +1415,9 @@ typedef struct {
                            nil-on-empty helper is appended only then. */
   int uses_sum_f;       /* `sum` on a statically FLOAT array: Ruby's
                            Neumaier-compensated fold; appended only then. */
+  int uses_sum_nil;     /* `sum` on an INT array (whose element may be nil after
+                           the gap store): the block-form guard that answers
+                           Ruby's coercion TypeError is appended only then. */
   int uses_sum_boxed_any; /* `sum` on a boxed catch value: the SpValue overload
                              of the fold is appended only then. */
   int uses_hash_sum;    /* a Hash#sum was emitted; Ruby's seed rule and
@@ -36621,6 +36624,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       return 1;
     }
   }
+  /* Ruby's `sum` folds from an Integer 0, and an element that is nil answers
+     CRuby's own TypeError ("nil can't be coerced into Integer"), as the probe
+     in experiments/2026-11-26-sum-int-array-nilable.md measured. Crystal's
+     `Enumerable#sum` refuses a Union element type, so an INT array whose element
+     may be nil folds through a guard block: the block sees the ELEMENT, a nil
+     one raises Ruby's text and a real one adds unchanged, so the fold's `+`
+     still runs exactly once per element. An EMPTY array still answers 0, as
+     CRuby does. Float arrays keep the compensated `sp_sum_f`. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "sum") &&
+      srt == TY_INT_ARRAY && !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_sum_nil = 1;
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ").sum(0_i64) { |__sn| __sn || sp_sum_nil_raise }");
+    return 1;
+  }
   /* Ruby's `Hash#sum` folds the [key, value] PAIRS from an Integer 0: an empty
      hash answers the seed, and a non-empty one raises TypeError because 0 +
      [k, v] is not an addition. Crystal folds the pairs through `Enumerable#sum`,
@@ -65317,6 +65336,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  acc = first.as(T)\n"
     "  it.each { |e| acc = yield acc, e }\n"
     "  acc\n"
+    "end\n\n");
+
+  /* Ruby's `sum` folds an Integer array from an Integer 0, so a nil element
+     answers the accumulator's own TypeError (cr_emit_call_special). Appended
+     only when used. */
+  if (g.uses_sum_nil) buf_puts(&b,
+    "class TypeError < Exception\nend\n\n"
+    "def sp_sum_nil_raise : NoReturn\n"
+    "  raise TypeError.new(\"nil can't be coerced into Integer\")\n"
     "end\n\n");
 
   /* `sum` on a statically FLOAT array: Ruby's Neumaier-compensated fold (see

@@ -31509,3 +31509,46 @@ PASS, manifest 2,423 emitted / 9,159, inventory 34 rows, ledger agree=134
 refuse=17 diverge=0. HEAD reads **2,303 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL
 84 / REFUSED 6,736**, equal to the committed baseline. See
 `experiments/2026-11-26-string-to-f-cruby-scan.md`.
+
+### Phase n126 (iteration 100, 2026-11-26): `sum` over an Integer array whose element may be nil (+1 PASS, 0 regressions)
+
+`[1, 2, nil, 5].map { |v| v.nil? ? -1 : v }.sum` is a build error, because the
+map's answer keeps the array's `Array(Int64 | Nil)` type and Crystal's
+`Enumerable#sum` refuses a Union element type ("... doesn't support Union type").
+CRuby folds from an Integer 0 and only meets a TypeError if an element actually
+IS nil: `[1,2,3].sum` is 6, `[].sum` is 0, `[nil].sum` raises
+`TypeError: nil can't be coerced into Integer`.
+
+The new arm in `cr_emit_call_special`, placed after the `sp_sum_f` float arm,
+claims a zero-argument, blockless `sum` on a `TY_INT_ARRAY` receiver that no user
+method answers, and emits the fold as a guard block:
+
+    (<recv>).sum(0_i64) { |__sn| __sn || sp_sum_nil_raise }
+
+Crystal's `Enumerable#sum(init, &block)` folds `init += yield element`, so the
+block sees the ELEMENT: the guard turns a nil element into Ruby's raise and hands
+a real element straight to the `+`, which still runs exactly once per element
+against the Int64 the seed fixes. `0` is truthy in both languages, so a zero
+element is unaffected, and an empty array answers the seed 0.
+The helper is appended with the `class TypeError < Exception` declaration every
+rung that raises Ruby's class carries (Crystal has no `TypeError`; a repeat
+declaration reopens it).
+
+Deliberately not in this rung, both written into
+`experiments/2026-11-26-sum-int-array-nilable.md`: the FLOAT array keeps the
+compensated `sp_sum_f` (CRuby's blockless Float sum is the Neumaier fold — phase
+579's whole reason to exist — and its nil message depends on whether the seed was
+coerced first), and `sum(seed)` keeps today's path.
+
+The manifest delta is **exactly 30 programs** (all hash changes: no program
+became emitted or refused), and all 30 were re-run through the corpus harness:
+29 PASS and 1 baseline BUILDFAIL (`test_array_concat_boxed_into_nilable_number`,
+an unrelated `[]=` key kind), the single move being `test_map_bang_nil_elem`
+BUILDFAIL → **PASS**. No baselined PASS moved, no new DIFF. Gate green: refusal
+gate PASS, manifest 2,423 emitted / 9,159, inventory 34 rows, ledger agree=134
+refuse=17 diverge=0. HEAD reads **2,304 PASS expected / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 83 / REFUSED 6,736**; the claim line stays measured at
+`20261126-074627` until the next run confirms it. See also
+`experiments/2026-11-26-exception-new-takes-any-message.md`, the message-carrying
+exception constructor measured and reverted the same turn (0 PASS, a BUILDFAIL →
+DIFF on two parked rungs).
