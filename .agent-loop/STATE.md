@@ -2,42 +2,39 @@
 
 claim: pass=2285 diff=33 exitdiff=2 buildfail=103 refused=6736 measured=20261125-153319
 
-## NEXT (iteration 82) — Item A: the element type of a local bound from a boxed hash's `keys`
+## NEXT (iteration 83) — Item A: the two `Pointer#copy_from` programs
 
-Iteration 81 (phase n109) landed the concrete-Hash-slot read: an evidence-free
-`@h = {}` pins the ivar to `Hash(SpValue, SpValue)` but reads as POLY, so the
-boxed-dispatch arm passed a CRYSTAL HASH to `sp_send_any` (SpValue only). A
-zero-argument `keys`/`values` on an ivar read whose DECLARED slot starts with
-`Hash(` now takes the native call: **+1 PASS**, manifest delta exactly
-`test_empty_hash_poly_keys`, gate green.
-`experiments/2026-11-25-poly-ivar-hash-slot-keys.md`.
+Iteration 82 (phase n110) landed the mixed-literal HASH element cast: `hs =
+[{...}, {1=>2}]; h = hs[2]` gave `h` Crystal's union of ALL five hash types, so
+`h.keys` was a union of arrays and `sp_store_any` had no overload for a String
+beside `Array(Int64)`. The read now casts to the literal's own
+`Hash(<key union>, <value union>)` when the array local never escapes to another
+name (`cr_local_never_escapes`), and every downstream line types itself:
+**+1 PASS**, manifest delta exactly 5 programs (the target PASS byte-identical,
+two baselined PASSes held, two BUILDFAILs held at their own next seams), gate
+green. `experiments/2026-11-25-hash-literal-element-cast.md`.
 
 **Read this before picking work: the adopted run's BUILDFAIL rows are partly
-STALE.** Both items the driver handed iteration 80 were already landed (n104,
-n105) and the survey's largest cluster (`Int64#>` against a union, 4 programs) is
-three already-fixed programs plus one parked TIMEOUT. So before spending a turn:
+STALE.** Several programs the ledger still calls BUILDFAIL build at HEAD, and the
+driver's newest run (`20261125-153319`) is now seven emitter commits and about two
+days behind the tree. So before spending a turn:
 `bin/spinel --target crystal test/<x>.rb -S > /tmp/x.cr && crystal build -o /tmp/x.bin /tmp/x.cr`.
 A BUILDFAIL that builds at HEAD is a cached verdict, not work.
 
-**Item A: the element type of a local bound from a boxed hash's `keys`.**
-`test_poly_str_hash_keys_boxed` fails `no overload matches 'sp_store_any' with
-types Array(Int64), String`, and the error is NOT the missing overload: the
-program reads `h = hs[2]` (a String-keyed boxed hash out of a boxed array), then
-`ks = h.keys`, and `ks` comes out `Array(Int64)` — a DEFAULT array pin, not the
-hash's key kind. Find where a local's array pin is chosen for `keys`/`values` on
-a pinned boxed hash (n109's arm emits `@h.keys()`/`@h.values()`, and the same
-shape on a LOCAL boxed hash reaches the same question) and carry the key/value
-kind: `Hash(SpValue, SpValue)#keys` answers `Array(SpValue)`. Its later seams are
-`ks << "zz"` and `ks[0] = "changed"` (both stores the boxed carrier already takes)
-and `p h.keys.frozen?` (Ruby false), so verify each at HEAD before widening — the
-program is BUILDFAIL today at three lines.
-
-**Item B, if A stalls: the two `Pointer#copy_from` programs** —
+**Item A: the two `Pointer#copy_from` programs** —
 `test_array_concat_boxed_into_nilable_number` and `test_array_fresh_frozen_push`
 (`expected argument #1 to 'Pointer(String)#copy_from' to be Pointer(NoReturn) or
 Pointer(String)`; the source's element type is inferred from a `to_unsafe` on an
-empty or nil-typed buffer). Hand-patch the emitted files first: spell BOTH pointers
-through ONE element type. A member that only reaches another error is a neutral step.
+empty or nil-typed buffer). Hand-patch the emitted files FIRST: spell BOTH
+pointers through ONE element type. A member that only reaches another error is a
+neutral step, and neither program has been re-verified at HEAD yet — confirm it is
+still a build error before editing anything.
+
+**Item B, if A stalls: re-survey the BUILDFAIL frontier at HEAD.**
+`bash scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261125-153319`
+names the clusters, but every candidate must be re-emitted and built at HEAD (see
+above) before it becomes work; the last three surveys each contained several
+already-fixed programs. A rung that moves a whole error family beats a singleton.
 
 **Item C (parked, each with its unblock named):**
 - `test_step_boxed_nil_limit_endless` — Ruby reads a nil step LIMIT as ENDLESS
@@ -55,13 +52,12 @@ through ONE element type. A member that only reaches another error is a neutral 
 - `test_cls_fact_hash_new_default` — `compile-time type is (A | SpValue)`: the
   parked boxed-dispatch family.
 - `test_share_stub_raise_target_handle` and `test_scan_subject_yield_in_block` —
-  the two the iteration-81 handoff named as Item A, both measured TWO-RUNG this
-  turn: the first needs the POLY ivar slot (`@label : SpValue?`) to become a
-  mutable-String slot (widening `Widget#code=` alone builds but answers `"t"`
-  where CRuby answers `"t?"` — a DIFF); the second needs the `Array(String)#<<`
-  carrier AND Ruby's `RuntimeError: string modified`, because its oracle is a
-  raise (stdout empty, exit 1). Both hand-patches and the Crystal override probe
-  (a narrowed override IS accepted) are in
+  both measured TWO-RUNG: the first needs the POLY ivar slot (`@label : SpValue?`)
+  to become a mutable-String slot (widening `Widget#code=` alone builds but answers
+  `"t"` where CRuby answers `"t?"` — a DIFF); the second needs the
+  `Array(String)#<<` carrier AND Ruby's `RuntimeError: string modified`, because its
+  oracle is a raise (stdout empty, exit 1). Both hand-patches and the Crystal
+  override probe (a narrowed override IS accepted) are in
   `experiments/2026-11-25-item-a-two-rung-programs.md`.
 - The `to be String, not SpStr` default-dependent pair
   (`test_hash_default_block_string_mutated`,
@@ -70,16 +66,39 @@ through ONE element type. A member that only reaches another error is a neutral 
   widening the carrier WITHOUT that read is a DIFF. Carrier kinds:
   `experiments/2026-11-25-spstr-into-string-slot.md`.
 
-**No new exposure from n109:** the manifest delta was one program and it is PASS.
-Six adopted-run REFUSED→BUILDFAIL exposures remain, each at its own next seam:
-`test_hash_default_block_string_mutated`, `test_index_opw_local_hash_recv_root`,
-`test_string_conformance_wave2`, `test_builtin_class_const_call_skips_class_method`
-(`undefined method 'sqrt' for Int.class`), `test_cls_fact_hash_new_default`,
-`test_toplevel_self_main`.
+**No new exposure from n110:** the manifest delta was five programs — the target
+BUILDFAIL→PASS, `test_nil_hash_param_boxed_as_nil` and
+`test_poly_struct_long_class_name_aset` held PASS, and
+`test_method_object_poly_builtin_receiver` (`undefined method 'method' for
+Array(Int64)`) and `test_object_array_walk_param` (`undefined method '[]?' for H`)
+were already BUILDFAIL and stayed so. Six adopted-run REFUSED→BUILDFAIL exposures
+remain, each at its own next seam: `test_hash_default_block_string_mutated`,
+`test_index_opw_local_hash_recv_root`, `test_string_conformance_wave2`,
+`test_builtin_class_const_call_skips_class_method` (`undefined method 'sqrt' for
+Int.class`), `test_cls_fact_hash_new_default`, `test_toplevel_self_main`.
 
 **No inventory rows owed:** 33 rows, 0 fixable, 27 structural, 6 environmental;
-`crystal_diff_inventory.sh` clean. The next adoption should read **2,291 PASS /
-DIFF 33 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,736**.
+`crystal_diff_inventory.sh` clean. The next adoption should read **2,292 PASS /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,736**. The claim line is seven
+emitter commits old, so the driver's next run adopts; the newest run is also past
+~112h, so a FULL run is due soon (the 168h backstop).
+
+Last updated: 2026-11-25 (**iteration 82 — phase n110, a mixed array literal read
+through a local casts its HASH element to the literal's own type: +1 PASS, 0
+exposures, 0 regressions; gate green agree=132 refuse=17 diverge=0, manifest 2,423
+emitted / 9,159, inventory clean at 33 rows**). `test_poly_str_hash_keys_boxed`
+BUILDFAIL→PASS byte-identical to CRuby: `h = hs[2]` out of a five-hash literal
+carried Crystal's union of all five hash types, so `h.keys` was a union of arrays
+and `sp_store_any` had no overload for a String beside `Array(Int64)`. Hand-patched
+first: the ONE cast `.as(Hash(String, Int64 | String | Nil))` builds and answers all
+eight lines exactly, so the rung was the cast and not the boxed-carrier lift the
+handoff proposed (`sp_boxed_arr` is not even emitted there, and the prelude's
+`sp_store_insert_any` is dead code spelling Ruby's `insert`, not `[]=`).
+`cr_lit_hash_union_ty` spells the literal's own key/value unions and refuses any key
+or value whose analyzer kind disagrees (a mutable `SpStr`, a Bignum);
+`cr_local_never_escapes` keeps an alias, a call argument, a block pass or a `return`
+from letting a callee swap the element. Manifest delta 5 programs, all re-run.
+Details: `experiments/2026-11-25-hash-literal-element-cast.md`, phase n110.
 
 Last updated: 2026-11-25 (**iteration 81 — phase n109, a POLY ivar whose DECLARED
 slot is a concrete Hash answers `keys`/`values`: +1 PASS, 0 exposures, 0

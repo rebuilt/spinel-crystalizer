@@ -27932,6 +27932,67 @@ static int cr_lit_hash_ty(CrGen *g, int id, Buf *out) {
   return 1;
 }
 
+/* The Crystal type a literal node answers, for the simple kinds a Hash literal
+   is built from; NULL for anything else (a call, a nested container, a Bignum). */
+static const char *cr_lit_simple_ty(CrGen *g, int id) {
+  if (id < 0) return NULL;
+  const char *t = NULL;
+  switch (nt_kind(g->nt, id)) {
+    case NK_IntegerNode: t = "Int64"; break;
+    case NK_FloatNode: t = "Float64"; break;
+    case NK_StringNode: t = "String"; break;
+    case NK_SymbolNode: t = "Symbol"; break;
+    case NK_NilNode: t = "Nil"; break;
+    case NK_TrueNode: case NK_FalseNode: t = "Bool"; break;
+    default: return NULL;
+  }
+  /* The analyzer must agree: a string literal the emitter spells as a mutable
+     SpStr, or an integer too large for Int64, is not the type claimed here. */
+  TyKind k = comp_ntype(g->c, id);
+  switch (nt_kind(g->nt, id)) {
+    case NK_IntegerNode: if (k != TY_INT) return NULL; break;
+    case NK_FloatNode: if (k != TY_FLOAT) return NULL; break;
+    case NK_StringNode: if (k != TY_STRING) return NULL; break;
+    case NK_SymbolNode: if (k != TY_SYMBOL) return NULL; break;
+    case NK_NilNode: if (k != TY_NIL) return NULL; break;
+    default: if (k != TY_BOOL) return NULL; break;
+  }
+  return t;
+}
+
+/* The Crystal type of a HASH LITERAL whose keys and values are all simple
+   literals, UNIONned exactly as Crystal infers them from the same literal:
+   `{"m" => 1, "n" => "two", "o" => nil}` is
+   `Hash(String, Int64 | String | Nil)`. This is the literal's OWN type, so a
+   read that selects it from a mixed array states something exact. Returns 0
+   when a key or value is not one of the simple kinds. */
+static int cr_lit_hash_union_ty(CrGen *g, int id, Buf *out) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_HashNode) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, id, "elements", &n);
+  if (n == 0 || !els) return 0;
+  const char *ks[5], *vs[5];
+  int nk = 0, nv = 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) != NK_AssocNode) return 0;
+    const char *kt = cr_lit_simple_ty(g, nt_ref(g->nt, els[i], "key"));
+    const char *vt = cr_lit_simple_ty(g, nt_ref(g->nt, els[i], "value"));
+    if (!kt || !vt) return 0;
+    int seen = 0;
+    for (int j = 0; j < nk; j++) if (sp_streq(ks[j], kt)) seen = 1;
+    if (!seen) { if (nk == 5) return 0; ks[nk++] = kt; }
+    seen = 0;
+    for (int j = 0; j < nv; j++) if (sp_streq(vs[j], vt)) seen = 1;
+    if (!seen) { if (nv == 5) return 0; vs[nv++] = vt; }
+  }
+  buf_puts(out, "Hash(");
+  for (int j = 0; j < nk; j++) { if (j) buf_puts(out, " | "); buf_puts(out, ks[j]); }
+  buf_puts(out, ", ");
+  for (int j = 0; j < nv; j++) { if (j) buf_puts(out, " | "); buf_puts(out, vs[j]); }
+  buf_puts(out, ")");
+  return 1;
+}
+
 /* A local whose ONLY write is an array literal (`rows = [s, {0 => 0}]`): a
    later constant-index read `rows[0]` answers exactly that literal's element,
    so the read can carry the element's concrete type. The local must not be
@@ -28024,6 +28085,39 @@ static int cr_local_reads_only_indexed(CrGen *g, int recv) {
   return 1;
 }
 
+/* Every read of the local stays inside this scope's own expressions: it is
+   never passed to a call (argument, splat or block pass), never assigned to
+   another name, and never returned, so no callee or alias can hold the array
+   and replace its element. A receiver read (`rows.each { }`) or an indexed
+   read (`rows[2]`) keeps the array to itself. */
+static int cr_local_never_escapes(CrGen *g, int recv) {
+  const char *rn = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!rn || !sc) return 0;
+  for (int i = 0; i < g->nt->count; i++) {
+    if (nt_kind(g->nt, i) != NK_LocalVariableReadNode) continue;
+    const char *in = nt_str(g->nt, i, "name");
+    if (!in || !sp_streq(in, rn) || comp_scope_of(g->c, i) != sc) continue;
+    int p = g->parent ? g->parent[i] : -1;
+    if (p < 0) continue;
+    switch (nt_kind(g->nt, p)) {
+      case NK_ArgumentsNode:
+      case NK_SplatNode:
+      case NK_BlockArgumentNode:
+      case NK_LocalVariableWriteNode:
+      case NK_MultiWriteNode:
+      case NK_InstanceVariableWriteNode:
+      case NK_ClassVariableWriteNode:
+      case NK_ConstantWriteNode:
+      case NK_GlobalVariableWriteNode:
+      case NK_ReturnNode:
+        return 0;
+      default: break;
+    }
+  }
+  return 1;
+}
+
 static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Buf *out) {
   if (recv < 0 || arg < 0) return 0;
   int arr = -1;
@@ -28092,7 +28186,13 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
   /* The argument case is exact only when the array cannot reach a callee:
      every read of the local must be an indexed read. */
   if (argpos && !cr_local_reads_only_indexed(g, recv)) argpos = 0;
-  if (from_local && !ty_is_object(et) && !argpos &&
+  /* A HASH literal read through a local (`hs = [{...}, {...}]; h = hs[2]`) is
+     exact under the same no-alias condition: the read answers exactly that
+     literal, and the local holding it otherwise carries the union of every
+     element, so a `keys` read is a union of arrays no store can type. */
+  int hash_local = from_local && nt_kind(g->nt, els[vi]) == NK_HashNode &&
+                   cr_local_never_escapes(g, recv);
+  if (from_local && !ty_is_object(et) && !argpos && !hash_local &&
       !(nt_kind(g->nt, els[vi]) == NK_ArrayNode &&
         g->parent && g->parent[read_id] >= 0 &&
         nt_kind(g->nt, g->parent[read_id]) == NK_CallNode))
@@ -28168,7 +28268,9 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
     Buf probe; memset(&probe, 0, sizeof probe);
     int ok = cr_map_type(g, et, &probe);
     free(probe.p);
-    if (!ok) return cr_lit_hash_ty(g, els[vi], out);
+    if (!ok)
+      return cr_lit_hash_ty(g, els[vi], out) ||
+             (hash_local && cr_lit_hash_union_ty(g, els[vi], out));
   }
   /* Crystal's `<=>` answers Int32 while the analyzer types it TY_INT (spelled
      Int64), so a mixed-literal read that selects a comparison result

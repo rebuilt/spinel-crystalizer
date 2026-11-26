@@ -30624,3 +30624,42 @@ stand-down was about the per-subclass instantiation, not the override check. See
 `experiments/2026-11-25-item-a-two-rung-programs.md` and
 `experiments/2026-11-25-poly-ivar-hash-slot-keys.md`. HEAD expects
 **2,291 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,736**.
+
+### Phase n110 (iteration 82, 2026-11-25): a mixed array literal read through a local casts a HASH element to its own type (+1 PASS, 0 regressions)
+
+`test_poly_str_hash_keys_boxed` was a build error at the push line
+(`no overload matches 'sp_store_any' with types Array(Int64), String`). The
+cause is one level earlier: `hs = [{...}, {...}, {...}, Hash.new, {1=>2}]` then
+`h = hs[2]` gives `h` CRYSTAL's union of all five hash types, because
+`cr_fresh_literal_elem_ty` casts a mixed literal's selected element only for a
+user object, an argument, or an inline array element — never a hash element read
+through a local. The union makes `h.keys` a union of arrays, and no
+`sp_store_any` overload accepts, say, `Array(Int64)` beside a String.
+
+Hand-patched first: adding the one cast `.as(Hash(String, Int64 | String |
+Nil))` builds and answers CRuby byte-identically on all eight lines, so the rung
+is the cast and not the boxed-carrier lift (`sp_boxed_arr` is not even emitted
+here, and the dead `sp_store_insert_any` in the prelude spells Ruby's `insert`,
+not `[]=`). `cr_lit_hash_union_ty` spells the type the same way Crystal infers it
+from the literal — the union of its simple literal key kinds and value kinds —
+and refuses any key or value whose analyzer kind disagrees, so a mutable-`SpStr`
+string or a Bignum keeps the union.
+
+The hazard the position gates exist for is the element being REPLACED at run
+time: `cr_local_literal_array` already rules out every direct mutator of the
+array local (including the `[]=` the analyzer lowers an index store into), but
+an alias could swap it. The new arm therefore requires
+`cr_local_never_escapes`: no read of the array local appears as a call argument,
+a splat, a block pass, the value of any write, or a `return`. A receiver read
+(`hs.each`) and an indexed read (`hs[2]`) are kept. The union spelling is used
+only on this arm, so the inline arms keep the narrower `cr_lit_hash_ty`.
+
+Manifest delta exactly 5 programs, all re-run: the target BUILDFAIL→**PASS**
+byte-identical; `test_nil_hash_param_boxed_as_nil` and
+`test_poly_struct_long_class_name_aset` (both baselined PASS) hold;
+`test_method_object_poly_builtin_receiver` and `test_object_array_walk_param`
+stay BUILDFAIL at their own next seams — **0 PASS regressions, 0 new DIFF, 0 new
+EXITDIFF**; gate green (refusal gate, manifest 2,423 emitted / 9,159, inventory
+33 rows, difference ledger agree=132 refuse=17 diverge=0). See
+`experiments/2026-11-25-hash-literal-element-cast.md`. HEAD expects
+**2,292 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,736**.
