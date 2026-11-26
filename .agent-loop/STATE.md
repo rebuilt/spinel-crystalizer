@@ -4,72 +4,92 @@ claim: pass=2296 diff=33 exitdiff=2 buildfail=92 refused=6736 measured=20261125-
 
 ## NEXT
 
-Status: iteration 88 landed **phase n115** — a compound Integer bitwise
-assignment whose operand may answer nil (`total ^= x.hash()` where `x` is the
-`String | Nil` element of a mixed literal) now emits
-`total = total ^ sp_nil_arg(x.hash(), "nil can't be coerced into Integer")`, the
-prelude helper the arithmetic operators already use, gated by a NEW narrow
-predicate `cr_bitop_operand_may_nil` (`cr_operand_nilable` is untouched). The
-build error was `expected argument #1 to 'Int64#^' to be Int32 or UInt64, not
-(Int32 | UInt64 | Nil)`. `test_hash_boxed_with_nullable_user_hash`
-BUILDFAIL→**PASS** byte-identical to CRuby; manifest delta exactly ONE program;
-the 101 programs that emit a compound bit-op or a `.hash` call re-ran with
-**0 PASS regressions, 0 new DIFF, 0 exposures**; gate green (refusal gate,
-manifest 2,423 emitted / 9,159, inventory 33 rows, ledger agree=132 refuse=17
-diverge=0). **HEAD expects 2,297 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 91 /
-REFUSED 6,736** for the next run to confirm (the committed baseline is still
-`20261125-221854` at 2,296; this step is +1 emitter commit of drift). The FULL
-backstop is at 116h of the 168h limit (last full `20261121-030624`) --
-expect the driver to force one.
+Status: iteration 89 landed **phase n116** — two spelling rungs, one program.
+(1) `cr_split_recv_unionish` now also reads the fact the `&&` arm reads: a
+`TY_STRING` local read whose name is a parameter `cr_scan_nilable_params` marked
+(a call site hands it a literal nil) is emitted `String?`, so the definite-String
+`sp_ruby_split` call cannot take it and the call takes the runtime `case` whose
+`else` raises Ruby's `NoMethodError` (a StandardError — the program's modifier
+`rescue` catches it, and Crystal's bare `rescue` catches `Exception` while
+`sp_std_error?` filters only a program class outside StandardError). (2)
+`NK_RescueModifierNode` spells an EMPTY `[]`/`{}` fallback as `<type>.new` with
+the PROTECTED expression's own type when `cr_map_type` spells it `Array(…)` or
+`Hash(…)` — `(begin body rescue Array(SpValue).new end)` is a Crystal union that
+no slot the first arm typed can hold. `test_rescue_modifier_empty_container`
+BUILDFAIL→**PASS** byte-identical to CRuby; manifest delta exactly ONE program
+(so nothing else can move); gate green (refusal gate, manifest 2,423 emitted /
+9,159, inventory 33 rows, ledger agree=132 refuse=17 diverge=0). **HEAD expects
+2,298 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 90 / REFUSED 6,736** for the next
+run to confirm (the committed baseline is still `20261125-221854` at 2,296; this
+and n115 are +2 emitter commits of drift). The FULL backstop is at ~118h of the
+168h limit (last full `20261121-030624`) — expect the driver to force one.
 
-**Standing rule, re-confirmed four times: re-emit and `crystal build` a BUILDFAIL
+**Standing rule, re-confirmed five times: re-emit and `crystal build` a BUILDFAIL
 row at HEAD before treating it as work.** The adopted run's verdict is a cache
-entry, not a measurement of the current tree. Iteration 84 rebuilt all 103
-BUILDFAIL rows from HEAD: 8 built fine (stale rows) and 95 were real build errors
-whose LARGEST first-error cluster is ONE program — every row is a singleton. The
-adoption then credited 11 more as stale; n115 closes one live row, so ~90 remain
-and a turn should budget for FINDING a live error, not for fixing a cluster.
+entry, not a measurement of the current tree. Iteration 89 rebuilt ALL 92 rows
+through the corpus harness: **91 are real build errors** (the 92nd is n115's
+step), whose LARGEST first-error cluster is ONE 2-program pair (`Hash(…)#[]=`
+value kind — the parked mutable-String-identity family) and 89 singletons. A turn
+should budget for FINDING a live error, not for fixing a cluster. The cheap
+rebuild: `awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//; s/$/.rb/' > /tmp/subset.txt`
+then `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/screen 16` (~1 min) and
+`bash scripts/crystal_buildfail_survey.sh /tmp/screen`.
 
 **Measured this iteration — do not re-derive it.**
-(a) CRuby's bitwise-operator coercion surface: `1 ^ nil` raises `TypeError: nil
-can't be coerced into Integer`; `nil ^ 1` answers `true` (that pair is
-`Object#^`); `1 ^ :s`, `1 ^ "a"`, `1 ^ [1]` raise `:s` / `String` / `Array`
-"can't be coerced into Integer"; and `1 ^ 2.0` raises as well — the bitwise
-operators take NO Numeric coercion.
-(b) `cr_callee_scope()` resolves a callee ONLY for a bare call or a call whose
-receiver is a LOCAL READ, so a POLY receiver has no callee and `cr_call_may_nil`
-(gated off operator names anyway) cannot make an operator operand nilable. Add a
-narrow predicate for the question a specific operator asks; do NOT widen
-`cr_operand_nilable`, which feeds every arithmetic operand.
-(c) A probe whose class is only ever built as `Tag.new(nil)` is REFUSED for an
-unrelated reason (the ivar becomes poly/unknown) — construct it with a String
-AND a nil to get a `String | Nil` slot.
+(a) The frontier's first errors, screened at HEAD: `to_ary` (`array_ops_boxed_to_ary`
+— `Array(Int64)#+` takes `W`), the union member list (`anon_superclass_user_reflection_method`,
+`combination_each_spread_value`, `array_concat_boxed_symbol`), mutable-String
+identity through a container store (`array_const_aset_reaches_no_user_aset`,
+`hash_default_block_string_mutated` — the 2-program cluster) are VALUE-MODEL
+gaps; the ones whose error is a SPELLING gap are listed in Item A.
+(b) `SpNamedError < Exception`, Crystal's bare `rescue` catches `Exception`, and
+`sp_std_error?` returns true for anything but a program class outside
+StandardError — so a helper that raises `SpNamedError` IS caught by a Ruby
+modifier `rescue`, which is what makes the nil-arm translations rescuable.
+(c) `cr_map_type(g, TyKind, Buf*)` spells a Crystal type (`Array(String)`,
+`Hash(K, V)`); gate on its `Array(`/`Hash(` prefix before appending `.new`.
+(d) An empty literal's fallback spelling may be pre-rendered in an emitter arm
+without changing evaluation order — it has no side effects.
+(e) `cr_scan_nilable_params` marks a parameter only for a LITERAL nil / seedless
+fold / slice-nil / `cr_call_may_nil` argument, and the emitter spells the slot
+`T?` from `(lv && lv->nullable_int) || cr_param_is_nilable(...)` — read both
+facts when a call site's argument is nil (see the `&&` arm near line 20255).
 
-**Item A: the M3 frontier, ~90 singletons.** Rebuild the live list from
-`.agent-loop/corpus/20261125-221854/results.txt` (92 BUILDFAIL rows; the 11 the
-adoption credited, `test_hash_boxed_with_nullable_user_hash` and n114's pair are
-not work any more), then re-emit + `crystal build` from the top. Candidates whose
-status at HEAD is UNKNOWN: `test_anon_superclass_user_reflection_method`,
-`test_array_concat_boxed_symbol`, `test_array_const_aset_reaches_no_user_aset`,
-`test_array_ops_boxed_to_ary`, `test_array_push_value_poly_elem`,
-`test_bare_call_subclass_reader_over_inherited_def`,
-`test_block_autosplat_collectors`, `test_boxed_pair_sym_proc_in_proc`,
-`test_builtin_class_const_call_skips_class_method`,
-`test_call_arg_int_to_obj_cast`, `test_class_object_dispatch_order`,
-`test_coerce_factory_and_explicit_call`, `test_combination_each_spread_value`,
-`test_const_alias_class_case_when`. Take the first whose re-emitted error is a
-SPELLING gap; a value-model gap is parked, not forced.
+**Item A: the M3 frontier, 91 live singletons.** Take a SPELLING gap; a
+value-model gap is parked, not forced. Ranked by the error measured at HEAD:
+1. `test_array_push_value_poly_elem` — `expected argument #1 to 'Array(Int64)#<<'
+   to be Int64, not SpValue`. Its header: the STATEMENT form already pushes a
+   boxed nil (`{}[3]`) into an Integer/Float/String array as that array's nil;
+   the VALUE form (`def add(x) = x << {}[3]`, `(r << {}[1])`) does not widen the
+   receiver's literal, so the parameter stays `Array(Int64)`. Work out which
+   push-evidence scan misses the value position (`cr_lit_push_needs_lift`,
+   `cr_find_pushed_elem`, `cr_recv_is_fresh_array`, the n880/n884 widening arms).
+2. `test_setter_value_poly_root` — `expected argument #1 to 'Sp_Box#v=' to be
+   String, not Nil`: a setter's nilable argument at a definite writer parameter,
+   the 885 assert-or-widen trade-off for a WRITER.
+3. `test_tail_iter_receiver_more` — `expected argument #1 to 'sp_nilable' to be
+   Array(T), not Nil` (the self-returning-iterator receiver; check whether it is
+   the parked nil-extension model before starting).
+4. `test_hash_store_boxed_returns` / `test_poly_aset_bool_into_typed_int` /
+   `test_hash_one_class_values_param` — a foreign kind stored into a typed
+   `Hash`/`Array` slot: the boxed-container model, PARKED unless a program reaches
+   it as its last seam.
 
 Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
 782), `test_scan_subject_yield_in_block` and `test_scan_subject_coerce_in_block`
-(parked).
+(parked), `test_int_step_blockless_enumerator` (needs an `SpIntEnum` value
+model), `test_float_range_index_boxed` (parked), `test_array_fill_*` (done),
+`test_range_overlap_array_flatten_depth` (`flatten(depth)`, parked).
 
 **Item B, if A stalls:** the union-receiver builtin-method family — a failing
 emitted `.cr` whose error names `for (… | …)` on a builtin method has a known
 translation (one `is_a?` test per call, receiver and arguments bound once, the
 else arm re-emitting today's spelling). `print`/`puts`/`close`/`sync=` have it
-from phases 655, 829 and 903; `write` joined at n113. Note (b) above: an untyped
-catch-all OVERLOAD whose body touches a member the union lacks will not compile.
+from phases 655, 829 and 903; `write` joined at n113; `split` gained the
+nilable-parameter receiver at n116 (the pattern: extend the arm's "is the
+receiver unionish" predicate with the fact about the EMITTED spelling, which the
+analyzer type does not carry). Note (b) from iteration 88: an untyped catch-all
+OVERLOAD whose body touches a member the union lacks will not compile.
 
 **Item C: parked** (do not re-measure without its named unblock):
 `test_step_boxed_nil_limit_endless` (endless `step` + the `sp_each_slice_enum`

@@ -30920,3 +30920,56 @@ Gate green: refusal gate, manifest 2,423 emitted / 9,159, inventory 33 rows,
 difference ledger agree=132 refuse=17 diverge=0. See
 `experiments/2026-11-26-int-bitop-nilable-operand-sp-nil-arg.md`. HEAD expects
 **2,297 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 91 / REFUSED 6,736**.
+
+### Phase n116 (iteration 89, 2026-11-26): a nilable-parameter `split` receiver dispatches; an empty `[]` rescue fallback takes its sibling's container type (+1 PASS, 0 regressions)
+
+`test/rescue_modifier_empty_container` is a live BUILDFAIL whose first error was
+
+```
+ 1867 | sp_ruby_split(domain, ".")
+Error: expected argument #1 to 'sp_ruby_split' to be String, not Nil
+```
+
+`parts(domain)` is called with `"a.b.c"` **and** `nil`, so
+`cr_scan_nilable_params` marks the parameter and its annotation is `String?`,
+while the split arm asks the ANALYZER, which calls `domain` `TY_STRING` — the
+definite-String arm fired and emitted the call the annotation cannot feed.
+`cr_split_recv_unionish` now reads the same second fact the `&&` arm reads (the
+emitter spells a local `T?` when `lv->nullable_int` **or**
+`cr_param_is_nilable`): a `NK_LocalVariableReadNode` of a `TY_STRING` receiver
+whose name is a parameter the scan marked is unionish, so the call takes the
+runtime `case` arm. Its `else` raises Ruby's `NoMethodError` through
+`SpNamedError`, which is the right answer twice over: CRuby raises
+`undefined method 'split' for nil` (a StandardError, so the program's modifier
+`rescue` catches it and answers `[]`), and Crystal's bare `rescue` catches
+`Exception` while `sp_std_error?` filters only a program class outside
+StandardError. A nilable-parameter split site could only ever be a build error
+before, so no baselined PASS loses the definite arm.
+
+That exposed the program's second seam, the one its own header describes for the
+C backend: `@labels = name.split(".") rescue []` became
+`@labels = (begin … rescue Array(SpValue).new end)`, whose type is
+`Array(String) | Array(SpValue)` — `instance variable '@labels' of Host must be
+Array(String)`. A ternary does not hit it because Crystal takes the empty
+literal's type from the sibling there. `NK_RescueModifierNode` now spells an
+EMPTY `ArrayNode`/`HashNode` fallback (through parentheses and a one-statement
+body) as `<type>.new` with the protected expression's own type, when
+`cr_map_type` spells it as `Array(…)` or `Hash(…)`; anything else (a poly body,
+a non-container type) keeps today's boxed spelling, as this program's own
+`arr.first(1) rescue []` and both `Hash` fallbacks do — their values reach `p`,
+not a slot. An empty literal has no side effects, so pre-rendering the fallback
+changes no evaluation order.
+
+Rebuilt the live frontier first: 91 of the 92 BUILDFAIL rows in run
+`20261125-221854` are build errors at HEAD (the one that is not is iteration 88's
+step) and the survey still gives one 2-program cluster and 89 singletons; the
+candidates whose first error is a value-model gap (`to_ary`, the union member
+list, mutable-String identity through a container store) are recorded, not
+forced. Manifest delta is exactly ONE program
+(`test_rescue_modifier_empty_container`), which the corpus harness reports
+**BUILDFAIL→PASS** byte-identical to CRuby — nothing else re-emits, so
+no other status can move: **0 PASS regressions, 0 new DIFF, 0 exposures**. Gate
+green: refusal gate, manifest 2,423 emitted / 9,159, inventory 33 rows,
+difference ledger agree=132 refuse=17 diverge=0. See
+`experiments/2026-11-26-nilable-param-split-rescue-empty-fallback.md`. HEAD
+expects **2,298 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 90 / REFUSED 6,736**.

@@ -20317,6 +20317,39 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
          anywhere an expression is (including as an argument or a receiver). */
       int e = nt_ref(g->nt, id, "expression");
       int r = nt_ref(g->nt, id, "rescue_expression");
+      /* An EMPTY `[]`/`{}` fallback is Ruby's empty container of whatever kind
+         the protected expression answers; emitted with its own boxed spelling it
+         makes the whole begin a union (`Array(String) | Array(SpValue)`) that no
+         slot the value flows into can hold (`@labels = name.split(".") rescue
+         []`). Spell it with the protected expression's container type instead --
+         the same type the arm of a ternary takes from its sibling. */
+      Buf fb; memset(&fb, 0, sizeof fb);
+      {
+        int rf = r;
+        for (int h = 0; h < 4 && rf >= 0; h++) {
+          NodeKind rk = nt_kind(g->nt, rf);
+          if (rk == NK_ParenthesesNode) { rf = nt_ref(g->nt, rf, "body"); continue; }
+          if (rk == NK_StatementsNode) {
+            int rn = 0;
+            const int *rb = nt_arr(g->nt, rf, "body", &rn);
+            rf = rn == 1 ? rb[0] : -1;
+            continue;
+          }
+          break;
+        }
+        NodeKind rk = rf >= 0 ? nt_kind(g->nt, rf) : (NodeKind)-1;
+        if (rk == NK_ArrayNode || rk == NK_HashNode) {
+          int rn = 0;
+          nt_arr(g->nt, rf, "elements", &rn);
+          if (rn == 0) {
+            Buf tb; memset(&tb, 0, sizeof tb);
+            if (cr_map_type(g, comp_ntype(g->c, e), &tb) && tb.p &&
+                (strncmp(tb.p, "Array(", 6) == 0 || strncmp(tb.p, "Hash(", 5) == 0))
+              buf_printf(&fb, "%s.new", tb.p);
+            free(tb.p);
+          }
+        }
+      }
       buf_puts(b, "(begin\n");
       cr_emit_expr(g, e, b);
       /* The block is catch-all, so it needs a name for a bare `raise` in the
@@ -20336,15 +20369,16 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         buf_printf(b, "%s = SpErr.last\n", prev);
         buf_puts(b, "SpErr.last = _sp_rm\n");
         buf_puts(b, "begin\n");
-        cr_emit_expr(g, r, b);
+        if (fb.p) buf_puts(b, fb.p); else cr_emit_expr(g, r, b);
         buf_puts(b, "\nensure\n");
         buf_printf(b, "SpErr.last = %s\n", prev);
         buf_puts(b, "end\n");
       } else {
-        cr_emit_expr(g, r, b);
+        if (fb.p) buf_puts(b, fb.p); else cr_emit_expr(g, r, b);
       }
       buf_puts(b, "\nend)");
       g->rescue_var = save;
+      free(fb.p);
       return;
     }
     case NK_InstanceVariableWriteNode: {
@@ -32548,6 +32582,15 @@ static int cr_split_recv_unionish(CrGen *g, int recv) {
   if (cr_value_emitted_union(g, recv)) return 1;
   TyKind t = comp_ntype(g->c, recv);
   if (t == TY_POLY || t == TY_UNKNOWN) return 1;
+  /* A parameter a call site hands a literal nil is emitted `String?`, so the
+     definite-String helper call cannot take it (`domain.split(".") rescue []`
+     with `parts(nil)`). Ruby raises NoMethodError for `nil.split`, which the
+     `case`'s else arm answers, so treat the slot as the union it is. */
+  if (t == TY_STRING && nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    const char *pn = nt_str(g->nt, recv, "name");
+    Scope *ps = pn ? comp_scope_of(g->c, recv) : NULL;
+    if (pn && ps && cr_param_is_nilable(g, ps, pn)) return 1;
+  }
   /* A reader over a mutable-String slot (`attr_reader :log` over
      `@log = String.new`) is emitted as `String | SpStr`, so the `case`
      dispatch resolves the split on each arm; a snapshot is Ruby's answer,
