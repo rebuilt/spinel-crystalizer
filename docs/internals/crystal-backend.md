@@ -31131,3 +31131,41 @@ gate, manifest 2,423 emitted / 9,159, inventory 33 rows, difference ledger
 agree=132 refuse=17 diverge=0. See
 `experiments/2026-11-26-integer-sqrt-class-method.md`. HEAD expects
 **2,301 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 87 / REFUSED 6,736**.
+
+### Phase n120 (iteration 93, 2026-11-26): a constant ALIAS names a nested class by its leaf (0 PASS, 0 regressions)
+
+`Cash = Support::Money` makes the analyzer rewrite every read of `Cash` to the
+aliased class's own LEAF (`Money`). At top level that spells no constant the
+emitted program declares, because the class lives inside `module Support`, so
+`crystal build` stopped at `undefined constant Money`. Iteration 858 fixed this
+for a written PATH (`module M; A = Foo; end; M::A`); this is the written ALIAS,
+and only one fold still spelled its type from the name the analyzer left behind:
+the `Klass === x` narrowing arm, which used `cr_class_type_name(cn, 0, …)`. The
+probe shows exactly that line — `is_a?`, `instance_of?` and `.name` already
+emitted `Support::Money`, the `===` fold emitted `Money`.
+
+`cr_class_by_alias_leaf` resolves a bare leaf to a class only when a
+`ConstantWriteNode` in the program assigns that class to some constant (its
+value is a constant read or path that resolves to a class, matched through
+`class_ruby_name`) and that class's Ruby name ends in the leaf; two aliases
+pointing at two different classes answer -1. The ALIAS WRITE is the whole gate,
+and the cheapest candidate — "some nested class has this leaf" — is wrong:
+`comp_class_index` matches the class table by leaf, so a program that declares
+`class Reports::Math` makes a bare `Math` read resolve to it, and there the
+builtin is the right answer. `test/namespaced_class_named_like_builtin_module`
+is the baselined PASS that measured it: the broad rule turned `Math.sqrt(16)`
+into `Reports::Math.sqrt(16)`. `cr_is_builtin_class_name` and `cr_core_class_name`
+cannot guard the collision — both answer "not a builtin" precisely when a program
+class carries the name. Inside the `===` fold the same test appears as
+`cr_class_by_alias_leaf(g, cn) == ci`, so a class the analyzer resolved itself
+keeps the written-name spelling.
+
+Manifest delta is ZERO programs (9,159 programs, 2,423 emitted, 6,736 refused —
+byte-identical to the committed manifest), because no corpus program aliases a
+class constant: this is a latent-divergence rung in the shape of iterations 499,
+558, 680 and 734, and the PASS count does not move. The over-broad first version
+moved exactly ONE row — the baselined PASS above — which is how the regression
+was caught before any corpus run. Gate green: refusal gate, manifest, inventory
+33 rows, difference ledger agree=132 refuse=17 diverge=0. See
+`experiments/2026-11-26-class-alias-leaf-naming.md`. HEAD stays at
+**2,301 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 87 / REFUSED 6,736**.

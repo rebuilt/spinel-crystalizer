@@ -15807,6 +15807,45 @@ static const char *cr_emitted_class_name(Compiler *c, int ci, char *buf, size_t 
   return buf;
 }
 
+/* The class a BARE-LEAF constant read names after the analyzer's constant-alias
+   rewrite. `Cash = Support::Money` rewrites every read of `Cash` to the aliased
+   class's own LEAF (`Money`), and at top level that spells no constant the
+   emitted program declares -- the written PATH was fixed at iteration 858, this
+   is the written ALIAS.
+   Only a class some CONSTANT ALIAS WRITE actually points at can win this way
+   (`Cash = Support::Money`, not `class Reports::Math`): a bare `Math` read stays
+   the builtin even when the program declares `Reports::Math`, because nothing
+   aliased it. Returns -1 unless exactly one aliased class's Ruby name ends in
+   this leaf. */
+static int cr_class_by_alias_leaf(CrGen *g, const char *leaf) {
+  if (!leaf || !*leaf || strchr(leaf, ':')) return -1;
+  int found = -1;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_ConstantWriteNode) continue;
+    int val = nt_ref(g->nt, w, "value");
+    if (val < 0) continue;
+    int vk = nt_kind(g->nt, val);
+    if (vk != NK_ConstantReadNode && vk != NK_ConstantPathNode) continue;
+    const char *vn = nt_str(g->nt, val, "name");
+    if (!vn) continue;
+    int ci = comp_class_index(g->c, vn);
+    if (ci < 0) {                     /* the alias may spell the whole path */
+      for (int i = 0; i < g->c->nclasses; i++) {
+        const char *rn = class_ruby_name(g->c, i);
+        if (rn && sp_streq(rn, vn)) { ci = i; break; }
+      }
+    }
+    if (ci < 0 || ci >= g->c->nclasses) continue;
+    const char *rn = class_ruby_name(g->c, ci);
+    if (!rn) continue;
+    const char *last = strrchr(rn, ':');
+    if (!sp_streq((last && last[1]) ? last + 1 : rn, leaf)) continue;
+    if (found >= 0 && found != ci) return -1;   /* two aliases, two classes */
+    found = ci;
+  }
+  return found;
+}
+
 /* ---- exception classes ----
    Crystal 1.21 defines only a handful of exception classes (Exception,
    ArgumentError, IndexError, KeyError, RuntimeError, DivisionByZeroError,
@@ -19859,6 +19898,7 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
            which at top level names nothing. */
         {
           int uci = comp_class_index(g->c, n);
+          if (uci < 0) uci = cr_class_by_alias_leaf(g, n);
           if (uci >= 0 && uci < g->c->nclasses &&
               g->c->classes[uci].enclosing_class >= 0) {
             char cbuf[CR_CLASSNAME_CAP];
@@ -41813,6 +41853,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
          scalar keeps its refusal (`.class` is the wrapper's). */
       if (sp_streq(name, "instance_of?")) {
         int ici = cn ? comp_class_index(g->c, cn) : -1;
+        if (ici < 0 && cn) ici = cr_class_by_alias_leaf(g, cn);  /* an alias leaf */
         if (ici >= 0) {
           if (comp_class_is_module(g->c, &g->c->classes[ici])) {
             buf_puts(b, "false");
@@ -41868,6 +41909,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         return 1;
       }
       int ci = cn ? comp_class_index(g->c, cn) : -1;
+      if (ci < 0 && cn) ci = cr_class_by_alias_leaf(g, cn);  /* an alias leaf */
       if (ci >= 0 && comp_class_is_module(g->c, &g->c->classes[ci])) bad = 1;
       const char *why = (ci < 0 && cn) ? cr_missing_const(NULL, cn) : NULL;
       if (why) {
@@ -45550,9 +45592,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         if (sp_streq(cn, cr_eqq_exact[i][0])) { dst = cr_eqq_exact[i][1]; break; }
       if (!dst) {
         int ci = comp_class_index(g->c, cn);
+        if (ci < 0) ci = cr_class_by_alias_leaf(g, cn);  /* an alias leaf */
+        /* A class the ALIAS rewrite named by its leaf (`Support::Money` read
+           as `Money`) may have no top-level spelling: when a constant alias
+           write points at exactly this class, use its own emitted name. The
+           test matters -- a bare `Math` read resolves to a declared
+           `Reports::Math` the same way, and there the builtin is right. */
         if (ci >= 0 && !comp_class_is_module(g->c, &g->c->classes[ci])) {
-          cr_class_type_name(cn, 0, cbuf, sizeof cbuf);
-          dst = cbuf;
+          if (cr_class_by_alias_leaf(g, cn) == ci) {
+            cr_emitted_class_name(g->c, ci, cbuf, sizeof cbuf);
+            if (!cr_cn_overflow) dst = cbuf;
+          } else {
+            cr_class_type_name(cn, 0, cbuf, sizeof cbuf);
+            dst = cbuf;
+          }
         }
       }
       /* A mutable-String receiver may be an SpStr: the is_a? arm's String case

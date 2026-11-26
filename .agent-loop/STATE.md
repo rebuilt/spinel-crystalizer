@@ -4,81 +4,62 @@ claim: pass=2296 diff=33 exitdiff=2 buildfail=92 refused=6736 measured=20261125-
 
 ## NEXT
 
-Status: iteration 92 landed **phase n119** — one rung, one program. `Integer.sqrt`
-is Ruby's EXACT integer square root, and Crystal's `Int` has no square root, so the
-call did not build (`undefined method 'sqrt' for Int.class`). `Math.sqrt(n).to_i64`
-is NOT the translation: measured, CRuby answers `Integer.sqrt(2**31 * 2**31 - 1)` =
-`2147483647` where the double answers `2147483648`. The gated `sp_int_sqrt` starts
-from the double and corrects with two loops that DIVIDE (`ni // r`) — `r * r`
-overflows `Int64` near `2**63 - 1`, a quotient cannot — plus a `Float` overload that
-truncates first, and both raises name their class through the gated `SpNamedError`
-(`Math::DomainError` below zero, `FloatDomainError` for Infinity/NaN/-Infinity); the
-helper was probed standalone and is byte-identical to CRuby on all 23 rows of the
-answer surface. Two gates: only a `TY_INT`/`TY_FLOAT` argument (any other kind needs
-Ruby's `to_int` protocol, not modelled — a String keeps today's build error), and
-`cr_is_builtin_class_name(g, "Integer")`, the emitter's own "builtin and no program
-class of that name" predicate, so a program `class Integer` keeps its own `sqrt`.
-`test/builtin_class_const_call_skips_class_method` BUILDFAIL→**PASS** byte-identical
-to CRuby; manifest delta exactly ONE program and the nine other corpus programs that
-mention `Integer.sqrt` are REFUSED earlier, so none moved. Gate green (refusal gate,
-manifest 2,423 emitted / 9,159, inventory 33 rows, ledger agree=132 refuse=17
-diverge=0). **HEAD expects 2,301 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 87 /
-REFUSED 6,736** for the next run to confirm (the committed baseline is still
-`20261125-221854` at 2,296; n115–n119 are +5 emitter commits of drift). The FULL
-backstop is at 119h of the 168h limit at this commit (last full `20261121-030624`,
-due ~2026-11-28) — expect the driver to force one.
+Status: iteration 93 landed **phase n120** — a constant ALIAS now names a nested
+class by its leaf. `Cash = Support::Money` makes the analyzer rewrite every read of
+`Cash` to the aliased class's LEAF (`Money`), which at top level spells nothing the
+emitted program declares, and `crystal build` stopped at `undefined constant Money`.
+Only one fold still spelled its type from that leftover name — the `Klass === x`
+narrowing arm (`cr_class_type_name(cn, 0, …)`); `is_a?`, `instance_of?` and `.name`
+already emitted the full path. `cr_class_by_alias_leaf` (src/codegen_crystal.c:15820)
+resolves a bare leaf ONLY when a `ConstantWriteNode` points at that class and the
+class's Ruby name ends in the leaf. **The alias write is the whole gate**: the cheap
+rule ("some nested class has this leaf") broke the baselined PASS
+`test/namespaced_class_named_like_builtin_module`, because `comp_class_index` matches
+the class table BY LEAF, so a declared `class Reports::Math` makes a bare `Math` read
+resolve to it and `Math.sqrt(16)` became `Reports::Math.sqrt(16)`. Neither
+`cr_is_builtin_class_name` nor `cr_core_class_name` can guard that — both answer "not
+a builtin" exactly when a program class carries the name. Manifest delta **ZERO
+programs** (9,159 / 2,423 emitted / 6,736 refused, byte-identical to the committed
+manifest): no corpus program aliases a class constant, so this is a latent-divergence
+rung in the shape of 499 / 558 / 680 / 734 and the PASS count does not move. Gate
+green (refusal gate, manifest, inventory 33 rows, ledger agree=132 refuse=17
+diverge=0). **HEAD stays at 2,301 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 87 /
+REFUSED 6,736** (the committed baseline is still `20261125-221854` at 2,296;
+n115–n120 are +6 emitter commits of drift). The FULL backstop is at ~143h of the
+168h limit at this commit (last full `20261121-030624`, due ~2026-11-28) — expect the
+driver to force one.
 
-**Standing rule, re-confirmed eight times: re-emit and `crystal build` a BUILDFAIL
+**Standing rule, re-confirmed nine times: re-emit and `crystal build` a BUILDFAIL
 row at HEAD before treating it as work.** The adopted run's verdict is a cache
 entry, not a measurement of the current tree. Iteration 89 rebuilt ALL 92 rows and
 found 91 real build errors; n115–n119 each closed one, so **87** live errors remain
 and the largest first-error cluster is still ONE 2-program pair (`Hash(…)#[]=` value
-kind — the parked mutable-String-identity family) with the rest singletons. A turn
-should budget for FINDING a live error, not for fixing a cluster. The cheap rebuild:
-`awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//; s/$/.rb/' > /tmp/subset.txt`
+kind — the parked mutable-String-identity family) with the rest singletons. Iteration
+92 re-ran that screen at HEAD and confirmed it: 87 live, 5 of the 92 rows are PASS
+again. A turn should budget for FINDING a live error, not for fixing a cluster. The
+cheap rebuild: `awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//; s/$/.rb/' > /tmp/subset.txt`
 then `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/screen 16` (~2 min) and
 `bash scripts/crystal_buildfail_survey.sh /tmp/screen`. **Type the list from that
-file, never from memory**: this iteration hand-typed five plausible `test/math_*`
-names that do not exist in `test/`, and `crystal_corpus.sh` reports REFUSED for a
-file it cannot read, which reads as six false sibling regressions. The manifest
-delta is the authoritative sibling measurement.
+file, never from memory**: `crystal_corpus.sh` reports REFUSED for a file it cannot
+read, which reads as a batch of false sibling regressions. The manifest delta is the
+authoritative sibling measurement.
 
-**Measured this iteration — do not re-derive it.**
-(a) `Integer.sqrt`'s answer surface and the verified helper text are in
-    `experiments/2026-11-26-integer-sqrt-class-method.md`. Two dead ends: the double
-    is one HIGH (above), and a `comp_class_index(g->c, "Integer") < 0` guard leaves
-    the arm DEAD — the target still emits `Int.sqrt`. Use `cr_is_builtin_class_name`.
-    Standing ceiling inside the rung: a Float argument with `|f| >= 2**63` answers
-    Crystal's `OverflowError` from `to_i64` where Ruby answers a Bignum root (the
-    loop's 64-bit ceiling, not new).
-(b) Why the other four BUILDFAIL singletons this turn screened were NOT taken:
-    `test_regexp_hash_flags` wants `sp_box` to accept a `Regex`, which means
-    `Regex` in `SpValue::Raw` — the boxed-container/value model, PARKED;
-    `test_issue_3187` wants `sp_box(Char | String | Nil)`, a scan-union seam at the
-    same model; `test_hash_store_boxed_returns`,
-    `test_hash_one_class_values_param`, `test_poly_aset_bool_into_typed_int` are the
-    `Hash(…)#[]=` key/value-kind pair (boxed containers) and
-    `test_tail_iter_receiver_more` is the combinator self-return spelling BEHIND the
-    parked gap-store-behind-a-method-alias.
-(c) `Integer.sqrt` was the last pure CLASS-method spelling gap that screen named: a
-    `Klass.method` call whose Crystal builtin has no such method. The remaining
-    screen output is dominated by `#[]=` key/value kinds and `Array(SpValue)`
-    stores, i.e. the boxed-container model. Expect the next live spelling gap to cost
-    a full re-screen.
-
-**Item A: the M3 frontier, 87 live singletons.** Take a SPELLING gap; a
-value-model gap is parked, not forced.
+**Item A: the M3 frontier, 87 live singletons.** Take a SPELLING gap; a value-model
+gap is parked, not forced.
 1. **Re-screen before choosing** (the command above, ~2 min) and read the survey's
    biggest first-error cluster yourself — cluster keys like `#[]=` key kind and
    `Array(SpValue)` store are the parked model, so skim past them for a builtin
    method that simply does not exist in Crystal, a wrong arity, or a missing error.
+   `grep -c` the build logs for `undefined constant` too: at iteration 92 that named
+   exactly one row and it is oracle drift.
 2. If the screen yields only value-model rows, the combinator block-form
-   self-return is a legitimate measured latent-divergence rung: probe
-   `def all = [3, 1, 2].repeated_combination(1) { |q| q }; p all` against CRuby,
-   land the wrap for the analyzer's `combinations/permutations/repeated_* .each`
-   lowering, and expect the corpus move to be ZERO
-   (`test_tail_iter_receiver_more` stays BUILDFAIL on its gap-store seam) — measure
-   the `combination|permutation` subset for regressions before landing.
+   self-return is a legitimate measured latent-divergence rung (like this iteration's,
+   with a zero-or-small corpus move): probe
+   `def all = [3, 1, 2].repeated_combination(1) { |q| q }; p all` against CRuby, land
+   the wrap for the analyzer's `combinations/permutations/repeated_* .each` lowering,
+   and measure the `combination|permutation` subset for regressions before landing.
+   `repeated_permutation` ALREADY has the wrap (src/codegen_crystal.c ~26995–27027),
+   so the shape exists to copy.
 
 Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
 782), `test_scan_subject_yield_in_block` and `test_scan_subject_coerce_in_block`
@@ -87,8 +68,8 @@ model), `test_float_range_index_boxed` (parked), `test_array_fill_*` (done),
 `test_range_overlap_array_flatten_depth` (`flatten(depth)`, parked),
 `test_hash_store_boxed_returns` / `test_hash_one_class_values_param` /
 `test_poly_aset_bool_into_typed_int` / `test_regexp_hash_flags` /
-`test_issue_3187` (boxed-container / `SpValue::Raw` value model, measured this
-iteration).
+`test_issue_3187` (boxed-container / `SpValue::Raw` value model, measured at
+iteration 92).
 
 **Item B, if A stalls:** the union-receiver builtin-method family — a failing
 emitted `.cr` whose error names `for (… | …)` on a builtin method has a known
@@ -111,6 +92,16 @@ behind a method-return alias), and the long-standing value-model rungs (class
 values, the emitted-union MEMBER LIST, the nil-extension element model, the masgn
 index-store lowering, boxed containers) — see `.agent-loop/BLOCKERS.md`.
 
+**Measured at iteration 93 — do not re-derive it.**
+(a) `cr_class_by_alias_leaf`'s gate is the ALIAS WRITE; leaf-uniqueness is wrong
+    (the `Reports::Math` trap above), and the class table is keyed by LEAF, so any
+    "resolve a bare constant to a class" helper has the same trap. `comp_class_index`
+    succeeding is NOT evidence the analyzer meant that class.
+(b) A ZERO-row manifest delta is a real result: it means the corpus never reaches the
+    shape, so the rung lands with no PASS move and no subset run is owed — only the
+    gate. Verify it with `git diff --numstat test/crystal_emission_manifest.txt`
+    (empty) after `crystal_emission_manifest.sh generate`.
+
 **Gate launch, corrected the hard way:** `scripts/crystal_agent_gate.sh` takes
 ONLY `--fast` -- a `--jobs N` argument makes it print usage and exit 0-ish, so the
 "gate" you thought was running never ran; and the shell tool's own session output
@@ -118,9 +109,9 @@ file under `/tmp/opencode` can hold a PREVIOUS session's lines, which read as
 fresh progress. Launch it as `setsid nohup bash scripts/crystal_agent_gate.sh >
 /tmp/gate.log 2>&1 &` and watch that log's own `ok:` lines (and `GATE: green`),
 never `pgrep -f crystal_agent_gate` (it matches the driver's own command line).
-The full gate (including the difference ledger) took ~7 minutes at iterations 91
-and 92, and it re-checks the manifest — regenerate the manifest BEFORE launching
-it, or the manifest leg fails.
+The full gate (including the difference ledger) took ~7 minutes at iterations 91–93,
+and it re-checks the manifest — regenerate the manifest BEFORE launching it, or the
+manifest leg fails.
 
 **Environment notes (each cost a restart or a redo):** (1) a gate launched as a
 shell-tool background job whose log lived under `/tmp/opencode` had its log and
@@ -130,10 +121,8 @@ mid-turn with NO `git` command of mine — the emitter edits and the experiment 
 written earlier in the turn were simply gone (`git stash list` held only an
 unrelated 2026-11-23 stash). Cheap protection: write the experiment note FIRST
 (the note is what re-applies the change), and run `git diff --stat` immediately
-before every `make` and before trusting any verdict.
-
-reads: STATE.md:3 and this block | docs/internals/crystal-backend.md's last phase entry | BLOCKERS.md by test name (grep -n), never whole
-rows -- targeted sed/grep only, never a whole-file dump
+before every `make` and before trusting any verdict. Iteration 93 hit the same loss
+and recovered from the note plus the diff it recorded.
 
 ## History (per-iteration log, newest first)
 
