@@ -11209,6 +11209,48 @@ static int cr_block_tail_array_ty(CrGen *g, int block, TyKind *out) {
   return 1;
 }
 
+/* Whether a block's VALUE is an array literal whose elements do not all map to
+   the SAME emitted type -- `sort_by { |w, n| [-n, w] }` is an
+   `Array(Int64 | String)`. Crystal's `sort_by` compares those keys with `<=>`,
+   `Array#<=>` compares them element-wise, and a union element type has no
+   single `<=>`: the call resolves to `Number#<=>` and fails to build inside
+   Crystal's own `number.cr`. Ruby compares dynamically and answers, so such a
+   key needs the Ruby comparator (sp_sort_by_any, which is Ruby's stable
+   Schwartzian over sp_cmp_any). A uniform key -- `[-v]`, `k`, `"#{n}#{w}"` --
+   keeps Crystal's native `sort_by`, which is what bounds the change to the
+   shapes that cannot build at all. */
+static int cr_block_key_mixes_kinds(CrGen *g, int block) {
+  if (block < 0) return 0;
+  int bdy = nt_ref(g->nt, block, "body");
+  if (bdy < 0) return 0;
+  int last = bdy;
+  if (nt_kind(g->nt, bdy) == NK_StatementsNode) {
+    int n = 0;
+    const int *b = nt_arr(g->nt, bdy, "body", &n);
+    if (n <= 0) return 0;
+    last = b[n - 1];
+  }
+  if (nt_kind(g->nt, last) != NK_ArrayNode) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, last, "elements", &n);
+  if (n < 2) return 0;
+  char *first = NULL;
+  int mixed = 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode) break;
+    Buf t; memset(&t, 0, sizeof t);
+    if (!cr_map_type(g, comp_ntype(g->c, els[i]), &t) || !t.p) break;
+    if (!first) first = t.p;
+    else {
+      if (strcmp(first, t.p) != 0) mixed = 1;
+      free(t.p);
+    }
+    if (mixed) break;
+  }
+  free(first);
+  return mixed;
+}
+
 static void cr_scan_yield_ivar_types(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_InstanceVariableWriteNode) continue;
@@ -39514,12 +39556,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                    : sp_streq(name, "sort_by"))) {
       char tz[32];
       snprintf(tz, sizeof tz, "__spkv%d", g->tmp_seq++);
+      /* A MIXED array key (`[-n, w]`) has no single Crystal `<=>`, so the pair
+         array goes through Ruby's stable Schwartzian instead of `sort_by!`. */
+      int mixk = sp_streq(name, "sort_by") ? cr_block_key_mixes_kinds(g, block) : 0;
+      if (mixk) buf_puts(b, "sp_sort_by_any(");
       buf_puts(b, "(");
       cr_emit_recv(g, recv, b);
       if (sp_streq(name, "sort_by")) {
-        buf_puts(b, ").to_a.sort_by");
+        buf_puts(b, mixk ? ").to_a)" : ").to_a.sort_by");
         cr_emit_block(b, g, block, 0, recv, "sort_by");
         buf_printf(b, ".map { |%s| [%s[0], %s[1]] }", tz, tz, tz);
+        if (mixk) g->uses_sort_by_any = g->uses_cmp_any = 1;
         return 1;
       }
       buf_printf(b, ").to_a.map { |%s| [%s[0], %s[1]] }", tz, tz, tz);

@@ -30370,3 +30370,45 @@ manifest 1-line delta, inventory 33 rows, difference ledger agree=132 refuse=17
 diverge=0). The CRuby probes, the failing `key.as(K)` spelling and both
 measurements: `experiments/2026-11-25-hash-default-key-reader.md`. HEAD expects
 **2,286 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 102 / REFUSED 6,736**.
+
+### Phase n106 (iteration 77, 2026-11-25): `sort_by` with a MIXED array key uses Ruby's comparator (+2 PASS, 0 regressions)
+
+The adopted run's largest BUILDFAIL cluster was four programs whose first error is
+`expected argument #1 to 'Int64#>' to be Int64 or Number, not (Int64 | String)`,
+raised inside Crystal's own `number.cr` — not at a source-level `<` at all. The
+`--error-trace` chain names the caller: `Array(Tuple(String, Int64))#sort_by` →
+`Array(Int64 | String)#<=>` → `(Int64 | String)#<=>` → `Number#<=>`. That is the
+Hash pair passthrough (`hash.sort_by { |k, v| key }` lowers to
+`(hash).to_a.sort_by { … }.map { |t| [t[0], t[1]] }`) running on a program whose
+KEY is a mixed array literal: `sort_by { |w, n| [-n, w] }` gives
+`Array(Int64 | String)`, Crystal's `sort_by` compares keys with `<=>`,
+`Array#<=>` compares element-wise, and the element union has no single `<=>`, so
+the call resolves to `Number#<=>` and cannot build. Ruby compares dynamically and
+answers.
+
+The emitter already owns the right comparator: `sp_sort_by_any` (phase n99) is
+Ruby's stable Schwartzian — key block once per element in input order, index as
+the tiebreak, `sp_cmp_any` for the key — and its Array arm is Ruby's `Array#<=>`
+(element-wise, `same?` guard, length tiebreak). What it needed was a per-block
+static test for when Crystal's own `<=>` cannot be used at all, so that a uniform
+key keeps its current emission: `cr_block_key_mixes_kinds` reads the block's
+tail, requires an array literal of two or more elements, maps each element
+through `cr_map_type` and reports mixed only when two elements spell DIFFERENT
+Crystal types. A splat element, an unmappable element or a one-element key all
+answer "not mixed". The hashish `sort_by` arm then emits
+`sp_sort_by_any((recv).to_a) <block>.map { |t| [t[0], t[1]] }` in that case,
+setting `uses_sort_by_any`/`uses_cmp_any` like the poly-array arm already does.
+
+Measurement: the manifest delta is EXACTLY two lines (`test_issue_2876`,
+`test_hash_sort_by_key_rooted`; 2,424 emitted unchanged), and both build and run
+byte-identical to CRuby. Over all 376 `test/*.rb` programs mentioning `sort`,
+against the committed baseline: **2 new PASS** (both BUILDFAIL→PASS), 59 PASS /
+1 DIFF / 1 BUILDFAIL / 315 REFUSED with those two transitions the only moves.
+**0 PASS regressions, 0 new DIFF, 0 new EXITDIFF**; gate green (refusal gate,
+manifest 2-line delta, inventory 33 rows, difference ledger agree=132 refuse=17
+diverge=0). Two of the four cluster members stay BUILDFAIL at their own seams:
+`test_multi_assign_ivar_type` reaches a poly `<=>` on `(Int64 | Nil)` instance
+variables and `test_step_boxed_nil_limit_endless` the step iterator's own
+compare. The probe, the tuple-block binding check and the hand-patched target:
+`experiments/2026-11-25-sort-by-mixed-key.md`. HEAD expects **2,288 PASS /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 100 / REFUSED 6,736**.
