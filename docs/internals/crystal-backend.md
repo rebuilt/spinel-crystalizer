@@ -30412,3 +30412,60 @@ variables and `test_step_boxed_nil_limit_endless` the step iterator's own
 compare. The probe, the tuple-block binding check and the hand-patched target:
 `experiments/2026-11-25-sort-by-mixed-key.md`. HEAD expects **2,288 PASS /
 DIFF 33 / EXITDIFF 2 / BUILDFAIL 100 / REFUSED 6,736**.
+
+### Phase n107 (iteration 78, 2026-11-25): `<=>` with a MAYBE-NIL reader operand (+1 PASS, 0 regressions)
+
+The last member of phase n106's cluster that was really a `<=>` was
+`test_multi_assign_ivar_type`: a user `Comparable` class whose spaceship compares
+two readers of each side.
+
+```crystal
+class V
+  @maj : Int64?        # `@maj, @min = maj, min` — the nilable-declaration rung
+  def <=>(other : V)
+    cmp = @maj.not_nil! <=> other.maj()     # V#<(V) -> V#<=>(V) -> Int64#<=>((Int64 | Nil))
+```
+
+The receiver side was already nil-handled; the ARGUMENT was not. `other.maj()` is
+a generated `attr_reader` over a nilable slot, so Crystal types it `Int64 | Nil`,
+and no `<=>` exists for that pair — the call resolves through `Comparable#<` into
+`Number#<=>`'s own `self > other` (`number.cr:233`) and fails there, several
+frames away from the Ruby line. Ruby answers the comparison (both slots hold real
+Integers) and answers NIL whenever either side is nil — `<=>` never raises.
+
+The emitter's nil-safe `<=>` arm already spells exactly that answer through the
+gated `sp_cmp_nil_any` (phase n496: 0 for two nils, nil when either is nil,
+otherwise `sp_cmp_any`'s answer or nil where that raises), but its gate only saw a
+NIL or POLY `TyKind`, a literal `nil`, or a local pinned `nullable_int`. The
+analyzer types the reader `TY_INT`, so the shape was invisible. The rung is one
+predicate: `cr_cmp_operand_nilable` = `cr_recv_nilable_reader` (a generated
+attr_reader over a nilable slot) `|| cr_recv_nilable_getter` (a hand-written
+single-ivar body) `|| cr_call_may_nil` (a user method whose tail may answer nil,
+including a `while`/`until` tail) added to each operand of that gate. The arm
+already clears `nil_ok` for both operands, so the `.not_nil!` is dropped and
+`sp_cmp_nil_any` sees Ruby's actual operand; the arm's pre-existing `cmp_pos`
+check keeps a `<=>` inside a `sort`/`min`/`max` block on the raising path (Ruby
+requires an Integer comparator answer there).
+
+Measurement: the manifest delta is EXACTLY four lines — the target plus
+`test_array_op_to_ary_typed`, `test_array_spaceship` and
+`test_issue_3319_comparable_mixed_sort`, the only other programs whose `<=>`
+operands a predicate now calls maybe-nil. All four were re-run: **1 new PASS**
+(`test_multi_assign_ivar_type` BUILDFAIL→PASS, byte-identical to CRuby) and the
+**three baselined PASSes hold**; 2,423 programs emitted, unchanged.
+**0 PASS regressions, 0 new DIFF, 0 new EXITDIFF**; gate green (refusal gate,
+manifest 4-line delta, inventory 33 rows, difference ledger agree=132 refuse=17
+diverge=0).
+
+The cluster's other half is NOT a `<=>`: `test_step_boxed_nil_limit_endless`
+fails in the emitter's own `step` direction test (`__sp_st0_a > __sp_st0_b`) over
+a boxed limit, and CRuby (4.0.9) probed that a nil limit means ENDLESS with the
+direction still ASCENDING (`1.step(nil).first(4)` is `[1, 2, 3, 4]`, `5.step(nil)`
+is `[5, 6, 7]`). Fixing only the compare would make
+`sp_each_slice_enum((1.step(to: t, by: 3).to_a()), 2)` materialise an ENDLESS
+iterator — a corpus TIMEOUT, worse than the build error it replaces — so the
+program is parked with both seams named. The probe, the CRuby nil-limit surface
+and why a hand-patch cannot test a gated helper (`sp_cmp_any` calls the per-class
+`sp_cmp_user` overloads only the program itself emits):
+`experiments/2026-11-25-nilable-reader-operand.md`. HEAD expects **2,289 PASS /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 99 / REFUSED 6,736**.

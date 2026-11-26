@@ -14991,6 +14991,17 @@ static int cr_recv_nilable_getter(CrGen *g, int recv) {
   return nameset_has(&g->nilable_ivars, key);
 }
 
+/* Whether a `<=>` OPERAND is a value Crystal types `T | Nil` that the analyzer's
+   TyKind does not show: a generated attr_reader or a hand-written getter over a
+   nilable ivar slot, or a user method whose tail may answer nil. Ruby's `<=>`
+   answers NIL for such an operand and never raises; Crystal has no `<=>` for the
+   pair at all, so the call lands inside Number#<=> and cannot build. */
+static int cr_cmp_operand_nilable(CrGen *g, int node) {
+  return node >= 0 && (cr_recv_nilable_reader(g, node) ||
+                       cr_recv_nilable_getter(g, node) ||
+                       cr_call_may_nil(g, node));
+}
+
 /* A receiver whose Crystal type is `T | Nil`: a maybe-nil call answer
    (cr_value_maybe_nil) or a local pinned nilable. Such a receiver needs an arm
    that answers from NilClass where Crystal defines no such method on Nil. */
@@ -23903,7 +23914,11 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
        comp_ntype(g->c, argv[0]) == TY_NIL || cr_is_poly(comp_ntype(g->c, argv[0])) ||
        /* a NILABLE local (`Int64?` / `String?`) is a nil operand at run time;
           its TyKind carries no nil arm, so ask the nil-use tally as well. */
-       cr_node_maybe_nil(g, recv) || cr_node_maybe_nil(g, argv[0]))) {
+       cr_node_maybe_nil(g, recv) || cr_node_maybe_nil(g, argv[0]) ||
+       /* and so is a user method that may ANSWER nil: `other.maj` over a
+          `@maj : Int64?` slot is `Int64 | Nil` to Crystal, which has no `<=>`
+          for that pair (the call lands inside Number#<=>). */
+       cr_cmp_operand_nilable(g, recv) || cr_cmp_operand_nilable(g, argv[0]))) {
     /* Inside a sort/min/max BLOCK the `<=>` is a COMPARATOR: Ruby requires an
        Integer there (a nil makes sort raise ArgumentError), so the raising
        sp_cmp_any is the faithful spelling; only a VALUE position answers Ruby's

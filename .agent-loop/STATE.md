@@ -2,86 +2,102 @@
 
 claim: pass=2285 diff=33 exitdiff=2 buildfail=103 refused=6736 measured=20261125-153319
 
-## NEXT (iteration 78) — Item A: the two union-compare seams phase n106 left in the cluster
+## NEXT (iteration 79) — Item A: an `SpStr` handle stored into a CONCRETE `String` slot
 
-Iteration 77 landed `sort_by` with a MIXED array key as phase **n106** (+2 PASS,
-0 regressions, 0 new DIFF): the hashish pair passthrough asks
-`cr_block_key_mixes_kinds` — block tail is an array literal of two or more
-elements whose `cr_map_type` spellings are not all the same — and in that case
-routes the pair array through Ruby's stable Schwartzian,
-`sp_sort_by_any((hash).to_a) <block>.map { |t| [t[0], t[1]] }`, because Crystal's
-`sort_by` compares keys with `<=>` and `[-n, w]` is `Array(Int64 | String)`,
-whose element union resolves to `Number#<=>` and cannot build. A uniform key
-keeps its emission, so the manifest delta was exactly the two gained programs
-(`test_issue_2876`, `test_hash_sort_by_key_rooted`, both byte-identical). See
-`experiments/2026-11-25-sort-by-mixed-key.md`.
+Iteration 78 landed the maybe-nil `<=>` operand as phase **n107** (+1 PASS, 0
+regressions, 0 new DIFF): `cr_cmp_operand_nilable` (generated attr reader over a
+nilable slot || hand-written single-ivar getter || `cr_call_may_nil`) added to both
+operands of the nil-safe `<=>` gate, so `@maj <=> other.maj` emits
+`sp_cmp_nil_any(@maj, other.maj())` instead of a native call Crystal cannot type.
+The manifest delta was four lines (the target plus three baselined PASSes, all four
+re-run PASS). The cluster's other member is NOT a `<=>` and is parked — Item C, and
+`experiments/2026-11-25-nilable-reader-operand.md`.
 
-**Item A: the remaining two members of that BUILDFAIL cluster (2 programs), whose
-union is NOT a sort key.** Both still fail with `expected argument #1 to 'Int64#>'
-to be Int64 or Number, not (Int64 | X)` inside Crystal's `number.cr:233`, but the
-caller is different each time and neither can reuse n106's arm:
+**Item A: the `to be String, not SpStr` family — FIVE programs, four carrier kinds.
+This is the largest un-parked BUILDFAIL family in the newest run.** The emitter's
+mutable-String model says a `String#dup`, `+"s"` or an escaping iterator value IS an
+`SpStr` handle, and the slot it reaches is typed by n102's kind pinning:
 
-- `test_multi_assign_ivar_type` — a user `Comparable` class whose `<=>` reads two
-  instance variables the analyzer typed `(Int64 | Nil)` (`@maj, @min = maj, min`
-  from a poly parameter): `cmp = @maj <=> other.maj` emits the NATIVE `<=>` on a
-  nilable operand, so `Number#<=>` gets `Int64 | Nil`. Ruby answers nil for a nil
-  operand and the program then tests `cmp == 0`. The rung is to route a `<=>`
-  whose receiver or operand is a MAYBE-NIL scalar through the existing
-  `sp_cmp_nil_any` (iteration 721's nil-or-boxed comparator answer, `grep -n
-  sp_cmp_nil_any src/codegen_crystal.c`) instead of the native call — same shape
-  the `sp_rel_any` arm (n922) already uses for ordered operators. Check the
-  `sp_cmp_nil_any` gate first: it currently fires for a POLY/boxed operand, not
-  for a `T?` ivar read, and widening it must not make a baselined PASS's compare
-  answer nil where it now answers a number.
-- `test_step_boxed_nil_limit_endless` — the `step`/`downto` arm's own loop compare
-  (`__sp_st0_a > __sp_st0_b`) over a boxed start with a nil limit. The step arm
-  must stop comparing when the limit is nil (an endless iterator) instead of
-  handing `Int64 | Nil` to `>`; `sp_step0_boxed`/`SpStep0` (n767) already models
-  the endless zero-argument form.
+- `Hash(K, String)#[]=` (2): `test_hash_default_block_string_mutated`
+  (`Hash(Symbol, String)`), `test_hash_each_value_into_mutable_string_param`
+  (`Hash(String, String)`) — the START of this rung. n102 pins K/V from the
+  literal's or the default's own kind, and its note measured that widening V
+  un-types the reads, so: (1) hand-patch `test_hash_default_block_string_mutated`'s
+  emitted `.cr` and find the smallest spelling that runs byte-identical (most
+  likely `Hash(K, String | SpStr)` plus the render/narrow form n102/n105 already use
+  at the reads); (2) confirm EVERY read of that hash is a nil-tolerant render or an
+  `sp_*_any` dispatch — if any read is a bare typed use, KEEP the named refusal
+  rather than ship a build error or a DIFF; (3) gate the widening on the STORE
+  evidence (a scan beside `cr_scan_hash_arg_boxing`, n102's family) so no baselined
+  PASS's carrier changes kind.
+- `Array(String)#<<` (1): `test_scan_subject_yield_in_block` — the array twin of the
+  same decision. Iteration 884 (`cr_scan_array_store_boxing`) and n103's fresh-literal
+  lift already box a FRESH literal; this receiver is not fresh, so the boxed carrier
+  changes what its reads answer (iteration 714 measured exactly that and deferred it
+  to this value model). Check whether a widened `Array(String | SpStr)` keeps every
+  read byte-identical before landing.
+- `Widget#code=` (1) and `K0.new` (1): `test_share_stub_raise_target_handle`,
+  `test_string_handle_initialize_arms` — a SETTER/CONSTRUCTOR parameter typed
+  `String`. That is iteration 742's parked `share_stub` prototype (base stub →
+  override SpStr, base/override setter widening), which produced a BUILDFAIL→CRASH
+  there because Crystal bound the un-widened override; it waits on the class-value /
+  virtual-dispatch rung unless a probe shows both the base and the override take the
+  widened annotation from the same scan.
 
-A BUILDFAIL exposure is acceptable, a new DIFF is not — and an incomparable pair's
-ERROR TEXT is algorithm-defined, which is why `test_comparator_block_arity` sits in
-the inventory.
+Do ONE kind per turn (the hash first). A BUILDFAIL exposure is acceptable, a new
+DIFF is not.
 
-**Item B, if A stalls: a mutable String stored into n102's CONCRETE carrier (2
-programs).** `test_hash_default_block_string_mutated` fails with `expected argument
-#2 to 'Hash(Symbol, String)#[]=' to be String, not SpStr` and
-`test_hash_each_value_into_mutable_string_param` with the `Hash(String, String)`
-twin: the carrier's V is the default's own kind and the store writes a
-mutable-String handle. `to_s`-ing the stored value loses the identity Ruby keeps
-(the parked mutable-String VALUE model), and n102's own note measured that
-widening V un-types the reads, so check first whether every read of that hash is a
-nil-tolerant render; if not, keep the named refusal rather than ship a build error.
-The next-largest non-singleton cluster is the two `Pointer#copy_from` programs
-(`test_array_concat_boxed_into_nilable_number`: `(@buffer + index).copy_from(other.to_unsafe, other.size)`).
+**Item B, if A stalls: the two `Pointer#copy_from` programs** —
+`test_array_concat_boxed_into_nilable_number` and `test_array_fresh_frozen_push`
+(`Error: expected argument #1 to 'Pointer(String)#copy_from' to be
+Pointer(NoReturn) or Pointer(String), not Pointer(…)`; the source's element type is
+inferred `NoReturn`/`Nil` from a `to_unsafe` on an empty or nil-typed buffer).
+Hand-patch the emitted files first: the fix is spelling BOTH pointers through ONE
+element type (`(other.to_unsafe).as(Pointer(String))` beside the destination's
+declared element type), which stays local to the `copy_from` emitter arm if the
+destination kind is what the analyzer declared. Measure both members before editing:
+each may stop on its next seam, and a member that only reaches another error is a
+neutral step, still worth landing if it names nothing new.
 
-**Item C:** `freeze`/`frozen?` on a POLY/union receiver — parked (n101:
-`cr_scan_container_freeze` :8965 vetoes it because 10 of 15 programs mutate after
-freezing and print the exception CLASS, so claiming the call without a mutator-side
-bit check makes each a NEW DIFF; the three-piece unblock is in
-`experiments/2026-11-25-freeze-on-union-receiver.md`).
+**Item C (parked, both with their unblock named):**
+- `test_step_boxed_nil_limit_endless` — TWO rungs. Ruby reads a nil step LIMIT as
+  ENDLESS with the direction still ASCENDING (probed on 4.0.9: `1.step(nil)` is
+  `[1,2,3,4]`, `5.step(nil)` is `[5,6,7]`), and `sp_each_slice_enum` materialises its
+  receiver with `.to_a`, which on an endless iterator never returns. Landing only the
+  direction test converts a BUILDFAIL into a corpus TIMEOUT, which is worse. The
+  unblock is a lazy `each_slice` path (or an endless-aware guard in that arm) plus
+  `limit.nil? ? recv.step : (recv > limit ? downto : step)`.
+- `freeze`/`frozen?` on a POLY/union receiver — n101: `cr_scan_container_freeze`
+  (:8965) vetoes it because 10 of 15 programs mutate AFTER freezing and print the
+  exception CLASS, so claiming the call without a mutator-side bit check makes each
+  a NEW DIFF; the three-piece unblock is in
+  `experiments/2026-11-25-freeze-on-union-receiver.md`.
 
-**No new exposure from n106:** the manifest delta was exactly the two gained
-programs and both reached PASS, so nothing moved to a next seam this turn. Six of
-the adopted run's nine REFUSED→BUILDFAIL exposures remain, each at its own next
-seam: `test_hash_default_block_string_mutated` (Item B),
+**No new exposure from n107:** the manifest delta was four programs and all four are
+PASS, so nothing moved to a next seam this turn. Six of the adopted run's
+REFUSED→BUILDFAIL exposures remain, each at its own next seam:
+`test_hash_default_block_string_mutated` (Item A),
 `test_index_opw_local_hash_recv_root`, `test_string_conformance_wave2`,
-`test_builtin_class_const_call_skips_class_method`, `test_cls_fact_hash_new_default`,
-`test_toplevel_self_main` (`test_issue_2876` and `test_hash_sort_by_key_rooted`
-are PASS now; `test_hash_default_proc_key` became PASS at n105).
+`test_builtin_class_const_call_skips_class_method` (`undefined method 'sqrt' for
+Int.class`), `test_cls_fact_hash_new_default`, `test_toplevel_self_main`.
 
-**No inventory rows owed:** the `20261125-153319` adoption reconciled them
-(`test_poly_compare_recv_before_operand` removed — n94 made it PASS;
-`test_struct_block_anonymous_name` added as `class-value`/structural, measured in
-`experiments/2026-11-25-adoption-struct-define-block.md`: a `Struct.new`/`Data.define`
-block's EXECUTABLE statements are never emitted, which only the parked class-value
-model can run). 33 rows: 0 fixable, 27 structural, 6 environmental, and n106 added
-no DIFF, so `crystal_diff_inventory.sh` stays clean.
+**No inventory rows owed:** 33 rows, 0 fixable, 27 structural, 6 environmental, and
+n107 added no DIFF, so `crystal_diff_inventory.sh` stays clean. The next adoption
+should read **2,289 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 99 / REFUSED 6,736**.
 
 **One corpus note for the driver:** `test/promote_bigint_operands_rooted.rb`
 exists but is NOT in `scripts/crystal_corpus_list.sh` (9,159 keys) nor in the
 baseline, so an ad-hoc `grep -l` subset list carries one row the baseline cannot
 join. Nothing to fix here — the corpus gate is unaffected.
+
+Last updated: 2026-11-25 (**iteration 78 — `<=>` with a MAYBE-NIL reader operand,
+phase n107, +1 PASS / 0 regressions / 0 new DIFF, 4-program manifest delta all
+re-run PASS**): `test_multi_assign_ivar_type` BUILDFAIL→PASS byte-identically; the
+step program is parked with its TIMEOUT argument, and the `SpStr`-into-`String`
+slot family (5 programs) is the frontier. HEAD after this commit expects **2,289
+PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 99 / REFUSED 6,736** (manifest 2,423 emitted
+/ 9,159); the claim line still records the adopted run `20261125-153319`
+(2,285 / 33 / 2 / 103 / 6,736) and is now three emitter commits behind the tree.
 
 Last updated: 2026-11-25 (**iteration 77 — `sort_by` with a MIXED array key uses
 Ruby's comparator, phase n106, +2 PASS / 0 regressions / 0 new DIFF over the
