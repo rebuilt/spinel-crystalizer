@@ -2,97 +2,92 @@
 
 claim: pass=2285 diff=33 exitdiff=2 buildfail=103 refused=6736 measured=20261125-153319
 
-## NEXT (iteration 84) — Item A: the `<=>` lowering with a union operand
+## NEXT
 
-Iteration 83 (phase n111) was one word: `dup` joins `cr_recv_is_fresh_array`'s
-list of calls whose array VALUE nothing else holds, so a foreign element pushed
-onto `x.split.dup` is copied into the boxed carrier (`sp_concat_boxed`) instead
-of widening a typed `Array(T)` in place — Crystal dies inside its own
-`Array#concat` body's `copy_from`. `clone` deliberately stays out (Ruby copies
-the frozen bit through it, so boxing the copy could drop a `FrozenError`).
-**+1 PASS** (`test_array_fresh_frozen_push` BUILDFAIL→PASS, byte-identical over
-all fourteen lines), manifest delta exactly that one program, 0 exposures, 0 new
-DIFF, gate green (agree=132 refuse=17 diverge=0). The handoff's OTHER
-`Pointer#copy_from` program, `test_array_concat_boxed_into_nilable_number`, is
-the parked callee-parameter widening: its error is inside the SHARED body
-`def feed(into : Array(Int64), bytes)` against the site `feed(a, [3_i64, nil])`,
-so the parameter annotation, the caller's `a = [1, 2]` slot and the argument have
-to move to the boxed carrier together. `experiments/2026-11-25-dup-is-a-fresh-array.md`.
+Status: iteration 84 (phase n112) committed; gate green (agree=132 refuse=17
+diverge=0, manifest 2,423 emitted / 9,159, inventory 33 rows, 0 rows owed).
+HEAD expects **2,294 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED
+6,736**. The committed baseline and the `claim:` line still read the adopted run
+`20261125-153319` (**2,285 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED
+6,736**); that run records SEVEN programs that build and answer byte-identical
+at HEAD (`test_empty_hash_poly_keys`, `test_hash_default_proc_key`,
+`test_hash_sort_by_key_rooted`, `test_issue_2876`,
+`test_multi_assign_ivar_type`, `test_poly_str_hash_keys_boxed`,
+`test_safe_nav_iter_stmt`) -- all already credited by earlier phases, so the
+driver's next run credits them. A FULL run is due (113h of the 168h backstop at
+this writing).
 
-**Read this before picking work: the adopted run's BUILDFAIL rows are partly
-STALE.** Several programs the ledger still calls BUILDFAIL build at HEAD. Before
-spending a turn:
-`bin/spinel --target crystal test/<x>.rb -S > /tmp/x.cr && crystal build -o /tmp/x.bin /tmp/x.cr`.
-A BUILDFAIL that builds at HEAD is a cached verdict, not work.
+**Standing rule, re-confirmed twice this iteration: re-emit and `crystal build`
+a BUILDFAIL row at HEAD before treating it as work.** The adopted run's verdict
+is a cache entry, not a measurement of the current tree; seven of them were
+wrong this turn.
 
-**Item A: the emitted spaceship body compared against a UNION operand.** The
-largest cluster of the newest run's BUILDFAIL survey (4 programs) is
-`expected argument #1 to 'Int64#>' to be Int64 or Number, not (Int64 | String)`
-(`(Int64 | Nil)` in one), every one of them from the emitted
-`<=>` body `self > other ? 1 : (self < other ? -1 : 0)` where `self` is Int64
-and `other` is the union a call site brings: `test_hash_sort_by_key_rooted`,
-`test_issue_2876`, `test_multi_assign_ivar_type`, plus the parked
-`test_step_boxed_nil_limit_endless`. Iteration 922's `sp_rel_any`/`sp_cmp_any`
-already carry Ruby's answers (and Ruby's `comparison of X with Y failed`) for an
-EXPLICIT relational call on a poly/union value; this lowering emits the raw
-Crystal operators instead. Hand-patch ONE emitted file first and read the
-program's own expected answer before choosing the spelling — route the body's
-two compares through the existing helper, or answer Ruby's `nil` where the
-operand is not comparable. A BUILDFAIL exposure is acceptable, a DIFF is not.
+**Item A: the M3 frontier is 95 singletons.** The whole frontier was rebuilt
+from HEAD this turn -- all 103 BUILDFAIL programs of `20261125-153319`
+re-emitted and `crystal build`-ed: 8 build (all PASS, stale rows) and 95 build
+errors whose LARGEST first-error cluster is one program. The next three by
+smallness of program, each known only to its first error:
 
-**Item B, if A stalls: re-survey the BUILDFAIL frontier at HEAD.**
-`bash scripts/crystal_buildfail_survey.sh .agent-loop/corpus/20261125-153319`
-names the clusters (the next is the 2-program `Hash(…)#[]=` "to be String, not
-SpStr" one, already in Item C), but every candidate must be re-emitted and built
-at HEAD before it becomes work; the last four surveys each contained several
-already-fixed programs. A rung that moves a whole error family beats a singleton.
+- `test_poly_write_nilable_int_io_converted` (6 statements) --
+  `def put(io, n) = io.write(n)` driven by `[Counter.new, $stdout]`: the union
+  receiver `(Counter | IO::FileDescriptor)` has no `write` for `Int64`
+  (`IO::FileDescriptor#write` takes `Bytes`). Ruby's `IO#write` calls `to_s` on
+  every argument and answers the BYTE COUNT written, so `put($stdout, 12)` is
+  2 while the user class answers its own value -- the gated `sp_io_*_any`
+  dispatch of phases 655 and 829 is the precedent (an `IO` overload plus a
+  generic arm). Validate over every `.write` user.
+- `test_map_bang_fresh_receiver` (7) -- `sp_match_p` argument #2 is
+  `(Array(String | Nil) | String)`; phase 640/653's `sp_strx_*` overload set is
+  the precedent, and n112's probe
+  (`experiments/2026-11-25-mixed-union-insert-overload.md`) is why adding an
+  arm is safe where one exists for every other member.
+- `test_hash_boxed_with_nullable_user_hash` (9) -- untouched beyond its first
+  error.
 
-**Item C (parked, each with its unblock named):**
-- the callee-parameter widening — `test_array_concat_boxed_into_nilable_number`
-  (above): one emitted body, several call sites whose element kinds disagree;
-  the same wall iteration 537 (hash), 537's array twin at 557, 607 and 884 hit.
-- `test_step_boxed_nil_limit_endless` — Ruby reads a nil step LIMIT as ENDLESS
-  (probed on 4.0.9) and `sp_each_slice_enum` `.to_a`s its receiver, so landing only
-  the direction test turns a BUILDFAIL into a corpus TIMEOUT. Needs a lazy
-  `each_slice` path.
-- `freeze`/`frozen?` on a POLY/union receiver — n101's veto stands (10 of 15
-  programs mutate after freezing and print the exception CLASS); the three-piece
-  unblock is in `experiments/2026-11-25-freeze-on-union-receiver.md`.
-- `test_range_overlap_array_flatten_depth` — `Array#flatten(depth)` is refused ON
-  PURPOSE (n83: it is a no-op on a heterogeneous Crystal array, so the helper needs
-  Ruby's element-wise bounded walk over every kind).
-- `test_srange_step_enum_roots` — Crystal's own `Range#step` compares `SpStr`
-  bounds (`@current > end_value`): the parked mutable-String representation.
-- `test_cls_fact_hash_new_default` — `compile-time type is (A | SpValue)`: the
-  parked boxed-dispatch family.
-- `test_share_stub_raise_target_handle` and `test_scan_subject_yield_in_block` —
-  both measured TWO-RUNG: the first needs the POLY ivar slot (`@label : SpValue?`)
-  to become a mutable-String slot (widening `Widget#code=` alone builds but answers
-  `"t"` where CRuby answers `"t?"` — a DIFF); the second needs the
-  `Array(String)#<<` carrier AND Ruby's `RuntimeError: string modified`, because its
-  oracle is a raise (stdout empty, exit 1). Both hand-patches and the Crystal
-  override probe (a narrowed override IS accepted) are in
-  `experiments/2026-11-25-item-a-two-rung-programs.md`.
-- The `to be String, not SpStr` default-dependent pair
-  (`test_hash_default_block_string_mutated`,
-  `test_hash_each_value_into_mutable_string_param`) stays blocked on the
-  default-aware read — iteration 79's hand-patch printed 6 of 10 lines, so
-  widening the carrier WITHOUT that read is a DIFF. Carrier kinds:
-  `experiments/2026-11-25-spstr-into-string-slot.md`.
+Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
+782), `test_scan_subject_yield_in_block` and `test_scan_subject_coerce_in_block`
+(parked).
 
-**No new exposure from n111:** the manifest delta was exactly one program, and it
-went PASS. Six adopted-run REFUSED→BUILDFAIL exposures remain, each at its own
-next seam: `test_hash_default_block_string_mutated`,
-`test_index_opw_local_hash_recv_root`, `test_string_conformance_wave2`,
-`test_builtin_class_const_call_skips_class_method` (`undefined method 'sqrt' for
-Int.class`), `test_cls_fact_hash_new_default`, `test_toplevel_self_main`.
+**Item B, if A stalls:** the n112 shape itself -- grep a failing emitted `.cr`
+for `expected argument #1 to`, and where the helper already carries
+`SpStr`/`String | SpStr` arms, add the missing catch-all that raises Ruby's
+error. Crystal dispatches overloads PER UNION MEMBER (probed), so an untyped arm
+only ever receives a member no specific arm accepts.
 
-**No inventory rows owed:** 33 rows, 0 fixable, 27 structural, 6 environmental;
-`crystal_diff_inventory.sh` clean. The next adoption should read **2,293 PASS /
-DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED 6,736**. The claim line is seven
-emitter commits old (limit 10) and the newest run 5h (limit 24h), so the driver's
-next run adopts; the newest FULL run is 113h old, so the 168h backstop is due
-within two days.
+**Item C: parked** (do not re-measure without its named unblock):
+`test_step_boxed_nil_limit_endless` (endless `step` + the
+`sp_each_slice_enum` `.to_a` TIMEOUT), `freeze`/`frozen?` on a POLY/union
+receiver, `Array#flatten(depth)`, `test_srange_step_enum_roots`,
+`test_cls_fact_hash_new_default`, the `to be String, not SpStr` pair,
+iteration 81's two-rung pair, `test_array_concat_boxed_into_nilable_number`
+(callee-parameter widening), and the long-standing value-model rungs (class
+values, the emitted-union MEMBER LIST, the nil-extension element model, the
+masgn index-store lowering, boxed containers) -- see `.agent-loop/BLOCKERS.md`.
+
+## History (per-iteration log, newest first)
+
+
+Last updated: 2026-11-25 (**iteration 84 -- phase n112, an untyped arm makes
+`String#insert` answer a MIXED union receiver: +1 PASS, 0 exposures, 0
+regressions; gate green**). The turn's first act was re-measuring the handoff's
+two items and disproving both: `test_hash_sort_by_key_rooted`,
+`test_issue_2876`, `test_multi_assign_ivar_type` (the `<=>`-with-a-union-operand
+cluster) and `test_hash_default_proc_key` (the `Hash#default(v)` setter) all
+build and answer byte-identical to CRuby at HEAD. Rebuilding the frontier from
+HEAD instead of the ledger gave 8 stale BUILDFAIL rows (all PASS) and 95
+build errors, every one a singleton. `test_string_boxed_local_iterator_element`
+(5 statements) died because `sp_mut_insert` had no arm for the `Int64` member of
+`Int64 | SpStr`; a three-line probe showed Crystal selects overloads per union
+member (so an untyped arm cannot steal a member a specific arm accepts), and the
+raising arm that already ships for `sp_mut_prepend` is the precedent. Manifest
+delta exactly the 8 `sp_mut_insert` users, all re-run: the target
+BUILDFAIL->PASS byte-identical (`"<xy>"`) and seven baselined PASSes held;
+experiments/2026-11-25-mixed-union-insert-overload.md. Counts at HEAD:
+**PASS 2,294 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,736**. The
+STATE.md `## NEXT` block is now the canonical one the driver extracts (header
+exactly `## NEXT`, at the top, closed by `## History`), so the next HANDOFF
+quotes this item instead of a 2026-11-25 archive.
+
 
 Last updated: 2026-11-25 (**iteration 83 — phase n111, `x.dup` joins the
 fresh-array receivers: +1 PASS, 0 exposures, 0 regressions; gate green
@@ -6118,7 +6113,7 @@ diverge=0). Counts at HEAD: **PASS 2,060 / DIFF 32 / EXITDIFF 2 / BUILDFAIL
 110 / REFUSED 6,955**. Item C's third slice (the GLOBAL-slot element carrier)
 was measured and REVERTED: experiments/2026-11-17-global-element-carrier.md.
 
-## NEXT
+## NEXT (archived 2026-11-25 -- superseded by the canonical block at the top of this file)
 
 HEAD expects **2,282 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
 6,739** (manifest 2,421 emitted / 9,159). The committed baseline and the `claim:`

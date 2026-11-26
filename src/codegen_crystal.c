@@ -60483,8 +60483,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* Ruby's String#insert with a NEGATIVE index counts from the end (-1 is the
      end, -2 before the last character) and raises IndexError("index N out of
      string") past either end; the SpStr method slices with the raw index.
-     Appended only when used. */
-  if (g.uses_mut_insert) buf_puts(&b,
+     The third, untyped arm is what makes a MIXED union receiver
+     (`s = [+"xy", 1][k]`, so `Int64 | SpStr`) compile at all: Crystal dispatches
+     overloads per union member, so without an arm for the non-String member the
+     whole call is a build error, where Ruby raises NoMethodError for that value.
+     A statically SpStr or String | SpStr receiver still picks the arm written
+     for it, which is more specific. Appended only when used. */
+  if (g.uses_mut_insert) {
+    cr_prelude_recv_name_def(&g, &b); /* the missing-method arm names its receiver */
+    buf_puts(&b,
     "def sp_mut_insert(s : SpStr, i : Int, other) : SpStr\n"
     "  n = s.size\n"
     "  j = i < 0 ? n + i + 1 : i\n"
@@ -60501,7 +60508,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    raise NoMethodError.new(\"undefined method 'insert' for an instance of String\")\n"
     "  end\n"
+    "end\n"
+    "def sp_mut_insert(s, i, other)\n"
+    "  raise NoMethodError.new(\"undefined method 'insert' for #{sp_nmethod_recv_name(s)}\")\n"
     "end\n\n");
+  }
 
   /* Ruby's String#<< / String#concat with an Integer argument appends the
      codepoint's character (see cr_emit_str_append_arg); an out-of-range value

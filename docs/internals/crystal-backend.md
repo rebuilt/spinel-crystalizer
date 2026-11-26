@@ -30695,3 +30695,48 @@ exposures**; gate green (refusal gate, manifest 2,423 emitted / 9,159, inventory
 33 rows, difference ledger agree=132 refuse=17 diverge=0). See
 `experiments/2026-11-25-dup-is-a-fresh-array.md`. HEAD expects
 **2,293 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED 6,736**.
+
+### Phase n112 (iteration 84, 2026-11-25): an untyped arm lets `String#insert` answer a mixed union receiver
+
+The turn began by re-measuring the two items the handoff named and disproving
+both: `test_hash_sort_by_key_rooted`, `test_issue_2876`,
+`test_multi_assign_ivar_type` (the `<=>`-with-a-union-operand cluster) and
+`test_hash_default_proc_key` (the `Hash#default(v)` setter) all BUILD and answer
+byte-identical to CRuby at HEAD — the adopted run's BUILDFAIL rows are cached
+verdicts, not measurements of the tree. So the frontier was rebuilt from HEAD:
+all 103 BUILDFAIL programs of run `20261125-153319` were re-emitted and
+`crystal build`-ed, giving **8 that build (every one PASS, stale rows again) and
+95 build errors whose largest first-error cluster is ONE program**. The M3 tail
+is now strictly singletons, so a turn's unit of work is one small program.
+
+`test/string_boxed_local_iterator_element.rb` is five statements and ONE build
+error: `s = [+"xy", 1][k]` is `Int64 | SpStr`, and `s.insert(0, "<")` emitted
+`sp_mut_insert(e, 0, "<")`, which has a `SpStr` arm and a `String | SpStr` arm
+but nothing for the `Int64` member — so Crystal rejects the whole call, where
+Ruby simply has no `Integer#insert`. The design question is whether Crystal
+dispatches overloads per union member or picks one for the whole union: if the
+latter, an untyped catch-all would swallow the `SpStr` member and stop mutating
+(a hidden divergence). A three-line probe answers it —
+
+```crystal
+def g(x : Int64); "int64"; end
+def g(x : String); "string"; end
+def g(x); "any #{x.class}"; end
+[1_i64, "a", nil].each { |v| p g(v) }   # "int64" / "string" / "any Nil"
+```
+
+per member, most specific first — which is also why `sp_mut_prepend`'s existing
+third, untyped, raising arm is safe. The same arm joins `sp_mut_insert` (with
+`cr_prelude_recv_name_def`, so the message names its receiver; `NoMethodError`
+is already declared for that flag): the `SpStr` member still takes the `SpStr`
+arm, a statically `String | SpStr` receiver still takes its own more specific
+arm, and only a member no arm accepts — the `Int64` — reaches the raise, exactly
+as Ruby does.
+
+Manifest delta exactly the 8 programs that emit `sp_mut_insert`, all re-run:
+the target BUILDFAIL→**PASS** (`"<xy>"`, byte-identical) and the **seven
+baselined PASSes held** — **0 PASS regressions, 0 new DIFF, 0 exposures**; gate
+green (refusal gate, manifest 2,423 emitted / 9,159, inventory 33 rows,
+difference ledger agree=132 refuse=17 diverge=0). See
+`experiments/2026-11-25-mixed-union-insert-overload.md`. HEAD expects
+**2,294 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,736**.
