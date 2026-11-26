@@ -13513,6 +13513,30 @@ static int cr_chain_over_window(CrGen *g, int id, int depth) {
   return cr_chain_over_window(g, nt_ref(g->nt, id, "receiver"), depth + 1);
 }
 
+/* A Ruby Enumerator VALUE whose EMITTED spelling is Crystal's lazy Iterator: a
+   blockless `each`-family CALL (`[1,2].each`, `(1..3).each`, `h.each`) used as
+   the receiver of an Enumerable step. Ruby's Enumerator is EAGER -- every step
+   sees the whole collection -- while Crystal's Iterator is not even a valid
+   receiver for the Array-shaped steps: `<iter>.each_with_index` wants a block
+   and the window helper takes an `Array(T)`. Materializing the value with
+   `.to_a` IS Ruby's eager answer. A STORED enumerator (`e = [1,2].each`) is
+   emitted as the runtime `Enumerator` wrapper (phase 883) and is not this
+   shape; a window or `with_index` receiver already carries its own `.to_a`
+   (`cr_recv_lazy_window`), so those names stay out of the list. */
+static int cr_recv_lazy_enum_value(CrGen *g, int recv) {
+  static const char *const iters[] = {
+    "each", "each_index", "each_entry", "each_value", "each_key", "each_byte",
+    "each_char", "each_line", "each_grapheme_cluster", "chars", "bytes",
+    "lines", "times", "upto", "downto", "step", "cycle", "reverse_each", NULL };
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, recv, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm) return 0;
+  for (int i = 0; iters[i]; i++)
+    if (sp_streq(nm, iters[i])) return 1;
+  return 0;
+}
+
 /* A chain Ruby runs eagerly but Crystal spells lazily: a blockless window over a
    source this pass left lazy (a Range: materializing an unbounded one would hang
    where Ruby's `first(3)` does not), or a pairing, whose Crystal form is an
@@ -27071,10 +27095,12 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
      Enumerator over [element, index] Arrays (or the indices themselves). */
   if (recv >= 0 && block < 0 && argc == 0 &&
       (sp_streq(name, "each_with_index") || sp_streq(name, "each_index")) &&
-      ty_is_array(comp_ntype(g->c, recv)) &&
+      (ty_is_array(comp_ntype(g->c, recv)) || cr_recv_lazy_enum_value(g, recv)) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int lz = cr_recv_lazy_enum_value(g, recv);
     buf_puts(b, "Enumerator.new(");
     cr_emit_recv(g, recv, b);
+    if (lz) buf_puts(b, ".to_a");
     if (sp_streq(name, "each_index")) {
       buf_puts(b, ".each_index.to_a)");
     } else {
@@ -27088,14 +27114,19 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
      Build the wrapper around the eager window array. */
   if (recv >= 0 && block < 0 && argc == 1 &&
       (sp_streq(name, "each_slice") || sp_streq(name, "each_cons")) &&
-      ty_is_array(comp_ntype(g->c, recv)) &&
+      (ty_is_array(comp_ntype(g->c, recv)) || cr_recv_lazy_enum_value(g, recv)) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int lz = cr_recv_lazy_enum_value(g, recv);
     buf_printf(b, "sp_%s_enum(",
                sp_streq(name, "each_slice") ? "each_slice" : "each_cons");
     /* A receiver ending in a block (`xs.sort_by { ... }.each_slice(2)`) must
        be parenthesized before the following comma. */
     buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
+    /* `<iter>.each_slice(n)`: Ruby's Enumerator is eager, so the window is over
+       the whole collection; Crystal's Iterator is not the Array this helper
+       takes. */
+    if (lz) buf_puts(b, ".to_a");
     buf_puts(b, "), ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");

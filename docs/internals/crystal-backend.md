@@ -31291,3 +31291,72 @@ reads **2,302 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 85 / REFUSED 6,736**, whil
 the COMMITTED baseline still reads **2,296 / DIFF 33 / BUILDFAIL 92** — so the
 next run carries this phase's and phases n115–n121's steps, and
 `test_tail_iter_receiver_more`'s inventory row is owed there.
+
+### Phase n123 (iteration 96, 2026-11-26): a blockless iterator VALUE fed to a window or pair step materializes (+1 PASS, 0 regressions)
+
+`test/enumerator_blockless_regroup.rb` builds every step on a blockless iterator
+VALUE — `p (1..3).each.each_slice(2).to_a`, `p [1,2,3].each.each_with_index.to_a`,
+`p [1,'x'].each.cycle.first(5)` — and stopped at two build errors. Ruby's
+blockless `each` answers an **eager** `Enumerator`: every Enumerable step that
+follows sees the whole collection. The emitter spells that value as Crystal's
+**lazy `Iterator`**, and the pair/window arms only claim an *Array-typed*
+receiver (`cr_arg_array_ty(recv) == TY_ARRAY`), so the value reached
+`sp_each_slice_enum` as an iterator and the blockless pair step reached Crystal's
+block-only `TupleIterator`:
+
+```
+1869 | p(sp_each_slice_enum(((1_i64..3_i64).each()), 2_i64).to_a.to_a())
+     |   expected argument #1 to 'sp_each_slice_enum' to be Array(T),
+     |   not Range::ItemIterator(Int64, Int64)
+1870 | p([1_i64, 2_i64, 3_i64].each().each_with_index().to_a())
+     |   'Indexable::ItemIterator(Array(Int64), Int64)#each_with_index' is
+     |   expected to be invoked with a block, but no block was given
+```
+
+The fix is phase 615's rule (Ruby's eager answer gets `.to_a`) applied at the
+call site, not inside `cr_emit_recv`: `cr_recv_lazy_enum_value(g, recv)` is true
+when the step's **receiver** is a **blockless** `each`-family CALL —
+`[1,2].each`, `(1..3).each`, `h.each_value`, `1.step(3)`, `s.each_char`,
+`1.upto(3)`, `n.times`, `cycle`, `chars`/`bytes`/`lines`, … (18 names). The step
+names stay arm-local; the predicate answers one question, "is this Ruby's eager
+Enumerator spelled as Crystal's lazy Iterator". **Two** arms take it: the
+blockless `each_with_index`/`each_index` pair arm emits
+`Enumerator.new(<recv>.to_a.each_with_index.to_a)` and the `each_slice`/
+`each_cons` window arm emits `sp_each_slice_enum((<recv>.to_a), n)`. A probe of
+the analyzer's types is what found them: a blockless `Array#each` is
+`TY_ENUMERATOR` and a blockless `Range#each` `TY_INT_ARRAY`, both `TY_POLY` at
+the step, so `cr_emit_call_special`'s Array-typed twins never see these calls. A
+**stored** enumerator (`e = [1,2,3].each`) is already phase 883's runtime
+`Enumerator` — probed with `c = [1,2,3].each; p c.each_with_index.to_a`, it needs
+nothing — which is why the predicate is a one-node test on the receiver and not a
+write-chain walk.
+
+`each_slice`, `each_cons`, `with_index` and `each_with_index` are deliberately
+**not** iterator names in the list: `cr_recv_lazy_window` already materializes those
+receivers (phase 3590's measured rule that an iterator fed to the window helper
+must not be drained twice), and a second `.to_a` would nest the value a level
+deeper. Rejected at the same cost: materializing **every** lazy receiver in
+`cr_emit_recv`, which hangs a program that keeps the value and drains it with
+`next` over an infinite source (phase 3590's `cycle`/`step` hazard) and re-emits
+26 programs whose steps already materialize.
+
+The manifest delta is TWO rows. The target is **BUILDFAIL→PASS**, byte-identical
+to CRuby over its seven lines. `test_int_step_rational` line 27,
+`p 1.step(3, Rational(1, 2)).each_slice(2).to_a`, is the same shape with a
+Rational step and takes the arm as well: its first error moves from Crystal's
+own `steppable.cr:76 self + (step - step)` to
+`expected argument #1 to 'Int64#+' to be … not SpRational` — the parked
+Rational-arithmetic gap, one frame earlier — so it stays **BUILDFAIL**: neutral,
+0 PASS lost, 0 new DIFF. Two nearby rows stay at their next seam
+(`test_hash_block_local_scope_and_singleton_loop` asks `e1.rewind`, and
+`test_tail_iter_receiver_more`'s step is `sum`, a name the gate does not claim),
+and `test_range_each_to_a` keeps its PASS with its own `.each` materialization
+because the predicate does not fire for it. Gate green: refusal gate PASS,
+manifest 2,423 emitted / 9,159, inventory 33 rows, ledger agree=132 refuse=17
+diverge=0. Re-screening the 92 committed-BUILDFAIL rows at HEAD before this phase
+gave 85 still failing, 6 PASS and 1 DIFF (n122's), i.e. **2,302 PASS**; with this
+phase HEAD reads **2,303 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 84 /
+REFUSED 6,736**, while the COMMITTED baseline still reads **2,296 / DIFF 33 /
+BUILDFAIL 92** — the next run carries phases n115–n123's steps, and
+`test_tail_iter_receiver_more`'s inventory row is owed there. See
+`experiments/2026-11-26-lazy-enum-recv-window.md`.

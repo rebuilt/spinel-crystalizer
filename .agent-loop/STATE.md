@@ -4,27 +4,44 @@ claim: pass=2296 diff=33 exitdiff=2 buildfail=92 refused=6736 measured=20261125-
 
 ## NEXT
 
-Status: iteration 95 landed **phase n122** — `Array#combination`, `#permutation`,
-`#repeated_combination` and `#repeated_permutation` **answer their receiver when
-given a block** (phases 483/121's rule, which the emitter only applied to `each`,
-`each_slice` and `split`): the block form routed to Crystal's `….combinations(n).each
-{ }`, and `Iterator#each` answers `Nil`, so any VALUE use printed `nil` where CRuby
-prints the array. The call site now binds the receiver into a `__crcbN` temp and
-answers it after the loop, gated on a **definite** array receiver
-(`ty_is_array(comp_ntype(...))` — the first version fired on the
-`(Array(Int64) | Int64)` element read in `test/combination_each_spread_value` and
-only renamed its build error) and on a block that cannot `break`. **0 PASS, 0 PASS
-regressions**: the manifest delta is exactly the 2 programs that put such a call
-in value position, and both stop at a seam n122 does not own —
-`test_tail_iter_receiver_more` **BUILDFAIL→DIFF** (its last line is the parked
-nil-extension gap store) and `test_combination_each_spread_value` BUILDFAIL→BUILDFAIL
-(union receiver + the nine `|x, y|` / `|x, *r|` / `|*r, y|` spread shapes). Its
-inventory row is **OWED at the next adoption** (the committed baseline still calls
-that program BUILDFAIL, so the inventory is clean at 33 rows today). Gate green
+Status: iteration 96 landed **phase n123** — a **blockless iterator VALUE fed to
+a window or pair step now materializes**. Ruby's blockless `each` answers an
+eager `Enumerator`; the emitter spells that value as Crystal's lazy `Iterator`,
+and the pair/window arms only claimed an *Array-typed* receiver, so
+`(1..3).each.each_slice(2)` reached `sp_each_slice_enum` as
+`Range::ItemIterator(Int64, Int64)` and `[1,2,3].each.each_with_index` hit
+Crystal's block-only `TupleIterator`. `cr_recv_lazy_enum_value(g, recv)` (in
+`src/codegen_crystal.c`, just above `cr_recv_lazy_window_chain`) is a **one-node
+test on the step's receiver**: a blockless `each`-family CALL (`each`,
+`each_index`, `each_entry`, `each_value`/`_key`, the `each_byte`/`_char`/`_line`/
+`_grapheme_cluster` family, `chars`/`bytes`/`lines`, `times`, `upto`, `downto`,
+`step`, `cycle`, `reverse_each` — 18 names). **Two** arms take it, both in
+`cr_emit_poly_call`, which inserts `.to_a` after the receiver: the blockless
+`each_with_index`/`each_index` pair arm and the `each_slice`/`each_cons` window
+arm. Probe the ANALYZER type before looking for the arm — a blockless
+`Array#each` is `TY_ENUMERATOR` and a blockless `Range#each` `TY_INT_ARRAY`, both
+`TY_POLY` at the step, so `cr_emit_call_special`'s Array-typed twins never see
+these calls. A **stored** enumerator (`e = [1,2,3].each`) is already phase 883's
+runtime `Enumerator` (probed: `c = [1,2,3].each; p c.each_with_index.to_a` needs
+no change). **+1 PASS, 0 PASS
+regressions, 0 new DIFF**: manifest delta exactly **2** rows —
+`test_enumerator_blockless_regroup` **BUILDFAIL→PASS** (byte-identical, 7 lines)
+and `test_int_step_rational` (its line 27, `1.step(3, Rational(1,2)).each_slice(2).to_a`,
+is the same shape with a Rational step: its first error moves from Crystal's own
+`steppable.cr:76 self + (step - step)` to `expected argument #1 to 'Int64#+' …
+not SpRational`, the parked Rational gap one frame earlier, so it stays
+BUILDFAIL — neutral). `each_slice`/`each_cons`/`with_index`/`each_with_index` are
+**deliberately NOT in the predicate's name list**: `cr_recv_lazy_window` already
+materializes those receivers and a second `.to_a` nests the value. **Do NOT
+materialize lazy receivers in `cr_emit_recv`** — that hangs a `next`-drained
+infinite `cycle`/`step` (phase 3590's hazard) and re-emits 26 programs. The
+DIFF n122 opened (`test_tail_iter_receiver_more`, nil-extension family) still has
+no inventory row: it is **OWED at the next adoption** (the committed baseline
+still calls that program BUILDFAIL, so the inventory is clean at 33 rows today). Gate green
 (refusal gate, manifest 2,423 emitted / 9,159, inventory 33 rows, ledger agree=132
-refuse=17 diverge=0). Measured live at HEAD: **2,302 PASS / DIFF 34 / EXITDIFF 2 /
-BUILDFAIL 85 / REFUSED 6,736** (committed baseline still `20261125-221854` at
-2,296 / 33 / 92; n115–n122 are +8 emitter commits of drift, limit 10 — **the next
+refuse=17 diverge=0). Measured live at HEAD: **2,303 PASS / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 84 / REFUSED 6,736** (committed baseline still `20261125-221854` at
+2,296 / 33 / 92; n115–n123 are +9 emitter commits of drift, limit 10 — **the next
 turn should expect the driver's run and be ready to adopt**). n121's prelude edit
 still re-hashes every emitted program, so the next run — delta or full — measures
 all 2,423 and must be re-baselined from. The FULL backstop is due ~2026-11-28
@@ -33,10 +50,11 @@ this commit) — the driver will force one, and it must be re-baselined from.
 
 **Standing rule, re-confirmed ten times: re-emit and `crystal build` a BUILDFAIL
 row at HEAD before treating it as work.** The adopted run's verdict is a cache
-entry, not a measurement of the current tree. Iteration 95 rebuilt ALL 92 rows
-again: **86 live build errors and 6 rows PASS again** (the +6 is exactly phases
-n115–n121). n122 moved one of the 86 to DIFF (`test_tail_iter_receiver_more`), so
-**85** live errors remain and the largest first-error cluster is still ONE
+entry, not a measurement of the current tree. Iteration 96 rebuilt ALL 92 rows
+again: **85 live build errors, 6 rows PASS again** (the +6 is phases n115–n121)
+**and 1 DIFF** (n122's `test_tail_iter_receiver_more`). n123 moved one of the 85
+to PASS (`test_enumerator_blockless_regroup`), so
+**84** live errors remain and the largest first-error cluster is still ONE
 2-program pair (`Hash(…)#[]=` value kind — the parked mutable-String-identity
 family) with the rest singletons. A turn should budget for FINDING a live error,
 not for fixing a cluster. The cheap
@@ -49,7 +67,7 @@ delta is the authoritative sibling measurement. (Note: two corpus names —
 `test_promote_bigint_operands_rooted`, `test_promote_range_sum_overflow` — have
 no baseline row at all; both REFUSED, ignore them in a comparison.)
 
-**Item A: the M3 frontier, 85 live singletons.** Take a SPELLING gap; a
+**Item A: the M3 frontier, 84 live singletons.** Take a SPELLING gap; a
 value-model gap is parked, not forced.
 1. **Re-screen before choosing** (the command above, ~2 min) and read the
    survey's biggest first-error cluster yourself — cluster keys like `#[]=` key
@@ -95,7 +113,13 @@ spread shapes — the parked union-member rung),
 `test_yield_receiver_builtin_array_hash_string_more_shared` (one call site per
 method: 15 builtin names on a `yield`-bound receiver) and
 `test_hash_chunk_pair_params` (ten block-parameter spread shapes over a poly
-Hash).
+Hash), and the three neighbours n123 measured around its own rung:
+`test_int_step_rational` (line 27 now takes the new arm; its remaining error is
+`Int64#+ … not SpRational` — `SpRational` has no arithmetic yet),
+`test_hash_block_local_scope_and_singleton_loop` (`e1.rewind` on a stored lazy
+iterator value — needs the rewind surface, not a materialization), and
+`test_tail_iter_receiver_more` (its step is `sum`, and its last line is the
+parked nil-extension gap store).
 
 **Item B, if A stalls:** the union-receiver builtin-method family — a failing
 emitted `.cr` whose error names `for (… | …)` on a builtin method has a known
@@ -177,19 +201,21 @@ verdict. Re-applying from the note at iteration 94 cost three tool calls.
 ## History (per-iteration log, newest first)
 
 
-Last updated: 2026-11-26 (**iteration 95 -- phase n122, the combinatorial
-iterators answer their receiver in the block form: 0 PASS, 0 regressions, 1
-BUILDFAIL->DIFF; gate green agree=132 refuse=17 diverge=0, manifest 2,423
+Last updated: 2026-11-26 (**iteration 96 -- phase n123, a blockless iterator VALUE fed to an eager
+Enumerable step gets `.to_a`: +1 PASS, 0 regressions, 0 new DIFF; gate green
+agree=132 refuse=17 diverge=0, manifest 2,423
 emitted / 9,159, inventory clean at 33 rows with one row OWED at the next
 adoption**). The claim line still names the adopted delta `20261125-221854` at
 **PASS 2,296 / DIFF 33 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,736**; HEAD
-measures **PASS 2,302 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 85 / REFUSED 6,736**
+measures **PASS 2,303 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 84 / REFUSED 6,736**
 -- derived, not projected: the 92 baseline BUILDFAIL rows were rebuilt live at
-this HEAD (86 still fail, 6 are the n115-n121 gains) before n122 moved one of
-them to DIFF, and n122's own emission delta is exactly 2 programs. 8 emitter
+this HEAD (85 still fail, 6 are the n115-n121 gains, 1 is n122's DIFF) before
+n123 moved one of the 85 to PASS, and n123's own emission delta is exactly 2
+programs (the other stays BUILDFAIL at the parked
+Rational gap). 9 emitter
 commits of drift since the measured run (limit 10); the FULL backstop is due by
 2026-11-28 (last full `20261121-030624`). See
-`experiments/2026-11-26-combinator-block-self-return.md`.
+`experiments/2026-11-26-lazy-enum-recv-window.md`.
 `test/hash_boxed_with_nullable_user_hash.rb` BUILDFAIL->PASS byte-identical.
 `total ^= x.hash()` emitted the operand raw and Crystal refuses
 `Int64#^(Int32 | UInt64 | Nil)`; CRuby raises `TypeError: nil can't be coerced
