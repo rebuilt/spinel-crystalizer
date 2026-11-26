@@ -2,12 +2,15 @@
 
 claim: pass=2285 diff=33 exitdiff=2 buildfail=103 refused=6736 measured=20261125-153319
 
-## NEXT (iteration 81) — Item A: the String-not-SpStr family's NO-DEFAULT members
+## NEXT (iteration 82) — Item A: the element type of a local bound from a boxed hash's `keys`
 
-Iteration 80 (phase n108) landed `each_pair` on a receiver whose class is not
-statically known plus the `&.` nil-skip fix: **+1 PASS**, manifest delta exactly
-`test_safe_nav_iter_stmt`, 9-program `each_pair` subset all PASS, gate green.
-`experiments/2026-11-25-each-pair-poly-and-safe-nav.md`.
+Iteration 81 (phase n109) landed the concrete-Hash-slot read: an evidence-free
+`@h = {}` pins the ivar to `Hash(SpValue, SpValue)` but reads as POLY, so the
+boxed-dispatch arm passed a CRYSTAL HASH to `sp_send_any` (SpValue only). A
+zero-argument `keys`/`values` on an ivar read whose DECLARED slot starts with
+`Hash(` now takes the native call: **+1 PASS**, manifest delta exactly
+`test_empty_hash_poly_keys`, gate green.
+`experiments/2026-11-25-poly-ivar-hash-slot-keys.md`.
 
 **Read this before picking work: the adopted run's BUILDFAIL rows are partly
 STALE.** Both items the driver handed iteration 80 were already landed (n104,
@@ -16,19 +19,18 @@ three already-fixed programs plus one parked TIMEOUT. So before spending a turn:
 `bin/spinel --target crystal test/<x>.rb -S > /tmp/x.cr && crystal build -o /tmp/x.bin /tmp/x.cr`.
 A BUILDFAIL that builds at HEAD is a cached verdict, not work.
 
-**Item A: the two members of the `to be String, not SpStr` family that need NO
-hash-DEFAULT model** — `test_scan_subject_yield_in_block` (an `Array(String)`
-pushed a mutable `SpStr`) and `test_share_stub_raise_target_handle`
-(`Widget#code=`). The default-dependent pair
-(`test_hash_default_block_string_mutated`,
-`test_hash_each_value_into_mutable_string_param`) stays blocked on the
-default-aware read — iteration 79's hand-patch printed 6 of 10 lines, so widening
-the carrier WITHOUT that read is a DIFF. Evidence and the four carrier kinds:
-`experiments/2026-11-25-spstr-into-string-slot.md`. Gate the widening on STORE
-evidence (a scan beside `cr_scan_hash_arg_boxing` / `cr_scan_array_store_boxing`)
-so no baselined PASS's carrier changes kind, and re-run every program the delta
-touches before landing. n100's fix is ALREADY in `cr_scan_ivar_written_spstr`, so
-verify each member's remaining error at HEAD first — do not redo the 79 probe.
+**Item A: the element type of a local bound from a boxed hash's `keys`.**
+`test_poly_str_hash_keys_boxed` fails `no overload matches 'sp_store_any' with
+types Array(Int64), String`, and the error is NOT the missing overload: the
+program reads `h = hs[2]` (a String-keyed boxed hash out of a boxed array), then
+`ks = h.keys`, and `ks` comes out `Array(Int64)` — a DEFAULT array pin, not the
+hash's key kind. Find where a local's array pin is chosen for `keys`/`values` on
+a pinned boxed hash (n109's arm emits `@h.keys()`/`@h.values()`, and the same
+shape on a LOCAL boxed hash reaches the same question) and carry the key/value
+kind: `Hash(SpValue, SpValue)#keys` answers `Array(SpValue)`. Its later seams are
+`ks << "zz"` and `ks[0] = "changed"` (both stores the boxed carrier already takes)
+and `p h.keys.frozen?` (Ruby false), so verify each at HEAD before widening — the
+program is BUILDFAIL today at three lines.
 
 **Item B, if A stalls: the two `Pointer#copy_from` programs** —
 `test_array_concat_boxed_into_nilable_number` and `test_array_fresh_frozen_push`
@@ -52,8 +54,23 @@ through ONE element type. A member that only reaches another error is a neutral 
   bounds (`@current > end_value`): the parked mutable-String representation.
 - `test_cls_fact_hash_new_default` — `compile-time type is (A | SpValue)`: the
   parked boxed-dispatch family.
+- `test_share_stub_raise_target_handle` and `test_scan_subject_yield_in_block` —
+  the two the iteration-81 handoff named as Item A, both measured TWO-RUNG this
+  turn: the first needs the POLY ivar slot (`@label : SpValue?`) to become a
+  mutable-String slot (widening `Widget#code=` alone builds but answers `"t"`
+  where CRuby answers `"t?"` — a DIFF); the second needs the `Array(String)#<<`
+  carrier AND Ruby's `RuntimeError: string modified`, because its oracle is a
+  raise (stdout empty, exit 1). Both hand-patches and the Crystal override probe
+  (a narrowed override IS accepted) are in
+  `experiments/2026-11-25-item-a-two-rung-programs.md`.
+- The `to be String, not SpStr` default-dependent pair
+  (`test_hash_default_block_string_mutated`,
+  `test_hash_each_value_into_mutable_string_param`) stays blocked on the
+  default-aware read — iteration 79's hand-patch printed 6 of 10 lines, so
+  widening the carrier WITHOUT that read is a DIFF. Carrier kinds:
+  `experiments/2026-11-25-spstr-into-string-slot.md`.
 
-**No new exposure from n108:** the manifest delta was one program and it is PASS.
+**No new exposure from n109:** the manifest delta was one program and it is PASS.
 Six adopted-run REFUSED→BUILDFAIL exposures remain, each at its own next seam:
 `test_hash_default_block_string_mutated`, `test_index_opw_local_hash_recv_root`,
 `test_string_conformance_wave2`, `test_builtin_class_const_call_skips_class_method`
@@ -61,8 +78,22 @@ Six adopted-run REFUSED→BUILDFAIL exposures remain, each at its own next seam:
 `test_toplevel_self_main`.
 
 **No inventory rows owed:** 33 rows, 0 fixable, 27 structural, 6 environmental;
-`crystal_diff_inventory.sh` clean. The next adoption should read **2,290 PASS /
-DIFF 33 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,736**.
+`crystal_diff_inventory.sh` clean. The next adoption should read **2,291 PASS /
+DIFF 33 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,736**.
+
+Last updated: 2026-11-25 (**iteration 81 — phase n109, a POLY ivar whose DECLARED
+slot is a concrete Hash answers `keys`/`values`: +1 PASS, 0 exposures, 0
+regressions; gate green agree=132 refuse=17 diverge=0, manifest 2,423 emitted /
+9,159, inventory clean at 33 rows**). `test_empty_hash_poly_keys` BUILDFAIL→PASS
+byte-identical to CRuby: the evidence-free `@h = {}` pins the ivar to the boxed
+carrier `Hash(SpValue, SpValue)` yet reads as POLY, so the boxed-dispatch arm gave
+a Crystal Hash to `sp_send_any`, which takes only `SpValue`; `cr_ivar_read_slot_is_hash`
+reads the declaration's own spelling through the emitted superclass chain and the
+native call answers Ruby's. Probed first: a POPULATED boxed hash prints `["a", :b]`
+through it, so the `Array(SpValue)` rendering is already Ruby-faithful. The turn
+also measured and rejected the two handoff items (both two-rung, above) and three
+more singletons whose first error is a different seam.
+Details: `experiments/2026-11-25-poly-ivar-hash-slot-keys.md`, phase n109.
 
 Last updated: 2026-11-25 (**iteration 80 — phase n108, `each_pair` on a receiver
 whose class is not statically known, and `&.` keeps its nil skip: +1 PASS, 0

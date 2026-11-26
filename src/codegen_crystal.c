@@ -1778,6 +1778,7 @@ static int cr_ie_decl_ivar(CrGen *g, int cid, const char *nm, int *decl,
 static void cr_scan_ie_ivar_writes(CrGen *g);
 static int cr_ie_ivar_writes_ok(CrGen *g, int id, int cid, int depth);
 static int cr_ivar_reads_accept_nil(CrGen *g, ClassInfo *ci, const char *name);
+static int cr_ivar_read_slot_is_hash(CrGen *g, int recv);
 static void cr_scan_random(CrGen *g);
 static void cr_scan_argf(CrGen *g);
 static void cr_scan_openstruct(CrGen *g);
@@ -35236,6 +35237,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, "nil");
     return 1;
   }
+  /* A POLY ivar whose DECLARED slot is a concrete Hash is not a boxed value:
+     the empty `{}` with no key/value evidence pins the slot to the carrier
+     `Hash(SpValue, SpValue)`, so the read IS a Crystal Hash and `sp_send_any`
+     (SpValue only) cannot take it -- nor does the seam need to: Crystal's
+     `keys`/`values` ARE Ruby's, a fresh Array of the stored values in insertion
+     order, whose SpValue elements render as Ruby's inspect (probed: a
+     String/Symbol-keyed boxed hash prints ["a", :b]). */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      (sp_streq(name, "keys") || sp_streq(name, "values")) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0) &&
+      cr_ivar_read_slot_is_hash(g, recv)) {
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ".%s()", name);
+    return 1;
+  }
   if (recv >= 0 && block < 0 && argc == 0 && cr_node_is_spvalue(g, recv) &&
       (srt == TY_POLY || srt == TY_UNKNOWN) &&
       !(sp_streq(name, "to_s") || sp_streq(name, "inspect") ||
@@ -52178,6 +52194,35 @@ static int cr_ivar_slot_type(CrGen *g, ClassInfo *ci, int i9, Buf *b) {
   if (cr_map_type(g, t, &tmp)) { buf_puts(b, tmp.p); free(tmp.p); return 1; }
   free(tmp.p);
   if (CR_POLY_IVARS && cr_is_poly(t)) { buf_puts(b, "SpValue"); return 1; }
+  return 0;
+}
+
+/* The DECLARED slot type of an instance-variable read is a concrete Crystal
+   Hash: the read is a real Hash at run time, whatever the analyzer's type says.
+   The empty `{}` with no key/value evidence gives the analyzer no type, so the
+   pin spells the slot `Hash(SpValue, SpValue)` (cr_ivar_slot_type), yet
+   `cr_node_is_spvalue` still claims the read -- a pinned container is the boxed
+   carrier -- and the poly-dispatch seam then hands a Crystal Hash to
+   `sp_send_any`, which takes only SpValue: `expected argument #1 to
+   'sp_send_any' to be SpValue, not Hash(SpValue, SpValue)`. */
+static int cr_ivar_read_slot_is_hash(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_InstanceVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  if (!n) return 0;
+  Scope *sc = comp_scope_of(g->c, recv);
+  int cid = (sc && sc->class_id >= 0) ? sc->class_id : g->cur_class;
+  for (int hops = 0; cid >= 0 && cid < g->c->nclasses && hops < 32; hops++) {
+    ClassInfo *ci = &g->c->classes[cid];
+    for (int i = 0; i < ci->nivars; i++) {
+      if (!ci->ivars[i] || !sp_streq(ci->ivars[i], n)) continue;
+      Buf st; memset(&st, 0, sizeof st);
+      int have = cr_ivar_slot_type(g, ci, i, &st);
+      int hash = have && st.p && strncmp(st.p, "Hash(", 5) == 0;
+      free(st.p);
+      return hash;
+    }
+    cid = ci->parent;
+  }
   return 0;
 }
 

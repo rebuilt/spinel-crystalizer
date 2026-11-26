@@ -30577,3 +30577,50 @@ building at HEAD showed the run's BUILDFAIL rows for them — and three of the s
 largest cluster — are stale cached verdicts. A run's status column points at work; it
 is not the work. See `experiments/2026-11-25-each-pair-poly-and-safe-nav.md`. HEAD
 expects **2,290 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,736**.
+
+### Phase n109 (iteration 81, 2026-11-25): a POLY ivar whose slot is a concrete Hash answers `keys`/`values` (+1 PASS, 0 regressions)
+
+An evidence-free `@h = {}` gives the analyzer no key/value type, so the ivar reads
+as POLY and the pin spells its declaration as the boxed carrier:
+
+```crystal
+class Store
+  @h : Hash(SpValue, SpValue)
+  def ks
+    sp_send_any(@h, "keys")   # BUILDFAIL
+  end
+```
+
+`cr_node_is_spvalue` claims a pinned container read, and `cr_emit_call_special`'s
+boxed-dispatch arm then hands a CRYSTAL HASH to `sp_send_any`, which takes only
+`SpValue`: `expected argument #1 to 'sp_send_any' to be SpValue, not
+Hash(SpValue, SpValue)`. The read is not a box — it *is* a Hash at run time — so
+the seam is not needed: `cr_ivar_read_slot_is_hash` asks `cr_ivar_slot_type` (the
+spelling the declaration emits) through the emitted superclass chain, and a
+zero-argument, block-less `keys`/`values` with no program method of that name takes
+the native call.
+
+Probed before shipping, because the answer is an `Array(SpValue)`: a boxed hash that
+IS populated (`@h = {}` plus `def add(k, v); @h[k] = v; end`) prints `["a", :b]`
+through the native call — byte-identical to CRuby — so the boxed-element rendering
+is already Ruby-faithful and the arm is not an empty-hash accident. The sibling with
+a written key emits `@h : Hash(String, Int64)` and the native call today, which is
+why only the evidence-free slot was missing it.
+
+**+1 PASS** (`test_empty_hash_poly_keys` BUILDFAIL→PASS, byte-identical to CRuby),
+manifest delta exactly that one program, 0 PASS regressions over the 5-program
+`keys`/`values` subset (two BUILDFAILs hold at their own next seams), **0 new DIFF,
+0 new EXITDIFF, 0 new exposure**; gate green (refusal gate, manifest 2,423 emitted /
+9,159, inventory 33 rows, difference ledger agree=132 refuse=17 diverge=0).
+
+The turn also measured and REJECTED the two items the previous handoff named:
+`test_share_stub_raise_target_handle` needs the POLY ivar slot to become a
+mutable-String slot (widening `Widget#code=` alone builds but answers `"t"` where
+CRuby answers `"t?"` — a DIFF), and `test_scan_subject_yield_in_block` needs both
+the `Array(String)#<<` carrier and
+Ruby's `RuntimeError: string modified`, because its oracle is a raise. Crystal,
+probed, DOES accept an override whose parameter is narrower, so iteration 742's
+stand-down was about the per-subclass instantiation, not the override check. See
+`experiments/2026-11-25-item-a-two-rung-programs.md` and
+`experiments/2026-11-25-poly-ivar-hash-slot-keys.md`. HEAD expects
+**2,291 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,736**.
