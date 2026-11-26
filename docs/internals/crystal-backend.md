@@ -31084,3 +31084,50 @@ the boxed-container model. Gate green: refusal gate, manifest 2,423 emitted /
 9,159, inventory 33 rows, difference ledger agree=132 refuse=17 diverge=0. See
 `experiments/2026-11-26-writer-param-nilable-store.md`. HEAD expects
 **2,300 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 88 / REFUSED 6,736**.
+
+### Phase n119 (iteration 92, 2026-11-26): `Integer.sqrt` is Ruby's exact `isqrt`, not `Math.sqrt` truncated (+1 PASS, 0 regressions)
+
+`test/builtin_class_const_call_skips_class_method.rb` ends with
+`puts Integer.sqrt(17)`, and Crystal's `Int` has no square root at all:
+
+```
+ 1920 | puts(Int.sqrt(17_i64))
+Error: undefined method 'sqrt' for Int.class
+```
+
+The obvious spelling is wrong, and measuring that is the whole design question:
+CRuby answers `Integer.sqrt(2**31 * 2**31 - 1)` as `2147483647` where
+`Math.sqrt(2**31 * 2**31 - 1).to_i` answers `2147483648` — one HIGH. Ruby's
+answer is the exact integer square root, so the double is only a starting point.
+The gated `sp_int_sqrt` takes that starting point and corrects it with two loops
+that DIVIDE (`ni // r`, `(r + 1) // …`) rather than multiply, because `r * r`
+overflows `Int64` for an argument near `2**63 - 1` while a quotient cannot. A
+`Float` overload truncates first, as Ruby does, and raises for the three
+non-finite cases. Probed as a standalone Crystal program, the helper reproduces
+all 23 rows of CRuby's surface byte-identically, including
+`Math::DomainError: Numerical argument is out of domain - "isqrt"` below zero
+and `FloatDomainError: Infinity` / `NaN` / `-Infinity`. Both raises name the
+class through the gated `SpNamedError`, because the prelude's
+`class FloatDomainError < RangeError` belongs to the integer-conversion block
+and cannot be assumed present.
+
+Two gates keep the arm honest. Ruby reads the argument through `to_int`, which
+the backend does not model, so only a `TY_INT` or `TY_FLOAT` argument is claimed
+— a String's `no implicit conversion of String into Integer` and a Bignum's
+arbitrary-precision root keep today's spelling and today's build error. And the
+receiver must be the BUILTIN `Integer`: `cr_is_builtin_class_name` is the
+emitter's own predicate for "this name is a builtin and no program class of it
+exists", so a program that declares `class Integer` keeps its own `sqrt`. (A
+`comp_class_index(g->c, "Integer") < 0` guard was tried first and left the arm
+dead — the target still emitted `Int.sqrt`.)
+
+Manifest delta exactly ONE program (`test_builtin_class_const_call_skips_class_
+method`), which the corpus harness reports **BUILDFAIL→PASS** byte-identical to
+CRuby; the nine other corpus programs that mention `Integer.sqrt` are REFUSED on
+an earlier obstacle and did not move. The re-screen that found this row counted
+88 live build errors at the previous HEAD, so 87 remain and the largest cluster
+is still the parked 2-program `Hash(…)#[]=` value-kind pair. Gate green: refusal
+gate, manifest 2,423 emitted / 9,159, inventory 33 rows, difference ledger
+agree=132 refuse=17 diverge=0. See
+`experiments/2026-11-26-integer-sqrt-class-method.md`. HEAD expects
+**2,301 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 87 / REFUSED 6,736**.

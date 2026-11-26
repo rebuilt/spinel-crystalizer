@@ -1143,6 +1143,8 @@ typedef struct {
                            emitted; the comparison helpers are appended. */
   int uses_time_ctor;   /* Time.utc/local/new with numeric fields was emitted;
                            the range-checking constructor helper is appended. */
+  int uses_int_sqrt;    /* Integer.sqrt was called: Ruby's EXACT integer square
+                           root, which Crystal's Int has no equivalent of. */
   int uses_math_f;      /* a Math.<fn> call with a non-numeric argument was
                            emitted; the Float coercion helper is appended. */
   int uses_int_conv;    /* Kernel#Integer was emitted; the strict, Ruby-message
@@ -45687,6 +45689,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                   "instance of String\"))", name);
     return 1;
   }
+  /* `Integer.sqrt(n)` is Ruby's EXACT integer square root (`isqrt`). Crystal's
+     Int has no square root at all, so the call does not build, and `Math.sqrt`
+     answers a double, which is one HIGH for e.g. `2**31 * 2**31 - 1` (measured),
+     so the call goes through the gated helper. Ruby reads the argument through
+     `to_int`, which is not modelled, so only an Integer or Float argument is
+     claimed; any other kind keeps today's spelling. A program that declares
+     `class Integer` keeps its own `sqrt`. */
+  if (recv >= 0 && block < 0 && argc == 1 && name && sp_streq(name, "sqrt") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "Integer") &&
+      cr_is_builtin_class_name(g, "Integer") &&
+      (comp_ntype(g->c, argv[0]) == TY_INT ||
+       comp_ntype(g->c, argv[0]) == TY_FLOAT)) {
+    g->uses_int_sqrt = 1;
+    g->uses_named_error = 1;
+    buf_puts(b, "sp_int_sqrt(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
 
   return 0;
 }
@@ -64632,6 +64654,35 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when Float then x\n"
     "  else raise TypeError.new(\"can't convert #{sp_math_name(x)} into Float\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* Integer.sqrt (see cr_emit_call_special): Ruby's EXACT integer square root.
+     The starting point is the double's answer, and the correction loops DIVIDE
+     (`ni // r`) rather than multiply, so no step can leave Int64. Ruby's domain
+     errors are named through SpNamedError: `Math::DomainError` below zero, and
+     `FloatDomainError` for a non-finite Float. */
+  if (g.uses_int_sqrt) buf_puts(&b,
+    "def sp_int_sqrt(n : Int) : Int64\n"
+    "  ni = n.to_i64\n"
+    "  if ni < 0\n"
+    "    raise SpNamedError.new(\"Math::DomainError\", \"Numerical argument is "
+    "out of domain - \\\"isqrt\\\"\")\n"
+    "  end\n"
+    "  r = Math.sqrt(ni.to_f64).to_i64\n"
+    "  while (r + 1) <= ni // (r + 1)\n"
+    "    r += 1\n"
+    "  end\n"
+    "  while r > 0 && r > ni // r\n"
+    "    r -= 1\n"
+    "  end\n"
+    "  r\n"
+    "end\n"
+    "def sp_int_sqrt(f : Float) : Int64\n"
+    "  unless f.finite?\n"
+    "    raise SpNamedError.new(\"FloatDomainError\", f.nan? ? \"NaN\" : "
+    "(f.infinite? == 1 ? \"Infinity\" : \"-Infinity\"))\n"
+    "  end\n"
+    "  sp_int_sqrt(f.to_i64)\n"
     "end\n\n");
 
   /* Array#fill with Ruby's start coercion (see cr_emit_call_special). */

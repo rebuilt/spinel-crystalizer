@@ -4,94 +4,81 @@ claim: pass=2296 diff=33 exitdiff=2 buildfail=92 refused=6736 measured=20261125-
 
 ## NEXT
 
-Status: iteration 91 landed **phase n118** — one rung, one program. A user-method
-parameter whose body's ONLY read of it is as the value of a store into a slot that
-holds nil accepts nil: `cr_body_nilable_store_reads` walks the callee body counting
-those stores and sets `other` for a read anywhere else (a predicate, a receiver, a
-call argument, an `op=` target), and `cr_ivar_write_slot_nilable` asks
-`cr_ivar_decl_nilable` through the WRITE node's own class chain — so the slot must
-be nilable ALREADY (`cr_scan_nilable_ivar_writes` runs after this scan and owns
-declaration widening on its own terms; a concrete `@v` is declined, never widened
-here). `cr_scan_nilable_params` takes the widening on `stores > 0 && !other`,
-beside its nil-test and render-only acceptances. The third acceptance was needed
-because a VALUE-position setter's argument is the emitter's own temporary (576's
-`.tap { |__spset| … }`), so NO call-site nil predicate can see it: for
-`(b.v = pick(i))` the missing nil arm was a build error with no Ruby raise to
-reproduce, and 885's assert branch cannot fire. `test/setter_value_poly_root.rb`
-BUILDFAIL→**PASS** byte-identical to CRuby; manifest delta exactly ONE program (so
-nothing else can move); the 25-program setter / `def …=` neighbourhood re-ran with
-that one move and 24 rows equal to the baseline. Gate green (refusal gate,
+Status: iteration 92 landed **phase n119** — one rung, one program. `Integer.sqrt`
+is Ruby's EXACT integer square root, and Crystal's `Int` has no square root, so the
+call did not build (`undefined method 'sqrt' for Int.class`). `Math.sqrt(n).to_i64`
+is NOT the translation: measured, CRuby answers `Integer.sqrt(2**31 * 2**31 - 1)` =
+`2147483647` where the double answers `2147483648`. The gated `sp_int_sqrt` starts
+from the double and corrects with two loops that DIVIDE (`ni // r`) — `r * r`
+overflows `Int64` near `2**63 - 1`, a quotient cannot — plus a `Float` overload that
+truncates first, and both raises name their class through the gated `SpNamedError`
+(`Math::DomainError` below zero, `FloatDomainError` for Infinity/NaN/-Infinity); the
+helper was probed standalone and is byte-identical to CRuby on all 23 rows of the
+answer surface. Two gates: only a `TY_INT`/`TY_FLOAT` argument (any other kind needs
+Ruby's `to_int` protocol, not modelled — a String keeps today's build error), and
+`cr_is_builtin_class_name(g, "Integer")`, the emitter's own "builtin and no program
+class of that name" predicate, so a program `class Integer` keeps its own `sqrt`.
+`test/builtin_class_const_call_skips_class_method` BUILDFAIL→**PASS** byte-identical
+to CRuby; manifest delta exactly ONE program and the nine other corpus programs that
+mention `Integer.sqrt` are REFUSED earlier, so none moved. Gate green (refusal gate,
 manifest 2,423 emitted / 9,159, inventory 33 rows, ledger agree=132 refuse=17
-diverge=0). **HEAD expects 2,300 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 88 /
+diverge=0). **HEAD expects 2,301 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 87 /
 REFUSED 6,736** for the next run to confirm (the committed baseline is still
-`20261125-221854` at 2,296; n115, n116, n117 and n118 are +4 emitter commits of
-drift). The FULL backstop is at ~145h of the 168h limit (last full
-`20261121-030624`) — expect the driver to force one.
+`20261125-221854` at 2,296; n115–n119 are +5 emitter commits of drift). The FULL
+backstop is at 119h of the 168h limit at this commit (last full `20261121-030624`,
+due ~2026-11-28) — expect the driver to force one.
 
-**Standing rule, re-confirmed seven times: re-emit and `crystal build` a BUILDFAIL
+**Standing rule, re-confirmed eight times: re-emit and `crystal build` a BUILDFAIL
 row at HEAD before treating it as work.** The adopted run's verdict is a cache
-entry, not a measurement of the current tree. Iteration 89 rebuilt ALL 92 rows
-through the corpus harness and found **91 real build errors**; n115, n116, n117 and
-n118 each closed one, so the live count is **88** and the largest first-error
-cluster is still ONE 2-program pair (`Hash(…)#[]=` value kind — the parked
-mutable-String-identity family) with the rest singletons. A turn should budget for
-FINDING a live error, not for fixing a cluster. The cheap rebuild:
+entry, not a measurement of the current tree. Iteration 89 rebuilt ALL 92 rows and
+found 91 real build errors; n115–n119 each closed one, so **87** live errors remain
+and the largest first-error cluster is still ONE 2-program pair (`Hash(…)#[]=` value
+kind — the parked mutable-String-identity family) with the rest singletons. A turn
+should budget for FINDING a live error, not for fixing a cluster. The cheap rebuild:
 `awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//; s/$/.rb/' > /tmp/subset.txt`
 then `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/screen 16` (~2 min) and
-`bash scripts/crystal_buildfail_survey.sh /tmp/screen`.
+`bash scripts/crystal_buildfail_survey.sh /tmp/screen`. **Type the list from that
+file, never from memory**: this iteration hand-typed five plausible `test/math_*`
+names that do not exist in `test/`, and `crystal_corpus.sh` reports REFUSED for a
+file it cannot read, which reads as six false sibling regressions. The manifest
+delta is the authoritative sibling measurement.
 
 **Measured this iteration — do not re-derive it.**
-(a) The frontier's three ranked rows, each re-emitted AND built at HEAD: the two
-    remaining Item-A candidates are NOT spelling-only.
-    `test_hash_store_boxed_returns` (`Hash(String, Int64)#[]=` given a String),
-    `test_hash_one_class_values_param` (`#[]=` given `Sp_Box`) and
-    `test_poly_aset_bool_into_typed_int` (`Memory#[]=` given Bool against a
-    parameter the analyzer typed `(Int64 | Nil)`) are the **boxed-container
-    model** — PARKED. `test_tail_iter_receiver_more` (`c = sp_nilable(all())` →
-    `expected argument #1 to 'sp_nilable' to be Array(T), not Nil`) has TWO
-    seams: (1) spelling — `def all = @rows.repeated_combination(1 { })` emits
-    `@rows.repeated_combinations(1.to_i32).each { }` and Crystal's `Iterator#each`
-    answers **Nil** where Ruby answers the receiver, so the 483 self-return wrap
-    does not cover the analyzer's `<n>combinations(k).each` lowering; (2) the
-    parked gap store behind an ALIAS that is a method's return value (`c[c.size
-    + 1] = 9` grows `@rows` itself). Row in BLOCKERS with the unblock order; seam
-    (1) alone buys no PASS because the program's last line needs seam (2).
-(b) The nilable-parameter map as of n118. `cr_emit_param_ann` spells `T?` from
-    `LocalVar.nullable_int || cr_param_is_nilable`. A parameter joins
-    `nilable_params` from `cr_scan_nilable_params` (a literal-nil / seedless-fold /
-    slice-nil / may-nil CALL argument, accepted when the body tests it for nil, or
-    renders a slice, or — new — only stores it into a nil-holding slot),
-    `cr_scan_nil_default_params` (a `= nil` default: widen unless the body uses it
-    as a receiver), `cr_scan_gap_params`, or the analyzer's own nil bit.
-    `cr_ivar_nilable_write` reads `cr_param_is_nilable` BACK, so a param an
-    `initialize` stores propagates to the ivar's declaration; `cr_scan_nilable_ivar_writes`
-    does the same for other methods but retracts when `cr_ivar_reads_accept_nil`
-    rejects a read (a plain getter's read has a `DefNode` parent and is rejected).
-(c) `cr_ivar_decl_nilable(g, ci, i, 0)` is the ONE place the declared nil arm is
-    decided and is pure enough to call from a pre-Pass-1 scan (it only ADDS the
-    later `nilable_ivars` keys, so an early caller merely over-declines). Prefer it
-    over `nameset_has(&g->nilable_ivars)` before `cr_scan_nilable_ivar_writes`.
-(d) A value-position setter's argument is the emitter's temporary, so
-    `cr_arg_needs_nn`/`cr_fold_nil_at_definite_param` see a local read of a name
-    they do not own — never expect a call-site nil arm to rescue that shape.
-(e) Iteration 885's trade-off still holds everywhere else: a may-nil CALL argument
-    at a parameter whose body can raise on nil keeps its definite type and asserts
-    at the call. Do not widen it just because the program builds afterwards.
+(a) `Integer.sqrt`'s answer surface and the verified helper text are in
+    `experiments/2026-11-26-integer-sqrt-class-method.md`. Two dead ends: the double
+    is one HIGH (above), and a `comp_class_index(g->c, "Integer") < 0` guard leaves
+    the arm DEAD — the target still emits `Int.sqrt`. Use `cr_is_builtin_class_name`.
+    Standing ceiling inside the rung: a Float argument with `|f| >= 2**63` answers
+    Crystal's `OverflowError` from `to_i64` where Ruby answers a Bignum root (the
+    loop's 64-bit ceiling, not new).
+(b) Why the other four BUILDFAIL singletons this turn screened were NOT taken:
+    `test_regexp_hash_flags` wants `sp_box` to accept a `Regex`, which means
+    `Regex` in `SpValue::Raw` — the boxed-container/value model, PARKED;
+    `test_issue_3187` wants `sp_box(Char | String | Nil)`, a scan-union seam at the
+    same model; `test_hash_store_boxed_returns`,
+    `test_hash_one_class_values_param`, `test_poly_aset_bool_into_typed_int` are the
+    `Hash(…)#[]=` key/value-kind pair (boxed containers) and
+    `test_tail_iter_receiver_more` is the combinator self-return spelling BEHIND the
+    parked gap-store-behind-a-method-alias.
+(c) `Integer.sqrt` was the last pure CLASS-method spelling gap that screen named: a
+    `Klass.method` call whose Crystal builtin has no such method. The remaining
+    screen output is dominated by `#[]=` key/value kinds and `Array(SpValue)`
+    stores, i.e. the boxed-container model. Expect the next live spelling gap to cost
+    a full re-screen.
 
-**Item A: the M3 frontier, 88 live singletons.** Take a SPELLING gap; a
+**Item A: the M3 frontier, 87 live singletons.** Take a SPELLING gap; a
 value-model gap is parked, not forced.
-1. **Re-screen before choosing** — the three rows iteration 90 ranked are now
-   consumed (n118) or parked (this iteration's (a)), so the next live spelling gap
-   is unknown. Cost: the rebuild above (~2 min) plus
-   `scripts/crystal_buildfail_survey.sh /tmp/screen`; then re-emit the survey's
-   biggest cluster and read its first error yourself.
+1. **Re-screen before choosing** (the command above, ~2 min) and read the survey's
+   biggest first-error cluster yourself — cluster keys like `#[]=` key kind and
+   `Array(SpValue)` store are the parked model, so skim past them for a builtin
+   method that simply does not exist in Crystal, a wrong arity, or a missing error.
 2. If the screen yields only value-model rows, the combinator block-form
-   self-return (item A(a) seam 1) is a legitimate measured latent-divergence rung:
-   probe `def all = [3, 1, 2].repeated_combination(1) { |q| q }; p all` against
-   CRuby, land the wrap for the analyzer's `combinations/permutations/
-   repeated_*` `.each` lowering, and expect the corpus move to be ZERO
-   (`test_tail_iter_receiver_more` stays BUILDFAIL on seam 2) — measure the
-   `combination|permutation` subset for regressions before landing.
+   self-return is a legitimate measured latent-divergence rung: probe
+   `def all = [3, 1, 2].repeated_combination(1) { |q| q }; p all` against CRuby,
+   land the wrap for the analyzer's `combinations/permutations/repeated_* .each`
+   lowering, and expect the corpus move to be ZERO
+   (`test_tail_iter_receiver_more` stays BUILDFAIL on its gap-store seam) — measure
+   the `combination|permutation` subset for regressions before landing.
 
 Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
 782), `test_scan_subject_yield_in_block` and `test_scan_subject_coerce_in_block`
@@ -99,7 +86,9 @@ Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
 model), `test_float_range_index_boxed` (parked), `test_array_fill_*` (done),
 `test_range_overlap_array_flatten_depth` (`flatten(depth)`, parked),
 `test_hash_store_boxed_returns` / `test_hash_one_class_values_param` /
-`test_poly_aset_bool_into_typed_int` (boxed containers, measured this iteration).
+`test_poly_aset_bool_into_typed_int` / `test_regexp_hash_flags` /
+`test_issue_3187` (boxed-container / `SpValue::Raw` value model, measured this
+iteration).
 
 **Item B, if A stalls:** the union-receiver builtin-method family — a failing
 emitted `.cr` whose error names `for (… | …)` on a builtin method has a known
@@ -129,12 +118,19 @@ file under `/tmp/opencode` can hold a PREVIOUS session's lines, which read as
 fresh progress. Launch it as `setsid nohup bash scripts/crystal_agent_gate.sh >
 /tmp/gate.log 2>&1 &` and watch that log's own `ok:` lines (and `GATE: green`),
 never `pgrep -f crystal_agent_gate` (it matches the driver's own command line).
-The full gate (including the difference ledger) took ~7 minutes at iteration 91.
+The full gate (including the difference ledger) took ~7 minutes at iterations 91
+and 92, and it re-checks the manifest — regenerate the manifest BEFORE launching
+it, or the manifest leg fails.
 
-**Environment note (cost one restart):** a gate launched as a shell-tool
-background job whose log lived under `/tmp/opencode` had its log and output file
-deleted mid-run; `setsid nohup … > /tmp/<name>.log 2>&1 &` (top-level `/tmp`)
-survived. Use that form for the gate.
+**Environment notes (each cost a restart or a redo):** (1) a gate launched as a
+shell-tool background job whose log lived under `/tmp/opencode` had its log and
+output file deleted mid-run; `setsid nohup … > /tmp/<name>.log 2>&1 &` (top-level
+`/tmp`) survived. (2) At iteration 92 the working tree was restored to HEAD
+mid-turn with NO `git` command of mine — the emitter edits and the experiment note
+written earlier in the turn were simply gone (`git stash list` held only an
+unrelated 2026-11-23 stash). Cheap protection: write the experiment note FIRST
+(the note is what re-applies the change), and run `git diff --stat` immediately
+before every `make` and before trusting any verdict.
 
 reads: STATE.md:3 and this block | docs/internals/crystal-backend.md's last phase entry | BLOCKERS.md by test name (grep -n), never whole
 rows -- targeted sed/grep only, never a whole-file dump
