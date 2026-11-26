@@ -4,30 +4,44 @@ claim: pass=2303 diff=34 exitdiff=2 buildfail=84 refused=6736 measured=20261126-
 
 ## NEXT
 
-Status: iteration 100 landed **phase n126 — `sum` over an Integer array whose
-element may be nil** (+1 PASS, 0 regressions). Crystal's `Enumerable#sum` refuses
-a Union element type, so `[1, 2, nil, 5].map { |v| … }.sum` — an
-`Array(Int64 | Nil)` — was a build error where CRuby folds from an Integer 0 and
-meets `TypeError: nil can't be coerced into Integer` only when it actually reads
-a nil. The arm, after the `sp_sum_f` float arm of `cr_emit_call_special`, emits
-`(<recv>).sum(0_i64) { |__sn| __sn || sp_sum_nil_raise }`: Crystal's block form
-folds `init += yield element`, so the guard sees the ELEMENT, Ruby's `+` still
-runs once per element, `0` stays truthy, an empty array answers 0, and the gated
-helper raises Ruby's text (beside the `class TypeError < Exception` declaration
-every such rung carries — Crystal has no `TypeError`). Float arrays keep the
-compensated `sp_sum_f` and `sum(seed)` keeps today's path; both residuals are in
-the note, which also carries the CRuby probes. Manifest delta **exactly 30
-programs** (all hash changes, none emitted↔refused), all 30 re-run: 29 PASS / 1
-baseline BUILDFAIL, the single move `test_map_bang_nil_elem` **BUILDFAIL → PASS**,
-0 regressions, 0 new DIFF. Gate green: refusal gate PASS, manifest 2,423 emitted /
-9,159, inventory 34 rows, **ledger agree=134 refuse=17 diverge=0**.
+Status: iteration 101 landed **phase n127 — `Float#round` rounds the DECIMAL
+value, ties away from zero** (0 PASS, 0 regressions; a latent-divergence rung).
+`1.005.round(2)` had answered `1.0` and `2.5.round` `2`: the emitter rounded the
+exact BINARY value with Crystal's banker's default, where Ruby rounds the value's
+SHORTEST DECIMAL — what `Float#to_s` prints — away from zero. The gated
+`sp_flt_dec(x, nd)` parses `x.abs.to_s`, rounds the digit string at `m = p + nd`
+with the `>= '5'` rule, and re-parses; the literal-ndigits and zero-argument
+`round` arms call it (ndigits <= 0 spells Ruby's Integer with `.to_i64`, the
+helper folds `to_i64.to_f64` below 9e18 — Crystal's bare `to_i` is Int32), and
+`sp_round_neg` / `sp_flt_nd_round` route their Float arms through it (the latter
+keeps `Float64 | Int64` so `rnd(x, 0).class` stays Integer). A 432-row unit probe
+and a 245-row EMITTER grid are byte-identical to CRuby 4.0.9; residuals (Bignum
+magnitudes at ndigits <= 0, Infinity, above-granularity signed zero, and the
+untouched `ceil`/`floor`/`truncate` binary model) are in
+`experiments/2026-11-26-float-decimal-rounding.md`. Manifest delta **exactly 11
+programs** (the round users), all re-run: 10 PASS + 1 BUILDFAIL held, zero moves;
+a run over all 83 round-mentioning corpus programs moved nothing. New ledger case
+`float_decimal_round` (agree=135 refuse=17 diverge=0). Gate green.
+
+**Next fresh candidate, already measured:** HEAD's `sp_flt_truncate(0.5, 17)`
+crashes with `OverflowError` — the prelude helper converts through bare `.to_i`
+(Int32); Ruby answers `0.5`. The same `.to_i` shape likely sits in
+`sp_flt_ceil`/`sp_flt_floor` at large ndigits; a fix must also keep Ruby's
+class rule (truncate(n>0) answers Float, n<=0 Integer). Probe it fresh.
 
 HEAD is **one PASS above the claimed run**: expect **PASS 2,304 / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,736**, so **the next run is an ADOPTION,
 not a fresh measurement** — re-baseline `test/crystal_corpus_baseline.txt` from it
-and drop the claim's `pass=`/`buildfail=` to what it measures. Drift is **2 emitter
+and drop the claim's `pass=`/`buildfail=` to what it measures. Drift is **3 emitter
 commits** since the claimed run `20261126-074627`; the FULL backstop is due
 ~2026-11-28 (last full `20261121-030624`).
+
+**Environment hazard measured this turn:** the sandbox rolled back /tmp AND
+uncommitted tree edits TWICE mid-turn (once restoring a 5.5k-line uncommitted
+drift that had never been compiled — the committed tree, not that drift, is the
+truth). Commit src + the experiment note EARLY, and keep backups under
+`.agent-loop/experiments/` (this turn: `n127-helper.cr`, `n127-gen_probe.py`,
+`n127-grid_Rb.rb`, `n127-codegen-backup.c`).
 
 **Standing rule, re-confirmed thirteen times: re-emit and `crystal build` a
 BUILDFAIL row at HEAD before treating it as work.** The adopted run's verdict is

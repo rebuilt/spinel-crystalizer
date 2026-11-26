@@ -1705,6 +1705,20 @@ p "  2.5  ".to_f
 p "1.5e1_0".to_f
 p "0x1.8p1".to_f'
 
+# Ruby's Float#round rounds the SHORTEST DECIMAL with ties away from zero;
+# Crystal rounds the exact binary value (1.005.round(2) is 1.0 there) and
+# defaults to banker's rounding (2.5.round is 2). sp_flt_dec models Ruby.
+expect_agree "float_decimal_round" 'p 1.005.round(2)
+p 2.5.round
+p 0.05.round(1)
+p 2.675.round(2)
+p 0.5.round(0)
+p 15.0.round(-1)
+p 2500.0.round(-3)
+p 2.345.round(2)
+p 1.0099.round(2)
+p 123.456.round(1)' 'sp_flt_dec'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

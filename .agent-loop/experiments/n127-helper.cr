@@ -5,7 +5,6 @@
 # answers 1.0 and `2.5.round` answers 2 where Ruby answers 1.01 and 3.
 def sp_flt_dec(x : Float64, nd : Int64) : Float64
   return x if !x.finite? || x == 0.0
-  return x if nd > 400 || nd < -400 # no decimal reaching that far ever rounds
   # Ruby's Float#to_s rendering: the shortest decimal that round-trips to
   # this Float64, fixed ("25.0") for ordinary magnitudes and "<d>[.<d>]e<expo>"
   # for extreme ones.  Collect its significant digits and the place of the

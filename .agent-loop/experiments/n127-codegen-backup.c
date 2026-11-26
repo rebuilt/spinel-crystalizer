@@ -60020,7 +60020,6 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "# answers 1.0 and `2.5.round` answers 2 where Ruby answers 1.01 and 3.\n"
     "def sp_flt_dec(x : Float64, nd : Int64) : Float64\n"
     "  return x if !x.finite? || x == 0.0\n"
-    "  return x if nd > 400 || nd < -400 # no decimal reaching that far ever rounds\n"
     "  # Ruby's Float#to_s rendering: the shortest decimal that round-trips to\n"
     "  # this Float64, fixed (\"25.0\") for ordinary magnitudes and \"<d>[.<d>]e<expo>\"\n"
     "  # for extreme ones.  Collect its significant digits and the place of the\n"
@@ -60256,7 +60255,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
   if (g.uses_flt_nd) buf_puts(&b,
     "def sp_flt_nd_round(x : Float64, n : Int64) : Float64 | Int64\n"
-    "  sp_flt_dec(x, n)\n"
+    "  y = sp_flt_dec(x, n)\n"
+    "  n <= 0 ? y.to_i64 : y\n"
     "end\n"
     "def sp_flt_nd_ceil(x : Float64, n : Int64) : Float64 | Int64\n"
     "  return x if n > 308\n"

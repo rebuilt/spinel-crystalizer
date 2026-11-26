@@ -19,11 +19,16 @@ exponential "1.0e-10" forms), rounds that digit string at place `nd`, applies
 away-from-zero on the digit `>= '5'`, and re-parses. `to_s` is already
 shortest-round-trip in Crystal, so the digit string IS Ruby's decimal.
 
-ndigits <= 0 answers Ruby's Integer class: the emitter arm appends `.to_i64`
-NEVER when the static value cannot fit — the helper itself folds
-`y.to_i64.to_f64` only when `y.abs < 9.0e18`; a magnitude that needs a Bignum
-crashes in `.to_i64` (a pre-existing residual: HEAD crashed there too).
-Crystal's `Float#to_i` is Int32 — the helper uses `to_i64.to_f64`.
+ndigits <= 0 answers Ruby's Integer class: the literal arm appends `.to_i64`
+and the helper folds `y.to_i64.to_f64` only when `y.abs < 9.0e18`; a magnitude
+that needs a Bignum crashes in `.to_i64` (pre-existing residual: HEAD crashed
+there too). Crystal's `Float#to_i` is Int32 — the helper uses `to_i64.to_f64`.
+The DYNAMIC-ndigits wrapper `sp_flt_nd_round` answers `Float64 | Int64`
+(`y = sp_flt_dec(x, n); n <= 0 ? y.to_i64 : y`) because `rnd(x, 0).class` is
+Integer — a first cut without the fold regressed `test_float_round_truncate_
+ndigits` PASS -> DIFF, fixed before landing. An early `return x if nd > 400 ||
+nd < -400` guard was measured and REMOVED: Ruby answers `rnd(1.23, -400) == 0`,
+which the m <= 0 branch already gives; with the guard it answered 1.23->1.
 
 Signed zero: a negative value rounding to zero answers POSITIVE zero
 (measured: `(-1e-10).round(3)` → `0.0`, `(-0.5).round` → `1`). `-0.0` rounds
@@ -58,7 +63,6 @@ overflow) — a pre-existing next item.
 # answers 1.0 and `2.5.round` answers 2 where Ruby answers 1.01 and 3.
 def sp_flt_dec(x : Float64, nd : Int64) : Float64
   return x if !x.finite? || x == 0.0
-  return x if nd > 400 || nd < -400 # no decimal reaching that far ever rounds
   # Ruby's Float#to_s rendering: the shortest decimal that round-trips to
   # this Float64, fixed ("25.0") for ordinary magnitudes and "<d>[.<d>]e<expo>"
   # for extreme ones.  Collect its significant digits and the place of the
@@ -150,6 +154,7 @@ def sp_flt_dec(x : Float64, nd : Int64) : Float64
   return nd <= 0 && y.abs < 9.0e18 ? y.to_i64.to_f64 : y
 end
 ```
+
 
 (Verified identical to `src/codegen_crystal.c`'s `sp_flt_dec` prelude
 block; this listing omits only nothing material. Backup of the emitter file:

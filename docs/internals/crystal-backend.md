@@ -31552,3 +31552,48 @@ BUILDFAIL 83 / REFUSED 6,736**; the claim line stays measured at
 `experiments/2026-11-26-exception-new-takes-any-message.md`, the message-carrying
 exception constructor measured and reverted the same turn (0 PASS, a BUILDFAIL →
 DIFF on two parked rungs).
+
+### Phase n127 (iteration 101, 2026-11-26): `Float#round` rounds the DECIMAL value (0 PASS, 0 regressions)
+
+`1.005.round(2)` answered `1.0`, `2.5.round` answered `2`, `0.05.round(1)`
+answered `0.0`: the emitter rounded the exact BINARY value with Crystal's
+banker's default, where Ruby rounds the value's SHORTEST DECIMAL -- exactly
+what `Float#to_s` prints -- with ties away from zero. This is a silent
+wrong-answer class (every `.5`-tie at the requested place), invisible to the
+corpus because no emitted program printed one.
+
+The gated `sp_flt_dec(x, nd)` helper parses `x.abs.to_s` (Crystal's rendering
+is already the shortest round-trip decimal, fixed `25.0` or exponential
+`1.0e-10`), rounds that digit string at place `m = p + nd` with the
+`>= '5'` away-from-zero rule, and re-parses. The literal-ndigits and
+zero-argument `round` arms on a Float receiver call it directly (ndigits <= 0
+spells Ruby's Integer answer with `.to_i64`, and the helper itself folds
+`to_i64.to_f64` below 9e18 because Crystal's bare `to_i` truncates to Int32);
+`sp_round_neg` and the dynamic-ndigits `sp_flt_nd_round` route their Float
+arms through it too, the latter keeping its `Float64 | Int64` answer so
+`rnd(x, 0).class` is still Integer. It is appended when
+`uses_flt_dec || uses_round_neg || uses_flt_nd`.
+
+Verified against CRuby 4.0.9 on a 432-row unit probe (every grid value at
+ndigits 3,2,1,0,-1,-3,17,20 through the helper) and a 245-row EMITTER grid
+(every round row whose Int64 answer exists): both byte-identical. Residuals
+recorded in `experiments/2026-11-26-float-decimal-rounding.md`: magnitudes at
+or above 9e18 with ndigits <= 0 answer a Bignum in Ruby and raise
+OverflowError in both spellings (HEAD crashed there too), Infinity raises
+Crystal's OverflowError where Ruby raises FloatDomainError, a negative value
+rounding to zero above the requested granularity answers +0.0, and
+`ceil`/`floor`/`truncate` keep the exact-binary model (out of scope; HEAD's
+`sp_flt_truncate(0.5, 17)` overflows Int32 via `.to_i` -- the next item).
+
+The manifest delta is **exactly 11 programs** (the round users; no program
+became emitted or refused), and all 11 were re-run through the corpus
+harness: 10 PASS held, 1 BUILDFAIL held, zero moves -- after a first cut that
+regressed `test_float_round_truncate_ndigits` PASS → DIFF (the dynamic-
+ndigits fold lost Ruby's Integer class and a ±400 guard answered
+`rnd(1.23, -400)` as 1.23; both fixed before landing). A broader run over all
+83 round-mentioning corpus programs reports zero status moves. A new
+`float_decimal_round` case joins the difference ledger so the class cannot
+come back. Gate green: refusal gate PASS, manifest 2,423 emitted / 9,159,
+inventory 34 rows, ledger agree=135 refuse=17 diverge=0. HEAD reads **2,304
+PASS expected / DIFF 34 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,736**; the
+claim line stays measured at `20261126-074627` until the next run confirms it.
