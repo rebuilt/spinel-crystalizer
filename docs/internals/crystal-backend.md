@@ -30333,3 +30333,40 @@ manifest 2-line delta, inventory 33 rows, difference ledger agree=132 refuse=17
 diverge=0). Probes and both measurements:
 `experiments/2026-11-25-shared-body-index-read.md`. HEAD expects
 **2,284 PASS / DIFF 32 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,737**.
+
+### Phase n105 (iteration 76, 2026-11-25): `hash.default(key)` answers Ruby's default for that key (+1 PASS, 0 regressions)
+
+The handoff called `h.default(v)` the SETTER ("sets the default, answers the OLD
+one"). CRuby says otherwise, and the difference decides the implementation: it is a
+READER for the given key. With a default proc it invokes it with `(hash, key)` and
+answers its value — side effects included, `Hash.new { |h,k| h[k] = [] }` then
+`h.default(:arr)` leaves `{arr: []}` behind — otherwise the stored default answers
+and the key is ignored (`Hash.new(99).default(:x)` is `99`, and still `99` after
+`g[:a] = 1`), nil for a hash built without one. The setter is `h.default = v`,
+which n102/n103 already translate through `sp_default=`. So the runtime's
+`class Hash(K, V)` reopen gains the arity-1 overload Crystal has not: `@block` first
+(n102's `sp_default=` installs it for a value default too, so a value hash answers
+through the same arm), then `@sp_def_set ? @sp_def : nil` exactly as the
+zero-argument reader does.
+
+The overload's parameter must be `K`, and then `h.default(:foo)` on the boxed
+carrier fails inside it — `can't cast Symbol to SpValue` — for the same reason an
+index read boxes its key. The fix is at the CALL SITE: the new arm boxes the
+argument only when `cr_recv_pin_kind(g, recv) == 2`, the shape the `dig` arm
+already uses, so `Hash(SpValue, SpValue)` gets `sp_box(:foo)` and a concrete
+`Hash(Symbol, SpValue)` keeps its plain key. The arm asks `ty_is_hash` and
+`!cr_user_method_ok`, leaving a program's own `default` method and the poly
+receiver's per-class `case` (which raises Ruby's `NoMethodError` for a hash-less
+union) on their existing paths, and it sets a new `uses_hash_dflt_key` — added to
+the reopen's emit condition — so only a program that actually calls the arity-1
+form re-emits: the manifest delta is EXACTLY one line (`test_hash_default_proc_key`,
+2,423 emitted unchanged).
+
+Measurement, all 586 `test/*hash*.rb` programs: **1 new PASS**
+(`test_hash_default_proc_key`, BUILDFAIL→PASS, byte-identical `"foo" nil 99 99`),
+201 PASS / 17 BUILDFAIL / 2 DIFF / 366 REFUSED with that one transition the only
+move. **0 PASS regressions, 0 new DIFF, 0 new EXITDIFF**; gate green (refusal gate,
+manifest 1-line delta, inventory 33 rows, difference ledger agree=132 refuse=17
+diverge=0). The CRuby probes, the failing `key.as(K)` spelling and both
+measurements: `experiments/2026-11-25-hash-default-key-reader.md`. HEAD expects
+**2,286 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 102 / REFUSED 6,736**.

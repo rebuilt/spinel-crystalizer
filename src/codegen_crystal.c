@@ -1090,6 +1090,10 @@ typedef struct {
                            default through sp_default= (sp_hash_dflt) so a
                            missing key AND `default` answer it; needs the
                            reopen above regardless of uses_hash_default. */
+  int uses_hash_dflt_key; /* `hash.default(key)` with one argument: Ruby READS
+                           the default for that key -- the default proc runs when
+                           the hash has one -- so the reopen gains the arity-1
+                           overload beside the zero-argument reader. */
   int uses_ix_dflt; /* a SHARED method body (one text, instantiated per call
                         site) index-reads its own parameter and the program
                         builds a defaulted hash: the read asks sp_ix_dflt,
@@ -38371,6 +38375,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     }
   }
 
+  /* Ruby's `hash.default(key)` READS the default for that key: with a default
+     proc it runs with (hash, key) -- side effects included -- and a hash without
+     one answers the value `Hash.new(d)`/`default=` stored, or nil; a key the hash
+     already holds changes nothing. Crystal has no arity-1 `default`, so the
+     runtime's Hash reopen gains the overload and the call site boxes the key only
+     when the hash's key carrier is SpValue, exactly as an index read boxes it. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "default") &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    int boxed = cr_recv_pin_kind(g, recv) == 2;
+    g->uses_hash_dflt_key = 1;
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".default(");
+    if (boxed) buf_puts(b, "sp_box(");
+    cr_emit_expr(g, argv[0], b);
+    if (boxed) buf_puts(b, ")");
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* A SETTER on a POLY receiver: only some classes in the union have the
      writer, and Ruby raises NoMethodError on the others (`obj.x = v` with
      `obj : Foo | Bar`, Bar having no `x`). A bare call is a build error in
@@ -58287,26 +58311,41 @@ char *codegen_program_crystal(const NodeTable *nt) {
      block) and has no reader, so both are added here. The block is set beside
      the stored value so Crystal's own `Hash#[]` answers the same value. */
   if (g.uses_hash_default || g.uses_hash_dflt || g.uses_gsub_hash ||
-      g.uses_ix_dflt) buf_puts(&b,
-    "class Hash(K, V)\n"
-    "  @sp_def : V?\n"
-    "  @sp_def_set : Bool = false\n"
-    "  def sp_default=(v : V)\n"
-    "    @sp_def = v\n"
-    "    @sp_def_set = true\n"
-    "    @block = ->(h : self, k : K) { v }\n"
-    "  end\n"
-    "  def default : V?\n"
-    "    @sp_def_set ? @sp_def : nil\n"
-    "  end\n"
-    "end\n"
-    "\n"
-    "def sp_hash_default_set(h : Hash(K, V), v : V) forall K, V\n"
-    "  h.sp_default = v\n"
-    "end\n"
-    "def sp_hash_default_set(h : Hash(K, SpValue), v) forall K\n"
-    "  h.sp_default = sp_box(v)\n"
-    "end\n\n");
+      g.uses_ix_dflt || g.uses_hash_dflt_key) {
+    buf_puts(&b,
+      "class Hash(K, V)\n"
+      "  @sp_def : V?\n"
+      "  @sp_def_set : Bool = false\n"
+      "  def sp_default=(v : V)\n"
+      "    @sp_def = v\n"
+      "    @sp_def_set = true\n"
+      "    @block = ->(h : self, k : K) { v }\n"
+      "  end\n"
+      "  def default : V?\n"
+      "    @sp_def_set ? @sp_def : nil\n"
+      "  end\n");
+    /* Ruby's `hash.default(key)` is the READER for that key: the default proc
+       (which Crystal keeps in @block, and which sp_default= installs for a value
+       default too) answers when present, so its side effects run as Ruby's do;
+       otherwise the stored value answers, nil for a hash built without one. */
+    if (g.uses_hash_dflt_key) buf_puts(&b,
+      "  def default(key : K) : V?\n"
+      "    if b = @block\n"
+      "      b.call(self, key)\n"
+      "    else\n"
+      "      @sp_def_set ? @sp_def : nil\n"
+      "    end\n"
+      "  end\n");
+    buf_puts(&b,
+      "end\n"
+      "\n"
+      "def sp_hash_default_set(h : Hash(K, V), v : V) forall K, V\n"
+      "  h.sp_default = v\n"
+      "end\n"
+      "def sp_hash_default_set(h : Hash(K, SpValue), v) forall K\n"
+      "  h.sp_default = sp_box(v)\n"
+      "end\n\n");
+  }
 
   /* Ruby's `Hash.new(d)` carries d as the answer for a missing key AND as
      `default`; Crystal's constructor takes the value but has no reader, and

@@ -2,57 +2,53 @@
 
 claim: pass=2285 diff=33 exitdiff=2 buildfail=103 refused=6736 measured=20261125-153319
 
-## NEXT (iteration 76) — Item A: Ruby's `h.default(v)` SETTER (sets the default, answers the OLD one)
+## NEXT (iteration 77) — Item A: an ordered comparison whose OPERAND is a union (largest BUILDFAIL cluster: 4)
 
-Iteration 75 was the ADOPTION turn: driver run `20261125-153319` (measured at the n104 HEAD) is the committed baseline now — **2,285 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 103 / REFUSED 6,736**, 0 regressions, 18 status moves, inventory reconciled to 33 rows / **0 fixable** — so HEAD equals the adopted run. Iteration 74 landed the shared-body index read as phase **n104** (+2 PASS, 0
-regressions, 0 new DIFF): n103's `cr_index_reads_param` veto is gone, because the
-divergence it stood for is not a "default" problem at all — hand-emitting past it
-showed the `Hash.new(d)` instantiations already answer correctly (n102's reopen
-installs `@block`, so Crystal's own `[]` answers the default) and only the hash
-WITHOUT a default was wrong (`lookup(e, "nope")` raised Crystal's
-`Missing hash key`, CRuby answers nil). So a `[]` whose receiver is a DEF PARAMETER
-with an undecidable class now asks the gated `sp_ix_dflt`: `has_key?` then `[]`,
-else the reopen's `default` (nil when the hash has none) — Ruby's `Hash#[]` for both
-shapes — with a generic second arm that is the `x[k]` the body spelled before
-(Array, String, the `SpDefaultHash` wrapper and a user class's own `[]` all answer
-as they did). Three facts gate it: a def parameter (not a block parameter),
-`TY_POLY`/`TY_UNKNOWN`, and `cr_program_has_dflt_hash` (a one-argument `Hash.new`,
-or a `default`/`default=`) — the last is what bounds the change: manifest 2,421 →
-**2,423**, the delta EXACTLY the two targets, so no baselined PASS's emission
-moves. `cr_index_reads_param` survives narrowed to `cr_param_iwrite` (`[]=` only):
-the carrier stays refused for a program that STORES through a parameter, because the
-shared text stores the concrete value while the boxed slot wants an SpValue, and
-boxing unconditionally breaks the concrete instantiation. Over the 153 `Hash.new`
-programs: 17 PASS / 9 BUILDFAIL / 127 REFUSED, every move already accounted for
-(n102's and n103's gains and their eight recorded exposures).
-`experiments/2026-11-25-shared-body-index-read.md` carries the four probes.
+Iteration 76 landed `hash.default(key)` as phase **n105** (+1 PASS, 0 regressions,
+0 new DIFF). The handoff's "SETTER" framing was wrong and a CRuby probe decided it
+(`experiments/2026-11-25-hash-default-key-reader.md`): `hash.default(arg)` READS the
+default for that key — with a default proc it runs it with `(hash, key)`, side
+effects included (`Hash.new { |h,k| h[k] = [] }.default(:arr)` leaves `{arr: []}`),
+otherwise the stored value answers and the key is ignored (`Hash.new(99).default(:x)`
+is `99`, still `99` after `g[:a] = 1`), nil for a hash with no default. The runtime's
+`class Hash(K, V)` reopen therefore gains the arity-1 overload Crystal does not have
+(`@block` first, then the reader's own `@sp_def_set ? @sp_def : nil`), and the CALL
+SITE boxes the argument only when `cr_recv_pin_kind(g, recv) == 2` — the boxed
+`Hash(SpValue, SpValue)` carrier — because `key.as(K)` inside the method is a
+statically impossible cast (`can't cast Symbol to SpValue`) for exactly that shape.
+A new `uses_hash_dflt_key` gate means only a program calling the arity-1 form
+re-emits: manifest delta EXACTLY one line (2,423 emitted unchanged). Over all 586
+`test/*hash*.rb` programs the only transition is the target
+`test_hash_default_proc_key` BUILDFAIL→PASS, byte-identical `"foo" nil 99 99`.
 
-**Item A — Ruby's `h.default(v)` SETTER.** Ruby *sets* the default and answers the
-OLD one; the reopen defines the zero-argument reader only, so the build error at
-HEAD is `wrong number of arguments for 'Hash(SpValue, SpValue)#default' (given 1,
-expected 0)` (`Overloads are: Hash(K, V)#default()`) — measured on
-`test_hash_default_proc_key`, n103's exposure. Three programs stop there: that one,
-`test_hash_merge_boxed_argument` and `test_class_var_builtin_new` (the last two also
-carry the class-value rendering seam, `"Integer"` vs `"Int"`, so expect them to move
-to their next seam rather than PASS). Crystal overloads on arity, so the arm sits
-beside the reader in the same `class Hash(K, V)` reopen — start from that text
-(search `sp_default=` in `cr_emit_runtime_prelude`, ~:58240): read the OLD value the
-way the reader does (`@sp_def_set ? @sp_def : nil`), then set `@sp_def`,
-`@sp_def_set` AND the constant `@block` exactly as `sp_default=` does, and answer
-the old one. Hand-patch `test_hash_default_proc_key` first and confirm it
-byte-identical before touching the emitter; the reopen is already emitted for
-`uses_hash_default`/`uses_hash_dflt`/`uses_gsub_hash`/`uses_ix_dflt`, and
-`h.default = v` (the write side) already works through `sp_hash_default_set`, so
-only the arity-1 face and its old-value answer are new.
+**Item A — an ordered comparison whose OPERAND is a union.** `expected argument #1
+to 'Int64#>' to be Int64 or Number, not (Int64 | String)`, raised inside Crystal's own
+`number.cr:233` (`Number#<=>`'s `self > other ? 1 : (self < other ? -1 : 0)`), is the
+largest BUILDFAIL cluster of the adopted run — four programs:
+`test_hash_sort_by_key_rooted`, `test_issue_2876`, `test_multi_assign_ivar_type`
+(each sorts with a key that is a MIXED array literal, e.g. `sort_by { |w, n| [-n, w] }`)
+and `test_step_boxed_nil_limit_endless` (`__sp_st0_a > __sp_st0_b` in the zero-argument
+`step`/`downto` arm). Iteration 922's `sp_rel_any` already takes BOTH operands and its
+gate (`src/codegen_crystal.c` ~:24597) already accepts `cr_is_union_param(g, argv[0])`,
+so the first step is `crystal build --error-trace` on a re-emitted program to find WHO
+reaches `Number#<=>`: for the three sorters it is almost certainly the sort's own
+element-wise Array compare on the mixed key, not a source-level `<`, which means the
+fix is the comparator the emitter hands `sort`/`sort_by` (the `sp_cmp_any` /
+`sp_sort_by_any` family comparing the mixed element pair through the kind dispatch)
+rather than one more call-site arm. A BUILDFAIL exposure is acceptable, a new DIFF is
+not — and an incomparable pair's ERROR TEXT is algorithm-defined, which is why
+`test_comparator_block_arity` sits in the inventory.
 
-**Item B, if A stalls: a mutable String stored into n102's CONCRETE carrier.**
-`test_hash_default_block_string_mutated` fails with `expected argument #2 to
-'Hash(Symbol, String)#[]=' to be String, not SpStr`: the carrier's V is the
+**Item B, if A stalls: a mutable String stored into n102's CONCRETE carrier (2
+programs).** `test_hash_default_block_string_mutated` fails with `expected argument
+#2 to 'Hash(Symbol, String)#[]=' to be String, not SpStr`: the carrier's V is the
 default's own kind and the store writes a mutable-String handle. `to_s`-ing the
 stored value loses the identity Ruby keeps (the parked mutable-String VALUE model),
 and n102's own note measured that widening V un-types the reads, so check first
 whether every read of that hash is a nil-tolerant render; if not, keep the named
-refusal rather than ship a build error.
+refusal rather than ship a build error. The next-largest non-singleton cluster is the
+two `Pointer#copy_from` programs (`test_array_concat_boxed_into_nilable_number`:
+`(@buffer + index).copy_from(other.to_unsafe, other.size)`).
 
 **Item C:** `freeze`/`frozen?` on a POLY/union receiver — parked (n101:
 `cr_scan_container_freeze` :8965 vetoes it because 10 of 15 programs mutate after
@@ -60,25 +56,31 @@ freezing and print the exception CLASS, so claiming the call without a mutator-s
 bit check makes each a NEW DIFF; the three-piece unblock is in
 `experiments/2026-11-25-freeze-on-union-receiver.md`).
 
-**No new exposure from n104:** the manifest delta was exactly the two gained
-programs, so nothing moved to a next seam this turn.
+**No new exposure from n105:** the manifest delta was exactly the one gained program,
+so nothing moved to a next seam this turn. That consumes the n103 `default(v)`
+exposure; eight of the adopted run's nine REFUSED→BUILDFAIL exposures remain, each
+at its own next seam: `test_hash_sort_by_key_rooted`, `test_issue_2876` (Item A),
+`test_hash_default_block_string_mutated` (Item B), `test_index_opw_local_hash_recv_root`,
+`test_string_conformance_wave2`, `test_builtin_class_const_call_skips_class_method`,
+`test_cls_fact_hash_new_default`, `test_toplevel_self_main`.
 
-**No inventory rows owed:** the `20261125-153319` adoption reconciled them —
-`test_poly_compare_recv_before_operand`'s `boxed-slot`/`fixable` row is REMOVED (n94
-made it PASS) and `test_struct_block_anonymous_name` is ADDED as `class-value` /
-structural, measured in `experiments/2026-11-25-adoption-struct-define-block.md`: a
-`Struct.new`/`Data.define` block's EXECUTABLE statements are never emitted (probe:
-`Point = Struct.new(:x) do; p name; def show = "s#{x}"; end; end` prints CRuby's
-`nil`, `"Point"`, `"s1"`; the build prints only `"Point"`, `"s1"` — the block's `def`
-survives, its statements do not), which only the parked class-value model can run.
-33 rows: 0 fixable, 27 structural, 6 environmental. The adopted run's 9
-REFUSED→BUILDFAIL exposures need no row, each at its own next seam:
-`test_hash_sort_by_key_rooted`, `test_issue_2876`,
-`test_index_opw_local_hash_recv_root`, `test_string_conformance_wave2`,
-`test_builtin_class_const_call_skips_class_method`,
-`test_cls_fact_hash_new_default`, `test_hash_default_block_string_mutated` (a
-value-kind mismatch on a CONCRETE carrier — Item B), `test_hash_default_proc_key`
-(Item A's `default(v)`), `test_toplevel_self_main`.
+**No inventory rows owed:** the `20261125-153319` adoption reconciled them
+(`test_poly_compare_recv_before_operand` removed — n94 made it PASS;
+`test_struct_block_anonymous_name` added as `class-value`/structural, measured in
+`experiments/2026-11-25-adoption-struct-define-block.md`: a `Struct.new`/`Data.define`
+block's EXECUTABLE statements are never emitted, which only the parked class-value
+model can run). 33 rows: 0 fixable, 27 structural, 6 environmental, and n105 added no
+DIFF, so `crystal_diff_inventory.sh` stays clean.
+
+Last updated: 2026-11-25 (**iteration 76 — `hash.default(key)` answers Ruby's
+default for that key, phase n105, +1 PASS / 0 regressions / 0 new DIFF over the
+586-program `*hash*` family, 1-program manifest delta**): the reopen's arity-1
+overload plus a boxed-key call site (measured first: it is a reader, not a setter,
+and `key.as(K)` inside the method does not compile). HEAD after this commit expects
+**2,286 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 102 / REFUSED 6,736** (manifest
+2,423 emitted / 9,159); the claim line still records the adopted run
+`20261125-153319` (2,285 / 33 / 2 / 103 / 6,736) and is now one emitter commit behind
+the tree.
 
 Last updated: 2026-11-25 (**iteration 75 — ADOPTION of driver run
 `20261125-153319`, measured at the iteration-74 HEAD**): 0 regressions against the
