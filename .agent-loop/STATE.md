@@ -2,55 +2,76 @@
 
 claim: pass=2285 diff=33 exitdiff=2 buildfail=103 refused=6736 measured=20261125-153319
 
-## NEXT (iteration 79) — Item A: an `SpStr` handle stored into a CONCRETE `String` slot
+## NEXT (iteration 80) — Item A: Ruby's DEFAULT-AWARE hash read (the rung two items converge on)
 
-Iteration 78 landed the maybe-nil `<=>` operand as phase **n107** (+1 PASS, 0
-regressions, 0 new DIFF): `cr_cmp_operand_nilable` (generated attr reader over a
-nilable slot || hand-written single-ivar getter || `cr_call_may_nil`) added to both
-operands of the nil-safe `<=>` gate, so `@maj <=> other.maj` emits
-`sp_cmp_nil_any(@maj, other.maj())` instead of a native call Crystal cannot type.
-The manifest delta was four lines (the target plus three baselined PASSes, all four
-re-run PASS). The cluster's other member is NOT a `<=>` and is parked — Item C, and
-`experiments/2026-11-25-nilable-reader-operand.md`.
+Iteration 79 measured the `to be String, not SpStr` family and landed no source
+change, because the measurement DISPROVED the obvious first move: widening the
+carrier is a **wrong answer** without a default-aware read. The whole probe, the
+hand-patch's 6-of-10 correct lines and the reason are in
+`experiments/2026-11-25-spstr-into-string-slot.md`. Read that first.
 
-**Item A: the `to be String, not SpStr` family — FIVE programs, four carrier kinds.
-This is the largest un-parked BUILDFAIL family in the newest run.** The emitter's
-mutable-String model says a `String#dup`, `+"s"` or an escaping iterator value IS an
-`SpStr` handle, and the slot it reaches is typed by n102's kind pinning:
+**The piece to build: one Ruby-faithful read of a hash that may carry a default.**
+Today the boxed carrier's index read is emitted as `(h[sp_box(k)]? ||
+SpValue.new(nil))`, and Crystal's `[]?` never runs a default BLOCK — so
+`Log#add`'s `@by[k] << s` appends to a fresh nil box (`p(@by)` prints `{}` where
+CRuby prints `{a: "xy", b: "z"}`) and a `Hash.new(+"d")` boxed default crashes in
+`sp_shovel_boxed` on `SpValue.new(nil)`. The shape is n103's `sp_gsub_hash` miss
+arm lifted into a helper, and the cheapest spelling to try FIRST is a method inside
+n102's `class Hash(K, V)` reopen, where Crystal's own `protected def
+check_default(key)` is callable on `self`: `has_key?(k) ? fetch(k) : check_default(k)`
+— Crystal's `check_default` already runs the default block AND answers the default
+value AND raises `MissingHashKeyError`, which is Ruby's behaviour for a true miss.
+(If a Crystal version renames it, the fallback is the reopen's own
+`@block`/`@sp_def` arms, which n102 already maintains for the value case.) Three
+consumers, all already in the tree as refusals or crashes:
+
+1. the boxed carrier's `(h[box(k)]? || SpValue.new(nil))` site;
+2. a SHARED method body that index-reads its own parameter — retire
+   `cr_index_reads_param` (n103's veto) and `test_poly_aref_hash_default` plus
+   `test_sym_hash_default_through_poly_receiver` come back (both refused ONLY
+   because of it; the veto exists because the default-preserving `[]` raised
+   Crystal's `Missing hash key` for the call site passing a plain hash);
+3. the mutator read of a default-block hash (`kh[:ab] << "!"`, whose append the
+   hand-patch lost even with the carrier widened).
+
+**Then, and only then, the carrier widening** (`Hash(K, String)` ->
+`Hash(K, String | SpStr)` + `SpStr.wrap` on the stored value) turns
+`test_hash_default_block_string_mutated` and
+`test_hash_each_value_into_mutable_string_param` green. Landing the widening alone
+is measured to print six right lines and four wrong ones — a DIFF, never a
+BUILDFAIL, so do NOT ship it before the read.
+
+**Cheaper half, if A stalls:** the family's two members that need NO default model
+— `Array(String)#<<` (`test_scan_subject_yield_in_block`) and `Widget#code=`
+(`test_share_stub_raise_target_handle`) — same evidence (an `SpStr` value reaches a
+slot whose element/parameter type the pin chose as `String`; the fix is the slot
+type plus `SpStr.wrap` at the store) but with plain reads. Neither probed yet.
+
+**Census of the `to be String, not SpStr` family** (the largest un-parked BUILDFAIL
+family, five programs, four carrier kinds — all measured in
+`experiments/2026-11-25-spstr-into-string-slot.md`):
 
 - `Hash(K, String)#[]=` (2): `test_hash_default_block_string_mutated`
-  (`Hash(Symbol, String)`), `test_hash_each_value_into_mutable_string_param`
-  (`Hash(String, String)`) — the START of this rung. n102 pins K/V from the
-  literal's or the default's own kind, and its note measured that widening V
-  un-types the reads, so: (1) hand-patch `test_hash_default_block_string_mutated`'s
-  emitted `.cr` and find the smallest spelling that runs byte-identical (most
-  likely `Hash(K, String | SpStr)` plus the render/narrow form n102/n105 already use
-  at the reads); (2) confirm EVERY read of that hash is a nil-tolerant render or an
-  `sp_*_any` dispatch — if any read is a bare typed use, KEEP the named refusal
-  rather than ship a build error or a DIFF; (3) gate the widening on the STORE
-  evidence (a scan beside `cr_scan_hash_arg_boxing`, n102's family) so no baselined
-  PASS's carrier changes kind.
-- `Array(String)#<<` (1): `test_scan_subject_yield_in_block` — the array twin of the
-  same decision. Iteration 884 (`cr_scan_array_store_boxing`) and n103's fresh-literal
-  lift already box a FRESH literal; this receiver is not fresh, so the boxed carrier
-  changes what its reads answer (iteration 714 measured exactly that and deferred it
-  to this value model). Check whether a widened `Array(String | SpStr)` keeps every
-  read byte-identical before landing.
-- `Widget#code=` (1) and `K0.new` (1): `test_share_stub_raise_target_handle`,
-  `test_string_handle_initialize_arms` — a SETTER/CONSTRUCTOR parameter typed
-  `String`. Measured at the emitted file: `test_string_handle_initialize_arms`'s
-  site is `ks[65_i64 + ARGV.size()].new(t)` — a CLASS VALUE read from an array, so
-  no parameter widening can reach it (the parked class-value model owns it), and the
-  program's own `p m.size` after `raise EA, m` proves a `to_s` at the boundary would
-  answer the WRONG size, because the callee mutates the caller's buffer.
-  `test_share_stub_raise_target_handle` is the one that may take a widened
-  annotation: iteration 742's parked `share_stub` prototype (base stub → override
-  SpStr, base/override setter widening) produced a BUILDFAIL→CRASH there because
-  Crystal bound the un-widened override, so it needs BOTH the base and the override
-  to take the widened annotation from the same scan — probe that before editing.
+  (`Hash(Symbol, String)` + `Hash(String, String)` + `Hash(Int64, String)`),
+  `test_hash_each_value_into_mutable_string_param` (`Hash(String, String)`). These
+  two are the ones that need Item A's read before the widening. Gate any widening on
+  STORE evidence (a scan beside `cr_scan_hash_arg_boxing`, n102's family) so no
+  baselined PASS's carrier changes kind; `test_hash_each_value_into_mutable_string_param`'s
+  `Flashy#[]`/`#[]=` are already `String | SpStr` at the PARAMETER, so only its
+  `@h` slot's V is left.
+- `Array(String)#<<` (1): `test_scan_subject_yield_in_block` — the array twin.
+  Iteration 884 (`cr_scan_array_store_boxing`) and n103's fresh-literal lift already
+  box a FRESH literal; this receiver is not fresh, so check whether a widened
+  `Array(String | SpStr)` keeps every read byte-identical before landing (iteration
+  714 measured the boxed-carrier variant and deferred it).
+- `Widget#code=` (1): `test_share_stub_raise_target_handle` — iteration 742's parked
+  prototype produced a BUILDFAIL→CRASH because Crystal bound the un-widened override,
+  so base AND override must take the widened annotation from the SAME scan.
+- `K0.new` (1): `test_string_handle_initialize_arms` — PARKED, the class-value model
+  owns it (`ks[65_i64 + ARGV.size()].new(t)`), and a `to_s` at the boundary would
+  answer the wrong `p m.size`.
 
-Do ONE kind per turn (the hash first). A BUILDFAIL exposure is acceptable, a new
-DIFF is not.
+Do ONE kind per turn. A BUILDFAIL exposure is acceptable, a new DIFF is not.
 
 **Item B, if A stalls: the two `Pointer#copy_from` programs** —
 `test_array_concat_boxed_into_nilable_number` and `test_array_fresh_frozen_push`
@@ -94,6 +115,22 @@ should read **2,289 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 99 / REFUSED 6,736**
 exists but is NOT in `scripts/crystal_corpus_list.sh` (9,159 keys) nor in the
 baseline, so an ad-hoc `grep -l` subset list carries one row the baseline cannot
 join. Nothing to fix here — the corpus gate is unaffected.
+
+Last updated: 2026-11-25 (**iteration 79 — measured the `to be String, not SpStr`
+family, NO source change, counts unchanged**): the hand-patch of
+`test_hash_default_block_string_mutated` (widen `SpDefaultHash(K, String)` ->
+`String | SpStr`, wrap the default block's computed value, route the mutator reads
+through `sp_shovel_any`) builds and prints **6 of CRuby's 10 lines** — the four it
+misses are the hash's DEFAULT, not its type: a boxed-carrier read is emitted
+`(h[box(k)]? || SpValue.new(nil))`, and Crystal's `[]?` never runs a default block,
+so `Log#add`'s `@by[k] << s` appends to a nil box. Shipping the widening alone is
+therefore a DIFF, never a BUILDFAIL. The item is now the default-aware read that
+n103's `sp_gsub_hash` miss arm already proves, which also retires
+`cr_index_reads_param` (`test_poly_aref_hash_default`,
+`test_sym_hash_default_through_poly_receiver`). `test_string_handle_initialize_arms`
+confirmed parked with the class-value model. Gate green
+(agree=132 refuse=17 diverge=0), manifest/inventory/status ledgers clean; `HEAD`
+still expects **2,289 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 99 / REFUSED 6,736**.
 
 Last updated: 2026-11-25 (**iteration 78 — `<=>` with a MAYBE-NIL reader operand,
 phase n107, +1 PASS / 0 regressions / 0 new DIFF, 4-program manifest delta all
