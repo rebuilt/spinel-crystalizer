@@ -4,60 +4,47 @@ claim: pass=2296 diff=33 exitdiff=2 buildfail=92 refused=6736 measured=20261125-
 
 ## NEXT
 
-Status: iteration 96 landed **phase n123** — a **blockless iterator VALUE fed to
-a window or pair step now materializes**. Ruby's blockless `each` answers an
-eager `Enumerator`; the emitter spells that value as Crystal's lazy `Iterator`,
-and the pair/window arms only claimed an *Array-typed* receiver, so
-`(1..3).each.each_slice(2)` reached `sp_each_slice_enum` as
-`Range::ItemIterator(Int64, Int64)` and `[1,2,3].each.each_with_index` hit
-Crystal's block-only `TupleIterator`. `cr_recv_lazy_enum_value(g, recv)` (in
-`src/codegen_crystal.c`, just above `cr_recv_lazy_window_chain`) is a **one-node
-test on the step's receiver**: a blockless `each`-family CALL (`each`,
-`each_index`, `each_entry`, `each_value`/`_key`, the `each_byte`/`_char`/`_line`/
-`_grapheme_cluster` family, `chars`/`bytes`/`lines`, `times`, `upto`, `downto`,
-`step`, `cycle`, `reverse_each` — 18 names). **Two** arms take it, both in
-`cr_emit_poly_call`, which inserts `.to_a` after the receiver: the blockless
-`each_with_index`/`each_index` pair arm and the `each_slice`/`each_cons` window
-arm. Probe the ANALYZER type before looking for the arm — a blockless
-`Array#each` is `TY_ENUMERATOR` and a blockless `Range#each` `TY_INT_ARRAY`, both
-`TY_POLY` at the step, so `cr_emit_call_special`'s Array-typed twins never see
-these calls. A **stored** enumerator (`e = [1,2,3].each`) is already phase 883's
-runtime `Enumerator` (probed: `c = [1,2,3].each; p c.each_with_index.to_a` needs
-no change). **+1 PASS, 0 PASS
-regressions, 0 new DIFF**: manifest delta exactly **2** rows —
-`test_enumerator_blockless_regroup` **BUILDFAIL→PASS** (byte-identical, 7 lines)
-and `test_int_step_rational` (its line 27, `1.step(3, Rational(1,2)).each_slice(2).to_a`,
-is the same shape with a Rational step: its first error moves from Crystal's own
-`steppable.cr:76 self + (step - step)` to `expected argument #1 to 'Int64#+' …
-not SpRational`, the parked Rational gap one frame earlier, so it stays
-BUILDFAIL — neutral). `each_slice`/`each_cons`/`with_index`/`each_with_index` are
-**deliberately NOT in the predicate's name list**: `cr_recv_lazy_window` already
-materializes those receivers and a second `.to_a` nests the value. **Do NOT
-materialize lazy receivers in `cr_emit_recv`** — that hangs a `next`-drained
-infinite `cycle`/`step` (phase 3590's hazard) and re-emits 26 programs. The
-DIFF n122 opened (`test_tail_iter_receiver_more`, nil-extension family) still has
-no inventory row: it is **OWED at the next adoption** (the committed baseline
-still calls that program BUILDFAIL, so the inventory is clean at 33 rows today). Gate green
-(refusal gate, manifest 2,423 emitted / 9,159, inventory 33 rows, ledger agree=132
-refuse=17 diverge=0). Measured live at HEAD: **2,303 PASS / DIFF 34 / EXITDIFF 2 /
-BUILDFAIL 84 / REFUSED 6,736** (committed baseline still `20261125-221854` at
-2,296 / 33 / 92; n115–n123 are +9 emitter commits of drift, limit 10 — **the next
-turn should expect the driver's run and be ready to adopt**). n121's prelude edit
-still re-hashes every emitted program, so the next run — delta or full — measures
-all 2,423 and must be re-baselined from. The FULL backstop is due ~2026-11-28
-(last full `20261121-030624`; `crystal_status.sh --check` reported 122h/168h at
-this commit) — the driver will force one, and it must be re-baselined from.
+Status: iteration 97 landed **phase n124** — **`split` on a REGEXP separator keeps
+its block** (Item A.2's queued rung, from iteration 94 note (b)). CRuby yields
+every piece to the block and answers the RECEIVER; the two regexp-separator arms
+— the definite-String `sp_regex_split` one and the union-subject `case` whose
+`else` raises `NoMethodError` — passed neither the block nor the receiver, so
+`s.split(/,/) { |f| puts f }` ran the block ZERO times and answered the array.
+Both arms now take n121's shape: bind the subject once into `__spsbN`, walk the
+pieces with `.each`, answer the temp; the union arm wraps its whole `case` in one
+more pair of parentheses only when a block is present, so every no-block program
+re-emits byte-identically. A block that can `break` keeps the array's spelling
+(Ruby answers the BREAK value there and neither spelling names it). **0 PASS, 0
+regressions, 0 new DIFF, manifest delta ZERO rows** — no corpus program splits on
+a regexp with a block; the 38 split-named corpus programs re-ran 22 PASS /
+16 REFUSED, exactly the committed baseline. The rung is pinned where it can be
+seen: a new `expect_agree "split_block_answers_receiver"` case in
+`scripts/crystal_difference_test.sh` (definite receiver with and without a limit,
+plus the union receiver; needles `__spsb`, `.each`). Gate green: refusal gate
+PASS, manifest 2,423 emitted / 9,159, inventory 33 rows, **ledger agree=133**
+refuse=17 diverge=0. Measured live at HEAD: **2,303 PASS / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 84 / REFUSED 6,736**; the COMMITTED baseline still reads
+**2,296 / DIFF 33 / BUILDFAIL 92** from `20261125-221854`.
 
-**Standing rule, re-confirmed ten times: re-emit and `crystal build` a BUILDFAIL
+**THE EMITTER-COMMIT DRIFT IS AT THE LIMIT.** n115–n124 are **+10 emitter commits**
+since the claim line's run and `crystal_status.sh --check` fails past 10. **The
+next turn's first job is the driver's run, not a feature**: re-baseline from its
+`results.txt` (n121's prelude edit re-hashes every emitted program, so any run —
+delta or full — measures all 2,423 and is complete for adoption purposes), adopt
+if `crystal_corpus_gate.sh` reports 0 regressions, ADD the
+`test_tail_iter_receiver_more` inventory row the run names (nil-extension family,
+structural — n122 turned it PASS→DIFF), and only then start an item. The FULL
+backstop is due ~2026-11-28 (last full `20261121-030624`).
+
+**Standing rule, re-confirmed eleven times: re-emit and `crystal build` a BUILDFAIL
 row at HEAD before treating it as work.** The adopted run's verdict is a cache
-entry, not a measurement of the current tree. Iteration 96 rebuilt ALL 92 rows
-again: **85 live build errors, 6 rows PASS again** (the +6 is phases n115–n121)
-**and 1 DIFF** (n122's `test_tail_iter_receiver_more`). n123 moved one of the 85
-to PASS (`test_enumerator_blockless_regroup`), so
-**84** live errors remain and the largest first-error cluster is still ONE
-2-program pair (`Hash(…)#[]=` value kind — the parked mutable-String-identity
-family) with the rest singletons. A turn should budget for FINDING a live error,
-not for fixing a cluster. The cheap
+entry, not a measurement of the current tree. Iteration 96 rebuilt ALL 92 rows:
+**85 live build errors, 6 rows PASS again** (the +6 is phases n115–n121) **and 1
+DIFF** (n122's `test_tail_iter_receiver_more`). n123 moved one of the 85 to PASS
+and n124 moved none, so **84** live errors remain, the largest first-error cluster
+is still ONE 2-program pair (`Hash(…)#[]=` value kind — the parked
+mutable-String-identity family) and the rest are singletons. A turn should budget
+for FINDING a live error, not for fixing a cluster. The cheap
 rebuild: `awk '$1=="BUILDFAIL"{print $2}' <run>/results.txt | sed 's/^test_/test\//; s/$/.rb/' > /tmp/subset.txt`
 then `bash scripts/crystal_corpus.sh /tmp/subset.txt /tmp/screen 16` (~2 min)
 and `bash scripts/crystal_buildfail_survey.sh /tmp/screen`. **Type the list from
@@ -77,18 +64,22 @@ value-model gap is parked, not forced.
    iteration 92 that named exactly one row and it is oracle drift. **Read the
    whole program before sizing it: the survey's FIRST error understates badly.**
    Iteration 95 hand-patched four rows the survey made look like one-liners and
-   each turned out to be three independent seams (see the Do-NOT-re-pick list).
+   each turned out to be three independent seams (see the Do-NOT-re-pick list);
+   iteration 97's own hand-patch of `test_object_array_walk_param` is a TWO-seam
+   program (a nil-tolerant `[]?` must not be emitted for a user class that only
+   defines `[]`, and a valued-`break` iterator result is nilable at its use).
 2. If the screen yields only value-model rows, land a **measured
-   latent-divergence rung** instead — the pattern n120/n121/n122 used (a probe
-   byte-identical to CRuby, a manifest delta you can name, a zero-or-small
-   corpus move, and the residual seam written down). The next one is already
-   measured (iteration 94, note (b)): **`sp_regex_split` and every union `split`
-   case arm DROP THE BLOCK ENTIRELY** — `str.split(/re/) { }` and
-   `v.split(pat) { }` on a union subject iterate and must answer the RECEIVER
-   (n121's `__spsbN` subject binding and n122's `combw` gate are the two shapes
-   to copy: `g->cur_ctx.value`, a definite receiver type, and a block that
-   cannot `break`). No corpus program reaches it today, so probe it by hand and
-   expect a zero-move step.
+   latent-divergence rung** — the pattern n120/n121/n122/n124 used (a probe
+   byte-identical to CRuby, a manifest delta you can name, a zero-or-small corpus
+   move, the residual seam written down, and where possible a new `expect_agree`
+   ledger case so it cannot regress silently). **The queued rung is now landed**;
+   the next candidate must be probed fresh. The n124 residual is measured but is
+   NOT a quick pick: `u.split(sep) { }` where `sep` is a union value (a
+   `String | Int64`, or even `String | Nil`) leaves the special arms, forwards to
+   Crystal, yields the pieces correctly and answers **nil** where Ruby answers the
+   receiver — its right translation also has to raise Ruby's `TypeError` for a
+   non-String separator, so it belongs with the parked coercion/union-member
+   model (`experiments/2026-11-26-split-with-block-dropped.md`).
 
 Do NOT re-pick: `test_ruby_version_value` (deliberate oracle drift, iteration
 782), `test_scan_subject_yield_in_block` and `test_scan_subject_coerce_in_block`

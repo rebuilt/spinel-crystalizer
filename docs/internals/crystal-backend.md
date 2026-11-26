@@ -31360,3 +31360,50 @@ REFUSED 6,736**, while the COMMITTED baseline still reads **2,296 / DIFF 33 /
 BUILDFAIL 92** — the next run carries phases n115–n123's steps, and
 `test_tail_iter_receiver_more`'s inventory row is owed there. See
 `experiments/2026-11-26-lazy-enum-recv-window.md`.
+
+### Phase n124 (iteration 97, 2026-11-26): `split` on a REGEXP separator keeps its block (0 PASS, 0 regressions)
+
+Phase n121 gave `split`'s block form Ruby's answer for the String-separator and
+whitespace shapes; the REGEXP separator kept dropping the block. Probing the
+three spellings at HEAD:
+
+```sh
+$ printf 's = "a,b,c"\nr = s.split(/,/) { |f| puts "got #{f}" }\np r\n' > p.rb
+$ ruby p.rb              # CRuby yields a, b, c, then answers the receiver
+got a
+got b
+got c
+"a,b,c"
+$ bin/spinel --target crystal p.rb -S | grep 'split('
+r = sp_regex_split(s, /,/)         # no block, and the answer is the ARRAY
+```
+
+CRuby runs the block three times and answers the receiver; the emitted program
+ran it zero times and answered `["a", "b", "c"]` — silent, since it builds and
+prints a different answer. The two regexp-separator arms — the definite-String
+one (`sp_regex_split`) and the union-receiver one (the `case` whose `else` raises
+`NoMethodError`) — passed neither the block nor Ruby's answer.
+
+Both now take the same shape n121 introduced for the String separator: bind the
+subject once into `__spsbN`, walk the pieces through the block with `.each`, and
+answer the temp, so the receiver survives and the pieces stay the pieces
+`sp_regex_split` builds (default limit, negative limit, `//` and the empty
+subject included). A block that can `break` keeps the array's own spelling,
+because Ruby answers the BREAK value there and neither spelling can name it; that
+is unchanged, not new. The union arm wraps its whole `case` in one more pair of
+parentheses when a block is present, so the non-block emission is byte-identical.
+
+The manifest delta is **ZERO rows**: no corpus program splits on a regexp with a
+block, so this closes a latent divergence without moving a verdict — the 38
+split-named corpus programs re-run through the corpus harness read 22 PASS / 16
+REFUSED, exactly the committed baseline. The rung is pinned where it can be seen:
+a new `expect_agree "split_block_answers_receiver"` ledger case covers the
+definite receiver with and without a limit and the union receiver, and asserts
+the `__spsb` binding and the `.each` walk are in the emitted Crystal. Gate green:
+refusal gate PASS, manifest 2,423 emitted / 9,159, inventory 33 rows, ledger
+agree=133 refuse=17 diverge=0. HEAD reads **2,303 PASS / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 84 / REFUSED 6,736** (n123's measurement, unchanged by this phase),
+while the COMMITTED baseline still reads **2,296 / DIFF 33 / BUILDFAIL 92** —
+the next run carries phases n115–n124's steps, and
+`test_tail_iter_receiver_more`'s inventory row is owed there. See
+`experiments/2026-11-26-split-with-block-dropped.md`.

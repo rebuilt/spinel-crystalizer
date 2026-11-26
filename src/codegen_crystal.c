@@ -43056,12 +43056,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       (argc == 1 || comp_ntype(g->c, argv[1]) == TY_INT) &&
       !cr_user_method_ok(g, name, TY_STRING, 0)) {
     g->uses_regex_split = 1;
+    /* Ruby's block form yields each field and ANSWERS the receiver (Crystal's
+       `each` answers Nil): bind the subject in a temp, run the fields through
+       the block, answer the temp. A block that can `break` answers the BREAK
+       value in Ruby, so it keeps the array's own spelling. */
+    char sp_re_tn[32] = "";
+    int sp_re_blk = block >= 0 &&
+                    !cr_node_has_kind(g->nt, block, NK_BreakNode, 0);
+    if (sp_re_blk) {
+      snprintf(sp_re_tn, sizeof sp_re_tn, "__spsb%d", g->tmp_seq++);
+      buf_printf(b, "(%s = ", sp_re_tn);
+      cr_emit_str_subject(g, recv, b);
+      buf_puts(b, "\n");
+    }
     buf_puts(b, "sp_regex_split(");
-    cr_emit_str_subject(g, recv, b);
+    if (sp_re_blk) buf_puts(b, sp_re_tn); else cr_emit_str_subject(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     if (argc == 2) { buf_puts(b, ", "); cr_emit_expr(g, argv[1], b); }
     buf_puts(b, ")");
+    if (block >= 0) {
+      buf_puts(b, ".each");
+      cr_emit_block(b, g, block, 0, recv, "each");
+      if (sp_re_blk) buf_printf(b, "\n%s)", sp_re_tn);
+    }
     return 1;
   }
   /* The same REGEXP split on a receiver whose emitted value is a union (a
@@ -43082,6 +43100,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     snprintf(us, sizeof us, "__sp_rsu%d", ut);
     snprintf(ss, sizeof ss, "__sp_rss%d", ut);
     snprintf(ls, sizeof ls, "__sp_rsl%d", ut);
+    /* Ruby's block form yields each field and ANSWERS the receiver: the whole
+       `case` is wrapped so the fields can be walked, and the temp (the receiver
+       value, read once) answers. A block that can `break` keeps the array's
+       own spelling (Ruby answers the break value there). */
+    int sp_un_blk = block >= 0 &&
+                    !cr_node_has_kind(g->nt, block, NK_BreakNode, 0);
     buf_printf(b, "(%s = ", us);
     cr_emit_recv(g, recv, b);
     buf_printf(b, "\n%s = ", ss);
@@ -43090,14 +43114,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       buf_printf(b, "\n%s = ", ls);
       cr_emit_expr(g, argv[1], b);
     }
-    buf_printf(b, "\ncase %s\nwhen String then sp_regex_split(%s, %s", us, us, ss);
+    buf_printf(b, "\n%scase %s\nwhen String then sp_regex_split(%s, %s",
+               sp_un_blk ? "(" : "", us, us, ss);
     if (argc == 2) buf_printf(b, ", %s", ls);
     buf_printf(b, ")\nwhen SpStr then sp_regex_split(%s.to_s, %s", us, ss);
     if (argc == 2) buf_printf(b, ", %s", ls);
     buf_puts(b, ")\nelse raise(SpNamedError.new(\"NoMethodError\", "
                 "\"undefined method 'split' for \" + sp_nmethod_recv_name(");
     buf_puts(b, us);
-    buf_puts(b, ")))\nend)");
+    buf_puts(b, ")))\nend");
+    if (block >= 0) {
+      buf_puts(b, ").each");
+      cr_emit_block(b, g, block, 0, recv, "each");
+      if (sp_un_blk) buf_printf(b, "\n%s)", us);
+    } else {
+      buf_puts(b, ")");
+    }
     g->uses_regex_split = 1;
     g->uses_named_error = 1;
     g->uses_nmethod_recv_name = 1;

@@ -1284,6 +1284,23 @@ p [:"a b", :ok, :+, :"with space"]'
 # `.encoding` stays refused. Measured agreeing 2026-10-18; promoted.
 expect_agree "string_index_read" 'p "abc"[0]'
 
+# Ruby's split YIELDS every piece and ANSWERS the receiver; Crystal's split
+# builds the array and its `each` answers nil, so the block form binds the
+# subject once and answers it. The String-separator and whitespace forms did
+# that already; the REGEXP-separator arm dropped the block altogether (the block
+# ran zero times and the call answered the array) and the union-receiver `case`
+# form answered the array too. A block that can `break` keeps the array's
+# spelling, because Ruby answers the BREAK value there.
+expect_agree "split_block_answers_receiver" 's = "a,b,c"
+r = s.split(/,/) { |f| print f, "|" }
+puts
+p r, r.class
+p s.split(/,/, 2) { |f| print f.upcase, " " }
+puts
+u = [s, 7][0]
+p u.split(/,/) { |f| print "u", f }
+puts' '__spsb|.each'
+
 # .each answers the receiver again (P22u rewrites a self-returning iterator to
 # `recv.tap { |r| r.each { ... } }`, so the call is chainable); pinned as a
 # diverge here before P22u landed. Measured agreeing with CRuby 2026-10-17,
