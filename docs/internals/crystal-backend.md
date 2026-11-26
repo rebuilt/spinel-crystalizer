@@ -30740,3 +30740,55 @@ green (refusal gate, manifest 2,423 emitted / 9,159, inventory 33 rows,
 difference ledger agree=132 refuse=17 diverge=0). See
 `experiments/2026-11-25-mixed-union-insert-overload.md`. HEAD expects
 **2,294 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,736**.
+
+### Phase n113 (iteration 85, 2026-11-25): `IO#write` on a union receiver tests with `is_a?(IO)` (+1 PASS, 0 regressions)
+
+`test/poly_write_nilable_int_io_converted.rb` held a BUILDFAIL on
+`undefined method 'write' for (IO | Int32)`: `w = [io, 42][0]` is a mixed-literal
+element read, and Crystal resolves a call on a union per member, so the `Int32`
+member has no `write` and the program does not compile. Ruby answers `1`, `122`
+and `nil`: `IO#write` returns the byte count, and the `Int32` line's `rescue
+=> e; p e.class` swallows the NoMethodError.
+
+The obvious spelling — a hand-written catch-all beside typed overloads, as phase
+n112 concluded — was measured and DISPROVED. Crystal type-checks an untyped
+overload arm's BODY over the WHOLE union:
+
+```crystal
+def sp_io_write_any(recv, arg)        # beside sp_io_write_any(io : IO, s)
+  recv.write(arg.to_s)                # undefined method 'write' for
+end                                   #   IO::FileDescriptor
+```
+
+`sp_io_write_any(ENV, "x")` selects the untyped arm at run time, and the program
+still fails to compile, because Crystal instantiates that body with `recv : (IO
+| IO::FileDescriptor | Int64 | String)`. The same shape through a `forall`
+signature reports `must: IO, fixed: (IO | Int64)`. Per-member dispatch is safe
+only when the catch-all body is member-agnostic — `raise` (n112's arms) or
+`sp_no_method_error` — not a call on the receiver.
+
+What compiles is a run-time test, with the receiver and the argument each bound
+once so the values are evaluated exactly once:
+
+```crystal
+__spiow0.is_a?(IO) ? sp_io_write(__spiow0, __spioa0.to_s) : __spiow0.write(__spioa0)
+```
+
+`sp_io_write(io : IO, s : String) : Int64` already lives in the runtime prelude
+(`CR_RUNTIME`, unconditional), so no new helper and no prelude change was needed;
+the else arm re-emits today's spelling, which makes an over-approximating gate
+harmless.
+
+The gate `cr_value_may_be_io` is a syntactic trace of what the emitted union
+could hold — a `TY_IO` value, an `IO.pipe` end (the analyzer leaves that index
+read poly), a read of a literal whose elements are IOs, a single-write local,
+and a `||` — because the emitter still does not know a union's members (the
+parked model).
+
+Manifest delta exactly the 2 programs that emit the shape, all run: the target
+BUILDFAIL→**PASS** (byte-identical) and the baselined PASS
+`test_share_strings_class_value_builtin_io` **held** — **0 PASS regressions, 0
+new DIFF, 0 exposures**; gate green (refusal gate, manifest 2,423 emitted /
+9,159, inventory 33 rows, difference ledger agree=132 refuse=17 diverge=0). See
+`experiments/2026-11-25-io-union-write-runtime-dispatch.md`. HEAD expects
+**2,295 PASS / DIFF 33 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,736**.

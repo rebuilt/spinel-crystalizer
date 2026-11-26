@@ -14100,6 +14100,87 @@ static int cr_recv_may_io_mixed(CrGen *g, int recv) {
   return nio > 0 && nother > 0;
 }
 
+/* Could this expression be one of the IO streams at run time? Traced through the
+   shapes that put an IO in the same slot as another kind: a stream constant or a
+   TY_IO expression, an array literal with such an element (and its index read),
+   a local's single write, the first parameter of a block over such a literal,
+   and a user method's parameter over its bare call sites. The emitted Crystal
+   type is then a UNION with an IO member, for which Crystal has no single
+   `write`: an `IO` overload beside an untyped arm is still TYPE-CHECKED over the
+   whole union (measured -- experiments/2026-11-25-io-union-write-runtime-dispatch.md),
+   so the caller must test with a run-time `is_a?(IO)` instead. */
+static int cr_value_may_be_io(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 4) return 0;
+  if (cr_recv_is_io_const(g, id)) return 1;
+  if (comp_ntype(g->c, id) == TY_IO) return 1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_value_may_be_io(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_ArrayNode ||
+      (k == NK_CallNode && nt_str(g->nt, id, "name") &&
+       sp_streq(nt_str(g->nt, id, "name"), "[]"))) {
+    int lit = k == NK_ArrayNode ? id
+                                : cr_array_literal_of(g, nt_ref(g->nt, id, "receiver"));
+    if (lit < 0) return 0;
+    int n = 0; const int *els = nt_arr(g->nt, lit, "elements", &n);
+    for (int i = 0; i < n; i++)
+      if (cr_value_may_be_io(g, els[i], depth + 1)) return 1;
+    return 0;
+  }
+  if (k != NK_LocalVariableReadNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  int wv = cr_local_single_write_value(g, id);
+  if (wv >= 0 && cr_value_may_be_io(g, wv, depth + 1)) return 1;
+  /* Up through the enclosing blocks to the enclosing def: the read is either a
+     block's element parameter or that def's own parameter. */
+  int p = g->parent ? g->parent[id] : -1;
+  int blk = -1,odef = -1;
+  for (int guard = 0; guard < 256 && p >= 0; guard++) {
+    if (blk < 0 && nt_kind(g->nt, p) == NK_BlockNode) blk = p;
+    if (nt_kind(g->nt, p) == NK_DefNode) { odef = p; break; }
+    p = g->parent[p];
+  }
+  if (blk >= 0) {
+    int bps = nt_ref(g->nt, blk, "parameters");
+    int bin = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+    int bn = 0;
+    const int *breq = bin >= 0 ? nt_arr(g->nt, bin, "requireds", &bn) : NULL;
+    int call = g->parent ? g->parent[blk] : -1;
+    if (breq && bn >= 1 && nt_str(g->nt, breq[0], "name") &&
+        sp_streq(nt_str(g->nt, breq[0], "name"), nm) && call >= 0 &&
+        nt_kind(g->nt, call) == NK_CallNode &&
+        nt_ref(g->nt, call, "block") == blk &&
+        cr_value_may_be_io(g, nt_ref(g->nt, call, "receiver"), depth + 1))
+      return 1;
+  }
+  if (odef >= 0) {
+    const char *dn = nt_str(g->nt, odef, "name");
+    int ps = nt_ref(g->nt, odef, "parameters");
+    if (ps >= 0 && !sp_streq(nt_type(g->nt, ps), "ParametersNode"))
+      ps = nt_ref(g->nt, ps, "parameters");   /* the BlockNode spelling */
+    int pn = 0;
+    const int *preq = ps >= 0 ? nt_arr(g->nt, ps, "requireds", &pn) : NULL;
+    int idx = -1;
+    for (int i = 0; preq && i < pn; i++) {
+      const char *q = nt_str(g->nt, preq[i], "name");
+      if (q && sp_streq(q, nm)) { idx = i; break; }
+    }
+    if (idx >= 0 && dn)
+      for (int c = 0; c < g->nt->count; c++) {
+        if (nt_kind(g->nt, c) != NK_CallNode) continue;
+        if (nt_ref(g->nt, c, "receiver") >= 0) continue;  /* a bare call only */
+        const char *cn = nt_str(g->nt, c, "name");
+        if (!cn || !sp_streq(cn, dn)) continue;
+        int ac = 0;
+        const int *av = call_args(g->nt, c, &ac);
+        if (ac <= idx) continue;
+        if (cr_value_may_be_io(g, av[idx], depth + 1)) return 1;
+      }
+  }
+  return 0;
+}
+
 /* The IO#sync= arm's own call shape: used by the generic setter-value wrappers
    so they leave the answer to the helper (which returns the ARGUMENT itself,
    so re-emitting the argument would run its side effects twice). */
@@ -40608,6 +40689,36 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ").to_s");
     }
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's IO#write on a UNION receiver whose IO arm sits beside another kind
+     (`def put(io, n) = io.write(n)` driven by `[Counter.new, $stdout]`): IO#write
+     takes ANY object, writes its to_s and answers the BYTE COUNT written, while
+     the other arm answers its own `write` -- and with the ORIGINAL argument,
+     since `Counter#write(0)` turning on `n == 0` is not `"0" == 0`. Crystal has
+     no single `write` over such a union, and its overload arms are type-checked
+     over the WHOLE union (measured), so the dispatch is a run-time `is_a?(IO)`
+     with the receiver and the argument each evaluated once, in Ruby's order. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "write") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN) &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      nt_kind(g->nt, argv[0]) != NK_SplatNode &&
+      nt_kind(g->nt, argv[0]) != NK_KeywordHashNode &&
+      nt_kind(g->nt, argv[0]) != NK_BlockArgumentNode &&
+      cr_value_may_be_io(g, recv, 0)) {
+    char rb[32], ab[32];
+    snprintf(rb, sizeof rb, "__spiow%d", g->tmp_seq++);
+    snprintf(ab, sizeof ab, "__spioa%d", g->tmp_seq++);
+    buf_puts(b, "(\n");
+    buf_printf(b, "%s = ", rb);
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, "\n");
+    buf_printf(b, "%s = ", ab);
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, "\n");
+    buf_printf(b, "%s.is_a?(IO) ? sp_io_write(%s, %s.to_s) : %s.write(%s)\n",
+               rb, rb, ab, rb, ab);
     buf_puts(b, ")");
     return 1;
   }
