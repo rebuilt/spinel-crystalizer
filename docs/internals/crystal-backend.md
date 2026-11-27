@@ -32086,3 +32086,57 @@ needs its own rule.
 
 Counts: expected **2,323 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED
 6,711** at HEAD (next adoption confirms).
+
+### Phase n140 — the block FORWARD, `def outer(&blk); inner(&blk); end` (2026-11-27, iteration 114)
+
+n139 named the block parameter and refused the forward on purpose: Crystal
+writes a block argument INSIDE the call's parentheses, which no call-site path
+emitted, and a dropped block is a silent wrong answer. 38 programs refuse ONLY
+on `a block parameter (&x)`; the clean pure-forward ones are this rung's.
+
+What the probes decided, not prose. Crystal needs the restriction on the
+FORWARDER too: `def forward(&blk); inner(&blk); end` builds only when the
+forwarder declares `&blk : (T...) -> _`, and fails unrestricted with "wrong
+number of block parameters (given 1, expected 0)" — so the forwarder's type is
+the CALLEE's, and the rung that computes it is `cr_blkparam_rung` itself. A
+temporary print inside `cr_bp_reads` showed what the emitter is handed:
+`inner(&block)` arrives as a `NK_BlockArgumentNode` (reachable as the call's
+`block` ref, once, not inside `arguments`) whose `expression` is a
+`LocalVariableReadNode` of the parameter name — so the walk set `valread` and
+BOTH defs of a pair refused: the forwarder through `valread`, the callee because
+`cr_block_sites_pass` rejected the site whose `block` is not a `BlockNode`. The
+analyzer's own forward desugar (`desugar_value_callable_forwards`) bails on a
+receiverless call and, for the receiver form, still leaves the `BlockArgumentNode`
+in the emitter's view, so the emitter translates the raw node either way.
+
+Case B, the PURE forwarder, in four pieces: `cr_bp_reads` records the enclosing
+call of a `&name` forward in `CrBpUse.fw` instead of setting `valread` (a nested
+block that re-declares the name sets `odd` — the shadowed name is not the
+parameter); `cr_blkparam_rung` takes the restriction from the callee, resolved
+with `cr_callee_scope_of_node` under `g->cur_class = s->class_id` (the emitter
+only sets that once the signature is out, so the first version missed every
+in-class bare forward), requires every site to agree, and recurses with a depth
+bound so a forward cycle refuses; `cr_block_sites_pass` accepts a `&name` site
+when `comp_scope_of` says the name IS the enclosing def's own block parameter
+and that def's `cr_bp_reads` is a pure forward — the soundness hinge, because a
+forwarder the rung does not claim is refused and the program never emits, while
+a `&pr` over an ordinary Proc-holding local still refuses; and
+`cr_call_forwards_blkparam` recognises the same shape at emission, keeps the
+builtin call arms off it (the callee is a program method), and has the generic
+call tail append `&name` inside the parentheses. A def that both `call`s and
+forwards the block keeps the refusal: one restriction cannot serve both, and no
+corpus program asks for it.
+
+Manifest delta 2 lines (2,450 emitted / 6,709 refused):
+`test_block_forward_block_arg` (three shapes — bare self call, typed receiver,
+top-level) and `test_anon_block_forward` REFUSED→**PASS**, byte-identical to
+CRuby — the parser synthesizes the name `__anon_block` for Ruby 3.1's anonymous
+`&`, so the rung claims that spelling too. 0 PASS regressions, 0 new DIFF, 0
+BUILDFAIL exposures. Gate green (`agree=141 refuse=16 diverge=0`).
+Note `2026-11-27-block-forward-g-blk.md`, which also records what stays parked:
+a nilable block (`blk.nil?`, `blk&.call`) needs the Proc value model, and a
+forward into a builtin or into a def with optional parameters has no restriction
+here to copy.
+
+Counts: expected **2,325 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED
+6,709** at HEAD (next adoption confirms).

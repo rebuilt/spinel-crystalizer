@@ -47988,6 +47988,28 @@ static int cr_call_args_spliced(CrGen *g, int id, const int *argv, int argc,
   return n;
 }
 
+static int cr_scope_blkparam_node(CrGen *g, Scope *s);   /* defined with the rung */
+
+/* 1 when `id` is a call that forwards the ENCLOSING def's own named block
+   parameter -- `def outer(&block)` with `inner(&block)` in its body -- to a
+   program def that has one of its own. That is the shape cr_blkparam_rung's
+   Case B claims, and it is the only one whose Crystal spelling is knowable:
+   the block argument goes INSIDE the call's parentheses. A safe navigation
+   would have to carry it into the `try` body, and a builtin target has no
+   restriction this file could copy, so neither is claimed here. */
+static int cr_call_forwards_blkparam(CrGen *g, int id) {
+  if (!g->cur_blkparam || nt_safe_nav(g->nt, id)) return 0;
+  int block = nt_ref(g->nt, id, "block");
+  if (block < 0 || nt_kind(g->nt, block) != NK_BlockArgumentNode) return 0;
+  int ex = nt_ref(g->nt, block, "expression");
+  if (ex < 0 || nt_kind(g->nt, ex) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, ex, "name");
+  if (!n || !sp_streq(n, g->cur_blkparam)) return 0;
+  const char *cname = nt_str(g->nt, id, "name");
+  Scope *cs = cname ? cr_callee_scope_of_node(g, cname, id) : NULL;
+  return cr_scope_blkparam_node(g, cs) >= 0;
+}
+
 static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
@@ -48146,10 +48168,16 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     }
   }
   CrCall c = { id, name, recv, argc, argv, block };
-  if (cr_emit_call_special(g, &c, b)) return;
-  /* Ruby's self-returning element iterators (each, times, upto, ...) answer the
-     receiver; Crystal's answer nil. When the value is used, wrap in `tap`. */
-  if (cr_emit_self_return_wrap(g, &c, b)) return;
+  /* A block-parameter forward is a call of a PROGRAM method: no builtin arm may
+     take it, because the block it belongs to is named in the callee's own
+     signature and is spelled inside the call's parentheses (see below). */
+  int fw_blk = cr_call_forwards_blkparam(g, id);
+  if (!fw_blk) {
+    if (cr_emit_call_special(g, &c, b)) return;
+    /* Ruby's self-returning element iterators (each, times, upto, ...) answer the
+       receiver; Crystal's answer nil. When the value is used, wrap in `tap`. */
+    if (cr_emit_self_return_wrap(g, &c, b)) return;
+  }
   /* method call: refuse a name we cannot verify, so an unknown method never
      ships as a silent build error. A nil placeholder keeps emission going; the
      run is refused at the end (codegen_program_crystal). */
@@ -49761,6 +49789,11 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   }
   g->nil_ok = sav2;
   g->ctx.class_render = savcr;
+  /* `inner(&block)`: Crystal writes a block argument INSIDE the call's parens,
+     where Ruby's emitter has been putting the block literal. The callee was
+     given the same restriction by cr_blkparam_rung, so this is the block Ruby
+     handed on. */
+  if (fw_blk) buf_printf(b, "%s&%s", argc ? ", " : "", cr_local(g->cur_blkparam));
   buf_puts(b, ")");
 
   /* A block (or one-argument) `count` on a blockless pair Enumerator needs the
@@ -49771,7 +49804,8 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
 
   /* Ruby's Class#new ignores a block its `initialize` cannot see; Crystal's
      rejects one. Dropped here, after the callee's arguments are emitted. */
-  if (block >= 0 && !(sp_streq(name, "new") && cr_ctor_ignores_block(g, recv)))
+  if (block >= 0 && !fw_blk &&
+      !(sp_streq(name, "new") && cr_ctor_ignores_block(g, recv)))
     cr_emit_block(b, g, block, 0, recv, name);
 
   /* `select { |v| v.is_a?(C) }` over a MIXED array literal keeps only
@@ -52152,9 +52186,10 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
  *   - a def whose body holds a `yield` or a `block_given?`: Crystal cannot both
  *     name the block and yield to it, and the `block_given?` shape wants the
  *     block-presence overload pair instead;
- *   - a `g(&blk)` forward, which could not be emitted anyway: Crystal writes
- *     `&blk` INSIDE the call's parens, which no call-site block path can spell,
- *     and a dropped block would be a silent wrong answer;
+ *   - a `g(&blk)` forward out of a def this rung does not claim (it calls the
+ *     block as well, or the name is shadowed by a nested block): the forward is
+ *     spelled INSIDE the call's parens and copies the CALLEE's restriction, so
+ *     a def that uses the block for more than forwarding has one spelling here;
  *   - a block that declares more than one parameter (Ruby auto-splats the one
  *     yielded value into it), a splat or `&expr` at any site, or `.call` sites
  *     whose arity or argument types disagree: one restriction cannot describe
@@ -52168,6 +52203,8 @@ typedef struct { int argc; int argv[CR_BP_ARGS]; } CrBpCall;
 typedef struct {
   CrBpCall calls[CR_BP_SITES];
   int ncalls;   /* the `blk.call(...)` sites found */
+  int fw[CR_BP_SITES];   /* the `g(&blk)` sites that FORWARD the parameter */
+  int nfw;
   int valread;  /* the name is read (or written) somewhere other than a call */
   int odd;      /* a shape the rung does not model, or the walk hit its depth */
 } CrBpUse;
@@ -52186,6 +52223,21 @@ static void cr_bp_reads(CrGen *g, int id, const char *name, int depth, CrBpUse *
     if (ln && sp_streq(ln, name)) u->valread = 1;      /* read, but never called */
     return;
   }
+  /* A nested block that re-declares the name shadows the parameter: the reads
+     below belong to the block, not to the method. */
+  if (k == NK_BlockNode) {
+    int ps = nt_ref(nt, id, "parameters");
+    int inner = ps >= 0 ? nt_ref(nt, ps, "parameters") : -1;
+    if (inner < 0) inner = ps;
+    if (inner >= 0) {
+      int nr = 0;
+      const int *rq = nt_arr(nt, inner, "requireds", &nr);
+      for (int i = 0; i < nr; i++) {
+        const char *pn = nt_str(nt, rq[i], "name");
+        if (pn && sp_streq(pn, name)) { u->odd = 1; return; }
+      }
+    }
+  }
   if (k == NK_CallNode) {
     const char *cn = nt_str(nt, id, "name");
     int recv = nt_ref(nt, id, "receiver");
@@ -52197,6 +52249,21 @@ static void cr_bp_reads(CrGen *g, int id, const char *name, int depth, CrBpUse *
          sp_streq(cn, "__block_given__p"))) {
       u->odd = 1;                        /* needs the overload pair, not &blk */
       return;
+    }
+    int blk = nt_ref(nt, id, "block");
+    /* `g(&blk)`: the parameter handed to another method as its block. The CALL
+       is recorded so the rung can copy the callee's restriction; the receiver
+       and the arguments are still walked, so a read of the name there is seen. */
+    if (blk >= 0 && nt_kind(nt, blk) == NK_BlockArgumentNode) {
+      int bex = nt_ref(nt, blk, "expression");
+      if (bex >= 0 && nt_kind(nt, bex) == NK_LocalVariableReadNode &&
+          nt_str(nt, bex, "name") && sp_streq(nt_str(nt, bex, "name"), name)) {
+        if (u->nfw >= CR_BP_SITES) { u->odd = 1; return; }
+        u->fw[u->nfw++] = id;
+        if (recv >= 0) cr_bp_reads(g, recv, name, depth + 1, u);
+        for (int i = 0; i < n; i++) cr_bp_reads(g, av[i], name, depth + 1, u);
+        return;
+      }
     }
     if (cn && sp_streq(cn, "call") && !nt_safe_nav(nt, id) && recv >= 0 &&
         nt_kind(nt, recv) == NK_LocalVariableReadNode &&
@@ -52218,6 +52285,13 @@ static void cr_bp_reads(CrGen *g, int id, const char *name, int depth, CrBpUse *
     int n = 0; const int *a = nt_arr_at(nt, id, i, &n);
     for (int j = 0; j < n; j++) cr_bp_reads(g, a[j], name, depth + 1, u);
   }
+}
+
+/* The def's own block-parameter node (`&name` in its signature), or -1. */
+static int cr_scope_blkparam_node(CrGen *g, Scope *s) {
+  if (!s || s->def_node < 0) return -1;
+  int params = nt_ref(g->nt, s->def_node, "parameters");
+  return params >= 0 ? nt_ref(g->nt, params, "block") : -1;
 }
 
 /* Every visible call site of `s` hands over a real block literal, with no splat
@@ -52256,6 +52330,27 @@ static int cr_block_sites_pass(CrGen *g, Scope *s) {
                   sp_streq(aty, "ForwardingArgumentsNode"))) return 0;
     }
     int blk = nt_ref(nt, id, "block");
+    /* `inner(&blk)` inside a method whose own `&blk` this is: the FORWARDER
+       copies this def's restriction (cr_blkparam_rung's Case B), so the site
+       hands over exactly the block that restriction describes. Sound because a
+       forwarder the rung does not claim is refused and the program never
+       emits; a `&pr` over an ordinary Proc-holding local, or a def that also
+       calls the name or re-declares it, is not a pure forwarder, and that site
+       keeps the refusal. */
+    if (blk >= 0 && nt_kind(nt, blk) == NK_BlockArgumentNode) {
+      int bex = nt_ref(nt, blk, "expression");
+      Scope *os = comp_scope_of(g->c, id);
+      int obp = cr_scope_blkparam_node(g, os);
+      const char *on = obp >= 0 ? nt_str(nt, obp, "name") : NULL;
+      const char *fn = (bex >= 0 && nt_kind(nt, bex) == NK_LocalVariableReadNode)
+                           ? nt_str(nt, bex, "name") : NULL;
+      if (!on || !on[0] || !fn || !sp_streq(on, fn) || !os->body) return 0;
+      CrBpUse ou;
+      memset(&ou, 0, sizeof ou);
+      cr_bp_reads(g, os->body, on, 0, &ou);
+      if (ou.odd || ou.valread || ou.ncalls != 0 || ou.nfw == 0) return 0;
+      continue;
+    }
     if (blk < 0 || nt_kind(nt, blk) != NK_BlockNode) return 0;
     int ps = nt_ref(nt, blk, "parameters");
     int inner = ps >= 0 ? nt_ref(nt, ps, "parameters") : -1;
@@ -52276,8 +52371,9 @@ static int cr_block_sites_pass(CrGen *g, Scope *s) {
 }
 
 /* Decides whether `s`'s named block parameter (`bpnode`) is emittable, and if
-   so writes Crystal's restriction into `restr`. */
-static int cr_blkparam_rung(CrGen *g, Scope *s, int bpnode, Buf *restr) {
+   so writes Crystal's restriction into `restr`. `depth` bounds the Case-B
+   recursion over forwarders (a forward cycle runs it out and refuses). */
+static int cr_blkparam_rung(CrGen *g, Scope *s, int bpnode, Buf *restr, int depth) {
   const NodeTable *nt = g->nt;
   const char *name = bpnode >= 0 ? nt_str(nt, bpnode, "name") : NULL;
   if (!name || !name[0] || !s->body || !s->name) return 0;
@@ -52293,7 +52389,43 @@ static int cr_blkparam_rung(CrGen *g, Scope *s, int bpnode, Buf *restr) {
   CrBpUse u;
   memset(&u, 0, sizeof u);
   cr_bp_reads(g, s->body, name, 0, &u);
-  if (u.odd || u.valread || u.ncalls == 0) return 0;
+  if (u.odd || u.valread) return 0;
+  if (u.nfw > 0 && u.ncalls > 0) return 0;  /* calls it AND forwards it: one
+                                               restriction cannot serve both */
+  if (u.nfw > 0) {
+    /* Case B -- the PURE FORWARDER: `def outer(&blk); inner(&blk); end`.
+       Crystal needs the restriction on the forwarder as well (an unrestricted
+       `&blk` cannot be handed on: "wrong number of block parameters (given 1,
+       expected 0)"), and the type it needs is the CALLEE's, which this same
+       rung computes from the callee's own `.call` sites. Every forward must
+       agree, and a target that is not a program def with its own emittable
+       block parameter -- a builtin, or a method that takes no block -- keeps
+       the refusal, because its block shape is not knowable here. */
+    if (depth >= 3 || !cr_block_sites_pass(g, s)) return 0;
+    int bad = 0;
+    for (int i = 0; i < u.nfw && !bad; i++) {
+      int cn = u.fw[i];
+      const char *cname = nt_str(nt, cn, "name");
+      /* The body's receiverless calls resolve against the def's own class, which
+         cr_emit_method only sets once the signature is out; set it for this. */
+      int saved_class = g->cur_class;
+      g->cur_class = s->class_id;
+      Scope *cs = cname ? cr_callee_scope_of_node(g, cname, cn) : NULL;
+      g->cur_class = saved_class;
+      int cbp = cr_scope_blkparam_node(g, cs);
+      Buf tb; memset(&tb, 0, sizeof tb);
+      if (cbp < 0 || !cr_blkparam_rung(g, cs, cbp, &tb, depth + 1)) {
+        free(tb.p);
+        bad = 1;
+        break;
+      }
+      int same = restr->p && sp_streq(restr->p, tb.p);
+      if (!restr->p) *restr = tb;
+      else { free(tb.p); if (!same) bad = 1; }
+    }
+    return bad ? 0 : 1;
+  }
+  if (u.ncalls == 0) return 0;
   int argc = u.calls[0].argc;
   Buf ts[CR_BP_ARGS];
   for (int i = 0; i < CR_BP_ARGS; i++) memset(&ts[i], 0, sizeof ts[i]);
@@ -52504,7 +52636,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
        refusal, so a block parameter is never shipped as a silently wrong answer. */
     int blkparam = params >= 0 ? nt_ref(g->nt, params, "block") : -1;
     Buf bpr; memset(&bpr, 0, sizeof bpr);
-    int bp_ok = blkparam >= 0 && cr_blkparam_rung(g, s, blkparam, &bpr);
+    int bp_ok = blkparam >= 0 && cr_blkparam_rung(g, s, blkparam, &bpr, 0);
     if (bp_ok) {
       /* Ruby's named block parameter, typed from the body's own `.call` sites. */
       const char *bn = nt_str(g->nt, blkparam, "name");
