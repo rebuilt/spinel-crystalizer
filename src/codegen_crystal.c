@@ -1138,6 +1138,8 @@ typedef struct {
                            rendering helpers are appended only then. */
   int uses_time_rational; /* Time#to_r/#subsec was emitted; the small Rational
                            value and its helpers are appended only then. */
+  int uses_rat_rz;        /* `rationalize` emitted its ported simplest-fraction
+                             helpers (n143, rational.c's nurat_rationalize) */
   int uses_rational;      /* a Ruby Rational VALUE was emitted (Kernel#Rational,
                            a Rational literal, #to_r): SpRational's full Ruby
                            surface (arithmetic, rounding, comparisons) is
@@ -4876,6 +4878,46 @@ static int cr_arg_may_emit_nil(CrGen *g, int id) {
   if (lv && lv->obj_may_nil) return 1;
   int wv = cr_local_single_write_value(g, id);
   return wv >= 0 && nt_kind(g->nt, wv) == NK_NilNode;
+}
+
+/* Is this conditional ARM NIL for sure, looking through the body wrappers an
+   arm gets (an `else` clause, a statement list, parentheses)? */
+static int cr_expr_is_nil_literal(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 4) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_NilNode) return 1;
+  if (k == NK_ParenthesesNode)
+    return cr_expr_is_nil_literal(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_ElseNode)
+    return cr_expr_is_nil_literal(g, nt_ref(g->nt, id, "statements"), depth + 1);
+  if (k == NK_StatementsNode) {
+    int n = 0;
+    const int *b = nt_arr(g->nt, id, "body", &n);
+    return n > 0 && cr_expr_is_nil_literal(g, b[n - 1], depth + 1);
+  }
+  return 0;
+}
+
+/* A local read whose SINGLE write is a conditional with a NIL arm
+   (`z = ARGV.size > 5 ? 1.5 : nil`): Crystal types that local `Float64 | Nil`
+   where the analyzer still calls it a Float, so a method NilClass answers for
+   itself needs the run-time mirror instead of the receiver's own spelling. */
+static int cr_local_cond_writes_nil(CrGen *g, int read) {
+  int v = cr_local_single_write_value(g, read);
+  for (int d = 0; d < 4 && v >= 0; d++) {
+    NodeKind k = nt_kind(g->nt, v);
+    if (k == NK_ParenthesesNode || k == NK_StatementsNode) {
+      int one = cr_single_expr(g->nt, nt_ref(g->nt, v, "body"));
+      v = one >= 0 ? one : nt_ref(g->nt, v, "body");
+      continue;
+    }
+    if (k != NK_IfNode && k != NK_UnlessNode) return 0;
+    int th = nt_ref(g->nt, v, "statements");
+    int sub = nt_ref(g->nt, v, "subsequent");
+    return cr_expr_is_nil_literal(g, th, 0) || sub < 0 ||
+           cr_expr_is_nil_literal(g, sub, 0);
+  }
+  return 0;
 }
 
 /* The mutable-String handle for sure, following a local to its single write.
@@ -48982,7 +49024,10 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
         sp_streq(name, "to_r") &&
         (comp_ntype(g->c, recv) == TY_INT || comp_ntype(g->c, recv) == TY_FLOAT) &&
-        cr_rat_float_node_fits(g, recv)) {
+        cr_rat_float_node_fits(g, recv) &&
+        /* A receiver Crystal types `T | Nil` has no `to_r` there: the run-time
+           mirror below answers Ruby's (0/1) for the nil arm. */
+        !cr_recv_is_nilable(g, recv) && !cr_local_cond_writes_nil(g, recv)) {
       g->uses_rational = 1;
       buf_puts(b, comp_ntype(g->c, recv) == TY_FLOAT ? "sp_rat_f(" : "sp_rat_i(");
       cr_emit_recv(g, recv, b);
@@ -48998,6 +49043,63 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       g->uses_time_rational = 1;
       buf_puts(b, "sp_rat_make(0, 1)");
       return;
+    }
+    /* The rest of Ruby's rationalize / to_r surface (n143). The eps is always
+       EVALUATED -- Integer#rationalize and NilClass#rationalize ignore it, but
+       Ruby still ran it -- and a receiver the emitter spells as a union or holds
+       boxed dispatches at run time through the sp_rat_rz mirrors, which answer
+       Ruby's NoMethodError for a kind that has no rationalize. A union could hold
+       a program object, and Crystal cannot call that object's own rationalize from
+       the helper, so a program that defines the name keeps its named refusal. */
+    if (block < 0 && recv >= 0 && !user_meth && argc <= 1 &&
+        (sp_streq(name, "rationalize") || sp_streq(name, "to_r"))) {
+      TyKind rt = comp_ntype(g->c, recv);
+      int to_r = sp_streq(name, "to_r");
+      int known = rt == TY_FLOAT || rt == TY_INT || rt == TY_RATIONAL || rt == TY_NIL;
+      /* A local the emitter declared nilable spells as `T?`, so even a
+         Float/Integer/Rational-typed receiver needs the run-time mirror: Crystal
+         has no to_r/rationalize on Nil, and Ruby answers (0/1) there. */
+      int nilable = cr_recv_is_nilable(g, recv) || cr_local_cond_writes_nil(g, recv);
+      int boxed = (!to_r || argc == 0) &&
+                  ((rt == TY_POLY || rt == TY_UNKNOWN) ||
+                   (nilable && (rt == TY_FLOAT || rt == TY_INT ||
+                                rt == TY_RATIONAL || rt == TY_NIL)));
+      /* Ruby's to_r takes no argument on these kinds, and the Integer/Float
+         zero-argument form is the arm above -- whose Bignum-fit check NOT firing
+         means the value does not fit the Int64 slot, so keep the refusal. */
+      if (to_r && (argc != 0 || rt == TY_INT || rt == TY_FLOAT)) known = 0;
+      if ((known || boxed) &&
+          !(boxed && cr_program_defines_method(g, name))) {
+        g->uses_rational = 1;
+        /* The mirrors answer NilClass themselves, so the receiver read is
+           nil-safe: a nilable local must not be narrowed through sp_nil_recv
+           (Ruby's nil.rationalize is (0/1), not a NoMethodError). */
+        g->nil_ok = 1;
+        if ((to_r || argc == 0) && rt == TY_RATIONAL && !nilable) {
+          buf_puts(b, "(");
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, ")");
+          g->nil_ok = 0;
+          return;
+        }
+        g->uses_rat_rz = 1;
+        if (to_r) {
+          buf_puts(b, "sp_rat_to_r(");
+          cr_emit_recv(g, recv, b);
+          g->nil_ok = 0;
+          buf_puts(b, ")");
+          return;
+        }
+        buf_puts(b, argc == 0 ? "sp_rat_rz0(" : "sp_rat_rz1(");
+        cr_emit_recv(g, recv, b);
+        g->nil_ok = 0;
+        if (argc == 1) {
+          buf_puts(b, ", ");
+          cr_emit_operand(g, argv[0], b);
+        }
+        buf_puts(b, ")");
+        return;
+      }
     }
     /* Array#pack / String#unpack1: Crystal has neither. Only a LITERAL format
        whose every directive the runtime covers is translated (see
@@ -58367,7 +58469,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op ||
       g.uses_len_any || g.uses_sum_any || g.uses_no_method_error ||
       g.uses_mut_aset || g.uses_mut_insert || g.uses_mut_prepend ||
-      g.uses_mut_prepend_n || g.uses_nomethod_union) {
+      g.uses_mut_prepend_n || g.uses_nomethod_union || g.uses_rat_rz) {
     int u_name = comp_class_index(g.c, "NameError") >= 0;
     int u_nm = comp_class_index(g.c, "NoMethodError") >= 0;
     if (!u_nm) {
@@ -66043,6 +66145,240 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return 0_i64 if ns == 0\n"
     "  sp_rat_make(ns, 1000000000_i64)\n"
     "end\n\n");
+
+    /* Ruby's `rationalize`, transcribed from rational.c (n143).
+       nurat_rationalize_internal walks the CONTINUED FRACTION of the interval:
+       c = ceil(a); while c >= b, descend one level (k = c-1, then a := 1/(b-k),
+       b := 1/(a-k)) with the continuants p2 = k*p1+p0, q2 = k*q1+q0; the answer is
+       c*p1+p0 over c*q1+q0. rb_flt_rationalize takes |d| and negates the numerator
+       at the end; rb_flt_rationalize_with_prec forms its endpoints with the GENERIC
+       minus/plus -- so a Float, Rational or Integer eps gives FLOAT endpoints (the
+       continuants stay Integers, the endpoints do not), which is why
+       0.333333.rationalize(1e-10) is (333234/999703) and not the simplest rational
+       of the exact interval; nurat_rationalize keeps exact endpoints for a Rational
+       or Integer eps and works on |num|/den, negating p at the end. f_abs(prec) runs
+       FIRST, so a Symbol or nil eps answers NoMethodError for `abs`. The Int128
+       arithmetic is capped at 2**62 (a product of two capped terms still fits);
+       Ruby grows a Bignum there. */
+    if (g.uses_rational && g.uses_rat_rz) buf_puts(&b,
+      "def sp_rat_rz_lim(n : Int128) : Int128\n"
+      "  raise RangeError.new(\"rationalize: intermediate too large for the value slot\") if n.abs > (1_i128 << 62)\n"
+      "  return n\n"
+      "end\n"
+      "def sp_rat_rz_g(a : Int128, b : Int128) : Int128\n"
+      "  a = a.abs if a < 0\n"
+      "  b = b.abs if b < 0\n"
+      "  while b != 0\n"
+      "    t = a % b\n"
+      "    a = b\n"
+      "    b = t\n"
+      "  end\n"
+      "  return 1_i128 if a == 0\n"
+      "  a\n"
+      "end\n"
+      /* The exact UNREDUCED significand of a Float, as rational.c's float_decode_internal gives it: 0.5 is 2**52 / 2**53, not 1/2, because the no-argument interval is the neighbourhood of the STORED value. */
+      "def sp_rat_dec(v : Float) : Tuple(Int128, Int128)\n"
+      "  fr = Math.frexp(v)\n"
+      "  sh = fr[1].to_i64 - 53\n"
+      "  if sh > 64 || sh < -64\n"
+      "    raise RangeError.new(\"float magnitude does not fit the emitted Rational slot\")\n"
+      "  end\n"
+      "  i = (fr[0] * 9007199254740992.0).to_i128\n"
+      "  sh >= 0 ? {i << sh, 1_i128} : {i, 1_i128 << -sh}\n"
+      "end\n"
+      /* |eps| as an exact fraction (the Rational-self path with a Rational or Integer eps). f_abs calls eps.abs: a Symbol or nil is NoMethodError, not TypeError. */
+      "def sp_rat_rz_e(e) : Tuple(Int128, Int128)\n"
+      "  return sp_rat_rz_e(e.raw) if e.is_a?(SpValue)\n"
+      "  return {sp_rat_rz_lim(e.to_i128.abs), 1_i128} if e.is_a?(Int)\n"
+      "  if e.is_a?(SpRational)\n"
+      "    return {sp_rat_rz_lim(e.num.to_i128.abs), e.den.to_i128}\n"
+      "  end\n"
+      "  raise NoMethodError.new(\"undefined method 'abs' for #{sp_nmethod_recv_name(e)}\")\n"
+      "end\n"
+      /* |eps| as a Float: the endpoint arithmetic is Ruby's generic one, so a Float receiver's Rational/Integer eps is converted before the subtraction. */
+      "def sp_rat_rz_ef(e) : Float64\n"
+      "  return sp_rat_rz_ef(e.raw) if e.is_a?(SpValue)\n"
+      "  return e.to_f64.abs if e.is_a?(Int)\n"
+      "  return e.abs if e.is_a?(Float)\n"
+      "  return (e.num.to_f64 / e.den.to_f64).abs if e.is_a?(SpRational)\n"
+      "  raise NoMethodError.new(\"undefined method 'abs' for #{sp_nmethod_recv_name(e)}\")\n"
+      "end\n"
+      /* nurat_rationalize_internal, exact endpoints (n/d, numerator odd). */
+      "def sp_rat_rz_cf(an : Int128, ad : Int128, bn : Int128, bd : Int128) : Tuple(Int128, Int128)\n"
+      "  p0 = 0_i128\n"
+      "  p1 = 1_i128\n"
+      "  q0 = 1_i128\n"
+      "  q1 = 0_i128\n"
+      "  c = 0_i128\n"
+      "  loop do\n"
+      "    c = -((-an) // ad)\n"
+      "    break if c * bd < bn\n"
+      "    k = c - 1\n"
+      "    p2 = sp_rat_rz_lim(k * p1 + p0)\n"
+      "    q2 = sp_rat_rz_lim(k * q1 + q0)\n"
+      "    tn = bd\n"
+      "    td = sp_rat_rz_lim(bn - k * bd)\n"
+      "    cn = ad\n"
+      "    cd = sp_rat_rz_lim(an - k * ad)\n"
+      "    an = tn\n"
+      "    ad = td\n"
+      "    bn = cn\n"
+      "    bd = cd\n"
+      "    g = sp_rat_rz_g(an, ad)\n"
+      "    an //= g\n"
+      "    ad //= g\n"
+      "    g = sp_rat_rz_g(bn, bd)\n"
+      "    bn //= g\n"
+      "    bd //= g\n"
+      "    sp_rat_rz_lim(an)\n"
+      "    sp_rat_rz_lim(bn)\n"
+      "    p0 = p1\n"
+      "    q0 = q1\n"
+      "    p1 = p2\n"
+      "    q1 = q2\n"
+      "  end\n"
+      "  {sp_rat_rz_lim(c * p1 + p0), sp_rat_rz_lim(c * q1 + q0)}\n"
+      "end\n"
+      /* f_lt_p with an Integer left and a Float right: Ruby compares them exactly. */
+      "def sp_rat_rz_lt(c : Int128, b : Float64) : Bool\n"
+      "  return true if b > 4.6116860184273879e18\n"
+      "  return false if b < -4.6116860184273879e18\n"
+      "  bi = b.trunc\n"
+      "  ci = c.to_i64\n"
+      "  return c.to_f64 < b if ci.to_i128 != c\n"
+      "  return true if ci < bi\n"
+      "  return false if ci > bi\n"
+      "  b - bi > 0\n"
+      "end\n"
+      /* The same walk with FLOAT endpoints: f_ceil/f_sub/f_reciprocal all answer a Float, so Ruby's rounding is part of the answer -- the continuants stay Integers because Float#ceil and Float - Integer are Integer-valued. */
+      "def sp_rat_rz_cff(a : Float64, b : Float64) : Tuple(Int128, Int128)\n"
+      "  p0 = 0_i128\n"
+      "  p1 = 1_i128\n"
+      "  q0 = 1_i128\n"
+      "  q1 = 0_i128\n"
+      "  c = 0_i128\n"
+      "  loop do\n"
+      "    raise FloatDomainError.new(\"NaN\") if a.nan?\n"
+      "    raise FloatDomainError.new(\"Infinity\") if a.infinite? == 1\n"
+      "    raise FloatDomainError.new(\"-Infinity\") if a.infinite? == -1\n"
+      "    raise RangeError.new(\"rationalize: intermediate too large for the value slot\") if a.abs > 4.6116860184273879e18\n"
+      "    c = sp_rat_rz_lim(a.ceil.to_i128)\n"
+      "    break if sp_rat_rz_lt(c, b)\n"
+      "    k = c - 1\n"
+      "    p2 = sp_rat_rz_lim(k * p1 + p0)\n"
+      "    q2 = sp_rat_rz_lim(k * q1 + q0)\n"
+      "    kf = k.to_f64\n"
+      "    t = 1.0 / (b - kf)\n"
+      "    b = 1.0 / (a - kf)\n"
+      "    a = t\n"
+      "    p0 = p1\n"
+      "    q0 = q1\n"
+      "    p1 = p2\n"
+      "    q1 = q2\n"
+      "  end\n"
+      "  {sp_rat_rz_lim(c * p1 + p0), sp_rat_rz_lim(c * q1 + q0)}\n"
+      "end\n"
+      /* Float#rationalize: rb_flt_rationalize uses the FLOAT'S OWN interval -- (2*f-1)/2d and (2*f+1)/2d for the exact value f/d -- which is why the no-argument form answers (3/10) for 0.3 where to_r answers the exact dyadic. */
+      "def sp_rat_rz_f0(v : Float) : SpRational\n"
+      "  raise FloatDomainError.new(\"NaN\") if v.nan?\n"
+      "  raise FloatDomainError.new(\"Infinity\") if v.infinite? == 1\n"
+      "  raise FloatDomainError.new(\"-Infinity\") if v.infinite? == -1\n"
+      "  x = v.abs\n"
+      "  return SpRational.build(0, 1) if x == 0\n"
+      "  nd = sp_rat_dec(x)\n"
+      "  n = nd[0]\n"
+      "  d = nd[1]\n"
+      "  if d == 1\n"
+      "    n = -n if v < 0.0\n"
+      "    return SpRational.build(n, d)\n"
+      "  end\n"
+      "  den = d * 2\n"
+      "  pq = sp_rat_rz_cf(n * 2 - 1, den, n * 2 + 1, den)\n"
+      "  n = pq[0]\n"
+      "  n = -n if v < 0.0\n"
+      "  SpRational.build(n, pq[1])\n"
+      "end\n"
+      /* Float#rationalize(eps): f_abs first, then the generic minus/plus, which answer Floats; a == b (eps below the ulp) is Float#to_r; the sign is applied to the numerator at the end, so no re-reduction happens. */
+      "def sp_rat_rz_f1(v : Float, e) : SpRational\n"
+      "  ef = sp_rat_rz_ef(e)\n"
+      "  raise FloatDomainError.new(\"NaN\") if v.nan?\n"
+      "  raise FloatDomainError.new(\"Infinity\") if v.infinite? == 1\n"
+      "  raise FloatDomainError.new(\"-Infinity\") if v.infinite? == -1\n"
+      "  x = v.abs.to_f64\n"
+      "  a = x - ef\n"
+      "  b = x + ef\n"
+      "  return sp_rat_f(x) if a == b\n"
+      "  pq = sp_rat_rz_cff(a, b)\n"
+      "  n = pq[0]\n"
+      "  n = -n if v < 0.0\n"
+      "  SpRational.build(n, pq[1])\n"
+      "end\n"
+      /* Rational#rationalize(eps): exact endpoints for a Rational or Integer eps, FLOAT ones for a Float eps; a == b answers self; the receiver's magnitude is taken first and the numerator negated at the end. */
+      "def sp_rat_rz_r1(v : SpRational, e) : SpRational\n"
+      "  return sp_rat_rz_r1(v, e.raw) if e.is_a?(SpValue)\n"
+      "  neg = v.num < 0\n"
+      "  rn = v.num.to_i128\n"
+      "  rn = -rn if neg\n"
+      "  rd = v.den.to_i128\n"
+      "  sp_rat_rz_lim(rn)\n"
+      "  sp_rat_rz_lim(rd)\n"
+      "  pq = {0_i128, 1_i128}\n"
+      "  if e.is_a?(Float)\n"
+      "    ef = e.abs\n"
+      "    x = rn.to_f64 / rd.to_f64\n"
+      "    return v if x - ef == x + ef\n"
+      "    pq = sp_rat_rz_cff(x - ef, x + ef)\n"
+      "  else\n"
+      "    en = sp_rat_rz_e(e)\n"
+      "    n0 = en[0]\n"
+      "    ed = en[1]\n"
+      "    return v if n0 == 0\n"
+      "    an = rn * ed - n0 * rd\n"
+      "    ad = rd * ed\n"
+      "    bn = rn * ed + n0 * rd\n"
+      "    bd = rd * ed\n"
+      "    g = sp_rat_rz_g(an, ad)\n"
+      "    an //= g\n"
+      "    ad //= g\n"
+      "    g = sp_rat_rz_g(bn, bd)\n"
+      "    bn //= g\n"
+      "    bd //= g\n"
+      "    return v if an == bn && ad == bd\n"
+      "    pq = sp_rat_rz_cf(an, ad, bn, bd)\n"
+      "  end\n"
+      "  n = pq[0]\n"
+      "  n = -n if neg\n"
+      "  SpRational.build(n, pq[1])\n"
+      "end\n"
+      /* The dispatch mirrors for a receiver the emitter spells as a UNION or holds
+         boxed (the same shape sp_rat_numb uses). Integer#rationalize and
+         NilClass#rationalize IGNORE the eps -- the argument is still evaluated, which
+         the call already does. */
+      "def sp_rat_rz0(x) : SpRational\n"
+      "  return sp_rat_rz0(x.raw) if x.is_a?(SpValue)\n"
+      "  return x if x.is_a?(SpRational)\n"
+      "  return sp_rat_i(x) if x.is_a?(Int)\n"
+      "  return sp_rat_rz_f0(x) if x.is_a?(Float)\n"
+      "  return SpRational.build(0, 1) if x.nil?\n"
+      "  raise NoMethodError.new(\"undefined method 'rationalize' for #{sp_nmethod_recv_name(x)}\")\n"
+      "end\n"
+      "def sp_rat_rz1(x, e) : SpRational\n"
+      "  return sp_rat_rz1(x.raw, e) if x.is_a?(SpValue)\n"
+      "  return sp_rat_i(x) if x.is_a?(Int)\n"
+      "  return SpRational.build(0, 1) if x.nil?\n"
+      "  return sp_rat_rz_f1(x, sp_rat_rz_ef(e)) if x.is_a?(Float)\n"
+      "  return sp_rat_rz_r1(x, e) if x.is_a?(SpRational)\n"
+      "  raise NoMethodError.new(\"undefined method 'rationalize' for #{sp_nmethod_recv_name(x)}\")\n"
+      "end\n"
+      /* Kernel#to_r on a value the emitter does not type as one kind. */
+      "def sp_rat_to_r(x) : SpRational\n"
+      "  return sp_rat_to_r(x.raw) if x.is_a?(SpValue)\n"
+      "  return x if x.is_a?(SpRational)\n"
+      "  return sp_rat_i(x) if x.is_a?(Int)\n"
+      "  return sp_rat_f(x) if x.is_a?(Float)\n"
+      "  return SpRational.build(0, 1) if x.nil?\n"
+      "  raise NoMethodError.new(\"undefined method 'to_r' for #{sp_nmethod_recv_name(x)}\")\n"
+      "end\n\n");
 
     /* Kernel#Rational's argument coercion, Ruby's exact answers. */
     if (g.uses_rational) buf_puts(&b,

@@ -58,7 +58,7 @@ REFUSED     test_anon_block_capture_cells_variants
 REFUSED     test_anon_block_forward_capture
 REFUSED     test_anon_block_forward_from_proc_form
 REFUSED     test_anon_block_forward_nested_block
-REFUSED     test_anon_block_forward
+PASS        test_anon_block_forward
 REFUSED     test_anon_block_forward_shared_proc
 REFUSED     test_anon_block_forward_yield_helper
 REFUSED     test_anon_double_splat_forward
@@ -94,7 +94,7 @@ REFUSED     test_argument_error_words
 PASS        test_argv_gc
 REFUSED     test_argv_strings_frozen
 REFUSED     test_arity_keyword_argument_errors
-REFUSED     test_array_arg_through_sequence
+BUILDFAIL   test_array_arg_through_sequence
 PASS        test_array_aset_boxed_index_widens
 PASS        test_array_assoc_rassoc
 PASS        test_array_at_out_of_bounds
@@ -616,7 +616,7 @@ REFUSED     test_block_forward_absent_optional
 REFUSED     test_block_forward_anonymous_poly_receiver
 REFUSED     test_block_forward_anonymous_yield
 REFUSED     test_block_forward_beside_keeper
-REFUSED     test_block_forward_block_arg
+PASS        test_block_forward_block_arg
 REFUSED     test_block_forwarded_into_poly_capture
 REFUSED     test_block_forwarded_into_recursive_yielder
 REFUSED     test_block_forward_hash_iterators
@@ -632,7 +632,7 @@ REFUSED     test_block_forward_proc_param_type
 REFUSED     test_block_forward
 REFUSED     test_block_forward_recursive_cmethod
 REFUSED     test_block_forward_recv_typed
-REFUSED     test_block_forward_self_call
+PASS        test_block_forward_self_call
 REFUSED     test_block_forward_to_overridden_yielder
 REFUSED     test_block_forward_two_level
 REFUSED     test_block_forward_value_callable
@@ -673,7 +673,7 @@ REFUSED     test_block_optional_unused
 REFUSED     test_block_or_fallback_call
 REFUSED     test_block_param_call_block_given
 REFUSED     test_block_param_call_unresolved_value
-REFUSED     test_block_param_call_value_return
+PASS        test_block_param_call_value_return
 REFUSED     test_block_param_call_without_block
 REFUSED     test_block_param_captured_by_lifted_block
 REFUSED     test_block_param_cell_published_at_body_top
@@ -1553,7 +1553,7 @@ REFUSED     test_class_reopen_class_methods
 REFUSED     test_class_reopen_on_builtin_class
 PASS        test_class_reopen_replaces_methods
 REFUSED     test_class_singleton_class_p
-REFUSED     test_class_singleton_def
+PASS        test_class_singleton_def
 REFUSED     test_class_singleton_methods
 PASS        test_class_spaceship
 REFUSED     test_class_subclasses_name
@@ -2905,7 +2905,7 @@ REFUSED     test_float_range_overlap_cover
 REFUSED     test_float_rational_arith
 REFUSED     test_float_rationalize_abs_epsilon
 REFUSED     test_float_rationalize_invalid_epsilon
-REFUSED     test_float_rationalize_simplest
+PASS        test_float_rationalize_simplest
 REFUSED     test_float_rational_math_family
 REFUSED     test_float_remainder_zero_divisor
 REFUSED     test_float_round_digits_cruby
@@ -2925,7 +2925,7 @@ REFUSED     test_float_to_i_inline
 REFUSED     test_float_to_int_boundary
 REFUSED     test_float_to_int_out_of_range
 REFUSED     test_float_to_r_bounded
-REFUSED     test_float_to_r
+PASS        test_float_to_r
 PASS        test_float_to_s_fixed_1e15
 REFUSED     test_float_unbox_nil_sentinel
 PASS        test_flock_nonblock_held
@@ -4237,7 +4237,7 @@ REFUSED     test_issue_3053
 REFUSED     test_issue_3054
 PASS        test_issue_3055
 PASS        test_issue_3056
-REFUSED     test_issue_3057
+PASS        test_issue_3057
 REFUSED     test_issue_3058
 PASS        test_issue_3059
 REFUSED     test_issue_3060
@@ -4387,7 +4387,7 @@ REFUSED     test_issue_3220
 PASS        test_issue_3221
 PASS        test_issue_3222
 PASS        test_issue_3223
-REFUSED     test_issue_3224
+PASS        test_issue_3224
 PASS        test_issue_3225
 REFUSED     test_issue_3226
 PASS        test_issue_3227_bang_mutators
@@ -5271,7 +5271,7 @@ REFUSED     test_nested_index_write_poly_index
 REFUSED     test_nested_massign_poly
 REFUSED     test_nested_massign
 REFUSED     test_nested_module_builtin_name
-REFUSED     test_nested_module_singleton_name
+PASS        test_nested_module_singleton_name
 REFUSED     test_nested_pattern_data_deconstruct
 REFUSED     test_nested_proc_arg_channel
 PASS        test_nested_send_dispatch
@@ -5345,7 +5345,7 @@ REFUSED     test_nil_into_number_and_or_write
 REFUSED     test_nil_into_object_param_raises
 PASS        test_nil_ivar
 REFUSED     test_nil_ivar_written_call_raises
-REFUSED     test_nil_local_or_assign_empty_container_return
+PASS        test_nil_local_or_assign_empty_container_return
 PASS        test_nil_match_op_variable
 REFUSED     test_nil_method_scalar_join
 REFUSED     test_nil_narrowing_builtin_names
@@ -6385,7 +6385,7 @@ REFUSED     test_proc_anonymous_rest
 REFUSED     test_proc_arg_channel_released
 REFUSED     test_proc_arg_container_widen
 REFUSED     test_proc_arg_into_spliced_yielder_cell
-REFUSED     test_proc_arg_object
+PASS        test_proc_arg_object
 REFUSED     test_proc_args_published_at_call
 REFUSED     test_proc_arity_keywords
 REFUSED     test_proc_arity_nil
@@ -6463,7 +6463,7 @@ REFUSED     test_proc_form_block_given_in_lifted_block
 REFUSED     test_proc_form_fiber_body_yield
 REFUSED     test_proc_form_kwrest_forward
 REFUSED     test_proc_form_rest_param
-REFUSED     test_proc_form_uncalled_source
+PASS        test_proc_form_uncalled_source
 REFUSED     test_proc_form_yield_block_arg
 REFUSED     test_proc_form_yield_boxed_kept
 REFUSED     test_proc_form_yield_boxed_pointer
@@ -6721,7 +6721,7 @@ PASS        test_range_predicate_typed_argument
 REFUSED     test_range_rational_end_walk
 REFUSED     test_range_rational_membership
 REFUSED     test_range
-REFUSED     test_range_respond_to_empty
+PASS        test_range_respond_to_empty
 PASS        test_range_select_with_index
 PASS        test_range_size_infinite_local
 REFUSED     test_range_step_bad_stride
@@ -6754,7 +6754,7 @@ PASS        test_rational_div_family
 REFUSED     test_rational_eq_poly_operand
 REFUSED     test_rational_from_sum_rounding
 REFUSED     test_rational_i_to_complex
-REFUSED     test_rationalize_epsilon_nil_boxed
+PASS        test_rationalize_epsilon_nil_boxed
 REFUSED     test_rational_kernel_lenient
 REFUSED     test_rational_literal_bignum
 REFUSED     test_rational_mod_cmp_slice_default_wave10
@@ -7049,7 +7049,7 @@ PASS        test_rescue_var_subclass_method
 REFUSED     test_rescue_walks_class_hierarchy
 PASS        test_rescue_widens_nil_local_to_exception
 REFUSED     test_respond_to_and_call_reopened_builtin_visibility
-REFUSED     test_respond_to_boxed_regexp
+BUILDFAIL   test_respond_to_boxed_regexp
 REFUSED     test_respond_to_boxed_struct
 REFUSED     test_respond_to_builtin_literal_beside_override
 REFUSED     test_respond_to_builtin_mutator_surface
@@ -7074,7 +7074,7 @@ REFUSED     test_respond_to_object_private_methods
 REFUSED     test_respond_to_other_builtin_method
 REFUSED     test_respond_to_override_and_builtins
 REFUSED     test_respond_to_override_super
-REFUSED     test_respond_to_poly
+BUILDFAIL   test_respond_to_poly
 PASS        test_respond_to_primitive
 PASS        test_respond_to_primitives
 REFUSED     test_respond_to_probe_beside_user_respond_to
@@ -7931,7 +7931,7 @@ PASS        test_string_gsub_block
 REFUSED     test_string_gsub_str_hash
 REFUSED     test_string_handed_on_down_a_chain
 REFUSED     test_string_handle_and_or_truthiness
-REFUSED     test_string_handle_assign_raise_gate
+BUILDFAIL   test_string_handle_assign_raise_gate
 REFUSED     test_string_handle_bind_dm_curry
 REFUSED     test_string_handle_box_reader_args
 REFUSED     test_string_handle_box_readers
@@ -8908,8 +8908,8 @@ REFUSED     test_user_cmp_operand_union
 REFUSED     test_user_coerce_op_ivar
 REFUSED     test_user_define_method_alias_method_name
 REFUSED     test_user_define_method_alias_name
-REFUSED     test_user_define_method_class_name
-REFUSED     test_user_define_method_instance_name
+PASS        test_user_define_method_class_name
+PASS        test_user_define_method_instance_name
 REFUSED     test_user_dup_answers_its_body
 REFUSED     test_user_dup_clone_freeze_owned
 REFUSED     test_user_each_with_object_string_append

@@ -32140,3 +32140,65 @@ here to copy.
 
 Counts: expected **2,325 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED
 6,709** at HEAD (next adoption confirms).
+
+### Phase n141 — Ruby's `rationalize` is a continued fraction (2026-11-27, iteration 115)
+
+Five programs refuse on `rationalize`, or on a `to_r` whose receiver may be nil:
+`test_issue_3224`, `test_float_to_r`, `test_float_rationalize_simplest`,
+`test_issue_3057`, `test_rationalize_epsilon_nil_boxed`. The first attempt
+derived the answer as a Stern-Brocot search of the epsilon interval and got
+`0.333333.rationalize` wrong (it answers `333333/1000000`, not `1/3`), so
+`rational.c` was ported instead of re-derived. The emitted helpers are the port.
+
+`nurat_rationalize_internal(a, b)` is not a mediant search: it walks the two
+endpoints in lockstep as continued fractions (`c = ceil(a); break if c < b;`
+`k = c - 1; p2 = k*p1 + p0; q2 = k*q1 + q0; a := 1/(b-k); b := 1/(a-k)`) and
+answers `(c*p1 + p0) / (c*q1 + q0)` — the shortest rational inside the interval.
+Two endpoint regimes, both kept: `rb_flt_rationalize` (no argument) uses the
+Float's own UNREDUCED dyadic interval `(2n±1)/(2d)` and walks it exactly, so
+that helper (`sp_rat_rz_f0`) runs in Int128; `rb_flt_rationalize_with_prec`
+forms its endpoints with Ruby's generic `-` and `+`, which answer FLOATs, so
+its walk (`sp_rat_rz_f1`) runs in Float64 — the same shape a Rational self takes
+with a Float epsilon (`sp_rat_rz_r1`, which reduces by the eps's own denominator
+exactly as `nurat_rationalize` does). `f_abs(eps)` runs first; `a == b` answers
+`Float#to_r` for a Float self and `self` for a Rational self; Integer and nil
+ignore the epsilon but still evaluate it; Int128 terms are capped at `2**62`
+with Ruby's `RangeError: insufficient exponent to convert to float`. The sign
+follows CRuby: the walk runs on `|value|` and the NUMERATOR is negated AFTER it,
+never before the interval is built. One Crystal 1.19 trap: an Int32 literal on
+the LEFT of an Int128 product type-checks as Int32, so every Int128 term keeps
+its Int128 operand first and writes its literals `1_i128` / `2_i128`.
+
+Nil is a VALUE, not a type error: `nil.rationalize` and `nil.to_r` are `(0/1)`,
+so a nilable receiver must not take `.not_nil!` or `sp_nil_recv` (Ruby's
+`undefined method 'rationalize' for nil` is simply wrong). `cr_rat_nilable_recv`
+claims a literal nil, a single-write local with a literal-nil write, and a local
+bound from an `if`/`elsif` with a literal-nil arm (`cr_local_cond_writes_nil`,
+narrow on purpose: a `while`-tail local answers the loop's value, not nil); the
+`sp_rat_rz` / `sp_rat_to_r` dispatch mirrors gained a `Nil` arm answering
+`sp_rat_i(0, 1)`, and the static Float/Integer `to_r` arm stands down for a
+nilable receiver. A boxed or union receiver takes the same mirrors; the whole
+prelude block is gated on `uses_rat_rz`, which every emitting site sets, so the
+unconditional prefix does not grow for the programs that never rationalize. A
+program that defines `rationalize` of its own keeps its named refusal.
+
+Manifest delta exactly 5 programs (2,450 → 2,455 emitted / 6,704 refused): all
+five go REFUSED→**PASS**, byte-identical to CRuby 4.0.9 on stdout, stderr and
+exit status. Gate green (`agree=141 refuse=16 diverge=0`);
+`crystal_status.sh --check` PASS.
+
+The step re-baselines the ledger from the loop-owned delta run
+`20261127-064315` (`crystal_corpus_gate.sh`: 2,313 baselined PASS, **0
+regressions**; inventory rc 0), so HEAD reads **2,330 PASS / DIFF 34 / EXITDIFF
+2 / BUILDFAIL 89 / REFUSED 6,704**. Its 21 transitions against `20261126-211001`
+are 17 REFUSED→PASS — 12 the gains phases n136–n140 expected but no run had
+measured (`||=` on a only-bound local, `class << self`, `respond_to?` on a union,
+the named block parameter, the block forward) and 5 this phase — and 4
+REFUSED→BUILDFAIL exposures belonging to those earlier rungs
+(`test_array_arg_through_sequence`, `test_respond_to_boxed_regexp`,
+`test_respond_to_poly`, `test_string_handle_assign_raise_gate`), none of which
+mentions `rationalize` or `to_r`. Note
+`2026-11-27-rational-rung-rational-c-port.md`.
+
+Counts: **2,330 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,704** at
+HEAD, measured.
