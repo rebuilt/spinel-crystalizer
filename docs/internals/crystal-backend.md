@@ -31771,3 +31771,57 @@ and flag forms, `%b|%08b|%#B`, `%p` with `nil` and an Array, `%x %o %c`, an
 `STDOUT.print` pinned as the emitted spelling. Counts move +1 PASS, 0 DIFF,
 0 regressions: HEAD reads **PASS 2,307 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 83 /
 REFUSED 6,733**. Gate green (`agree=139 refuse=17 diverge=0`).
+
+## Phase n133 -- the `%f`/`%e`/`%g` rounding rung measured and PARKED (0 PASS, 0 regressions, no source change)
+
+n132's refusal names the one engine behind `format`, `sprintf` and `printf`:
+Crystal's `sprintf` rounds a fixed precision on the exact binary value (`%.2f`
+of `2.675` is `2.67`) where Ruby answers `2.68`. The obvious design -- round the
+*shortest round-trip* decimal, half-to-even, which is what phase n569's
+`to_s(io)` shim already builds -- was tested against this CRuby (4.0.9) before
+any code was written, over four grids of 118k-150k `format("%.Pf", v)` rows
+(precision 0..17; values from `x/100.0`, every `...5` decimal literal of 1-4
+fractional digits, `rand * 10**rand(-8..13)`, dyadic `Rational(a, 2**k)` ties,
+negatives, powers of two, 1e14 magnitudes).
+
+Neither rule is Ruby's, and they disagree in **both** directions:
+
+| rule | mismatches |
+|------|-----------|
+| exact binary value, half-to-even (C's printf = Crystal's `sprintf`) | 831 / 126 909 |
+| half-even on the double product `v * 10.0**p` | 2 035 / 126 909 |
+| shortest round-trip decimal, half-to-even | 13 564 / 150 588 |
+| shortest digits when the value round-trips in <= 15 significant digits, exact beyond (best of N = 1..17) | 163 / 141 010 |
+
+`2.675 -> 2.68`, `0.15 -> 0.2` and `1.115 -> 1.12` follow the shortest decimal;
+`4513171934756.854 -> 4513171934756.8` follows the exact value; and
+`format("%.1f", 0.05)` is `0.1` while `format("%.1f", 0.45)` is `0.4`,
+`format("%.2f", 0.005)` is `0.01` while `format("%.2f", 0.025)` is `0.02`. That
+is David Gay's `dtoa` modes 2/3/4 with the `Bformat`/`aadj` bias -- the digit is
+decided against the value's own binary remainder ratio, in Bigint arithmetic. A
+hybrid is not a rule anyone can state, and every `%.2f` in the corpus would run
+through it, so its residual error rate is paid in silent DIFFs against baselined
+PASS programs: worse than n132's honest refusal. Parked in `BLOCKERS.md` with
+its unblock (port `dtoa`'s mode 2/3/4 rounding, `aadj` included, into a gated
+`sp_fmt_float_ruby`); the grids are
+`experiments/2026-11-26-ruby-float-directive-rounding-needs-dtoa.md`. The
+`to_f`-coercion half (`test_format_float_user_to_f_printf`) is independent of
+the rounding rule and stays refused until the engine lands.
+
+The turn then re-ran the frontier census -- a per-program
+`SPINEL_CRYSTAL_WHYS=1` sweep of all 9,159 programs: **2,426 emitted / 6,733
+refused, 2,127 with a single obstacle**. The sole-obstacle buckets above the
+fold are all parked value models (poly/unknown ivar 155, `rescue
+NoMethodError`/`TypeError` 96/47, pattern matching 79, lambda/proc 79,
+class-body side effects 63, 64-bit overflow 63, immutable-String `<<` 54,
+keyword-argument hash 53). The largest coherent *spelling* gap is `for ... in`,
+nine programs, which `## NEXT` takes: the emitter refuses `NK_ForNode` with no
+arm at all, and the lowering is `each` plus Ruby's one difference -- the loop
+variables live in the enclosing scope, start as `nil`, and survive the loop
+holding the last element (or `nil` for an empty collection). Two buckets that
+look like work and are not: `Hash#key?` on a boxed value (10 sole -- its own
+refusal comment records the measurement: the wide arm buys 1 PASS and 8 programs
+that crash where CRuby answers), and the `rescue NoMethodError` family (96 sole
+-- honest refusals until every builtin raise site carries Ruby's class).
+Counts unchanged: HEAD reads **PASS 2,307 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 83
+/ REFUSED 6,733**.
