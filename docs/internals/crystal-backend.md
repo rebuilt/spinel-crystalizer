@@ -31644,3 +31644,39 @@ case had been inserted **inside the `expect_agree` function body** in
 whole difference ledger died with a stack-overflow SIGSEGV (the leg printed
 nothing; `rc=139`). Both that case and the new `math_domain_errors` one now sit
 in the `---- AGREE ----` list where the other cases live.
+
+### Phase n130 (iteration 104, 2026-11-26): `~` on an Integer emits Crystal's complement (+1 PASS, 0 regressions)
+
+A screen of the 3,178 REFUSED programs' first obstacles (303 with a
+numeric/operator name, grouped by their distinct reason set) left exactly two
+buckets that needed no value model: three programs whose sole obstacle is
+`pow`, which is Ruby's Rational answer for a negative exponent (parked), and two
+whose sole obstacle is the text `a unary operator Crystal cannot express` -- a
+spelling gap, since Crystal has the operator.
+
+Probed against CRuby 4.0.9: `~` is defined on **Integer only**. `~1.5`, `~"s"`,
+`~:s`, `~nil`, `~true`, `~Rational(1,2)` and even `~$~` answer `NoMethodError`
+(Ruby <= 3's MatchData idiom is gone), so claiming the arm for anything but an
+Integer would replace an honest refusal with a Crystal build error. Crystal's
+`~` on `Int64` is bit-for-bit Ruby's (`~5` `-6`, `~(-1)` `0`, `~0` `-1`, and the
+exact 64-bit value for `~(2**62)`; the Bignum cases are the analyzer's
+`TY_BIGINT` refusal). The arm therefore takes a definite `TY_INT`/`TY_BIGINT`
+receiver, and steps aside for a program-defined `~` -- both a class's own
+(`cr_user_method_ok`) and a literal-bodied one on a reopened `Integer`, whose
+lifted helper (phase n74) the call must still reach. All other receivers keep
+the named refusal.
+
+Measured: the emission-manifest delta is **exactly the two programs** (both
+previously emitted nothing), `test_symbol_to_proc_unary_op` goes
+**REFUSED→PASS** byte-identically, and
+`test_call_op_write_def_writer_call_recv` goes **REFUSED→DIFF** on one line
+whose cause is unrelated to this rung: `x = (regs[1].value += 200)` in VALUE
+position. Ruby's compound assignment answers the *computed* operand (201) and
+hands it to the writer, which stores `201 & 0x7f` (73); Crystal's assignment
+expression answers the writer's own value. The two setter-value wrappers the
+emitter already carries need `call_is_setter_assign` plus a pure-read receiver,
+and neither holds for the analyzer's `attr op=` lowering (its receiver is bound
+into a `__cow_*` temp first), so that is one small separate rung. Its inventory
+row (`setter-value`, structural) is OWED at the next adoption, because the row
+only verifies once a run reports the program as DIFF; `crystal_diff_inventory`
+is clean at 34 rows meanwhile. Counts move +1 PASS, +1 DIFF, 0 regressions.

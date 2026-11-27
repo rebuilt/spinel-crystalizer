@@ -41843,6 +41843,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_printf(b, "%c(", name[0]); cr_emit_expr(g, recv, b); buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's `~` is Integer's bit complement, and Crystal spells the same call on
+     Int64 bit-for-bit (probed: ~5 -6, ~(-1) 0, ~0 -1, ~(2**62) exactly Ruby's).
+     Ruby 4.0 defines `~` on NO other kind -- Float, String, nil, true, Rational
+     and even MatchData answer NoMethodError, the `~$~` idiom of Ruby <=3 gone --
+     so every other receiver keeps the named refusal rather than becoming a
+     Crystal build error. A program-defined `~` (a class's own, or a
+     literal-bodied one on a reopened Integer, whose lifted helper the call must
+     reach) is not claimed either. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "~")) {
+    TyKind rt = comp_ntype(g->c, recv);
+    if ((rt == TY_INT || rt == TY_BIGINT) &&
+        !cr_user_method_ok(g, "~", rt, 0) &&
+        cr_reopen_literal_method(g, "~", NULL) < 0) {
+      buf_puts(b, "(~(");
+      cr_emit_expr(g, recv, b);
+      buf_puts(b, "))");
+      return 1;
+    }
+  }
   /* Ruby's `to_a`/`entries` take NO block at all: a block given to them is
      never called (`a.each_with_index.to_a { |n, i| calls += 1 }` leaves
      `calls` at 0 and answers the pairs). Crystal's `to_a(&)` MAPS instead, so
