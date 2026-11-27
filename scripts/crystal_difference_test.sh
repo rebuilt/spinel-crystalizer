@@ -836,9 +836,30 @@ expect_agree "string_index_char_closed" 'def pick(i) = i.odd? ? (0..1) : 0
 p "abcdef"[pick(1)]
 p "abcdef"[pick(2)]'
 
+# Ruby's `for` is `COLL.each` with the loop variable bound in the ENCLOSING
+# scope: it still exists after the loop (hence the pre-declaration, whose value
+# is the collection literal's first element so Crystal's type stays exact) and
+# the assignment inside the block names that variable rather than a block-local.
+expect_agree "for_in_binds_the_enclosing_local" 'for x in [1, 2]
+  p x
+end
+p x' '.each() do |__spf|x = __spf'
+
+# Several names take the element apart: a literal array of arrays by index
+# (sp_masgn_at), a Range's scalar element by Ruby's `a, b = 1` (the first name
+# takes it, the rest are nil), and a Hash's pair as Ruby's [key, value] Array.
+expect_agree "for_in_multi_target_and_hash" 'for a, b in [[1, 2], [3, 4]]
+  p [a, b]
+end
+for a, b in 1..2
+  p [a, b]
+end
+for kv in {"k" => 1}
+  p kv
+end' 'sp_masgn_at(__spf'
+
 # ---- REFUSE: no Crystal counterpart, so refuse cleanly and name it ----------
 
-expect_refuse "a \`for ... in\` loop"              'for x in [1,2]; p x; end'
 # A `proc { }`/`Proc.new { }`/`->(..) { }`/`lambda { }` LITERAL bound to a
 # local whose every use is a `.call` with the literal's own arity is Crystal's
 # `->(...) { }` (the Proc parameter types come from the analyzer's call-site

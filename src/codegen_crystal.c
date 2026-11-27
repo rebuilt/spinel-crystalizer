@@ -1838,6 +1838,7 @@ static int cr_setter_val_active = -1;
 static void cr_emit_unless(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_while(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_until(CrGen *g, int id, Buf *b, int indent);
+static void cr_emit_for(CrGen *g, int id, Buf *b, int indent);
 /* The widest `yield` arity in a user method's body, or 0 when it has none. A
    block passed to such a method must declare exactly that many parameters --
    unlike the builtin iterators, which `ty_block_yield` describes. The arity is
@@ -21603,6 +21604,276 @@ static void cr_emit_unless(CrGen *g, int id, Buf *b, int indent) {
     cr_emit_stmts(g, cs, b, indent + 1);
   }
   cr_indent(b, indent); buf_puts(b, "end\n");
+}
+
+/* ---- `for x in COLL` ------------------------------------------------ *
+   Ruby's `for` is `COLL.each` with the loop variable bound in the ENCLOSING
+   scope: an empty collection leaves the value it already had, a run leaves the
+   last element. A block parameter would be the block-scoped shadow `each`
+   has, so the lowering names its own parameter and ASSIGNS the Ruby variable:
+   `COLL.each() do |__spf| x = __spf; ... end`. A Hash iterates pairs, so a
+   one-name target takes Ruby's `x = [key, value]`, and several names take the
+   element apart the way `a, b = el` does (sp_masgn_at, which is also Ruby's
+   rule for a scalar element: the first name takes it, the rest are nil).
+   Crystal requires a variable FIRST assigned inside a block to exist outside
+   it, which Ruby's `for` does not, so a name is pre-declared only when the
+   program reads it AFTER the loop -- and only when nothing bound it before,
+   because that binding is both Ruby's value for an empty collection and
+   Crystal's declaration. Its pre-value is the collection's first element when
+   that is a literal (a non-empty literal always runs the body, so the value is
+   never observable and the type stays exact) and nil otherwise. */
+
+/* The `for` index is Prism's LocalVariableTargetNode, or a MultiTargetNode of
+   them. Fills `names` and returns the count, or 0 for a shape this does not
+   bind (a computed target, an ivar, too many names). */
+#define CR_FOR_MAX_NAMES 8
+static int cr_for_index_names(CrGen *g, int id, const char **names, int max) {
+  int idx = nt_ref(g->nt, id, "index");
+  if (idx < 0) return 0;
+  if (nt_kind(g->nt, idx) == NK_LocalVariableTargetNode) {
+    const char *nm = nt_str(g->nt, idx, "name");
+    if (!nm) return 0;
+    names[0] = nm;
+    return 1;
+  }
+  if (nt_kind(g->nt, idx) == NK_MultiTargetNode) {
+    int ln = 0;
+    const int *ll = nt_arr(g->nt, idx, "lefts", &ln);
+    if (ln <= 0 || ln > max) return 0;
+    for (int i = 0; i < ln; i++) {
+      if (ll[i] < 0 || nt_kind(g->nt, ll[i]) != NK_LocalVariableTargetNode) return 0;
+      names[i] = nt_str(g->nt, ll[i], "name");
+      if (!names[i]) return 0;
+    }
+    return ln;
+  }
+  return 0;
+}
+
+/* True when `node` sits in `anc`'s subtree, by climbing the parent edges. The
+   question the lowering asks is whether a use is OUTSIDE the loop, and only the
+   parent array answers it: the analyzer's desugars and this emitter append
+   nodes at the end of the table, so a node id alone does not order uses. */
+static int cr_for_within(const int *par, int node, int anc) {
+  for (int cur = node; cur >= 0; cur = par ? par[cur] : -1)
+    if (cur == anc) return 1;
+  return 0;
+}
+
+/* Reads of `name` that come after the loop and outside its body, in the loop's
+   own scope: the only place a `for`-bound variable is observable outside the
+   body, and so the only place Crystal needs it to exist before the block. */
+static int cr_for_read_after(CrGen *g, int for_id, const char *name) {
+  Scope *sc = comp_scope_of(g->c, for_id);
+  if (!sc || !name) return 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (x <= for_id) continue;
+    if (nt_kind(g->nt, x) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, x, "name");
+    if (!rn || !sp_streq(rn, name)) continue;
+    if (cr_for_within(g->parent, x, for_id)) continue;
+    if (comp_scope_of(g->c, x) == sc) return 1;
+  }
+  return 0;
+}
+
+/* Something that declares `name` before the loop: a local write (compound ones
+   included) anywhere earlier in the program -- a block shares Ruby's local, so
+   its scope is not asked. An earlier `for` is NOT one: its assignment lives in
+   the block and Crystal binds that as a block-local, so the enclosing variable
+   is still undeclared and the pre-declaration is still owed (a second one for
+   the same scope is stopped by g->locals, which a pre-declaration joins).
+   Missing a declaration only adds a pre-declaration to a program Crystal
+   already has one in, which it reports as a build error. */
+static int cr_for_bound_before(CrGen *g, int for_id, const char *name) {
+  if (!name) return 0;
+  for (int x = 0; x < for_id; x++) {
+    NodeKind k = nt_kind(g->nt, x);
+    if (k != NK_LocalVariableWriteNode && k != NK_LocalVariableAndWriteNode &&
+        k != NK_LocalVariableOrWriteNode && k != NK_LocalVariableOperatorWriteNode)
+      continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (xn && sp_streq(xn, name)) return 1;
+  }
+  return 0;
+}
+
+/* The collection's first element, when it is known statically: 1 = the node in
+   *out, 2 = a Hash's first pair (emit `[key, value]`), 0 = not provable. A
+   non-empty collection always runs the body, so this value is never seen -- it
+   is only there to give the variable Crystal's type. */
+static int cr_for_first_literal(CrGen *g, int coll, int *out) {
+  switch (nt_kind(g->nt, coll)) {
+    case NK_ArrayNode: {
+      int en = 0;
+      const int *el = nt_arr(g->nt, coll, "elements", &en);
+      if (en <= 0 || el[0] < 0 || nt_kind(g->nt, el[0]) == NK_SplatNode) return 0;
+      *out = el[0];
+      return 1;
+    }
+    case NK_HashNode: {
+      int en = 0;
+      const int *el = nt_arr(g->nt, coll, "elements", &en);
+      if (en <= 0 || el[0] < 0 || nt_kind(g->nt, el[0]) != NK_AssocNode) return 0;
+      int k0 = nt_ref(g->nt, el[0], "key");
+      int v0 = nt_ref(g->nt, el[0], "value");
+      if (k0 < 0 || v0 < 0) return 0;
+      *out = el[0];
+      return 2;
+    }
+    case NK_RangeNode: {
+      int bg = nt_ref(g->nt, coll, "left");
+      int ed = nt_ref(g->nt, coll, "right");
+      if (bg < 0 || nt_kind(g->nt, bg) != NK_IntegerNode) return 0;
+      if (ed >= 0 && nt_kind(g->nt, ed) == NK_IntegerNode && nt_range_excl(g->nt, coll) &&
+          nt_int(g->nt, bg, "value", 0) >= nt_int(g->nt, ed, "value", 0))
+        return 0;
+      *out = bg;
+      return 1;
+    }
+    default:
+      return 0;
+  }
+}
+
+/* The collections the lowering accepts: Crystal's `each` walks these in Ruby's
+   order. Anything else -- a String, ENV, a user object with its own `each`, a
+   value the analyzer leaves polymorphic -- keeps its named refusal. */
+static int cr_for_collection_ok(TyKind ct) {
+  return ty_is_array(ct) || ct == TY_POLY_ARRAY || ty_is_hash(ct) ||
+         ct == TY_RANGE || ct == TY_STR_RANGE;
+}
+
+/* How a multi-target `for a, b in COLL` binds one element:
+   1 = every name takes its index out of the element (the element is a Hash pair
+       or a literal array whose arity covers every name),
+   2 = the element is a scalar, so the FIRST name takes it and the rest are nil
+       -- Ruby's `a, b = 1`, which is what a Range of numbers walks,
+   3 = the element is an indexable the emitter cannot size: the same
+       sp_masgn_at read, but no name is asserted non-nil, because Ruby's value
+       there is nil. A nilable local that then fails to type is a build error;
+       asserting is a wrong answer.
+   0 = the shape is not provable at all. */
+static int cr_for_target_form(CrGen *g, int coll, TyKind ct, int nn) {
+  if (ty_is_hash(ct)) return 1;
+  if (ct == TY_RANGE || ct == TY_STR_RANGE) return 2;
+  if (nt_kind(g->nt, coll) != NK_ArrayNode) return 3;
+  int en = 0;
+  const int *el = nt_arr(g->nt, coll, "elements", &en);
+  if (en <= 0) return 0;
+  int all_arr = 1, all_scalar = 1, min_len = 0;
+  for (int i = 0; i < en; i++) {
+    if (el[i] < 0) return 0;
+    if (nt_kind(g->nt, el[i]) == NK_SplatNode) return 0;
+    int sub = el[i] >= 0 && nt_kind(g->nt, el[i]) == NK_ArrayNode ? el[i] :
+              nt_paren_single(g->nt, el[i]);
+    if (sub >= 0 && nt_kind(g->nt, sub) == NK_ArrayNode) {
+      int cn = 0;
+      const int *cv = nt_arr(g->nt, sub, "elements", &cn);
+      for (int j = 0; j < cn; j++)
+        if (cv[j] >= 0 && nt_kind(g->nt, cv[j]) == NK_SplatNode)
+          return 3;                       /* an arity the emitter cannot count */
+      if (i == 0 || cn < min_len) min_len = cn;
+      all_scalar = 0;
+    } else {
+      all_arr = 0;
+    }
+  }
+  if (all_scalar) return 2;
+  if (all_arr && min_len >= nn) return 1;
+  return 3;
+}
+
+static void cr_emit_for(CrGen *g, int id, Buf *b, int indent) {
+  int coll = nt_ref(g->nt, id, "collection");
+  int body = nt_ref(g->nt, id, "statements");
+  /* A parenthesized collection (`for x in (1..3)`) is the same value: the
+     question the emitter asks about it is about the expression inside. */
+  int inner = nt_paren_single(g->nt, coll);
+  const char *nm[CR_FOR_MAX_NAMES];
+  int nn = coll >= 0 ? cr_for_index_names(g, id, nm, CR_FOR_MAX_NAMES) : 0;
+  /* A MultiTargetNode destructures EVEN ONE name: `for x, in [[1, 2]]` binds
+     x = 1, while `for x in [[1, 2]]` binds the whole element. */
+  int idx = nt_ref(g->nt, id, "index");
+  int multi = idx >= 0 && nt_kind(g->nt, idx) == NK_MultiTargetNode;
+  TyKind ct = inner >= 0 ? comp_ntype(g->c, inner) : TY_UNKNOWN;
+  if (nn <= 0) {
+    cr_mark_unsupported(g, id,
+      "a `for ... in` loop whose loop variable is not one or more plain locals");
+    return;
+  }
+  if (!cr_for_collection_ok(ct)) {
+    cr_mark_unsupported(g, id, ct == TY_UNKNOWN
+      ? "a `for ... in` loop over a polymorphic or unknown collection"
+      : "a `for ... in` loop over a collection the emitter does not iterate");
+    return;
+  }
+  int tform = multi ? cr_for_target_form(g, inner, ct, nn) : 0;
+  if (multi && tform == 0) {
+    cr_mark_unsupported(g, id,
+      "a `for ... in` loop whose several loop variables take an element the "
+      "emitter cannot take apart");
+    return;
+  }
+  char param[64];
+  snprintf(param, sizeof param, "__spf%d", id);
+
+  for (int i = 0; i < nn; i++) {
+    if (!cr_for_read_after(g, id, nm[i]) || cr_for_bound_before(g, id, nm[i]) ||
+        nameset_has(&g->locals, nm[i])) continue;
+    cr_indent(b, indent);
+    buf_printf(b, "%s = ", cr_local(nm[i]));
+    int node = -1, form = !multi ? cr_for_first_literal(g, inner, &node) : 0;
+    if (form == 1) {
+      cr_emit_expr(g, node, b);
+    } else if (form == 2) {
+      buf_puts(b, "[");
+      cr_emit_expr(g, nt_ref(g->nt, node, "key"), b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, nt_ref(g->nt, node, "value"), b);
+      buf_puts(b, "]");
+    } else {
+      buf_puts(b, "nil");
+    }
+    buf_puts(b, "\n");
+    nameset_add(&g->locals, nm[i]);
+  }
+
+  cr_indent(b, indent);
+  cr_emit_expr(g, coll, b);
+  buf_printf(b, ".each() do |%s|\n", param);
+  if (multi) {
+    Scope *bsc = comp_scope_of(g->c, body);
+    if (tform == 2) {
+      /* Ruby's scalar element: `a, b = 1` binds a = 1, b = nil. */
+      cr_indent(b, indent + 1);
+      buf_printf(b, "%s = %s\n", cr_local(nm[0]), param);
+      for (int i = 1; i < nn; i++) {
+        cr_indent(b, indent + 1);
+        buf_printf(b, "%s = nil\n", cr_local(nm[i]));
+      }
+    } else {
+      g->uses_masgn_at = 1;
+      for (int i = 0; i < nn; i++) {
+        int safe = tform == 3 || cr_target_all_nil_safe(g, g->parent, bsc, nm[i]);
+        cr_indent(b, indent + 1);
+        buf_printf(b, "%s = sp_masgn_at(%s, %d)%s\n", cr_local(nm[i]), param, i,
+                   safe ? "" : ".not_nil!");
+      }
+    }
+  } else if (ty_is_hash(ct)) {
+    cr_indent(b, indent + 1);
+    buf_printf(b, "%s = [%s[0], %s[1]]\n", cr_local(nm[0]), param, param);
+  } else {
+    cr_indent(b, indent + 1);
+    buf_printf(b, "%s = %s\n", cr_local(nm[0]), param);
+  }
+  cr_emit_stmts(g, body, b, indent + 1);
+  cr_indent(b, indent);
+  buf_puts(b, "end\n");
+  /* The names are NOT added to g->locals here: the assignment inside the block
+     is Crystal's BLOCK-LOCAL binding, so a later loop or write still has to
+     declare the enclosing variable. Only a pre-declaration does that. */
 }
 
 /* ---- while / until (statement and expression) ----
@@ -51446,6 +51717,9 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       return;
     case NK_UnlessNode:
       cr_emit_unless(g, id, b, indent);
+      return;
+    case NK_ForNode:
+      cr_emit_for(g, id, b, indent);
       return;
     case NK_WhileNode:
       cr_emit_while(g, id, b, indent);

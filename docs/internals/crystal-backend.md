@@ -31825,3 +31825,61 @@ that crash where CRuby answers), and the `rescue NoMethodError` family (96 sole
 -- honest refusals until every builtin raise site carries Ruby's class).
 Counts unchanged: HEAD reads **PASS 2,307 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 83
 / REFUSED 6,733**.
+
+## Phase n134 -- `for ... in` lowers to the enclosing-scope loop
+
+The emitter had no `NK_ForNode` arm at all: every `for` was refused by name,
+and the frontier census's largest coherent *spelling* gap was that family. A
+CRuby probe (`experiments/2026-11-26-for-in-lowering.md`) settles what the
+lowering has to reproduce: `for` is `each` except that the loop variables are
+the enclosing scope's own locals -- they exist (as `nil`) before the loop even
+when it never runs, they hold the last element after it, and an assignment to
+one inside the body is visible outside. An index target keeps Ruby's own
+`each_with_index` semantics, and the multi-target form destructures the element.
+
+`cr_emit_for` claims the STATEMENT position only, gated on a collection the
+emitter already iterates -- an array or hash literal, a Range, or a read whose
+analyzer type is Array/Hash/Range -- so the `each`/`each_with_index` arms'
+existing handling of a literal receiver is reused rather than re-derived. A
+polymorphic or unknown collection keeps a named refusal, as does a value-
+position `for` (Ruby answers the collection there, which is the parked
+self-returning-iterator model).
+
+The target binding takes three shapes. A single name is assigned, and when the
+name is read after the loop and nothing writes it before the loop, it is
+pre-declared with the collection's first literal element (Ruby's pre-loop
+value for an empty collection) or `nil`; a name the emitter has already
+declared as a local is assigned, never re-declared. A `MultiTargetNode` asks
+`cr_for_target_form`, which reuses `cr_target_all_nil_safe` -- the rule that
+tells a gap store from a safe one -- to pick an index target over a Hash or a
+Range, or a first-name-plus-rest-nil binding over scalar elements, and a
+destructure through `sp_masgn_at` when the collection's literal elements have
+the arity, or are unsizable Arrays, or are a Hash pair; a mixed element or a
+splat inside the target stays refused.
+
+Measured over the manifest's own delta -- the authoritative blast radius, not
+the census's nine first-obstacle names, seven of which refuse for other reasons
+and two of which already PASS -- eight programs go REFUSED to emitted:
+`test_for_index_other_writes`, `test_for_multi_index_over_range`,
+`test_for_over_paren_collection`, `test_for_var_two_element_types`,
+`test_attr`, `test_scan_subject_for_target`, `test_bundle_misc_c_35` and
+`test_loop_value_break_classes`. Run through the corpus harness, six are PASS
+and two BUILDFAIL on their next unrelated seam -- an array literal `* String`
+in `bundle_misc_c_35`, and a parked nilable-receiver `map` in
+`loop_value_break_classes` -- an honest REFUSED to PASS plus two REFUSED to
+BUILDFAIL exposures, with no baselined PASS lost and no new DIFF. The
+difference ledger's pinned `for_loop_value` refusal becomes two `expect_agree`
+cases (`for_in_binds_the_enclosing_local`, `for_in_multi_target_and_hash`), so
+the new surface is asserted, not merely un-pinned.
+
+Four bugs the probes caught before landing: an earlier `for` and an in-block
+write both counted as "declaring" the name, so a second loop's post-loop `nil`
+read failed to build (Crystal binds both as block-locals); a one-name
+`MultiTargetNode` (`for x, in [[1, 2]]`) took the single-name path and printed
+the pair instead of its head; the nil-safe assertion was applied to an
+unsizable-Array element, regressing a baselined PASS; and a target element
+written inside the body left the widened element type, which the
+`cr_target_all_nil_safe` list now also accepts.
+
+Counts: **2,313 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 85 / REFUSED 6,725**,
+0 regressions, 0 new DIFF.
