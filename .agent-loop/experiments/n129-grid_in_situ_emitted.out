@@ -1,0 +1,50 @@
+sqrt(-2) !! Math::DomainError: Numerical argument is out of domain - sqrt
+sqrt(-1.5) !! Math::DomainError: Numerical argument is out of domain - sqrt
+sqrt(-0.0) => -0.0
+sqrt(0.0) => 0.0
+sqrt(2) => 1.4142135623730951
+sqrt(-x) !! Math::DomainError: Numerical argument is out of domain - sqrt
+sqrt(n) !! Math::DomainError: Numerical argument is out of domain - sqrt
+log(0) => -Infinity
+log(-1) !! Math::DomainError: Numerical argument is out of domain - log
+log(2) => 0.6931471805599453
+log2(0.0) => -Infinity
+log2(-1) !! Math::DomainError: Numerical argument is out of domain - log2
+log10(0.0) => -Infinity
+log10(-2.5) !! Math::DomainError: Numerical argument is out of domain - log10
+log1p(-1) => -Infinity
+log1p(-2) !! Math::DomainError: Numerical argument is out of domain - log1p
+log1p(0) => 0.0
+acosh(1) => 0.0
+acosh(0.99999) !! Math::DomainError: Numerical argument is out of domain - acosh
+acosh(2) => 1.3169578969248166
+asin(1) => 1.5707963267948966
+asin(2) !! Math::DomainError: Numerical argument is out of domain - asin
+asin(-1.0000001) !! Math::DomainError: Numerical argument is out of domain - asin
+acos(1.0) => 0.0
+acos(2.0) !! Math::DomainError: Numerical argument is out of domain - acos
+acos(-1.0) => 3.141592653589793
+atanh(1) => Infinity
+atanh(0.5) => 0.5493061443340548
+atanh(-2.0) !! Math::DomainError: Numerical argument is out of domain - atanh
+gamma(0) => Infinity
+gamma(1) => 1.0
+gamma(-1) !! Math::DomainError: Numerical argument is out of domain - gamma
+gamma(-0.5) => -3.5449077018110318
+gamma(-2.5) => -0.9453087204829419
+lgamma(-1) => [Infinity, 1]
+lgamma(-0.0) => [Infinity, -1]
+lgamma(3) => [0.6931471805599453, 1]
+exp(1) => 2.718281828459045
+cbrt(-8) => -2.0
+sin(0) => 0.0
+atan2(1,2) => 0.4636476090008061
+sqrt(s) !! TypeError: can't convert String into Float
+log(s) !! TypeError: can't convert nil into Float
+sqrt(f) => Infinity
+local Math.sqrt(x) !! Math::DomainError: Numerical argument is out of domain - sqrt
+local sqrt(x) !! Math::DomainError: Numerical argument is out of domain - sqrt
+bare sqrt(-4) !! Math::DomainError: Numerical argument is out of domain - sqrt
+bare asin(2) !! Math::DomainError: Numerical argument is out of domain - asin
+bare log(0) => -Infinity
+bare gamma(-1) !! Math::DomainError: Numerical argument is out of domain - gamma

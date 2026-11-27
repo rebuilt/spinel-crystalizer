@@ -1,0 +1,270 @@
+acosh(-2) !! Math::DomainError: Numerical argument is out of domain - acosh
+acosh(-1.5) !! Math::DomainError: Numerical argument is out of domain - acosh
+acosh(-1) !! Math::DomainError: Numerical argument is out of domain - acosh
+acosh(-0.5) !! Math::DomainError: Numerical argument is out of domain - acosh
+acosh(-0.0) !! Math::DomainError: Numerical argument is out of domain - acosh
+acosh(0.0) !! Math::DomainError: Numerical argument is out of domain - acosh
+acosh(0) !! Math::DomainError: Numerical argument is out of domain - acosh
+acosh(0.5) !! Math::DomainError: Numerical argument is out of domain - acosh
+acosh(1) => 0.0
+acosh(1.5) => 0.9624236501192069
+acosh(2) => 1.3169578969248166
+acosh(-1.0000000001) !! Math::DomainError: Numerical argument is out of domain - acosh
+acosh(1.0000000001) => 1.4142136208675862e-05
+acosh(-Float::INFINITY) !! Math::DomainError: Numerical argument is out of domain - acosh
+acosh(Float::INFINITY) => Infinity
+acosh(Float::NAN) => NaN
+acosh(10**40) => 92.79655090032178
+acosh(-10**40) !! Math::DomainError: Numerical argument is out of domain - acosh
+asinh(-2) => -1.4436354751788103
+asinh(-1.5) => -1.1947632172871094
+asinh(-1) => -0.881373587019543
+asinh(-0.5) => -0.48121182505960347
+asinh(-0.0) => -0.0
+asinh(0.0) => 0.0
+asinh(0) => 0.0
+asinh(0.5) => 0.48121182505960347
+asinh(1) => 0.881373587019543
+asinh(1.5) => 1.1947632172871094
+asinh(2) => 1.4436354751788103
+asinh(-1.0000000001) => -0.8813735870902538
+asinh(1.0000000001) => 0.8813735870902538
+asinh(-Float::INFINITY) => -Infinity
+asinh(Float::INFINITY) => Infinity
+asinh(Float::NAN) => NaN
+asinh(10**40) => 92.79655090032178
+asinh(-10**40) => -92.79655090032178
+atanh(-2) !! Math::DomainError: Numerical argument is out of domain - atanh
+atanh(-1.5) !! Math::DomainError: Numerical argument is out of domain - atanh
+atanh(-1) => -Infinity
+atanh(-0.5) => -0.5493061443340548
+atanh(-0.0) => -0.0
+atanh(0.0) => 0.0
+atanh(0) => 0.0
+atanh(0.5) => 0.5493061443340548
+atanh(1) => Infinity
+atanh(1.5) !! Math::DomainError: Numerical argument is out of domain - atanh
+atanh(2) !! Math::DomainError: Numerical argument is out of domain - atanh
+atanh(-1.0000000001) !! Math::DomainError: Numerical argument is out of domain - atanh
+atanh(1.0000000001) !! Math::DomainError: Numerical argument is out of domain - atanh
+atanh(-Float::INFINITY) !! Math::DomainError: Numerical argument is out of domain - atanh
+atanh(Float::INFINITY) !! Math::DomainError: Numerical argument is out of domain - atanh
+atanh(Float::NAN) => NaN
+atanh(10**40) !! Math::DomainError: Numerical argument is out of domain - atanh
+atanh(-10**40) !! Math::DomainError: Numerical argument is out of domain - atanh
+tanh(-2) => -0.9640275800758169
+tanh(-1.5) => -0.9051482536448664
+tanh(-1) => -0.7615941559557649
+tanh(-0.5) => -0.46211715726000974
+tanh(-0.0) => -0.0
+tanh(0.0) => 0.0
+tanh(0) => 0.0
+tanh(0.5) => 0.46211715726000974
+tanh(1) => 0.7615941559557649
+tanh(1.5) => 0.9051482536448664
+tanh(2) => 0.9640275800758169
+tanh(-1.0000000001) => -0.7615941559977624
+tanh(1.0000000001) => 0.7615941559977624
+tanh(-Float::INFINITY) => -1.0
+tanh(Float::INFINITY) => 1.0
+tanh(Float::NAN) => NaN
+tanh(10**40) => 1.0
+tanh(-10**40) => -1.0
+sin(-2) => -0.9092974268256817
+sin(-1.5) => -0.9974949866040544
+sin(-1) => -0.8414709848078965
+sin(-0.5) => -0.479425538604203
+sin(-0.0) => -0.0
+sin(0.0) => 0.0
+sin(0) => 0.0
+sin(0.5) => 0.479425538604203
+sin(1) => 0.8414709848078965
+sin(1.5) => 0.9974949866040544
+sin(2) => 0.9092974268256817
+sin(-1.0000000001) => -0.8414709848619267
+sin(1.0000000001) => 0.8414709848619267
+sin(-Float::INFINITY) => NaN
+sin(Float::INFINITY) => NaN
+sin(Float::NAN) => NaN
+sin(10**40) => 0.6467845884268344
+sin(-10**40) => -0.6467845884268344
+cos(-2) => -0.4161468365471424
+cos(-1.5) => 0.0707372016677029
+cos(-1) => 0.5403023058681398
+cos(-0.5) => 0.8775825618903728
+cos(-0.0) => 1.0
+cos(0.0) => 1.0
+cos(0) => 1.0
+cos(0.5) => 0.8775825618903728
+cos(1) => 0.5403023058681398
+cos(1.5) => 0.0707372016677029
+cos(2) => -0.4161468365471424
+cos(-1.0000000001) => 0.5403023057839926
+cos(1.0000000001) => 0.5403023057839926
+cos(-Float::INFINITY) => NaN
+cos(Float::INFINITY) => NaN
+cos(Float::NAN) => NaN
+cos(10**40) => -0.7626727320243791
+cos(-10**40) => -0.7626727320243791
+atan(-2) => -1.1071487177940904
+atan(-1.5) => -0.982793723247329
+atan(-1) => -0.7853981633974483
+atan(-0.5) => -0.4636476090008061
+atan(-0.0) => -0.0
+atan(0.0) => 0.0
+atan(0) => 0.0
+atan(0.5) => 0.4636476090008061
+atan(1) => 0.7853981633974483
+atan(1.5) => 0.982793723247329
+atan(2) => 1.1071487177940904
+atan(-1.0000000001) => -0.7853981634474483
+atan(1.0000000001) => 0.7853981634474483
+atan(-Float::INFINITY) => -1.5707963267948966
+atan(Float::INFINITY) => 1.5707963267948966
+atan(Float::NAN) => NaN
+atan(10**40) => 1.5707963267948966
+atan(-10**40) => -1.5707963267948966
+exp(-2) => 0.1353352832366127
+exp(-1.5) => 0.22313016014842982
+exp(-1) => 0.36787944117144233
+exp(-0.5) => 0.6065306597126334
+exp(-0.0) => 1.0
+exp(0.0) => 1.0
+exp(0) => 1.0
+exp(0.5) => 1.6487212707001282
+exp(1) => 2.718281828459045
+exp(1.5) => 4.4816890703380645
+exp(2) => 7.38905609893065
+exp(-1.0000000001) => 0.3678794411346544
+exp(1.0000000001) => 2.7182818287308734
+exp(-Float::INFINITY) => 0.0
+exp(Float::INFINITY) => Infinity
+exp(Float::NAN) => NaN
+exp(10**40) => Infinity
+exp(-10**40) => 0.0
+cbrt(-2) => -1.2599210498948732
+cbrt(-1.5) => -1.1447142425533319
+cbrt(-1) => -1.0
+cbrt(-0.5) => -0.7937005259840997
+cbrt(-0.0) => -0.0
+cbrt(0.0) => 0.0
+cbrt(0) => 0.0
+cbrt(0.5) => 0.7937005259840997
+cbrt(1) => 1.0
+cbrt(1.5) => 1.1447142425533319
+cbrt(2) => 1.2599210498948732
+cbrt(-1.0000000001) => -1.0000000000333333
+cbrt(1.0000000001) => 1.0000000000333333
+cbrt(-Float::INFINITY) => -Infinity
+cbrt(Float::INFINITY) => Infinity
+cbrt(Float::NAN) => NaN
+cbrt(10**40) => 21544346900318.84
+cbrt(-10**40) => -21544346900318.84
+erf(-2) => -0.9953222650189527
+erf(-1.5) => -0.9661051464753108
+erf(-1) => -0.8427007929497149
+erf(-0.5) => -0.5204998778130465
+erf(-0.0) => -0.0
+erf(0.0) => 0.0
+erf(0) => 0.0
+erf(0.5) => 0.5204998778130465
+erf(1) => 0.8427007929497149
+erf(1.5) => 0.9661051464753108
+erf(2) => 0.9953222650189527
+erf(-1.0000000001) => -0.8427007929912256
+erf(1.0000000001) => 0.8427007929912256
+erf(-Float::INFINITY) => -1.0
+erf(Float::INFINITY) => 1.0
+erf(Float::NAN) => NaN
+erf(10**40) => 1.0
+erf(-10**40) => -1.0
+erfc(-2) => 1.9953222650189528
+erfc(-1.5) => 1.9661051464753108
+erfc(-1) => 1.842700792949715
+erfc(-0.5) => 1.5204998778130465
+erfc(-0.0) => 1.0
+erfc(0.0) => 1.0
+erfc(0) => 1.0
+erfc(0.5) => 0.4795001221869535
+erfc(1) => 0.15729920705028513
+erfc(1.5) => 0.033894853524689274
+erfc(2) => 0.004677734981047265
+erfc(-1.0000000001) => 1.8427007929912256
+erfc(1.0000000001) => 0.15729920700877437
+erfc(-Float::INFINITY) => 2.0
+erfc(Float::INFINITY) => 0.0
+erfc(Float::NAN) => NaN
+erfc(10**40) => 0.0
+erfc(-10**40) => 2.0
+frexp(-2) => [-0.5, 2]
+frexp(-1.5) => [-0.75, 1]
+frexp(-1) => [-0.5, 1]
+frexp(-0.5) => [-0.5, 0]
+frexp(-0.0) => [-0.0, 0]
+frexp(0.0) => [0.0, 0]
+frexp(0) => [0.0, 0]
+frexp(0.5) => [0.5, 0]
+frexp(1) => [0.5, 1]
+frexp(1.5) => [0.75, 1]
+frexp(2) => [0.5, 2]
+frexp(-1.0000000001) => [-0.50000000005, 1]
+frexp(1.0000000001) => [0.50000000005, 1]
+frexp(-Float::INFINITY) => [-Infinity, 0]
+frexp(Float::INFINITY) => [Infinity, 0]
+frexp(Float::NAN) => [NaN, 0]
+frexp(10**40) => [0.9183549615799121, 133]
+frexp(-10**40) => [-0.9183549615799121, 133]
+lgamma(-2) => [Infinity, 1]
+lgamma(-1.5) => [0.8600470153764809, 1]
+lgamma(-1) => [Infinity, 1]
+lgamma(-0.5) => [1.2655121234846454, -1]
+lgamma(-0.0) => [Infinity, -1]
+lgamma(0.0) => [Infinity, 1]
+lgamma(0) => [Infinity, 1]
+lgamma(0.5) => [0.5723649429247001, 1]
+lgamma(1) => [0.0, 1]
+lgamma(1.5) => [-0.12078223763524522, 1]
+lgamma(2) => [0.0, 1]
+lgamma(-1.0000000001) => [23.02585084715781, 1]
+lgamma(1.0000000001) => [-5.772157125783244e-11, 1]
+lgamma(-Float::INFINITY) !! Math::DomainError: Numerical argument is out of domain - lgamma
+lgamma(Float::INFINITY) => [Infinity, 1]
+lgamma(Float::NAN) => [NaN, 1]
+lgamma(10**40) => [9.110340371976183e+41, 1]
+lgamma(-10**40) => [Infinity, 1]
+log1p(-2) !! Math::DomainError: Numerical argument is out of domain - log1p
+log1p(-1.5) !! Math::DomainError: Numerical argument is out of domain - log1p
+log1p(-1) => -Infinity
+log1p(-0.5) => -0.6931471805599453
+log1p(-0.0) => -0.0
+log1p(0.0) => 0.0
+log1p(0) => 0.0
+log1p(0.5) => 0.4054651081081644
+log1p(1) => 0.6931471805599453
+log1p(1.5) => 0.9162907318741551
+log1p(2) => 1.0986122886681096
+log1p(-1.0000000001) !! Math::DomainError: Numerical argument is out of domain - log1p
+log1p(1.0000000001) => 0.6931471806099453
+log1p(-Float::INFINITY) !! Math::DomainError: Numerical argument is out of domain - log1p
+log1p(Float::INFINITY) => Infinity
+log1p(Float::NAN) => NaN
+log1p(10**40) => 92.10340371976183
+log1p(-10**40) !! Math::DomainError: Numerical argument is out of domain - log1p
+log10(-2) !! Math::DomainError: Numerical argument is out of domain - log10
+log10(-1.5) !! Math::DomainError: Numerical argument is out of domain - log10
+log10(-1) !! Math::DomainError: Numerical argument is out of domain - log10
+log10(-0.5) !! Math::DomainError: Numerical argument is out of domain - log10
+log10(-0.0) => -Infinity
+log10(0.0) => -Infinity
+log10(0) => -Infinity
+log10(0.5) => -0.3010299956639812
+log10(1) => 0.0
+log10(1.5) => 0.17609125905568124
+log10(2) => 0.3010299956639812
+log10(-1.0000000001) !! Math::DomainError: Numerical argument is out of domain - log10
+log10(1.0000000001) => 4.342945178152237e-11
+log10(-Float::INFINITY) !! Math::DomainError: Numerical argument is out of domain - log10
+log10(Float::INFINITY) => Infinity
+log10(Float::NAN) => NaN
+log10(10**40) => 40.0
+log10(-10**40) !! Math::DomainError: Numerical argument is out of domain - log10

@@ -31598,3 +31598,49 @@ inventory 34 rows, ledger agree=135 refuse=17 diverge=0. HEAD reads **2,304
 PASS expected / DIFF 34 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,736**; the
 claim line stays measured at `20261126-074627` until the next run confirms it.
 n128: `Float#ceil`/`#floor`/`#truncate` with an `ndigits` argument now model **Ruby's decimal** value. The three-argument forms went through `sp_flt_ceil`/`sp_flt_floor`/`sp_flt_truncate`, which scaled by a Float power of ten, truncated with Crystal's **Int32** `to_i` and divided back: measured against CRuby 4.0.9 over the 1,458 non-round rows of a 1,944-row exact-bit grid, **570 answers were wrong** -- 396 `OverflowError: Int32 overflow` crashes (`(1e30).ceil(2)`, every large-magnitude receiver) and 174 value divergences (`(1.0000000001).ceil(9)` answered `1.000000011`, `(1e16).floor(2)` `9999999999999998.0`). The digit forms now emit through one gated `sp_flt_digit(x, mode, nd)` that reproduces Ruby's decimal route the way the n126 `Float#to_s` shim models its shortest form: the shortest-round-trip digits placed on the decimal grid (Int64 scaled arithmetic, no Int32), then per mode an away-from-zero step when the cut leaves a remainder -- ceil up for a positive value, down for a negative one, floor the mirror, truncate nothing; round ties away from zero. A small-magnitude `|nd|` result folds through `to_i64.to_f64` so the integer decimal is exact; a huge one stays the binary double Ruby's own reconstruction answers. The zero-argument `ceil`/`floor` answers **Int64** (Ruby's Integer, exact at `2**62`). The retired scaling helpers stay in the unconditional prelude byte-identical as dead code, so the emission manifest moves for exactly the **9 programs** that emit a digit form (the round family); all 9 re-ran and **stay PASS**. The gain is **zero PASS** -- the corpus never asked a digit form a wrong question -- so this closes a **latent divergence** (the precedent is iterations 558/561/599/630/680). Measured residuals, recorded with the experiment note: above the shortest-decimal granularity Ruby cuts the **exact binary** expansion (`0.1.ceil(15)` is `0.100000000000001`) -- 28 of 4,180 rows of the in-situ grid, needing a Dragon4/BigDecimal expansion -- and an `|nd|` result past 2**63 raises `OverflowError` where Ruby answers a Bignum (the parked Int64-promote family). `crystal_agent_gate.sh` is green with the new `float_decimal_ceil_floor` ledger case (agree=135, diverge=0); HEAD reads **2,304 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,736**, unchanged.
+
+### Phase n129 (iteration 103, 2026-11-26): `Math.<fn>` checks its DOMAIN (0 PASS, 0 regressions)
+
+CRuby checks a Math function's DOMAIN and raises `Math::DomainError`; Crystal's
+libm bindings answer `NaN` and let the program print it. Every out-of-domain
+call was therefore a silent wrong answer class, invisible to the corpus because
+no emitted program fed a Math function a value outside its domain. A 50-row
+in-situ probe (the real emitter, each call in `begin/rescue` so one raise does
+not hide the rest) reported **20 wrong rows at HEAD**.
+
+`cr_math_domain_fn` names the predicate Ruby checks -- `sqrt`/`log`/`log2`/
+`log10` below zero, `log1p` below -1, `acosh` below 1, `asin`/`acos`/`atanh`
+outside `[-1, 1]`, `gamma` at a negative integer or -Infinity, `lgamma` at
+negative infinity -- and the three Math call paths (the `include Math` bare-name
+path, `Math.<fn>` with a literal / Integer / Float / POLY argument, and the
+`Math.lgamma` pair form, which had no gate at all) now wrap the argument in the
+gated `sp_math_dom(x, "<fn>", bad)`, which raises
+`SpNamedError.new("Math::DomainError", "Numerical argument is out of domain - <fn>")`
+-- the existing shim that renders Ruby's class and message for `e.class` and
+`e.message`. `cr_math_method_redefined` keeps the old spelling when the program
+redefines the name on a type named `Math`. Measured on the same grid: **2 wrong
+rows remain**, both outside this rung -- `Math.sqrt(-0.0)` answers `-0.0` where
+CRuby answers `0.0` (Crystal's libm keeps the sign of negative zero; the guard
+is `x < 0`, so `-0.0` never reaches it), and a bare `sqrt(x)` written *before*
+the program's `include Math` line, where CRuby says `NoMethodError: undefined
+method 'sqrt' for main` because `Math` is not in `Object`'s ancestors yet while
+the emitted program hoists the include and raises `Math::DomainError` (the
+`analysis-hoisting` family; HEAD answered `NaN` on that row). The non-raising
+edges are the point of the ledger row added with
+this change: `log(0)` is `-Infinity`, `log1p(-1)` `-Infinity`, `atanh(1)`
+`Infinity`, `gamma(0)` `Infinity` and `lgamma(-1)` Ruby's `[Infinity, 1]`.
+
+The manifest delta is **exactly 7 programs**, all baselined PASS, and all 28
+corpus programs whose name mentions Math or sqrt were re-run through the corpus
+harness: **zero status transitions** (9 PASS held, 18 REFUSED, 1 BUILDFAIL
+unchanged). The gain is **zero PASS** -- the corpus programs that print a
+DomainError are refused before this rung, their blocker being the rescue of a
+Ruby-only class -- so this closes a latent divergence (the precedent is
+iterations 558/561/599/630/680).
+
+Gate repair landed with it: iteration 102's `float_decimal_ceil_floor` ledger
+case had been inserted **inside the `expect_agree` function body** in
+`scripts/crystal_difference_test.sh`, so the function called itself and the
+whole difference ledger died with a stack-overflow SIGSEGV (the leg printed
+nothing; `rc=139`). Both that case and the new `math_domain_errors` one now sit
+in the `---- AGREE ----` list where the other cases live.

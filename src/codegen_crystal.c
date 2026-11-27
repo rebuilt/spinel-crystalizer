@@ -1147,6 +1147,8 @@ typedef struct {
                            root, which Crystal's Int has no equivalent of. */
   int uses_math_f;      /* a Math.<fn> call with a non-numeric argument was
                            emitted; the Float coercion helper is appended. */
+  int uses_math_dom;    /* a Math.<fn> call whose domain Ruby checks was emitted;
+                           the Math::DomainError guard helper is appended. */
   int uses_int_conv;    /* Kernel#Integer was emitted; the strict, Ruby-message
                            conversion helpers are appended only then. */
   int uses_float_conv;  /* Kernel#Float was emitted; likewise. */
@@ -34402,6 +34404,66 @@ static int cr_emit_class_value_new(CrGen *g, const CrCall *c, Buf *b) {
   return 1;
 }
 
+/* Ruby's Math.<fn> raises Math::DomainError where Crystal's libm binding answers
+   NaN. The predicate is CRuby 4.0.9's own, measured over 17 functions and 20
+   argument values (experiments/2026-11-26-math-domain-error.md): the root and
+   log family below zero, log1p below -1, acosh below 1, the arc family and
+   atanh outside [-1, 1], gamma at a negative integer, lgamma only at
+   -Infinity. `log(0)` answers -Infinity and `gamma(0)` Infinity: they do NOT
+   raise, so the table has no zero arm. */
+static int cr_math_domain_fn(const char *name) {
+  static const char *const fns[] = { "sqrt", "log", "log2", "log10", "log1p",
+      "acosh", "asin", "acos", "atanh", "gamma", "lgamma", NULL };
+  if (!name) return 0;
+  for (int i = 0; fns[i]; i++)
+    if (sp_streq(name, fns[i])) return 1;
+  return 0;
+}
+
+/* Does the program define `name` on a type whose Ruby name is `Math` — a
+   `def Math.sqrt(value)` or a body of a reopened `module Math`? Then the
+   program's own method answers the call and the domain check stands down. */
+static int cr_math_method_redefined(CrGen *g, const char *name) {
+  if (!name) return 0;
+  for (int s = 0; s < g->c->nscopes; s++) {
+    if (!g->c->scopes[s].name || !sp_streq(g->c->scopes[s].name, name)) continue;
+    for (int p = g->c->scopes[s].class_id, guard = 0;
+         p >= 0 && p < g->c->nclasses && guard < 64;
+         p = g->c->classes[p].parent, guard++)
+      if (g->c->classes[p].name && sp_streq(g->c->classes[p].name, "Math"))
+        return 1;
+  }
+  return 0;
+}
+
+/* `Math.<fn>(<arg>)` with Ruby's domain check on the argument's DOUBLE value.
+   `coerce` hands a non-numeric argument through sp_math_f, whose TypeError Ruby
+   raises first; an integer argument is read as Ruby reads it, and a Float is
+   already the double the check wants. */
+static void cr_emit_math_dom_call(CrGen *g, Buf *b, const char *name,
+                                  int argn, int coerce) {
+  g->uses_math_dom = 1;
+  g->uses_named_error = 1;
+  if (coerce) {
+    /* A non-numeric argument goes through sp_math_f, which raises the TypeError
+       Ruby raises before any domain question is asked. */
+    g->uses_math_f = 1;
+    buf_printf(b, "Math.%s(sp_math_dom(sp_math_f(", name);
+    cr_emit_expr(g, argn, b);
+    buf_printf(b, "), \"%s\"))", name);
+    return;
+  }
+  buf_printf(b, "Math.%s(sp_math_dom(", name);
+  if (comp_ntype(g->c, argn) == TY_FLOAT) {
+    cr_emit_expr(g, argn, b);
+  } else {
+    buf_puts(b, "(");
+    cr_emit_expr(g, argn, b);
+    buf_puts(b, ").to_f");
+  }
+  buf_printf(b, ", \"%s\"))", name);
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
@@ -41530,6 +41592,13 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       "tan", "tanh", NULL };
     for (int i = 0; math_fns[i]; i++)
       if (sp_streq(name, math_fns[i])) {
+        TyKind bt = argc == 1 ? comp_ntype(g->c, argv[0]) : TY_UNKNOWN;
+        if (argc == 1 && cr_math_domain_fn(name) &&
+            !cr_math_method_redefined(g, name)) {
+          cr_emit_math_dom_call(g, b, name, argv[0],
+              bt != TY_INT && bt != TY_BIGINT && bt != TY_FLOAT);
+          return 1;
+        }
         buf_printf(b, "Math.%s(", name);
         for (int a = 0; a < argc; a++) {
           if (a) buf_puts(b, ", ");
@@ -41548,11 +41617,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "lgamma") &&
       nt_kind(g->nt, recv) == NK_ConstantReadNode &&
       sp_streq(nt_str(g->nt, recv, "name"), "Math")) {
+    int lg_dom = !cr_math_method_redefined(g, "lgamma");
     g->uses_math_f = 1;
+    if (lg_dom) { g->uses_math_dom = 1; g->uses_named_error = 1; }
     buf_puts(b, "(begin\n");
-    buf_puts(b, "__sp_lg = sp_math_f(");
+    buf_puts(b, "__sp_lg = ");
+    if (lg_dom) buf_puts(b, "sp_math_dom(");
+    buf_puts(b, "sp_math_f(");
     cr_emit_expr(g, argv[0], b);
-    buf_puts(b, ")\n");
+    buf_puts(b, ")");
+    if (lg_dom) buf_puts(b, ", \"lgamma\")");
+    buf_puts(b, "\n");
     buf_puts(b, "[Math.lgamma(__sp_lg), sp_lgamma_sign(__sp_lg)]\n");
     buf_puts(b, "end)");
     return 1;
@@ -41564,7 +41639,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       nt_kind(g->nt, recv) == NK_ConstantReadNode &&
       sp_streq(nt_str(g->nt, recv, "name"), "Math")) {
     TyKind mt = comp_ntype(g->c, argv[0]);
-    if (mt != TY_INT && mt != TY_BIGINT && mt != TY_FLOAT) {
+    int mt_numeric = (mt == TY_INT || mt == TY_BIGINT || mt == TY_FLOAT);
+    /* Ruby checks the argument's DOMAIN and raises Math::DomainError where
+       Crystal's libm binding answers NaN (the table and its measurements:
+       cr_math_domain_fn). One argument, and no program method of the name on a
+       type named Math, which would answer the call itself. */
+    if (argc == 1 && cr_math_domain_fn(name) &&
+        !cr_math_method_redefined(g, name)) {
+      cr_emit_math_dom_call(g, b, name, argv[0], !mt_numeric);
+      return 1;
+    }
+    if (!mt_numeric) {
       g->uses_math_f = 1;
       buf_printf(b, "Math.%s(sp_math_f(", name);
       cr_emit_expr(g, argv[0], b);
@@ -65155,6 +65240,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when Float then x\n"
     "  else raise TypeError.new(\"can't convert #{sp_math_name(x)} into Float\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* Math.<fn>'s DOMAIN (see cr_math_domain_fn): CRuby raises where libm's
+     answer is NaN for a DEFINED input, and the answer's own class tells the two
+     apart only by accident. Measured against CRuby 4.0.9 over 17 functions and
+     20 argument values: `log(0)`/`log2(0.0)`/`log10(0.0)`/`log1p(-1)` answer
+     -Infinity and `atanh(1)`/`gamma(0)` answer Infinity -- none of those raise,
+     so only the strict bounds below appear. A NaN argument fails every
+     comparison and answers NaN in both languages. */
+  if (g.uses_math_dom) buf_puts(&b,
+    "def sp_math_dom(x : Float64, name : String) : Float64\n"
+    "  bad = false\n"
+    "  case name\n"
+    "  when \"sqrt\", \"log\", \"log2\", \"log10\" then bad = x < 0\n"
+    "  when \"log1p\" then bad = x < -1\n"
+    "  when \"acosh\" then bad = x < 1\n"
+    "  when \"asin\", \"acos\", \"atanh\" then bad = x < -1 || x > 1\n"
+    "  when \"gamma\" then bad = x < 0 && (!x.finite? || x == x.floor)\n"
+    "  when \"lgamma\" then bad = x <= -1.0 / 0.0\n"
+    "  end\n"
+    "  raise SpNamedError.new(\"Math::DomainError\",\n"
+    "    \"Numerical argument is out of domain - #{name}\") if bad\n"
+    "  x\n"
     "end\n\n");
 
   /* Integer.sqrt (see cr_emit_call_special): Ruby's EXACT integer square root.

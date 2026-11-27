@@ -73,24 +73,7 @@ emit_cr() {
 # byte-compare; optional |-separated substrings must appear in the emitted .cr.
 expect_agree() {
   local label="$1" src="$2" needles="${3:-}"
-  # Ruby's Float#ceil/#floor/#truncate(ndigits) cut the SHORTEST DECIMAL at the
-# digit position: 2.678.ceil(2) is 2.68 (the product 267.80000000000001 rounds
-# away from zero) where a scaled Float#ceil answers 2.67, and the answer keeps
-# Ruby's class -- Integer for ndigits <= 0, Float above it.  Crystal has no
-# such method at all.
-expect_agree "float_decimal_ceil_floor" 'p 2.678.ceil(2)
-p(-2.678).floor(2)
-p 2.678.truncate(2)
-p 2.00099.ceil(4)
-p(-2.678).truncate(2)
-p 1234.5.truncate(-2)
-p 1234.5.ceil(-2)
-p 1234.5.floor(-2)
-p 4.9.ceil(0)
-p(-0.0).ceil(1)
-p 2.678.ceil(20)' 'sp_flt_digit'
-
-if [ "$COLLECT" = 1 ]; then
+  if [ "$COLLECT" = 1 ]; then
     new_case agree "$label"
     printf '%s\n' "$src" > "$CASE_PATH/src.rb"
     [ -n "$needles" ] && printf '%s\n' "$needles" > "$CASE_PATH/needles"
@@ -287,6 +270,42 @@ if [ -n "$WORKER_CASE" ]; then
 fi
 
 # ---- AGREE: the backend translates these; output matches CRuby --------------
+
+# Ruby's Float#ceil/#floor/#truncate(ndigits) cut the SHORTEST DECIMAL at the
+# digit position: 2.678.ceil(2) is 2.68 (the product 267.80000000000001 rounds
+# away from zero) where a scaled Float#ceil answers 2.67, and the answer keeps
+# Ruby's class -- Integer for ndigits <= 0, Float above it.  Crystal has no
+# such method at all.
+expect_agree "float_decimal_ceil_floor" 'p 2.678.ceil(2)
+p(-2.678).floor(2)
+p 2.678.truncate(2)
+p 2.00099.ceil(4)
+p(-2.678).truncate(2)
+p 1234.5.truncate(-2)
+p 1234.5.ceil(-2)
+p 1234.5.floor(-2)
+p 4.9.ceil(0)
+p(-0.0).ceil(1)
+p 2.678.ceil(20)' 'sp_flt_digit'
+
+# Ruby's `Math.<fn>` checks the argument's DOMAIN and raises Math::DomainError
+# where Crystal's libm binding answers NaN: sqrt/log/log2/log10 below zero,
+# log1p below -1, acosh below 1, asin/acos/atanh outside [-1, 1], gamma at a
+# negative integer, lgamma only at -Infinity.  The non-raising edges are the
+# point of the row: log(0) is -Infinity, log1p(-1) is -Infinity, atanh(1) is
+# Infinity, gamma(0) is Infinity and lgamma(-1) is Ruby's [Infinity, 1].
+expect_agree "math_domain_errors" 'begin; Math.sqrt(-2); rescue => e; p e.class; puts e.message; end
+begin; Math.log(-1); rescue => e; puts e.message; end
+begin; Math.asin(2); rescue => e; puts e.message; end
+begin; Math.acosh(0.5); rescue => e; puts e.message; end
+begin; Math.gamma(-1); rescue => e; puts e.message; end
+begin; Math.log1p(-2); rescue => e; puts e.message; end
+p Math.log(0)
+p Math.log1p(-1)
+p Math.atanh(1)
+p Math.gamma(0)
+p Math.lgamma(-1)
+p Math.sqrt(2)' 'sp_math_dom'
 
 # The boxed poly-value runtime (SpValue, sp_box, the scalar operators) is
 # emitted into every program so a widened slot has a real Crystal type. Nothing
