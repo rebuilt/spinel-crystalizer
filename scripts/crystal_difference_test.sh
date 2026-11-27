@@ -458,6 +458,31 @@ end'
 # boxing at all -- Crystal carries `@x += v` natively. This node used to be refused
 # outright unless the whole-slot poly switch was on, which refused a plain
 # `@count += n` on an Int64 ivar for no reason.
+expect_agree "attr_op_write_answers_operand" 'class Reg
+  attr_reader :value
+  def initialize = @value = 1
+  def value=(v)
+    @value = v & 0x7f
+  end
+end
+
+class Hold
+  attr_reader :reg
+  def initialize = @reg = Reg.new
+end
+
+local = Reg.new
+h = Hold.new
+regs = [Reg.new, Reg.new]
+p(local.value += 200)
+p(h.reg.value += 300)
+p(regs[0].value += 400)
+p regs[0].value
+p(local.value |= 1)
+p(h.reg.value += 8)
+p h.reg.value
+'
+
 expect_agree "ivar_op_write_scalar" 'class Counter
   def initialize
     @count = 1

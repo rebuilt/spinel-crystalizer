@@ -31680,3 +31680,50 @@ into a `__cow_*` temp first), so that is one small separate rung. Its inventory
 row (`setter-value`, structural) is OWED at the next adoption, because the row
 only verifies once a run reports the program as DIFF; `crystal_diff_inventory`
 is clean at 34 rows meanwhile. Counts move +1 PASS, +1 DIFF, 0 regressions.
+
+### Phase n131 (iteration 105, 2026-11-26): a compound `attr` assignment answers its operand (+1 PASS, 0 regressions)
+
+The rung n130 named. `x = (regs[1].value += 200)` answered the WRITER'S value
+(73, the result of `201 & 0x7f`) where CRuby answers the compound assignment's
+own operand (201): Ruby's `op=` node evaluates the binary expression and
+ANSWERS it, and the setter write is a side effect that returns nothing. The
+emitter already models exactly that with two setter-value wrappers -- a
+`(recv).tap { |t| recv.a = (__v); __v }` form for a call receiver and an
+`(value).tap { |t| recv.a = (t) }` form for any other value -- but both are
+gated on `call_is_setter_assign` **and** a pure-read receiver, and the
+`attr op=` desugar answers `(__cow_1 = recv; recv.a = __cow_1.a + v)`: a
+`NK_ParenthesesNode` whose last statement is the writer call on a temp, not a
+read. The analyzer does not have this problem -- it types the call by its
+ARGUMENT (`analyze_infer.c`, "the assigned value is the argument") -- so it was
+emission disagreeing with the analyzer's own type.
+
+`cr_cow_write_body` recognises that shape by the lowering's own name prefix
+and re-derives the pieces (the bind, the receiver read, the `+=`/`|=`/`*=`
+operator, the argument), and the `NK_ParenthesesNode` arm emits that last
+statement with `ctx.value` set when it is the body's last statement and the
+body is this one statement. That is the whole change: the existing wrapper
+fires and produces `(__v = (__cow = recv; __cow.a + 200_i64); __cow.a = (__v);
+__v)`. The gate is deliberately the `__cow_` shape and not "any parenthesised
+body" -- the same fact is true of a general paren, but arming every value-only
+wrapper across every paren body is a blast radius this turn cannot measure. The
+receiver is evaluated once (`__cow_1`'s single write is the desugar's bind), the
+argument keeps the value context it already had, and the statement form is
+untouched, so `recv.a += v` as a statement still answers the writer's value like
+Crystal's own assignment (which is what a statement discards).
+
+Measured: the emission-manifest delta is **exactly the two `__cow_` programs**
+(2,425 emitted / 6,734 refused of 9,159);
+`test_call_op_write_def_writer_call_recv` goes **DIFF→PASS** byte-identically
+(`201 / 301 / 401 / 73 / 53 / 53`), and the baselined PASS
+`test_attr_op_write_method_tail_branch` re-ran and held. The ledger gains
+`expect_agree "attr_op_write_answers_operand"` -- the three receiver shapes with
+a writer that MASKS its argument, so the case cannot pass on an identity store.
+The `setter-value` inventory row n130 left OWED is now **void** (the program is
+PASS at HEAD); `test_float_range_step_to_float` (`coercion`, structural) stays
+owed to the adoption turn, which is why `crystal_diff_inventory` still
+classifies 34 rows and no more. Gate green (`agree=138 refuse=17 diverge=0`).
+Counts move +1 PASS, -1 DIFF, 0 regressions: HEAD reads **PASS 2,306 / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,734**. A fresh BUILDFAIL screen over the
+claimed run (83 live rows, largest cluster 2 -- the parked `Hash(…)#[]=`
+SpStr-value pair -- 81 singletons) is what sent this turn to the named rung
+rather than to a BUILDFAIL cluster.

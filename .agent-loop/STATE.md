@@ -1,42 +1,16 @@
 # Loop state
 
-claim: pass=2305 diff=35 exitdiff=2 buildfail=83 refused=6734 measured=20261126-074627
+claim: pass=2306 diff=34 exitdiff=2 buildfail=83 refused=6734 measured=20261126-074627
 
 ## NEXT
 
-Status: iteration 104 landed **phase n130 — `~` on an Integer emits Crystal's complement** (**+1 PASS**, 0 regressions, +1 DIFF whose inventory row is OWED). A screen of the 3,178 REFUSED first obstacles (303 numeric/operator-named, grouped by distinct reason set) left two buckets with no value model behind them: three `pow` programs (Ruby's Rational answer for a negative exponent — parked) and two whose sole obstacle is `a unary operator Crystal cannot express`, a pure spelling gap. Probed against CRuby 4.0.9: **`~` is defined on Integer only** — `~1.5`, `~"s"`, `~:s`, `~nil`, `~true`, `~Rational(1,2)`, `~$~` all `NoMethodError` (Ruby ≤3's MatchData idiom is gone) — while Crystal's `~` on `Int64` is bit-for-bit Ruby's. So the arm takes a definite `TY_INT`/`TY_BIGINT` receiver only, and steps aside for a program-defined `~` (`cr_user_method_ok`) or a literal-bodied one on a reopened `Integer` (the lifted helper of n74 must stay reachable); every other receiver keeps the named refusal. Manifest delta **exactly the two programs** (both emitted nothing before): `test_symbol_to_proc_unary_op` **REFUSED→PASS** byte-identically, `test_call_op_write_def_writer_call_recv` **REFUSED→DIFF** on one line. Ledger `agree` rose to 126 with `diverge=0`.
+Status: iteration 105 landed **phase n131 — a compound `attr` assignment in VALUE position answers its operand** (**+1 PASS**, 0 regressions, **-1 DIFF**). The seam n130 exposed: `x = (regs[1].value += 200)` answered what the WRITER returns (`201 & 0x7f` = 73) where Ruby answers the compound assignment's own operand (201) — Ruby's `op=` evaluates the binary expression and answers it, the write is a side effect. The two setter-value wrappers in `cr_emit_call_special` need `call_is_setter_assign` **and** a pure-read receiver, and the `attr op=` desugar binds its receiver into a `__cow_*` temp, so neither held; the analyzer has always typed the node by its ARGUMENT (`analyze_infer.c:3647`), so this was emission disagreeing with the analyzer. The new `cr_cow_write_body`, reached from a value-context `NK_ParenthesesNode` arm (gate: the lowering's own `__cow_` name prefix, one statement, last position), lets the existing wrapper fire. Deliberately NOT the general "a paren body's last statement is a value position" rule — same truth, unmeasurable blast radius in one turn. Manifest delta **exactly the two `__cow_` programs** (2,425 emitted / 6,734 refused of 9,159): `test_call_op_write_def_writer_call_recv` **DIFF→PASS** byte-identically (`201 / 301 / 401 / 73 / 53 / 53`), `test_attr_op_write_method_tail_branch` (baselined PASS) re-ran and held. Ledger gains `expect_agree "attr_op_write_answers_operand"` — the three receiver shapes behind a writer that MASKS its argument, so an identity store cannot pass it; gate green, `agree=138 refuse=17 diverge=0`. Note `2026-11-26-cow-opassign-value.md`.
 
-**Owed at the next adoption (add this row, then the inventory is 35 rows):**
-`test_call_op_write_def_writer_call_recv<TAB>setter-value<TAB>structural` —
-it cannot be added now (`crystal_diff_inventory.sh` fails it as "no longer DIFF"
-against the measured baseline, where the program is still REFUSED). Its DIFF is
-NOT the `~`: `x = (regs[1].value += 200)` in VALUE position must answer Ruby's
-*computed* operand (201) while Crystal's assignment expression answers what the
-writer returns (it stores `201 & 0x7f` = 73). The two setter-value wrappers in
-`cr_emit_call_special` (the `cr_setter_val_active` pair) need
-`call_is_setter_assign` **and** a pure-read receiver, and neither holds for the
-analyzer's `attr op=` lowering — it emits a plain `value=` call whose receiver
-it has already bound into a `__cow_*` temp. That is the small next rung: answer
-the temp-bound computed value for that lowering (and it should also be checked
-against the `cr_node_is_pure_read(recv)` asymmetry in the `tap` form).
+**Inventory: nothing is owed.** The `setter-value` row iteration 104 left owed is **VOID** — the program is PASS at HEAD. The other name this turn's handoff carried, `test_float_range_step_to_float`, **is not a program in the tree** (no file, no baseline row, no row in the claimed run; `crystal_corpus.sh` answers REFUSED for a file it cannot read — the standing trap, re-measured here). The committed 34-row inventory matches HEAD's projected DIFF set exactly; `crystal_diff_inventory.sh` passes.
 
-**Next fresh candidate:** none is measured live beyond that rung. The integer
-surface is now probed (note `2026-11-26-tilde-integer-complement.md`, which also
-lists what is NOT work: `2.**(1/2)` DIFFs on `String#inspect`'s encoding-
-dependent text, `-7%2.0` and `-7.div(2.0)` are n-`mod`/n-`div` Float arms,
-`2**-1` is the Rational rung, and `digits`/`pow`/`fdiv`/`remainder` are honest
-refusals). The 84 BUILDFAIL rows were re-screened last turn (83 live, largest
-cluster the parked 2-program `Hash(…)#[]=` SpStr-value pair). Surfaces that
-probed clean and are recorded in their notes: n125 (String float scan), n128
-(Float formatting), n129 (Math domains), n130 (`~`/Integer operators).
+**Next item: re-survey** — the named rung is gone and the BUILDFAIL frontier is a long tail. Re-screened THIS turn over the claimed run's 84 rows (list `/tmp/bf105.txt`, run dir `/tmp/screen105`): 83 live, the largest first-error cluster is the ONE parked 2-program `Hash(…)#[]=` value-kind-SpStr pair (mutable-String identity in containers), the other 81 are singletons. So rebuild the frontier from the repo's own tools: `scripts/crystal_obstacle_survey.sh` (largest sole-obstacle bucket wins), the way n129 (Math domains) and n130 (`~`) did. n130's note lists what is NOT work (`2**(1/2)` is `String#inspect` oracle text, `-7%2.0` / `-7.div(2.0)` are Float n-mod/n-div arms, `2**-1` is the Rational rung, `digits`/`pow`/`fdiv`/`remainder` are honest refusals); BLOCKERS holds the parked rungs (class-value / virtual dispatch, the emitted-union member list, nil-extension writes, the boxed-container model, per-class exception ancestry).
 
-HEAD is **two PASS above the claimed run** (n129 +1, n130 +1): expect **PASS
-2,305 / DIFF 35 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,734**, so **the next run
-is an ADOPTION, not a fresh measurement** — re-baseline
-`test/crystal_corpus_baseline.txt` from it, add the owed inventory row above, and
-set the claim's numbers to what it measures. Drift is **6 emitter commits** since
-the claimed run `20261126-074627`; the FULL backstop is due ~2026-11-28 (last
-full `20261121-030624`).
+HEAD is **three PASS above the claimed run** (n129 +1, n130 +1, n131 +1): expect **PASS 2,306 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,734**, so **the next run is an ADOPTION, not a fresh measurement** — re-baseline `test/crystal_corpus_baseline.txt` from it (no inventory row to add), and set the claim's numbers to what it measures. Drift is **7 emitter commits** since the claimed run `20261126-074627`; the FULL backstop is due ~2026-11-28 (last full `20261121-030624`).
 
 **Standing note from iteration 103 — read this before touching the ledger script:** iteration 102's `float_decimal_ceil_floor` case had been inserted **inside the `expect_agree` function body** of `scripts/crystal_difference_test.sh`, so the function recursed and the whole difference ledger died with a stack-overflow SIGSEGV, printing NOTHING (`rc=139`, `GATE FAIL: difference ledger`). Both that case and `math_domain_errors` now live in the `---- AGREE ----` list (~line 275+). Symptom to remember: a ledger leg that prints no case lines at all is a script-level crash, not a case failure — run it with `bash -x` to see the last traced line.
 

@@ -19462,6 +19462,38 @@ static void cr_emit_expr(CrGen *g, int id, Buf *b) {
   buf_puts(b, ")");
 }
 
+/* The analyzer lowers `recv.attr op= v`, with a program-defined writer, into
+   (__cow_N = recv; __cow_N.attr=(__cow_N.attr op v)) -- desugar_call_op_write,
+   which also binds the receiver there so Ruby's single evaluation holds. That
+   lowered store answers what the WRITER returns, while Ruby's op-assign answers
+   the COMPUTED operand (`regs[1].value += 200` stores 201 & 0x7f and answers
+   201) -- which is also the type the analyzer gives the node. Recognize the
+   body so its last statement is emitted in VALUE position and the setter-value
+   wrapper in cr_emit_call_special answers the argument. `__cow_` is a name only
+   that lowering builds, and its `||=` twin puts an `||` in this position rather
+   than a call, so the shape is the lowered form's alone. */
+static int cr_cow_write_body(CrGen *g, int body, int *st0, int *st1) {
+  if (body < 0 || nt_kind(g->nt, body) != NK_StatementsNode) return 0;
+  int n = 0;
+  const int *arr = nt_arr(g->nt, body, "body", &n);
+  if (n != 2 || !arr) return 0;
+  int w = arr[0], c = arr[1];
+  if (nt_kind(g->nt, w) != NK_LocalVariableWriteNode) return 0;
+  const char *wn = nt_str(g->nt, w, "name");
+  if (!wn || strncmp(wn, "__cow_", 6) != 0) return 0;
+  if (nt_kind(g->nt, c) != NK_CallNode || !nt_attr_write(g->nt, c)) return 0;
+  if (nt_ref(g->nt, c, "block") >= 0) return 0;
+  int argc = 0;
+  const int *av = call_args(g->nt, c, &argc);
+  if (argc != 1 || !av) return 0;
+  int recv = nt_ref(g->nt, c, "receiver");
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  if (!rn || !sp_streq(rn, wn)) return 0;
+  *st0 = w; *st1 = c;
+  return 1;
+}
+
 static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
   if (id < 0) { buf_puts(b, "nil"); return; }
   /* Record whether THIS node's value is used (read by a call handler: a
@@ -20784,8 +20816,25 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
          `x = E.tap { }`, which Crystal can express and the lowered form cannot. */
       int peel = cr_tap_lowered_receiver(g, id, e);
       if (peel >= 0) e = peel;
+      int cw0 = -1, cw1 = -1;
+      int cown = e < 0 && cr_cow_write_body(g, body, &cw0, &cw1);
       buf_puts(b, "(");
-      if (e >= 0) cr_emit_expr(g, e, b); else cr_emit_stmts(g, body, b, 0);
+      if (cown) {
+        /* The lowered `recv.attr op= v`: its last statement IS the paren's
+           value, and Ruby's op-assign answers the COMPUTED operand, so emit it
+           in value position -- the setter-value wrapper then spells the store so
+           it answers its argument (the plain one does this already: the analyzer
+           left that form a bare call, so nothing hid it from the wrapper). */
+        cr_emit_stmt(g, cw0, b, 0);
+        int pv = g->ctx.value;
+        g->ctx.value = 1;
+        cr_emit_expr(g, cw1, b);
+        g->ctx.value = pv;
+      } else if (e >= 0) {
+        cr_emit_expr(g, e, b);
+      } else {
+        cr_emit_stmts(g, body, b, 0);
+      }
       buf_puts(b, ")");
       return;
     }
