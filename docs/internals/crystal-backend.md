@@ -31883,3 +31883,27 @@ written inside the body left the widened element type, which the
 
 Counts: **2,313 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 85 / REFUSED 6,725**,
 0 regressions, 0 new DIFF.
+
+## Phase n135 — adoption of run `20261126-211001` (iteration 109)
+
+The driver's delta run `20261126-211001`, taken at the iteration-108 HEAD
+(`5536b9ceb`, dirty=0), is adopted as the new baseline. Its 2,434 emitted
+programs were measured against CRuby 4.0.9 with the current toolchain
+fingerprint, so every reused verdict was produced by the same compiler. The
+baseline is re-baselined in place (9,159 rows, order preserved, 12 status
+changes), its DIFF set matches the committed 34-row inventory exactly, and
+`crystal_diff_inventory.sh` passes.
+
+The twelve transitions are exactly the forward steps of iterations 129–134:
+ten PASS gains (`test_for_index_other_writes`, `test_for_multi_index_over_range`,
+`test_for_over_paren_collection`, `test_for_var_two_element_types`,
+`test_attr`, `test_scan_subject_for_target`, `test_symbol_to_proc_unary_op`,
+`test_call_op_write_def_writer_call_recv`, `test_printf_percent_b`
+REFUSED→PASS and `test_map_bang_nil_elem` BUILDFAIL→PASS) and the two named
+n134 exposures (`test_bundle_misc_c_35`, `test_loop_value_break_classes`)
+REFUSED→BUILDFAIL. No baselined PASS moved. The claim is re-pointed at the
+adopted run; the FULL backstop remains due ~2026-11-28 (last full
+`20261121-030624`).
+
+Counts: **2,313 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 85 / REFUSED 6,725**,
+0 regressions, 0 new DIFF.

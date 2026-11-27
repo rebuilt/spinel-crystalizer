@@ -429,7 +429,7 @@ REFUSED     test_attr_or_and_write_nil_value
 REFUSED     test_attr_or_write_slot_kinds
 REFUSED     test_attr_or_write_unset_slot
 PASS        test_attr_override_dispatch
-REFUSED     test_attr
+PASS        test_attr
 PASS        test_attr_reader_level_through_boxed_element
 PASS        test_attr_reader_override_type
 PASS        test_attr_splat_const_names
@@ -1173,7 +1173,7 @@ PASS        test_bundle_misc_c_30
 PASS        test_bundle_misc_c_31
 REFUSED     test_bundle_misc_c_33
 REFUSED     test_bundle_misc_c_34
-REFUSED     test_bundle_misc_c_35
+BUILDFAIL   test_bundle_misc_c_35
 REFUSED     test_bundle_misc_c_36
 REFUSED     test_bundle_misc_c_37
 PASS        test_bundle_poly_b1
@@ -1223,7 +1223,7 @@ REFUSED     test_call_operand_conditional_in_order
 PASS        test_call_operand_lifetime
 REFUSED     test_call_operand_past_64_in_order
 REFUSED     test_call_operand_past_eighth_in_order
-REFUSED     test_call_op_write_def_writer_call_recv
+PASS        test_call_op_write_def_writer_call_recv
 REFUSED     test_call_op_write_def_writer
 REFUSED     test_call_op_write_poly_recv
 REFUSED     test_call_or_write_attr_reader_def_writer
@@ -2943,7 +2943,7 @@ REFUSED     test_fold_sum_init_hoists
 REFUSED     test_force_encoding_arg_first
 REFUSED     test_force_encoding_ascii_binary
 REFUSED     test_force_encoding_computed
-REFUSED     test_for_index_other_writes
+PASS        test_for_index_other_writes
 REFUSED     test_fork_child_scheduler
 REFUSED     test_for_loop_target_kinds
 REFUSED     test_for_loop_value
@@ -2979,13 +2979,13 @@ REFUSED     test_format_splat_array_variable
 PASS        test_format_strbuf_arg
 REFUSED     test_format_string_rooting
 REFUSED     test_format_string_width_chars
-REFUSED     test_for_multi_index_over_range
+PASS        test_for_multi_index_over_range
 REFUSED     test_for_over_boxed_collection
 REFUSED     test_for_over_hash_and_bigint_when
-REFUSED     test_for_over_paren_collection
+PASS        test_for_over_paren_collection
 REFUSED     test_for_over_range_value
 REFUSED     test_for_range_nil_bound
-REFUSED     test_for_var_two_element_types
+PASS        test_for_var_two_element_types
 REFUSED     test_forwardable_def_delegators_trailing_comma
 REFUSED     test_forwardable_delegates_block
 REFUSED     test_forwardable_instance_single_operator
@@ -4783,7 +4783,7 @@ REFUSED     test_loop_stopiteration_result
 REFUSED     test_loop_stop_iteration_sources
 REFUSED     test_loop_string_getbyte_unheld
 REFUSED     test_loop_tail_return_poly_array
-REFUSED     test_loop_value_break_classes
+BUILDFAIL   test_loop_value_break_classes
 REFUSED     test_loop_value_form_break_next
 PASS        test_loop_yield_root
 REFUSED     test_lowered_block_given
@@ -4811,7 +4811,7 @@ REFUSED     test_main_thread_name_survives_gc
 REFUSED     test_map_bang_element_kind
 PASS        test_map_bang_empty_receiver
 PASS        test_map_bang_fresh_receiver
-BUILDFAIL   test_map_bang_nil_elem
+PASS        test_map_bang_nil_elem
 PASS        test_map_bang_widens_element_type
 REFUSED     test_map_bang_with_index
 PASS        test_map_block_string_new_join
@@ -6364,7 +6364,7 @@ PASS        test_primitive_eq_user_class
 PASS        test_primitive_method_shadow_int_recv
 PASS        test_primitive_method_shadow
 REFUSED     test_print_chr_range
-REFUSED     test_printf_percent_b
+PASS        test_printf_percent_b
 PASS        test_print_puts_expression_and_kinds
 PASS        test_print_range_argument
 REFUSED     test_private_attr_writer
@@ -7239,7 +7239,7 @@ BUILDFAIL   test_scan_subject_coerce_in_block
 PASS        test_scan_subject_conditional_alias_changed
 PASS        test_scan_subject_cycle_alias_changed
 PASS        test_scan_subject_exception_to_s
-REFUSED     test_scan_subject_for_target
+PASS        test_scan_subject_for_target
 PASS        test_scan_subject_held_by_array
 PASS        test_scan_subject_helper_in_block
 PASS        test_scan_subject_interp_to_s_in_block
@@ -8509,7 +8509,7 @@ PASS        test_symbol_reopen_string_names
 REFUSED     test_symbol_string_methods
 REFUSED     test_symbol_to_proc_after_positional
 PASS        test_symbol_to_proc_call
-REFUSED     test_symbol_to_proc_unary_op
+PASS        test_symbol_to_proc_unary_op
 REFUSED     test_symbol_to_s_frozen
 REFUSED     test_symbol_upcase_interpolation
 PASS        test_sym_hash_cross_variant_merge
