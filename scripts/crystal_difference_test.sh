@@ -483,6 +483,18 @@ p(h.reg.value += 8)
 p h.reg.value
 '
 
+# n132: printf is format + a write to the stream, and answers nil. The Ruby
+# formatter (not C's) supplies the string, so %b and %p are Ruby's; the emitted
+# spelling is pinned so a drift back to Crystal's printf cannot pass silently.
+expect_agree "printf_writes_the_ruby_format" 'printf("%d-%s\n", 42, "ok")
+printf("%10d|%-10d|%-3d|\n", 7, 7, 99)
+printf("%b|%08b|%#B|\n", 5, 5, 5)
+printf("%p|%s\n", nil, [1, 2])
+printf("%x %o %c\n", 255, 8, 65)
+$stdout.printf("<%s-%d>", "io", 3)
+puts
+p printf("[%d]\n", 1)' 'STDOUT.print'
+
 expect_agree "ivar_op_write_scalar" 'class Counter
   def initialize
     @count = 1

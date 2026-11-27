@@ -1745,6 +1745,11 @@ static int cr_cond_empty_literal_kind(CrGen *g, int id);
 /* Ruby's %b/%B binary formatter rewrite (see the definition). */
 static int cr_emit_bin_fmt(CrGen *g, int id, int fmt_node, const int *argv,
                            int argc, Buf *b);
+/* Ruby's format string rendered as a String expression (see cr_emit_fmt_value);
+   argv/argc are the call's own, format at argv[0]. */
+static void cr_emit_fmt_value(CrGen *g, int id, const int *argv, int argc,
+                              Buf *b);
+static int cr_fmt_float_directive(const char *fmt, int len);
 /* Ruby's first-class Enumerator VALUE (see cr_enum_value_src). */
 static int cr_enum_value_src(CrGen *g, int id, const char **label);
 static int cr_enum_local_src(CrGen *g, int id, const char **label);
@@ -34513,6 +34518,128 @@ static void cr_emit_math_dom_call(CrGen *g, Buf *b, const char *name,
   buf_printf(b, ", \"%s\"))", name);
 }
 
+/* Ruby's format string, rendered Ruby's way: the body the Kernel#format /
+   Kernel#sprintf arm used to hold, shared with Kernel#printf, which writes the
+   SAME string to $stdout. `argv`/`argc` are the call's own, format at argv[0],
+   because the binary-directive rewrite below does the argument shift itself.
+   Always emits a String expression, or a named refusal and `nil`. */
+/* Whether a literal format string carries a Float conversion (e E f F g G),
+   skipping the directive's flags, width and precision. Ruby's float directives
+   round on the SHORTEST ROUND-TRIP decimal (2.675 is "%.2f" -> "2.68") and
+   coerce their argument through #to_f; Crystal's sprintf rounds on the exact
+   binary value ("2.67") and raises ArgumentError for anything but a Float, so
+   a caller that has to refuse what it cannot render asks for this. */
+static int cr_fmt_float_directive(const char *fmt, int len) {
+  if (!fmt) return 0;
+  for (int i = 0; i < len; i++) {
+    if (fmt[i] != '%') continue;
+    i++;
+    if (i >= len) break;
+    if (fmt[i] == '%') continue;
+    while (i < len && strchr("-+ 0#*", fmt[i])) i++;
+    while (i < len && fmt[i] >= '0' && fmt[i] <= '9') i++;
+    if (i < len && fmt[i] == '.') {
+      i++;
+      while (i < len && (fmt[i] == '*' || (fmt[i] >= '0' && fmt[i] <= '9'))) i++;
+    }
+    if (i < len && strchr("eEfFgG", fmt[i])) return 1;
+  }
+  return 0;
+}
+
+static void cr_emit_fmt_value(CrGen *g, int id, const int *argv, int argc,
+                              Buf *b) {
+  if (cr_emit_bin_fmt(g, id, argv[0], argc > 1 ? argv + 1 : argv, argc - 1, b))
+    return;
+  if (nt_kind(g->nt, argv[0]) != NK_StringNode) {
+    cr_mark_unsupported(g, id, "a format string that is not a literal (the "
+                               "Ruby-only named/positional directives cannot "
+                               "be screened)");
+    buf_puts(b, "nil");
+    return;
+  }
+  const char *fmt = nt_str(g->nt, argv[0], "content");
+  const char *bad = NULL;
+  for (const char *p = fmt; *p && !bad; p++) {
+    if (*p != '%') continue;
+    p++;
+    if (!*p) break;
+    if (*p == '<' || *p == '{') { bad = "a Ruby-only named format directive (%<name> / %{name})"; break; }
+    const char *d = p;
+    while (*d >= '0' && *d <= '9') d++;
+    if (d != p && *d == '$') { bad = "a Ruby-only positional format directive (%1$s)"; break; }
+    /* Skip the rest of this directive: flags, width, precision. */
+    if (*d == '+' || *d == '-' || *d == ' ' || *d == '#' || *d == '0') d++;
+    while ((*d >= '0' && *d <= '9') || *d == '*') d++;
+    if (*d == '.') d += (*d && *(d + 1) == '*') ? 2 : 1;
+  }
+  if (bad) {
+    cr_mark_unsupportedf(g, id, "%s (Crystal's sprintf has no equivalent)", bad);
+    buf_puts(b, "nil");
+    return;
+  }
+  /* Ruby's %p is "inspect the argument"; Crystal's sprintf has no %p
+     directive (it raises "Malformed format string"). The exact one-directive
+     form is the common `format("%p", x)`, whose value is x.inspect; a width
+     or flag around %p is not modeled and keeps the raising path. */
+  if (argc == 2 && fmt && sp_streq(fmt, "%p")) {
+    /* `.inspect` answers Ruby's `%p` for a nil argument too ("nil"), so the
+       read is nil-tolerant. */
+    int sav = g->nil_ok;
+    g->nil_ok = 1;
+    buf_puts(b, "(");
+    cr_emit_expr(g, argv[1], b);
+    buf_puts(b, ").inspect");
+    g->nil_ok = sav;
+    return;
+  }
+  /* A multi-directive literal format with bare %p conversions (`"%p|%p"`):
+     rewrite each %p to %s and inspect that argument. */
+  if (fmt && argc >= 2 && argc < 16) {
+    Buf nf; memset(&nf, 0, sizeof nf);
+    unsigned char parg[16];
+    if (cr_fmt_p_inspect(fmt, &nf, parg, 16)) {
+      buf_puts(b, "sprintf(\"");
+      cr_emit_escaped(b, nf.p ? nf.p : "", nf.len);
+      buf_puts(b, "\"");
+      for (int i = 1; i < argc; i++) {
+        buf_puts(b, ", ");
+        int sav = g->nil_ok;
+        g->nil_ok = 1;
+        if (parg[i]) {
+          buf_puts(b, "(");
+          cr_emit_expr(g, argv[i], b);
+          buf_puts(b, ").inspect");
+        } else {
+          cr_emit_expr(g, argv[i], b);
+        }
+        g->nil_ok = sav;
+      }
+      buf_puts(b, ")");
+      free(nf.p);
+      return;
+    }
+    free(nf.p);
+  }
+  buf_puts(b, "sprintf(\"");
+  cr_emit_escaped(b, fmt ? fmt : "", fmt ? nt_str_len(g->nt, argv[0], "content") : 0);
+  buf_puts(b, "\"");
+  int carg = cr_fmt_c_index(fmt);
+  for (int i = 1; i < argc; i++) {
+    buf_puts(b, ", ");
+    if (ty_is_array(comp_ntype(g->c, argv[i])))
+      buf_puts(b, "{("), cr_emit_expr(g, argv[i], b), buf_puts(b, ")}");
+    else if (i == carg && comp_ntype(g->c, argv[i]) == TY_STRING)
+      /* %c's Ruby semantics take the first character of a String argument;
+         the argument-list rewrite happens here, one arm above the sugar. */
+      buf_puts(b, "(("), cr_emit_expr(g, argv[i], b), buf_puts(b, ")[0])");
+    else
+      cr_emit_expr(g, argv[i], b);
+  }
+  buf_puts(b, ")");
+  return;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
@@ -44704,94 +44831,52 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      cannot be screened for those, so it is refused the same way. */
   if (recv < 0 && argc >= 1 &&
       (sp_streq(name, "format") || sp_streq(name, "sprintf"))) {
-    if (cr_emit_bin_fmt(g, id, argv[0], argc > 1 ? argv + 1 : argv, argc - 1, b))
-      return 1;
-    if (nt_kind(g->nt, argv[0]) != NK_StringNode) {
-      cr_mark_unsupported(g, id, "a format string that is not a literal (the "
-                                 "Ruby-only named/positional directives cannot "
-                                 "be screened)");
+    cr_emit_fmt_value(g, id, argv, argc, b);
+    return 1;
+  }
+  /* Ruby's Kernel#printf is Kernel#format followed by a write to $stdout, and
+     IO#printf writes to that stream; both answer nil, and neither applies $,
+     or $ or a trailing newline. Crystal's own printf runs C's format engine --
+     no %b, C's float rounding, no %p -- so both spellings take the Ruby-faithful
+     string cr_emit_fmt_value renders and hand it to IO#print, which (unlike
+     Crystal's IO#write, which takes only Bytes) writes a String verbatim and
+     answers nil: Ruby's printf behaviour exactly. The receiver is emitted first,
+     then the format and its arguments, as Ruby evaluates them. A non-literal
+     format keeps the shared arm's named refusal; so does `Kernel.printf`, whose
+     class-value receiver nothing in the corpus reaches. */
+  if (argc >= 1 && block < 0 && sp_streq(name, "printf") &&
+      (recv < 0 || comp_ntype(g->c, recv) == TY_IO) &&
+      !cr_any_method_named(g, name)) {
+    /* Ruby's float directives are the two the Crystal formatter cannot render
+       (measured against this tree): a fixed precision rounds the exact binary
+       value, not Ruby's shortest round-trip decimal, and an object answering
+       to_f is an ArgumentError rather than the number. Refuse there rather
+       than write the wrong bytes; Kernel#format has the same divergence and is
+       left exactly as it stands, since its behaviour is baselined. */
+    if (nt_kind(g->nt, argv[0]) == NK_StringNode &&
+        cr_fmt_float_directive(nt_str(g->nt, argv[0], "content"),
+                               nt_str_len(g->nt, argv[0], "content"))) {
+      cr_mark_unsupported(g, id, "a printf with a Float directive (Crystal's "
+                                 "sprintf rounds a fixed precision on the exact "
+                                 "binary value where Ruby rounds its shortest "
+                                 "round-trip decimal, and takes no object that "
+                                 "answers to_f)");
       buf_puts(b, "nil");
       return 1;
     }
-    const char *fmt = nt_str(g->nt, argv[0], "content");
-    const char *bad = NULL;
-    for (const char *p = fmt; *p && !bad; p++) {
-      if (*p != '%') continue;
-      p++;
-      if (!*p) break;
-      if (*p == '<' || *p == '{') { bad = "a Ruby-only named format directive (%<name> / %{name})"; break; }
-      const char *d = p;
-      while (*d >= '0' && *d <= '9') d++;
-      if (d != p && *d == '$') { bad = "a Ruby-only positional format directive (%1$s)"; break; }
-      /* Skip the rest of this directive: flags, width, precision. */
-      if (*d == '+' || *d == '-' || *d == ' ' || *d == '#' || *d == '0') d++;
-      while ((*d >= '0' && *d <= '9') || *d == '*') d++;
-      if (*d == '.') d += (*d && *(d + 1) == '*') ? 2 : 1;
-    }
-    if (bad) {
-      cr_mark_unsupportedf(g, id, "%s (Crystal's sprintf has no equivalent)", bad);
-      buf_puts(b, "nil");
-      return 1;
-    }
-    /* Ruby's %p is "inspect the argument"; Crystal's sprintf has no %p
-       directive (it raises "Malformed format string"). The exact one-directive
-       form is the common `format("%p", x)`, whose value is x.inspect; a width
-       or flag around %p is not modeled and keeps the raising path. */
-    if (argc == 2 && fmt && sp_streq(fmt, "%p")) {
-      /* `.inspect` answers Ruby's `%p` for a nil argument too ("nil"), so the
-         read is nil-tolerant. */
-      int sav = g->nil_ok;
-      g->nil_ok = 1;
+    Buf t;
+    memset(&t, 0, sizeof t);
+    cr_emit_fmt_value(g, id, argv, argc, &t);
+    if (recv < 0) {
+      buf_puts(b, "STDOUT.print(");
+    } else {
       buf_puts(b, "(");
-      cr_emit_expr(g, argv[1], b);
-      buf_puts(b, ").inspect");
-      g->nil_ok = sav;
-      return 1;
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").print(");
     }
-    /* A multi-directive literal format with bare %p conversions (`"%p|%p"`):
-       rewrite each %p to %s and inspect that argument. */
-    if (fmt && argc >= 2 && argc < 16) {
-      Buf nf; memset(&nf, 0, sizeof nf);
-      unsigned char parg[16];
-      if (cr_fmt_p_inspect(fmt, &nf, parg, 16)) {
-        buf_puts(b, "sprintf(\"");
-        cr_emit_escaped(b, nf.p ? nf.p : "", nf.len);
-        buf_puts(b, "\"");
-        for (int i = 1; i < argc; i++) {
-          buf_puts(b, ", ");
-          int sav = g->nil_ok;
-          g->nil_ok = 1;
-          if (parg[i]) {
-            buf_puts(b, "(");
-            cr_emit_expr(g, argv[i], b);
-            buf_puts(b, ").inspect");
-          } else {
-            cr_emit_expr(g, argv[i], b);
-          }
-          g->nil_ok = sav;
-        }
-        buf_puts(b, ")");
-        free(nf.p);
-        return 1;
-      }
-      free(nf.p);
-    }
-    buf_puts(b, "sprintf(\"");
-    cr_emit_escaped(b, fmt ? fmt : "", fmt ? nt_str_len(g->nt, argv[0], "content") : 0);
-    buf_puts(b, "\"");
-    int carg = cr_fmt_c_index(fmt);
-    for (int i = 1; i < argc; i++) {
-      buf_puts(b, ", ");
-      if (ty_is_array(comp_ntype(g->c, argv[i])))
-        buf_puts(b, "{("), cr_emit_expr(g, argv[i], b), buf_puts(b, ")}");
-      else if (i == carg && comp_ntype(g->c, argv[i]) == TY_STRING)
-        /* %c's Ruby semantics take the first character of a String argument;
-           the argument-list rewrite happens here, one arm above the sugar. */
-        buf_puts(b, "(("), cr_emit_expr(g, argv[i], b), buf_puts(b, ")[0])");
-      else
-        cr_emit_expr(g, argv[i], b);
-    }
+    buf_puts(b, t.p ? t.p : "");
     buf_puts(b, ")");
+    free(t.p);
     return 1;
   }
   /* Ruby's Integer#divmod answers [quotient, modulus] with floor division;

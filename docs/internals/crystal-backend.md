@@ -31727,3 +31727,47 @@ EXITDIFF 2 / BUILDFAIL 83 / REFUSED 6,734**. A fresh BUILDFAIL screen over the
 claimed run (83 live rows, largest cluster 2 -- the parked `Hash(…)#[]=`
 SpStr-value pair -- 81 singletons) is what sent this turn to the named rung
 rather than to a BUILDFAIL cluster.
+
+## Phase n132 -- `Kernel#printf` / `IO#printf` write the Ruby-format string
+
+The turn re-surveyed first (`crystal_obstacle_survey.sh` with
+`SPINEL_CRYSTAL_WHYS=1` exported): 6,734 refused, 2,127 of them with a single
+obstacle, and the largest buckets are all parked value models -- proc/lambda 40,
+`Method` 39, `Complex` 25, class objects 24, ffi 18, the byte/encoding model 9.
+The largest coherent *spelling* gap was `printf`: three programs whose only
+obstacle was a call the emitter never translated, so it fell through to a
+user-method lookup and was refused. Ruby's `Kernel#printf(str, *args)` is
+`Kernel#format(str, *args)` followed by a write to `$stdout`, and `IO#printf`
+writes to that stream; both answer `nil`, and neither applies `$,`, `$\` nor a
+trailing newline. Neither of Crystal's two candidates can carry that: its own
+`printf` runs C's format engine (no `%b`, C's float rounding, no `%p`), and
+`IO#write` accepts only `Bytes` (measured). `IO#print(str)` writes a String
+verbatim and answers `nil`, which is Ruby's `printf` behaviour exactly, so both
+spellings emit `STDOUT.print(<fmt>)` and `(<recv>).print(<fmt>)`. `<fmt>` is
+what `Kernel#format` already renders: the arm body was lifted **verbatim** into
+`cr_emit_fmt_value(g, id, argv, argc, b)` -- RAW `argv`/`argc`, because the
+binary-directive rewrite inside it performs the `argc > 1 ? argv + 1 : argv,
+argc - 1` shift itself -- so `format`, `sprintf` and `printf` cannot drift
+apart. A literal format carrying a Float directive (`e E f F g G`, found by
+`cr_fmt_float_directive` past the flags, width and precision) is refused by
+name: Crystal's sprintf rounds a fixed precision on the exact binary value
+(`%.2f` of `2.675` is `"2.67"` where Ruby answers `"2.68"`) and takes no object
+that answers `to_f`. `format`/`sprintf` are left exactly as they stand -- the
+same divergence, but their behaviour is baselined, and fixing it is the float
+rendering rung, not this step.
+
+Manifest delta **exactly one program** (2,426 emitted / 6,733 refused of 9,159),
+which is also the proof that lifting the `format` body changed no other
+program's emission: `test_printf_percent_b` goes **REFUSED→PASS**
+byte-identically (`1010`, `00000101|`, `0b101 101`, `x=7 b=111 s=ok`,
+`"11111111"`, `"000000110"`). All 11 baselined PASS programs that mention
+`printf`/`format`/`sprintf` re-ran and held, and
+`test_struct_block_anonymous_name` holds its recorded DIFF: **0 regressions**.
+`test_format_fixed_precision_rounding` and `test_format_float_user_to_f_printf`
+stay REFUSED, now with the named reason (both were always refused, so nothing is
+lost). The ledger gains `expect_agree "printf_writes_the_ruby_format"` -- width
+and flag forms, `%b|%08b|%#B`, `%p` with `nil` and an Array, `%x %o %c`, an
+`IO#printf` on `$stdout` and `p printf(...)` for the `nil` answer, with
+`STDOUT.print` pinned as the emitted spelling. Counts move +1 PASS, 0 DIFF,
+0 regressions: HEAD reads **PASS 2,307 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 83 /
+REFUSED 6,733**. Gate green (`agree=139 refuse=17 diverge=0`).
