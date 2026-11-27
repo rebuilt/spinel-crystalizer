@@ -31991,3 +31991,50 @@ clean build.
 
 Counts: expected **2,316 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 86 / REFUSED
 6,720** at HEAD (next adoption confirms).
+
+### Phase n138 — `respond_to?` on a receiver the emitter spells as a union (2026-11-27, iteration 112)
+
+The `respond_to?` bucket still held 12 programs whose ONLY obstacle is that call,
+and they are all the same shape: a receiver the analyzer widened to poly or that
+the emitter spells as a Crystal union (a mixed-literal element read, a
+union-pinned local), where the answer is per runtime value so no static fold can
+give it and Crystal has no `respond_to?` to call. Iterations 41–44 had already
+built the fact — a per-class name table emitted next to each program class, read
+through `sp_ruby_class_name` — but only in a function whose parameter was the
+boxed `SpValue`, so a union receiver could not reach it.
+
+The rung moves the table, not the answer: the generated `case` becomes
+`sp_respond_name(k : String, name : String)`, and `sp_respond_any` is two
+one-line overloads — the old boxed one, and a generic `(v, name : String)` that
+touches no member of its argument, only `sp_ruby_class_name(v)`, which is why it
+type-checks for any union. The table gained the two spellings the named arms did
+not cover, `is_a?(Nil)` → NilClass's surface and `is_a?(Range)` → Range's. The
+new arm in `cr_emit_call_special` sits AFTER every existing `respond_to?` arm, so
+anything a fold answers today keeps its exact spelling and only a refused call
+becomes a translation; a computed name, a non-literal `include_all`, and a program
+that owns `respond_to?`/`respond_to_missing?` keep the refusal, and so does
+`TY_UNKNOWN` — the broadest gate, measured, turned a refused program into a wrong
+answer.
+
+Two measurements shaped the gate. `test_object_new_singleton_reopened_object`
+shows that a synthesized `def (h).m` singleton is not merely unrendered — the
+table answers the BASE class's surface, so `p class_eval` would print `false`
+where Ruby prints `true` — and standing the fold down for such a program
+REGRESSED `test_singleton_parent_object_poly_dispatch`, whose boxed
+`o.respond_to?(:show)` otherwise falls through to the generic `sp_box_send` and
+raises `respond_to?() given 1 arguments, expected 0`. The base-class answer
+therefore stays where it already applied, and the stand-down applies only to the
+new arm.
+
+Manifest delta 6 lines (2,442 emitted / 6,717 refused): four newly emitted
+programs and two re-emissions of the responder block. `test_range_respond_to_empty`
+REFUSED→**PASS**; `test_singleton_parent_object_poly_dispatch` holds PASS;
+`test_respond_to_poly`, `test_respond_to_boxed_regexp` and
+`test_string_handle_assign_raise_gate` are REFUSED→BUILDFAIL at their own next
+seam (`value.to_css`, `re.match` on a `Regex` read out of a union,
+`self.to_json(opts)`), all the parked union-member dispatch. 0 PASS regressions,
+0 new DIFF. Gate green. Note `2026-11-26-union-respond-to-runtime-table.md`.
+
+Counts: expected **2,317 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED
+6,717** at HEAD (next adoption confirms; phase n137's line was one REFUSED low —
+2,316+34+2+86+6,721 is 9,159).

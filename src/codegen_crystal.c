@@ -32588,6 +32588,22 @@ static int cr_program_respond_override(CrGen *g) {
   return 0;
 }
 
+/* The program declares a singleton on an OBJECT (`def (h).m`): the analyzer
+   synthesizes a `<Base>__sg_<node>` class for it, whose methods no name table
+   lists and whose value Ruby renders as its base class. A table answer for such
+   a value would be wrong, not merely unrendered, so the folds and the union arm
+   stand down and the call keeps its named refusal. */
+static int cr_program_has_object_singleton(CrGen *g) {
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->class_id >= 1 && sc->class_id < g->c->nclasses &&
+        g->c->classes[sc->class_id].name &&
+        strstr(g->c->classes[sc->class_id].name, "__sg_"))
+      return 1;
+  }
+  return 0;
+}
+
 /* `recv.respond_to?(:literal)` for a receiver whose TyKind maps to a builtin
    class: CRuby's own census answers -- the generated facts rows for the
    class, Object's public surface for the universal names, the program's
@@ -35695,6 +35711,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                 (inc && (object_instance_method_name(m) ||
                          cr_toplevel_defines_method(g, m)));
       buf_puts(b, has ? "true" : "false");
+      return 1;
+    }
+  }
+  /* `respond_to?(:name)` on a receiver the EMITTER spells as a Crystal UNION (a
+     mixed-literal element read, a union-pinned local) or the analyzer widened to
+     poly: the answer is per runtime value, so no fold can give it and Crystal has
+     no respond_to? to call. The runtime name table answers it (sp_respond_any's
+     untyped overload, which reads only the value's class name). This arm sits
+     AFTER every other respond_to? arm, so anything a fold answers today keeps its
+     exact spelling and only a call that was refused becomes a translation. A
+     program that owns respond_to?/respond_to_missing? keeps the refusal: the table
+     cannot reproduce its answer, and a computed name or a non-literal include_all
+     flag does either. */
+  if (recv >= 0 && block < 0 && argc == 1 && name &&
+      sp_streq(name, "respond_to?") &&
+      nt_kind(g->nt, argv[0]) == NK_SymbolNode &&
+      comp_ntype(g->c, id) == TY_BOOL && !cr_program_respond_override(g) &&
+      !cr_program_has_object_singleton(g) &&
+      (comp_ntype(g->c, recv) == TY_POLY ||
+       cr_value_emitted_union(g, recv))) {
+    const char *qn = nt_str(g->nt, argv[0], "value");
+    if (qn) {
+      g->uses_respond_any = 1;
+      buf_puts(b, "sp_respond_any(");
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ", \"%s\")", qn);
       return 1;
     }
   }
@@ -59317,9 +59359,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
 
   /* Hash#replace with matching K/V (see cr_emit_call_special). Appended only
      when used. */
-  /* `respond_to?(:name)` on a boxed value: the emitted per-class name table
-     (public instance methods, readers, writers and Struct members, through the
-     ancestor chain). A raw scalar answers false for a user method. */
+  /* `respond_to?(:name)` on a boxed value, or on one the emitter spells as a
+     Crystal union: the emitted per-class name table (public instance methods,
+     readers, writers and Struct members, through the ancestor chain) answers
+     from the runtime class name, so the table body is its own function and each
+     spelling -- boxed or not -- is a one-line overload. A raw scalar answers
+     false for a user method. */
   if (g.uses_respond_any) {
     /* The runtime name tables the boxed fold reads: Object's public surface
        (true for every value) and, per builtin class, the generated CRuby
@@ -59381,10 +59426,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       buf_puts(&b, "] of String\n");
     }
     buf_puts(&b, "SpRespondBool = [\"&\", \"|\", \"^\", \"===\", \"inspect\", \"to_s\"] of String\n\n");
-    buf_puts(&b, "def sp_respond_any(v : SpValue, name : String) : Bool\n"
-                 "  r = v.raw\n"
-                 "  r = r.val if r.is_a?(SpBox)\n"
-                 "  k = sp_ruby_class_name(r)\n"
+    buf_puts(&b, "def sp_respond_name(k : String, name : String) : Bool\n"
                  "  if (sgi = k.index(\"__sg_\"))\n"
                  "    k = k[0, sgi]\n"
                  "  end\n"
@@ -59468,7 +59510,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
                    bcls[k].cls, bcls[k].arr);
     buf_puts(&b, "  when \"TrueClass\" then SpRespondBool.includes?(name) || SpRespondObj.includes?(name)\n"
                  "  when \"FalseClass\" then SpRespondBool.includes?(name) || SpRespondObj.includes?(name)\n"
-                 "  else false\n  end\nend\n\n");
+                 "  else false\n  end\nend\n"
+                 "def sp_respond_any(v : SpValue, name : String) : Bool\n"
+                 "  r = v.raw\n"
+                 "  r = r.val if r.is_a?(SpBox)\n"
+                 "  sp_respond_name(sp_ruby_class_name(r), name)\n"
+                 "end\n"
+                 /* A value the emitter spells as a CRYSTAL UNION (a mixed-literal
+                    element read, a poly parameter the call sites widen) is not a
+                    SpValue, and Crystal has no respond_to? to fall back on. The
+                    same table answers it: this overload touches no member of the
+                    union, only the runtime class name. */
+                 "def sp_respond_any(v, name : String) : Bool\n"
+                 "  sp_respond_name(sp_ruby_class_name(v), name)\n"
+                 "end\n\n");
   }
 
   /* `respond_to?(name)` with a COMPUTED name on a provably plain IO handle:
