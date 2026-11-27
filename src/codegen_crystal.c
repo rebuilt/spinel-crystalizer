@@ -425,6 +425,11 @@ typedef struct {
   Scope *cur_meth;    /* the method whose body is being emitted, NULL at top level
                          and outside a def. `super` needs its name and arity to
                          check the call against the superclass chain. */
+  const char *cur_blkparam; /* name of the named block parameter of the def being
+                         emitted, NULL when it has none or the emitter does not
+                         model it. Set only for a def the `&blk` rung claims, so
+                         a read of that name is Crystal's own Proc and a `.call`
+                         on it is the plain Proc#call. */
   int nclasses;       /* classes emitted */
   int nmethods;       /* methods emitted */
   int tail_value;     /* node id of the last statement of the method/block body
@@ -35740,6 +35745,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       return 1;
     }
   }
+  /* `blk.call(x)` where `blk` is the named block parameter of the def being
+     emitted (`def m(x, &blk)`): the restriction the signature carries is what
+     Crystal calls, so this is the plain Proc#call. It must be claimed HERE,
+     before the boxed/poly dispatch: the analyzer types the parameter TY_PROC,
+     and the boxed `.call` answers Ruby's nil-for-a-missing-proc rule instead of
+     invoking the block. */
+  if (g->cur_blkparam && recv >= 0 && block < 0 && sp_streq(name, "call") &&
+      nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+      nt_str(g->nt, recv, "name") &&
+      sp_streq(nt_str(g->nt, recv, "name"), g->cur_blkparam)) {
+    cr_emit_expr(g, recv, b);
+    buf_puts(b, ".call(");
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, ", ");
+      cr_emit_expr(g, argv[i], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
   /* `pr.call(k)` where `pr = HASH.to_proc`: Ruby's proc answers the value for
      the key (nil on a miss), i.e. exactly the hash read. */
   if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "call") &&
@@ -52111,7 +52135,200 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
 }
 
 /* ---- methods ---- */
+/* --- Ruby's named block parameter: `def m(a, &blk)` with `blk.call(x)` ------
+ *
+ * Ruby's captured block is dynamic; Crystal's is a named parameter with a TYPE,
+ * and the only thing in the program that can supply that type is the program's
+ * own `blk.call(...)` sites. So the def is claimed when EVERY read of the
+ * parameter is such a call and every visible call site hands over a block
+ * literal. The restriction is then `(T1, T2) -> _`: the argument types are the
+ * `.call` arguments' own emitted types, and `_` because Ruby's block answers
+ * whatever the block body does, which differs per call site.
+ *
+ * What stays refused, each by name:
+ *   - a read that is not `blk.call(...)`: the block used as a VALUE, `blk.nil?`,
+ *     a truthiness test, `blk&.call` -- a Proc value is the parked value model,
+ *     and Crystal's block parameter is never nil, so nilable blocks are another;
+ *   - a def whose body holds a `yield` or a `block_given?`: Crystal cannot both
+ *     name the block and yield to it, and the `block_given?` shape wants the
+ *     block-presence overload pair instead;
+ *   - a `g(&blk)` forward, which could not be emitted anyway: Crystal writes
+ *     `&blk` INSIDE the call's parens, which no call-site block path can spell,
+ *     and a dropped block would be a silent wrong answer;
+ *   - a block that declares more than one parameter (Ruby auto-splats the one
+ *     yielded value into it), a splat or `&expr` at any site, or `.call` sites
+ *     whose arity or argument types disagree: one restriction cannot describe
+ *     both, and an argument the emitter spells as a mutable String (an SpStr
+ *     handle beside a String) needs the parked mutable-String value model.
+ */
+#define CR_BP_SITES 32   /* a body with more `blk.call` sites than this refuses */
+#define CR_BP_ARGS 8
+
+typedef struct { int argc; int argv[CR_BP_ARGS]; } CrBpCall;
+typedef struct {
+  CrBpCall calls[CR_BP_SITES];
+  int ncalls;   /* the `blk.call(...)` sites found */
+  int valread;  /* the name is read (or written) somewhere other than a call */
+  int odd;      /* a shape the rung does not model, or the walk hit its depth */
+} CrBpUse;
+
+/* Collects every read of the block parameter `name` in `id`'s subtree. A read
+   that is not the receiver of a plain `blk.call` marks `valread`; the `.call`
+   sites themselves are recorded so the arity and the argument types can be
+   checked for agreement afterwards. */
+static void cr_bp_reads(CrGen *g, int id, const char *name, int depth, CrBpUse *u) {
+  const NodeTable *nt = g->nt;
+  if (id < 0 || u->odd) return;
+  if (depth > CR_SCAN_DEPTH) { u->odd = 1; return; }   /* unseen: do not claim */
+  NodeKind k = nt_kind(nt, id);
+  if (k == NK_LocalVariableReadNode || k == NK_LocalVariableWriteNode) {
+    const char *ln = nt_str(nt, id, "name");
+    if (ln && sp_streq(ln, name)) u->valread = 1;      /* read, but never called */
+    return;
+  }
+  if (k == NK_CallNode) {
+    const char *cn = nt_str(nt, id, "name");
+    int recv = nt_ref(nt, id, "receiver");
+    int args = nt_ref(nt, id, "arguments");
+    int n = 0;
+    const int *av = args >= 0 ? nt_arr(nt, args, "arguments", &n) : NULL;
+    if (cn && recv < 0 && n == 0 &&
+        (sp_streq(cn, "block_given?") || sp_streq(cn, "iterator?") ||
+         sp_streq(cn, "__block_given__p"))) {
+      u->odd = 1;                        /* needs the overload pair, not &blk */
+      return;
+    }
+    if (cn && sp_streq(cn, "call") && !nt_safe_nav(nt, id) && recv >= 0 &&
+        nt_kind(nt, recv) == NK_LocalVariableReadNode &&
+        nt_str(nt, recv, "name") && sp_streq(nt_str(nt, recv, "name"), name)) {
+      if (n > CR_BP_ARGS || u->ncalls >= CR_BP_SITES || nt_ref(nt, id, "block") >= 0) {
+        u->odd = 1;
+        return;
+      }
+      u->calls[u->ncalls].argc = n;
+      for (int i = 0; i < n; i++) u->calls[u->ncalls].argv[i] = av[i];
+      u->ncalls++;
+      for (int i = 0; i < n; i++) cr_bp_reads(g, av[i], name, depth + 1, u);
+      return;
+    }
+  }
+  for (int i = 0; i < nt_num_refs(nt, id); i++)
+    cr_bp_reads(g, nt_ref_at(nt, id, i), name, depth + 1, u);
+  for (int i = 0; i < nt_num_arrs(nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(nt, id, i, &n);
+    for (int j = 0; j < n; j++) cr_bp_reads(g, a[j], name, depth + 1, u);
+  }
+}
+
+/* Every visible call site of `s` hands over a real block literal, with no splat
+   and no `&expr` among its arguments. The reachability rule is the one
+   `cr_param_omitted_anywhere` uses, so `initialize` is reached through `K.new`
+   on the class or a subclass. A def with no visible call site is fine: Crystal
+   type-checks the body against the declared restriction alone. */
+static int cr_block_sites_pass(CrGen *g, Scope *s) {
+  const NodeTable *nt = g->nt;
+  if (!s->name) return 0;
+  int is_init = sp_streq(s->name, "initialize");
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm) continue;
+    if (!sp_streq(nm, s->name) && !(is_init && sp_streq(nm, "new"))) continue;
+    if (is_init && sp_streq(nm, "new")) {
+      int recv = nt_ref(nt, id, "receiver");
+      NodeKind rk = recv >= 0 ? nt_kind(nt, recv) : NK_CallNode;
+      if (rk != NK_ConstantReadNode && rk != NK_ConstantPathNode) continue;
+      const char *rn = nt_str(nt, recv, "name");
+      int rci = rn ? comp_class_index(g->c, rn) : -1;
+      if (rci < 0 || s->class_id < 0) continue;
+      int under = 0;
+      for (int k = rci; k >= 0 && k < g->c->nclasses; k = g->c->classes[k].parent)
+        if (k == s->class_id) { under = 1; break; }
+      if (!under) continue;
+    }
+    int args = nt_ref(nt, id, "arguments");
+    int n = 0; const int *av = args >= 0 ? nt_arr(nt, args, "arguments", &n) : NULL;
+    for (int k = 0; k < n; k++) {
+      NodeKind ak = nt_kind(nt, av[k]);
+      const char *aty = nt_type(nt, av[k]);
+      if (ak == NK_SplatNode || ak == NK_BlockArgumentNode) return 0;
+      if (aty && (sp_streq(aty, "SplatNode") || sp_streq(aty, "BlockArgumentNode") ||
+                  sp_streq(aty, "ForwardingArgumentsNode"))) return 0;
+    }
+    int blk = nt_ref(nt, id, "block");
+    if (blk < 0 || nt_kind(nt, blk) != NK_BlockNode) return 0;
+    int ps = nt_ref(nt, blk, "parameters");
+    int inner = ps >= 0 ? nt_ref(nt, ps, "parameters") : -1;
+    if (inner < 0) inner = ps;
+    if (inner >= 0) {
+      int nreq = 0;
+      const int *reqs = nt_arr(nt, inner, "requireds", &nreq);
+      if (nreq > 1) return 0;             /* Ruby auto-splats one value into it */
+      for (int k = 0; k < nreq; k++)
+        if (nt_kind(nt, reqs[k]) != NK_RequiredParameterNode &&
+            nt_kind(nt, reqs[k]) != NK_OptionalParameterNode) return 0;
+      int nop = 0;
+      nt_arr(nt, inner, "optionals", &nop);
+      if (nop > 0) return 0;
+    }
+  }
+  return 1;
+}
+
+/* Decides whether `s`'s named block parameter (`bpnode`) is emittable, and if
+   so writes Crystal's restriction into `restr`. */
+static int cr_blkparam_rung(CrGen *g, Scope *s, int bpnode, Buf *restr) {
+  const NodeTable *nt = g->nt;
+  const char *name = bpnode >= 0 ? nt_str(nt, bpnode, "name") : NULL;
+  if (!name || !name[0] || !s->body || !s->name) return 0;
+  /* The analyzer's `yields` flag also records a def a call site hands a block
+     to, so it cannot decide the spelling here -- the BODY does. A `yield` in it
+     wants Crystal's ANONYMOUS `&` (a method cannot name its block and yield),
+     and the proc-form clones keep a block the analyzer made a real value. Both
+     keep the refusal. So does a nested DefNode, whose own scope this walk does
+     not read. */
+  if (s->is_proc_form || s->is_lowered_yield || s->blk_param_value_use) return 0;
+  if (cr_subtree_has_kind(g, s->body, NK_YieldNode)) return 0;
+  if (cr_subtree_has_kind(g, s->body, NK_DefNode)) return 0;
+  CrBpUse u;
+  memset(&u, 0, sizeof u);
+  cr_bp_reads(g, s->body, name, 0, &u);
+  if (u.odd || u.valread || u.ncalls == 0) return 0;
+  int argc = u.calls[0].argc;
+  Buf ts[CR_BP_ARGS];
+  for (int i = 0; i < CR_BP_ARGS; i++) memset(&ts[i], 0, sizeof ts[i]);
+  int bad = 0;
+  for (int p = 0; p < argc && !bad; p++) {
+    for (int i = 0; i < u.ncalls && !bad; i++) {
+      if (u.calls[i].argc != argc) { bad = 1; break; }
+      int an = u.calls[i].argv[p];
+      if (cr_value_is_spstr(g, an)) { bad = 1; break; }   /* the SpStr handle */
+      Buf tb; memset(&tb, 0, sizeof tb);
+      int ok = cr_map_type(g, comp_ntype(g->c, an), &tb) && tb.p;
+      if (!ok) { free(tb.p); bad = 1; break; }
+      if (!ts[p].p) { ts[p] = tb; continue; }
+      int same = sp_streq(ts[p].p, tb.p);
+      free(tb.p);
+      if (!same) bad = 1;
+    }
+  }
+  for (int i = 1; i < u.ncalls; i++) if (u.calls[i].argc != argc) bad = 1;
+  if (!bad && !cr_block_sites_pass(g, s)) bad = 1;
+  if (!bad) {
+    if (argc == 0) buf_printf(restr, "-> _");
+    else {
+      buf_printf(restr, "%s", ts[0].p);
+      for (int p = 1; p < argc; p++) buf_printf(restr, ", %s", ts[p].p);
+      buf_printf(restr, " -> _");
+    }
+  }
+  for (int i = 0; i < CR_BP_ARGS; i++) free(ts[i].p);
+  return bad ? 0 : 1;
+}
+
 static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
+  const char *save_blkparam = g->cur_blkparam;
+  g->cur_blkparam = NULL;   /* only the claimed body below sets it */
   /* The analyzer splices in compiler-internal wrapper methods under the
      reserved "__" prefix (__enumw_*, __int_/__flt_/__cmp_*, __enum_to_a,
      __bam_*, ...) to build the C backend's Enumerable/Integer surface. Their
@@ -52280,10 +52497,21 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
        infers the proc type from the *declaration*, so `block.call` on a block
        passed at the call site silently evaluates to nil instead of invoking it.
        Spelling it properly needs the block's arity and parameter types, which is
-       the receiver-type-aware work that has not landed yet. Refuse it, so a block
-       parameter is never shipped as a silently wrong answer. */
+       the receiver-type-aware work that the body's own `blk.call(...)` sites can
+       answer: `cr_blkparam_rung` claims the def when every read of the name is
+       such a call and every visible call site passes a block literal, and the
+       parameter is then Crystal's own restricted `&blk`. Anything else keeps the
+       refusal, so a block parameter is never shipped as a silently wrong answer. */
     int blkparam = params >= 0 ? nt_ref(g->nt, params, "block") : -1;
-    if (blkparam >= 0) {
+    Buf bpr; memset(&bpr, 0, sizeof bpr);
+    int bp_ok = blkparam >= 0 && cr_blkparam_rung(g, s, blkparam, &bpr);
+    if (bp_ok) {
+      /* Ruby's named block parameter, typed from the body's own `.call` sites. */
+      const char *bn = nt_str(g->nt, blkparam, "name");
+      if (!first) buf_puts(b, ", ");
+      first = 0;
+      buf_printf(b, "&%s : %s", cr_local(bn), bpr.p);
+    } else if (blkparam >= 0) {
       const char *bn = nt_str(g->nt, blkparam, "name");
       char why[96];
       if (!bn || !bn[0]) snprintf(why, sizeof why, "an anonymous block parameter (&)");
@@ -52313,11 +52541,19 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
         buf_puts(b, "&");
       }
     }
+    free(bpr.p);
     buf_puts(b, ")\n");
 
     ScopeMark saved = cr_push_scope(g);
     for (int i = 0; i < reqn; i++) nameset_add(&g->locals, nt_str(g->nt, reqs[i], "name"));
     for (int i = 0; i < opn; i++) nameset_add(&g->locals, nt_str(g->nt, opts[i], "name"));
+    if (bp_ok) {
+      /* The block parameter is a local: a read of the name answers Crystal's
+         Proc, and `.call` on it is the plain Proc#call (see cr_emit_call_special). */
+      const char *bn = nt_str(g->nt, blkparam, "name");
+      if (bn && bn[0]) nameset_add(&g->locals, bn);
+      g->cur_blkparam = bn;
+    }
     int saved_class = g->cur_class;
     Scope *saved_meth = g->cur_meth;
     g->cur_class = s->class_id;   /* receiverless calls resolve against this class */
@@ -52358,6 +52594,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
       comp_cmethod_in_chain(g->c, s->class_id, "inspect", NULL) < 0)
     buf_puts(b, "def self.inspect : String\n  name\nend\n"
                 "def self.inspect(io : IO) : Nil\n  io << name\nend\n");
+  g->cur_blkparam = save_blkparam;
 }
 
 /* True when every READ of instance variable `@name` is a shape the boxed

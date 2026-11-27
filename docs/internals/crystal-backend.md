@@ -32038,3 +32038,51 @@ seam (`value.to_css`, `re.match` on a `Regex` read out of a union,
 Counts: expected **2,317 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED
 6,717** at HEAD (next adoption confirms; phase n137's line was one REFUSED low —
 2,316+34+2+86+6,721 is 9,159).
+
+### Phase n139 — Ruby's named block parameter, `def m(&blk)` (2026-11-27, iteration 113)
+
+The `def …(&name)` bucket held 33 programs whose only refusal is that signature,
+and the one thing Ruby lets you write and Crystal spells differently is the
+parameter itself: Ruby passes a block as an ordinary local object (`blk.call(x)`),
+Crystal binds a block parameter to a *substitution* — Crystal's anonymous `&` is
+text, so a body that names its block has nothing to name. What Crystal does take
+is a restricted named block, `def m(&blk : (Int64) -> _)`.
+
+The types come from the def itself, because the analyzer leaves `blk.call(…)`
+untranslated: the body still holds a `CallNode` whose receiver is a
+`BlockParamNode`, so the arity and each parameter's type come from the body's own
+call sites through `cr_map_type`. The return is `_`, because two `blk.call` sites
+of one def can answer different types — probed: restricting it to `Nil` rejects
+a call site whose block answers a String. Crystal also rejects a default on a
+restricted block parameter (`| Int64 | Nil = nil`), so a method that takes an
+*optional* block stays refused; the sites that ask for one are exactly those
+passing a splat or a `&expr`.
+
+The measured trap is the gate itself: iteration 107's parked note (and this
+turn's first attempt) claimed the signature from `s->yields`, but the analyzer
+sets `yields` when a *call site* hands the name a block, not when the body
+yields — `def inner(&block); @log << block.call("x"); end` has `yields == 1` and
+no `YieldNode`. Emitting Crystal's anonymous `&` there broke 17 programs with
+`undefined local variable or method 'block'`. `cr_blkparam_rung` therefore reads
+the BODY: no `yield`, no `block_given?`/`iterator?`/`__block_given__p` (Crystal's
+`&` answers none of them), no `&blk` value use, not a `proc` form, one arity
+across every call site, an argument type that maps, no `SpStr` argument beyond
+one, no nested `def`. `g->cur_blkparam` then lets `cr_emit_call_special` emit
+`blk.call(x)` as `x`-arity `blk(x)` — an arm placed BEFORE the polymorphic
+dispatch, which would otherwise route the `TY_PROC` receiver to the boxed
+`SpValue#call`.
+
+Manifest delta 6 lines (2,448 emitted / 6,711 refused) — six newly emitted
+programs, and all six REFUSED→**PASS** byte-identical: `block_forward_self_call`,
+`block_param_call_value_return`, `proc_arg_object`, `proc_form_uncalled_source`,
+`user_define_method_class_name`, `user_define_method_instance_name`. Over the
+whole 538-program `def …(&x)` family: PASS 10, REFUSED 527, BUILDFAIL 1 (a row
+already in the adopted baseline). 0 PASS regressions, 0 new DIFF. Gate green.
+Note `2026-11-27-named-block-parameter.md`. The bucket's remaining 26 cite a
+second obstacle, `g(&blk)`: Crystal spells a forward `foo(a, &blk)` *inside* the
+parentheses — no existing call-site path emits that (blocks are appended as
+`do … end`), and Crystal's parser rejects `g(&blk, 1)`, so Ruby's argument order
+needs its own rule.
+
+Counts: expected **2,323 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED
+6,711** at HEAD (next adoption confirms).
