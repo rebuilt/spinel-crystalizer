@@ -1835,6 +1835,211 @@ static void cr_emit_call(CrGen *g, int id, Buf *b);
 static int cr_selfres_active = -1;
 /* Recursion guard for the setter-assignment value wrapper (same node). */
 static int cr_setter_val_active = -1;
+/* View selector for a `||=` the emitter claims: the statement dispatch maps
+   THAT node's kind to a plain local write for exactly one emission
+   (cr_orwrite_mode sizes the condition; the single-node view has the same
+   shape as cr_selfres_active / cr_setter_val_active). */
+static int cr_orwrite_view = -1;
+static int cr_orwrite_rhs_reads(CrGen *g, int id, const char *name, int depth);
+
+/* The nearest enclosing def of a node, or -1 for the top-level/class-body
+   group. Method locals never escape their def, so bindings of one name in two
+   defs are two variables; inside one def (its blocks included) they are one. */
+static int cr_def_owner_of(CrGen *g, int node) {
+  const int *par = g->parent;
+  if (node < 0 || node >= g->nt->count) return -1;
+  int p = par[node];
+  for (int guard = 0; guard < 512 && p >= 0; guard++) {
+    if (nt_kind(g->nt, p) == NK_DefNode) return p;
+    if (nt_kind(g->nt, p) == NK_SingletonClassNode) return p;
+    p = par[p];
+  }
+  return -1;
+}
+
+/* Is the node inside a block/lambda body that its def contains? Ruby re-binds
+   a block-local to nil at every entry, so a `||=` there cannot read a value
+   an earlier iteration wrote; Crystal's local KEEPS it. */
+static int cr_in_block_body(CrGen *g, int node) {
+  const int *par = g->parent;
+  if (node < 0 || node >= g->nt->count) return 0;
+  int p = par[node];
+  for (int guard = 0; guard < 512 && p >= 0; guard++) {
+    NodeKind pk = nt_kind(g->nt, p);
+    if (pk == NK_DefNode || pk == NK_SingletonClassNode) return 0;
+    if (pk == NK_BlockNode || pk == NK_LambdaNode) return 1;
+    p = par[p];
+  }
+  return 0;
+}
+
+/* Is the node lexically inside a loop between it and its def owner (or the
+   program root)? A method-local persists across iterations -- `while i < 3
+   memo ||= "x"` assigns once -- so the plain-write spelling of a sole binding
+   would re-assign where Ruby does not. A block body dominates: Ruby re-binds
+   its locals at every entry, so the plain write stays exact there. */
+static int cr_in_loop_of_owner(CrGen *g, int node) {
+  const int *par = g->parent;
+  if (node < 0 || node >= g->nt->count) return 0;
+  int p = par[node];
+  for (int guard = 0; guard < 512 && p >= 0; guard++) {
+    NodeKind pk = nt_kind(g->nt, p);
+    if (pk == NK_DefNode || pk == NK_SingletonClassNode ||
+        pk == NK_BlockNode || pk == NK_LambdaNode)
+      return 0;
+    if (pk == NK_WhileNode || pk == NK_UntilNode || pk == NK_ForNode)
+      return 1;
+    p = par[p];
+  }
+  return 0;
+}
+
+/* The nearest enclosing block/lambda body of a node (-1 for a def-body or
+   top-level statement). Ruby re-binds a BLOCK-LOCAL to nil at every entry
+   while Crystal's local keeps its value across entries -- the distinction the
+   binding classification below needs. */
+static int cr_nearest_block_of(CrGen *g, int node) {
+  const int *par = g->parent;
+  if (node < 0 || node >= g->nt->count) return -1;
+  int p = par[node];
+  for (int guard = 0; guard < 512 && p >= 0; guard++) {
+    NodeKind pk = nt_kind(g->nt, p);
+    if (pk == NK_DefNode || pk == NK_SingletonClassNode) return -1;
+    if (pk == NK_BlockNode || pk == NK_LambdaNode) return p;
+    p = par[p];
+  }
+  return -1;
+}
+
+/* Is `anc` an ancestor of `node` (walking up to the program root)? */
+static int cr_is_ancestor(CrGen *g, int anc, int node) {
+  const int *par = g->parent;
+  if (anc < 0 || node < 0 || node >= g->nt->count) return 0;
+  int p = par[node];
+  for (int guard = 0; guard < 512 && p >= 0; guard++) {
+    if (p == anc) return 1;
+    p = par[p];
+  }
+  return 0;
+}
+
+/* One `x ||= v` the emitter can claim; sets *native. Ruby's local reads nil
+   before its first assignment, and Crystal needs a definition before `||=`
+   (`'||=' before definition of 'x'`). Group the bindings of the name by their
+   def (a method's locals are its own; top level and class bodies share one
+   group):
+   - no binding at all -> Ruby assigns every run: a plain write, as long as no
+     enclosing LOOP persists that write across iterations. A block body
+     re-binds at every entry, so the plain write stays exact there.
+   - bindings exist and NONE of them lives in the `||=`'s own block body (the
+     per-entry re-nil the emitter does not model), every one sits at def level
+     or in an ANCESTOR block (a slot both languages persist), and one precedes
+     the node -> Crystal's own `||=` answers exactly Ruby (the probes: a bound
+     local keeps its value; a nil-initialized one accepts a new type; the
+     outer slot is visible per entry without re-nilling).
+   - anything else (same-block binding, sibling-block binding, a binding that
+     only follows, a mutable-String argument whose handle the union would drop)
+     keeps the named refusal. A `@x ||=` is not this node at all: Ruby reads
+     an instance variable through a program-defined READER when there is one.
+   The argument must not read the local (`x ||= x + 1` would emit an
+   undefined-variable read). */
+static int cr_orwrite_mode(CrGen *g, int id, int *native) {
+  const char *name = nt_str(g->nt, id, "name");
+  int val = nt_ref(g->nt, id, "value");
+  *native = 0;
+  if (!name || val < 0) return 0;
+  if (cr_orwrite_rhs_reads(g, val, name, 0)) return 0;
+  int self_def = cr_def_owner_of(g, id);
+  int self_block = cr_nearest_block_of(g, id);
+  int same_group = 0, prior_outer = 0, prior_real = 0, bad = 0;
+  for (int i = 0; i < g->nt->count; i++) {
+    if (i == id) continue;
+    int bound = 0;
+    switch (nt_kind(g->nt, i)) {
+      case NK_LocalVariableWriteNode:
+      case NK_LocalVariableOrWriteNode:
+      case NK_LocalVariableAndWriteNode:
+      case NK_LocalVariableOperatorWriteNode:
+      case NK_LocalVariableTargetNode:
+      case NK_MatchWriteNode:
+      case NK_RequiredParameterNode:
+      case NK_OptionalParameterNode:
+      case NK_RestParameterNode:
+      case NK_KeywordRestParameterNode:
+      case NK_BlockParameterNode:
+      case NK_OptionalKeywordParameterNode: {
+        const char *nm = nt_str(g->nt, i, "name");
+        bound = nm && sp_streq(nm, name);
+        break;
+      }
+      default:
+        break;
+    }
+    if (!bound) continue;
+    if (cr_def_owner_of(g, i) != self_def) continue;
+    same_group = 1;
+    int nb = cr_nearest_block_of(g, i);
+    if (nb >= 0 && nb == self_block) { bad = 1; break; } /* same block entry */
+    if (nb >= 0 && !cr_is_ancestor(g, nb, id)) { bad = 1; break; } /* sibling */
+    /* Does this earlier binding actually put a value in the slot? A literal
+       nil does not: Ruby's ||= still sees nil and assigns, so the plain write
+       covers it (and keeps the emitter's nil-seeded-slot model -- whose reads
+       are all nil-tolerant -- out of the assignment's way). */
+    if (i < id) {
+      prior_outer = 1;
+      NodeKind bk = nt_kind(g->nt, i);
+      int bv = (bk == NK_LocalVariableWriteNode ||
+                bk == NK_LocalVariableOrWriteNode ||
+                bk == NK_LocalVariableAndWriteNode ||
+                bk == NK_LocalVariableOperatorWriteNode)
+               ? nt_ref(g->nt, i, "value") : -2;
+      if (bv != -1 && !(bv >= 0 && nt_kind(g->nt, bv) == NK_NilNode))
+        prior_real = 1;
+    }
+  }
+  if (bad) return 0;
+  if (!same_group) {
+    /* Nothing binds the name elsewhere: a straight-line first binding, or a
+       block-local that enters nil every time -- both assign every run. Under
+       a plain loop (no block boundary) the slot persists across iterations,
+       which needs a nil seed the emitter cannot place: refuse. */
+    if (!cr_in_loop_of_owner(g, id))
+      return 1; /* plain write */
+    return 0;
+  }
+  if (!prior_outer) return 0;
+  if (!prior_real && !cr_in_block_body(g, id) && !cr_in_loop_of_owner(g, id))
+    return 1; /* every path enters here with nil: the write always runs */
+  if (comp_ntype(g->c, val) == TY_STRBUF) return 0; /* shared-handle rung */
+  *native = 1;
+  return 1;
+}
+
+/* Does the `||=` argument read the local? (`x ||= x + 1` would emit an
+   undefined-variable read.) Out of depth counts as a read -- unlike the
+   frozen-model's cr_subtree_reads_local, which bails out clean. */
+static int cr_orwrite_rhs_reads(CrGen *g, int id, const char *name,
+                                int depth) {
+  if (id < 0) return 0;
+  if (depth > 24) return 1;
+  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    if (nm && sp_streq(nm, name)) return 1;
+  }
+  int nr = nt_num_refs(g->nt, id);
+  for (int i = 0; i < nr; i++)
+    if (cr_orwrite_rhs_reads(g, nt_ref_at(g->nt, id, i), name, depth + 1))
+      return 1;
+  int na = nt_num_arrs(g->nt, id);
+  for (int i = 0; i < na; i++) {
+    int n = 0;
+    const int *arr = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_orwrite_rhs_reads(g, arr[j], name, depth + 1)) return 1;
+  }
+  return 0;
+}
+
 static void cr_emit_unless(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_while(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_until(CrGen *g, int id, Buf *b, int indent);
@@ -50038,6 +50243,33 @@ static int cr_ivar_write_spstr_slot(CrGen *g, int id, const char *name) {
 
 static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
   NodeKind k = nt_kind(g->nt, id);
+  /* `x ||= v` on a local (see cr_orwrite_mode): the plain write when nothing
+     else binds the variable, Crystal's own `||=` when a definition precedes it
+     outside any block body. A `@x ||=` is NOT claimed: Ruby reads an instance
+     variable through a program-defined READER when the class has one, which
+     this statement-shaped arm cannot model -- it keeps its named refusal. */
+  if (k == NK_LocalVariableOrWriteNode) {
+    if (id == cr_orwrite_view) {
+      k = NK_LocalVariableWriteNode;
+    } else {
+      int orn = 0;
+      if (cr_orwrite_mode(g, id, &orn)) {
+        if (!orn) {
+          cr_orwrite_view = id;
+          cr_emit_stmt(g, id, b, indent);
+          cr_orwrite_view = -1;
+          return;
+        }
+        cr_indent(b, indent);
+        buf_printf(b, "%s ||= ", cr_local(nt_str(g->nt, id, "name")));
+        cr_emit_expr(g, nt_ref(g->nt, id, "value"), b);
+        buf_puts(b, "\n");
+        return;
+      }
+    }
+    /* else: no case matches below and the default routes it to cr_emit_expr,
+       which refuses it by name exactly as before. */
+  }
   switch (k) {
     case NK_ConstantWriteNode: {
       /* FOO = value: Crystal constants have the same top-level / class scope. */

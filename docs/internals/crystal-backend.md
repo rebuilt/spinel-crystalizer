@@ -31907,3 +31907,45 @@ adopted run; the FULL backstop remains due ~2026-11-28 (last full
 
 Counts: **2,313 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 85 / REFUSED 6,725**,
 0 regressions, 0 new DIFF.
+
+## Phase n136 (iteration 110, 2026-11-26): `x ||= v` on only-bound locals (+1 PASS, 0 regressions)
+
+The op-assign-or bucket (the handoff's "24" conflated all op-write kinds; a
+per-program `SPINEL_CRYSTAL_WHYS=1` census over 9,159 programs shows 8 sole
+`LocalVariableOrWriteNode` and 7 sole `InstanceVariableOrWriteNode` among
+2,043 sole-obstacle programs). Only the LOCAL kind is claimed:
+`test_hash_or_write_getter_redirect` proves a Ruby `@x` read goes through a
+program-defined READER, so ivar `||=` keeps its named refusal.
+
+Ruby distinguishes the node's FIRST execution from a later one purely by
+static position: a `||=` with no prior binding in the enclosing scope has read
+`nil` exactly once at program order, so it is the plain write.
+`cr_orwrite_mode` (src/codegen_crystal.c, ~230 lines with 8 helpers) decides
+per node: 0 = the native `x ||= v` (a real prior binding at the def level or an
+ancestor block — Crystal's own `||=` matches), 1 = emit as a plain write (sole
+binding, and not inside a `while`/`until`/`for` under the same owner, where
+Ruby resets a block-local to nil per entry and `cr_in_loop_of_owner` refuses),
+2 = refuse (same-block or sibling-block bindings — `keep = v if …;
+keep ||= "none"` dooms the pair — a sole binding under a loop, an RHS that
+reads the local, or an RHS the emitter renders as a mutable `SpStr` handle).
+Bindings are grouped by the nearest enclosing `DefNode` (`cr_def_owner_of`):
+method locals are per-def, while the class body and the top level share group
+-1, so `def gi; x ||= 5` beside `def hi; x = 3; x ||= 5` never cross-talks.
+Mode 1 rides a one-node view (`cr_orwrite_view`, the `cr_selfres_active`
+pattern): `cr_emit_expr`'s op-write dispatch answers for the node while
+`cr_emit_stmt` emits the assignment body; the RHS emits with the same
+`class_render` the `||` arm uses. Probes w1–w4 byte-identical vs CRuby 4.0.9
+(the loop probe w4 is what forced `cr_in_loop_of_owner`: Ruby assigns
+`memo ||=` once, a plain write on every entry does not).
+
+Manifest delta exactly 2 programs (2,436 emitted / 6,723 refused):
+`test_nil_local_or_assign_empty_container_return` REFUSED→**PASS**, and
+`test_array_arg_through_sequence` REFUSED→BUILDFAIL — its next seam is
+`sp_store_any` on a literal Array held by a block (the parked boxed-container
+model), unrelated to `||=`. Five census programs stay REFUSED on their other
+obstacles (block-local reset, the class_eval `+=` lowering, a slot-write scan,
+an enumerator ctor, `while memo ||=`). Gate green; no ledger case is pinned for
+the shape (the bucket's programs carry other refusals).
+
+Counts: expected **2,314 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 86 / REFUSED
+6,722** at HEAD (next adoption confirms).
