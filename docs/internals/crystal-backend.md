@@ -32202,3 +32202,62 @@ mentions `rationalize` or `to_r`. Note
 
 Counts: **2,330 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,704** at
 HEAD, measured.
+
+### Phase n142 — Ruby's `Object#clone`: the copy hook, the frozen bit, the flag (2026-11-27, iteration 116)
+
+Five programs refused on `method 'clone' is not in the Crystal subset`. Ruby's
+`dup` and `clone` both copy the receiver and then run the class's own
+`initialize_copy` on the copy; `clone` additionally carries the frozen bit and
+takes a `freeze:` flag. Crystal's `dup`/`clone` copy the instance variables, call
+no hook, and take no flag, so all three facts are modelled in one emission seam:
+an arm in `cr_emit_call_special`, placed before the builtin allowlist, that
+returns 0 for every shape it cannot model so today's named refusal stays.
+
+Only the receivers the boxed model represents are claimed — `nil`, a user object,
+`TY_POLY`, `TY_UNKNOWN` — because Crystal's own `dup`/`clone` already answer the
+immediates with the receiver, exactly as Ruby does; a container or a class value
+keeps its refusal, which is also why `Hash#clone`'s default-proc copy is not
+claimed here. The object-shaped calls go through three gated top-level helpers —
+`sp_dup_ic`, `sp_clone_ic` / `sp_clone_frz`, `sp_clone_unfreeze` — each of them
+`c = v.dup; c.initialize_copy(v) if c.responds_to?(:initialize_copy)`. The
+`responds_to?` guard is what lets ONE helper type-check for a Crystal UNION,
+which no per-class method can do; `sp_dup_ic` is emitted only when some class
+defines the hook, so an ordinary `dup` keeps Crystal's own spelling and no other
+program's prelude grows. Ruby's own evaluation order is what shaped the nil
+path: `nil.clone` is `nil`, but `clone(freeze: false)` reports `ArgumentError:
+can't unfreeze NilClass` BEFORE asking the class, so a nilable receiver emits
+`(__spd = recv; __spd.nil? ? nil : helper(__spd))` — the test is needed anyway
+because Crystal has no `clone` on a union holding a user class — while a literal
+nil with `freeze: false` emits the raise inline, which also keeps the helper from
+being instantiated at `Nil`. A receiver the model types nilable now stays
+nil-tolerant for `dup`/`clone` (`cr_copy_nil_receiver`, `cr_recv_nil_assert`), so
+`z = y.dup` is a nilable slot and a later `z.a = 5` still raises through
+`sp_nil_recv` with the OUTER method name.
+
+The two frozen facts a `clone` needs are collected by a new pre-pass,
+`cr_scan_object_clone`, because `SpFrz` lives in the runtime prelude, which is
+written before Pass 1 and Pass 2: it sets `uses_init_copy`, `uses_clone` and
+`uses_frz_registry`. `uses_frz_registry` deliberately does not set
+`uses_frozen_model`, which is the flag that turns on the per-write frozen checks —
+a program that only clones must not gain mutation checks it never asked for.
+`clone_unfreeze` is set at emission time, since a `freeze: false` is known only
+when its call is emitted. `dup`/`clone` on a receiver with an object singleton
+refuses BY NAME (`cr_program_has_object_singleton`): Ruby's `clone` copies the
+singleton class and the emitted object carries no such thing, so
+`test_dup_drops_singleton_methods` stays an honest refusal, and so does
+`test_hash_default_through_derived_hashes`, whose next seams are the parked
+boxed-container model and `merge_empty`.
+
+Manifest delta exactly 8 programs (2,455 → 2,459 emitted / 6,704 → 6,700
+refused): the four newly emitted — `test_nil_object_dup_clone`,
+`test_object_dup_initialize_copy`, `test_dup_in_proc_declares_pool`,
+`test_issue_3021` — all REFUSED→**PASS**, byte-identical to CRuby 4.0.9, plus the
+four baselined verdicts that re-emit and hold (`test_data_dup_clone_frozen`,
+`test_respond_to_send`, `test_issue_2946` PASS;
+`test_hash_store_via_local_from_param_element` keeps its unrelated BUILDFAIL).
+0 PASS regressions, 0 new DIFF, 0 exposures; gate green
+(`agree=141 refuse=16 diverge=0`). Note `2026-11-27-object-clone-rung.md`.
+
+Counts: **2,334 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,700** at
+HEAD, expected (the claim stays measured at `20261127-064315`, 1 emitter commit of
+drift).

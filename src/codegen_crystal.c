@@ -605,6 +605,9 @@ typedef struct {
   int uses_frozen_error; /* the program names FrozenError (or freezes something):
                             the runtime declares the Ruby-named exception class,
                             which Crystal has no counterpart for. */
+  int uses_frz_registry; /* a value's Ruby frozen bit has to be carried (an
+                            `Object#clone`): the SpFrz identity registry exists,
+                            but no mutation site checks it. */
   int uses_frozen_error_receiver; /* the program READS `FrozenError#receiver`:
                             the SpValue a raise recorded is compared through the
                             box-unwrapping sp_ident overload, so a boxed
@@ -839,6 +842,13 @@ typedef struct {
                            went through the emitted IO name table. */
   int uses_const_get;   /* a dynamic `const_get(sym)` was emitted as the
                            program-constant dispatch helper. */
+  int uses_init_copy;   /* some program class defines `initialize_copy`, so a
+                           `dup` is emitted through the hook-running helper. */
+  int uses_clone;       /* `Object#clone` (and its `freeze:` flag) is emitted
+                           through the helper that runs `initialize_copy` and
+                           carries Ruby's frozen bit. */
+  int clone_unfreeze;   /* a `clone(freeze: false)` was emitted, so the helper
+                           raising Ruby's `can't unfreeze <Class>` exists. */
   NameSet struct_defs;  /* "c<ci>:<name>" methods synthesized from a Struct
                            block's literal-conditioned define_method. */
   int uses_mut_slice;   /* a mutable-String `s[start, len]` slice. */
@@ -1728,6 +1738,8 @@ static int cr_ivar_gets_nilable_param(CrGen *g, ClassInfo *ci, const char *name)
 static const char *cr_single_ivar_body(CrGen *g, Scope *sc);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_any_method_named(CrGen *g, const char *n);
+static int cr_recv_nil_assert(CrGen *g, int recv);
+static int cr_copy_nil_receiver(CrGen *g, const char *name);
 /* A bare constant read of a name nothing can define: Ruby's NameError (see the
    definitions near cr_emit_const_missing). */
 static int cr_const_dyn_defs(CrGen *g);
@@ -9088,6 +9100,44 @@ static void cr_scan_freeze_facts(CrGen *g) {
   if (g->has_freeze_call) g->uses_frozen_error = 1;
 }
 
+/* Ruby's `Object#dup` and `#clone` copy the receiver and then run the class's
+   own `initialize_copy` on the copy; `clone` carries the frozen bit as well.
+   Crystal's `dup`/`clone` copy the instance variables and call nothing, so both
+   facts have to be known before the runtime model is written: whether a class
+   hooks the copy (which is what puts every object `dup` through the helper), and
+   whether an object-shaped `clone` exists (whose helper reads Ruby's frozen bit,
+   so the SpFrz registry has to be emitted). Only the receivers the boxed model
+   represents need either: an immediate's `dup`/`clone` is Crystal's own, which
+   answers the receiver exactly as Ruby does. */
+static void cr_scan_object_clone(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  int clone_named = 0;
+  for (int i = 0; i < nt->count; i++) {
+    NodeKind k = nt_kind(nt, i);
+    const char *n = nt_str(nt, i, "name");
+    if (!n) continue;
+    if (k == NK_DefNode) {
+      if (sp_streq(n, "initialize_copy")) g->uses_init_copy = 1;
+      if (sp_streq(n, "clone")) clone_named = 1;
+    }
+  }
+  if (clone_named) return;                       /* the program owns `clone` */
+  for (int i = 0; i < nt->count; i++) {
+    if (nt_kind(nt, i) != NK_CallNode) continue;
+    const char *n = nt_str(nt, i, "name");
+    if (!n || !sp_streq(n, "clone")) continue;
+    int rv = nt_ref(nt, i, "receiver");
+    if (rv < 0) continue;                        /* a receiverless `clone` */
+    TyKind t = comp_ntype(g->c, rv);
+    if (t == TY_NIL || t == TY_CLASS) continue;
+    if (ty_is_object(t) || t == TY_POLY || t == TY_UNKNOWN) {
+      g->uses_clone = 1;
+      g->uses_frz_registry = 1;
+      return;
+    }
+  }
+}
+
 /* Ruby's FrozenError#receiver answers the object the raise recorded. The model
    records it at every frozen raise site (SpFrz.raise_frz, which the check and
    every inline raise go through), but the value is boxed into an SpValue, so a
@@ -14784,6 +14834,13 @@ static int cr_call_may_nil(CrGen *g, int call) {
   const char *nm = nt_str(g->nt, call, "name");
   if (!nm) return 0;
   int rrecv = nt_ref(g->nt, call, "receiver");
+  /* Ruby's NilClass answers `dup` and `clone` with the receiver, so the answer
+     is nil exactly when the receiver read is: the local it binds becomes nilable
+     and the assertion lands on the call the program makes on the copy
+     (`z = y.dup; z.a = 5` raises at `a=`, not at `dup`). */
+  if (rrecv >= 0 && cr_copy_nil_receiver(g, nm) &&
+      (cr_recv_nil_assert(g, rrecv) || cr_maybe_missing(g, rrecv)))
+    return 1;
   TyKind rrt = rrecv >= 0 ? comp_ntype(g->c, rrecv) : TY_UNKNOWN;
   Scope *cs = cr_callee_scope(g, nm, rrt, rrecv < 0);
   /* An INHERITED method (`f.errors` where `errors` lives on the superclass) is
@@ -15561,6 +15618,54 @@ static int cr_self_call_bare(CrGen *g, int id, const char *name) {
   return 1;
 }
 
+/* Whether reading `recv` in a receiver position has to ASSERT non-nil. Every
+   shape here is a value the model types nilable while Ruby's answer at this use
+   raises NoMethodError for the nil; 0 means the read is nil-tolerant. */
+static int cr_recv_nil_assert(CrGen *g, int recv) {
+  if (g->nil_ok) return 0;
+  int assert_nil = 0;
+  assert_nil = cr_recv_nilable_ivar(g, recv);
+  if (!assert_nil) assert_nil = cr_recv_nilable_reader(g, recv);
+  if (!assert_nil) assert_nil = cr_recv_nilable_getter(g, recv);
+  if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    assert_nil = rn && cr_pin_has(g, &g->nilable_locals, recv, rn);
+  }
+  /* `Exception#cause` answers nil when there is none, and Ruby raises
+     NoMethodError at the next call on that nil: assert it here, where the
+     value is used as a receiver. */
+  if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_CallNode) {
+    const char *cn0 = nt_str(g->nt, recv, "name");
+    if (cn0 && sp_streq(cn0, "cause")) assert_nil = 1;
+  }
+  /* An in-place String mutator answers its receiver, or nil when it changed
+     nothing, so the call after it runs on the buffer the first one mutated --
+     and on Ruby's NoMethodError for the nil (`id(u).upcase!.sub!("W") { }`). */
+  if (!assert_nil) assert_nil = cr_spstr_bang_answer(g, recv);
+  /* A CALL receiver whose user method may answer nil (`s.set(...).name`
+     where the method's tail is the assigned value): Crystal infers `T | Nil`
+     and Ruby raises NoMethodError on the nil at this receiver use. */
+  if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_CallNode &&
+      ty_is_object(comp_ntype(g->c, recv)))
+    assert_nil = cr_call_may_nil(g, recv);
+  /* A bare lazy-init getter answers `Array(SpValue)?` although its body
+     guarantees the array; every receiver use needs the assert. */
+  if (!assert_nil && cr_bare_getter_boxed_array(g, recv)) assert_nil = 1;
+  /* A `match` call (or a user method whose tail is one) answers
+     `MatchData | Nil`. */
+  if (!assert_nil) assert_nil = cr_call_maybe_matchdata(g, recv);
+  return assert_nil;
+}
+
+/* Ruby's NilClass answers `dup` and `clone` (each is the receiver), so a nil
+   receiver is not the failure there: `z = y.dup` answers nil and the NEXT call
+   raises. A class that defines the name keeps its own method, whose receiver is
+   an ordinary call receiver. */
+static int cr_copy_nil_receiver(CrGen *g, const char *name) {
+  if (!name || (!sp_streq(name, "dup") && !sp_streq(name, "clone"))) return 0;
+  return !cr_any_method_named(g, name);
+}
+
 static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
   /* The receiver position's nil-tolerance: 1 for a nil-safe read (`[]`, `min`,
      `max`, `gets`, `nil?`/`inspect`/`to_s`), 0 when the call itself would fail
@@ -15572,38 +15677,10 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
      where before it asserted with `.not_nil!` and raised Crystal's
      NilAssertionError. A receiver emitted outside any call keeps the assert. */
   int assert_nil = 0;
-  if (!nok) {
-    assert_nil = cr_recv_nilable_ivar(g, recv);
-    if (!assert_nil) assert_nil = cr_recv_nilable_reader(g, recv);
-    if (!assert_nil) assert_nil = cr_recv_nilable_getter(g, recv);
-    if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
-      const char *rn = nt_str(g->nt, recv, "name");
-      assert_nil = rn && cr_pin_has(g, &g->nilable_locals, recv, rn);
-    }
-    /* `Exception#cause` answers nil when there is none, and Ruby raises
-       NoMethodError at the next call on that nil: assert it here, where the
-       value is used as a receiver. */
-    if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_CallNode) {
-      const char *cn0 = nt_str(g->nt, recv, "name");
-      if (cn0 && sp_streq(cn0, "cause")) assert_nil = 1;
-    }
-    /* An in-place String mutator answers its receiver, or nil when it changed
-       nothing, so the call after it runs on the buffer the first one mutated --
-       and on Ruby's NoMethodError for the nil (`id(u).upcase!.sub!("W") { }`). */
-    if (!assert_nil) assert_nil = cr_spstr_bang_answer(g, recv);
-    /* A CALL receiver whose user method may answer nil (`s.set(...).name`
-       where the method's tail is the assigned value): Crystal infers `T | Nil`
-       and Ruby raises NoMethodError on the nil at this receiver use. */
-    if (!assert_nil && recv >= 0 && nt_kind(g->nt, recv) == NK_CallNode &&
-        ty_is_object(comp_ntype(g->c, recv)))
-      assert_nil = cr_call_may_nil(g, recv);
-    /* A bare lazy-init getter answers `Array(SpValue)?` although its body
-       guarantees the array; every receiver use needs the assert. */
-    if (!assert_nil && cr_bare_getter_boxed_array(g, recv)) assert_nil = 1;
-    /* A `match` call (or a user method whose tail is one) answers
-       `MatchData | Nil`. */
-    if (!assert_nil) assert_nil = cr_call_maybe_matchdata(g, recv);
-  }
+  /* Ruby's NilClass answers `dup`/`clone`, so the receiver keeps its nil there
+     and the assertion belongs to the call the program makes on the ANSWER. */
+  if (!nok && cr_copy_nil_receiver(g, g->recv_call_name)) nok = 1;
+  if (!nok) assert_nil = cr_recv_nil_assert(g, recv);
   const char *rn_name = assert_nil ? g->recv_call_name : NULL;
   int paren = cr_needs_parens(g, recv);
   if (rn_name) {
@@ -35179,6 +35256,125 @@ static void cr_emit_fmt_value(CrGen *g, int id, const int *argv, int argc,
   return;
 }
 
+/* Ruby reads `clone`'s arguments into the single `freeze:` flag: any positional
+   argument, splat, other key, repeated flag, or a flag whose value is not a
+   literal true/false is something Ruby raises for the call or something the
+   emitter cannot decide statically, so the call keeps its named refusal. On
+   success `*known` says whether the flag was given and `*val` is its value. */
+static int cr_clone_freeze_kw(CrGen *g, const CrCall *c, int *known, int *val) {
+  const NodeTable *nt = g->nt;
+  int seen = 0;
+  *known = 0; *val = 0;
+  for (int i = 0; i < c->argc; i++) {
+    int a = c->argv[i];
+    if (a < 0 || nt_kind(nt, a) != NK_KeywordHashNode) return 0;
+    int n = 0;
+    const int *els = nt_arr(nt, a, "elements", &n);
+    for (int j = 0; j < n; j++) {
+      int el = els[j];
+      if (el < 0 || nt_kind(nt, el) != NK_AssocNode) return 0;
+      int key = nt_ref(nt, el, "key");
+      if (key < 0 || nt_kind(nt, key) != NK_SymbolNode) return 0;
+      const char *ks = nt_str(nt, key, "value");
+      if (!ks || strcmp(ks, "freeze") != 0 || seen) return 0;
+      int v = nt_ref(nt, el, "value");
+      NodeKind vk = v < 0 ? (NodeKind)-1 : nt_kind(nt, v);
+      if (vk == NK_TrueNode) { *known = 1; *val = 1; }
+      else if (vk == NK_FalseNode) { *known = 1; *val = 0; }
+      else return 0;
+      seen = 1;
+    }
+  }
+  /* The analyzer keeps a call's keywords in their own list as well; read it so a
+     rewrite of the argument list cannot smuggle a second keyword past the gate. */
+  int an = nt_ref(nt, c->id, "arguments");
+  if (an >= 0) {
+    int kn = 0;
+    const int *kl = nt_arr(nt, an, "keywords", &kn);
+    for (int j = 0; j < kn; j++) {
+      int el = kl[j];
+      if (el < 0 || nt_kind(nt, el) != NK_AssocNode) return 0;
+      int key = nt_ref(nt, el, "key");
+      if (key < 0 || nt_kind(nt, key) != NK_SymbolNode) return 0;
+      const char *ks = nt_str(nt, key, "value");
+      if (!ks || strcmp(ks, "freeze") != 0 || seen) return 0;
+      int v = nt_ref(nt, el, "value");
+      NodeKind vk = v < 0 ? (NodeKind)-1 : nt_kind(nt, v);
+      if (vk == NK_TrueNode) { *known = 1; *val = 1; }
+      else if (vk == NK_FalseNode) { *known = 1; *val = 0; }
+      else return 0;
+      seen = 1;
+    }
+  }
+  return 1;
+}
+
+/* Ruby's `Object#dup` and `#clone` on a value the boxed model represents: the
+   copy runs the class's own `initialize_copy`, and `clone` carries the frozen bit
+   and honours Ruby's `freeze:` flag. Crystal's `dup`/`clone` copy the instance
+   variables, call no hook, and take no flag, so the object-shaped calls go through
+   the gated helpers, which ask for the hook with `responds_to?` (the one test
+   that type checks for a Crystal UNION receiver). Immediates are left alone:
+   Crystal's own `dup`/`clone` answer them with the receiver, exactly as Ruby does.
+   Everything the model cannot copy is refused by name instead: a class value, a
+   `freeze:` value that is not a literal, a program-defined method of the name, and
+   a program with an object singleton, whose singleton class Ruby's `clone` copies
+   and the emitted object does not carry. */
+static int cr_emit_object_copy(CrGen *g, const CrCall *c, Buf *b) {
+  int is_dup = c->name && sp_streq(c->name, "dup");
+  int is_clone = c->name && sp_streq(c->name, "clone");
+  if (!is_dup && !is_clone) return 0;
+  if (c->block >= 0 || c->recv < 0) return 0;
+  if (is_dup && c->argc != 0) return 0;
+  if (cr_any_method_named(g, c->name)) return 0;
+  int known = 0, val = 0;
+  if (is_clone) {
+    if (!cr_clone_freeze_kw(g, c, &known, &val)) return 0;
+    if (cr_program_has_object_singleton(g)) return 0;
+  } else if (!g->uses_init_copy) {
+    return 0;                        /* Crystal's plain `dup` is Ruby's answer */
+  }
+  TyKind rt = comp_ntype(g->c, c->recv);
+  if (rt == TY_CLASS) return 0;
+  if (!(rt == TY_NIL || ty_is_object(rt) || rt == TY_POLY || rt == TY_UNKNOWN))
+    return 0;
+  /* Ruby tests the impossible request before asking the receiver's class for the
+     copy, so `nil.clone(freeze: false)` is the ArgumentError, not Nil. */
+  int unfreeze = is_clone && known && !val;
+  if (rt == TY_NIL) {                /* Nil#dup and Nil#clone are Nil */
+    if (unfreeze) buf_puts(b, "raise ArgumentError.new(\"can't unfreeze NilClass\")");
+    else buf_puts(b, "nil");
+    return 1;
+  }
+  const char *help;
+  if (is_dup) help = "sp_dup_ic";
+  else if (!known) help = "sp_clone_ic";
+  else if (val) help = "sp_clone_frz";
+  else { help = "sp_clone_unfreeze"; g->clone_unfreeze = 1; }
+  /* A receiver the model types nilable answers Ruby's nil from this call (the
+     NilClass method), and Crystal has no `clone` on a union that holds a user
+     class, so the nil is tested here rather than asserted. The one exception is
+     Ruby's own order: `clone(freeze: false)` reports the impossible request
+     BEFORE asking NilClass for the copy, so a nil receiver goes to the helper,
+     which raises for it. */
+  int nilable = !unfreeze && (cr_recv_nil_assert(g, c->recv) ||
+                              cr_maybe_missing(g, c->recv));
+  int saved_nil_ok = g->nil_ok;
+  g->nil_ok = 1;
+  if (!nilable) {
+    buf_printf(b, "%s(", help);
+    cr_emit_expr(g, c->recv, b);
+    buf_puts(b, ")");
+  } else {
+    int t = g->tmp_seq++;
+    buf_printf(b, "(__spd%d = ", t);
+    cr_emit_expr(g, c->recv, b);
+    buf_printf(b, "; __spd%d.nil? ? nil : %s(__spd%d))", t, help, t);
+  }
+  g->nil_ok = saved_nil_ok;
+  return 1;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
@@ -35940,6 +36136,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ")");
     return 1;
   }
+  if (cr_emit_object_copy(g, c, b)) return 1;
   /* A mutable SpStr is the backend's Ruby String handle; its curated read
      surface lacks the prefix/suffix predicates. Mark the gated reopen, then
      let the ordinary call emit the Crystal spelling (`starts_with?`). The
@@ -56744,6 +56941,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_struct_deconstruct(&g);
   cr_scan_last_match(&g);
   cr_scan_freeze_facts(&g);
+  cr_scan_object_clone(&g);
   cr_scan_container_freeze(&g);
   cr_scan_frozen_error_receiver(&g);
   cr_scan_spstr_params(&g);
@@ -56757,8 +56955,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
      freeze carries a small runtime registry keyed by identity plus the
      Ruby-named FrozenError class (Crystal has none); the checks land at the
      mutation sites during emission. A user class of the same name wins. */
-  if (g.has_freeze_call || g.uses_frozen_error) {
-    g.uses_frozen_model = 1;
+  if (g.has_freeze_call || g.uses_frozen_error || g.uses_frz_registry) {
+    /* The checks at the mutation sites belong to a program that can freeze a
+       value; `clone` only needs the registry to READ the bit. */
+    if (g.has_freeze_call || g.uses_frozen_error) g.uses_frozen_model = 1;
     int user_frz_err = 0;
     for (int ci = 0; ci < c->nclasses; ci++)
       if (c->classes[ci].name && sp_streq(c->classes[ci].name, "FrozenError"))
@@ -60019,6 +60219,57 @@ char *codegen_program_crystal(const NodeTable *nt) {
     buf_puts(&b, "] of String\n"
                  "def sp_io_respond_to(io : IO, name : String) : Bool\n"
                  "  SpRespondIO.includes?(name)\n"
+                 "end\n\n");
+  }
+
+  /* Ruby's `Object#dup` and `#clone` copy the receiver and run the class's own
+     `initialize_copy` on the copy -- Crystal's copy no hook -- and `clone` also
+     carries Ruby's frozen bit, which Crystal's `clone` cannot answer for a value
+     the model keeps elsewhere. The `responds_to?` test is what lets ONE helper
+     serve a Crystal union: a value whose class has no hook never calls it. The
+     flag forms are Ruby's own: `freeze: true` freezes the copy, and `freeze:
+     false` answers an ArgumentError for a value that is never frozen. Appended
+     only when used. */
+  if (g.uses_init_copy) {
+    buf_puts(&b, "def sp_dup_ic(v)\n"
+                 "  c = v.dup\n"
+                 "  c.initialize_copy(v) if c.responds_to?(:initialize_copy)\n"
+                 "  c\n"
+                 "end\n\n");
+  }
+  if (g.uses_clone) {
+    buf_puts(&b, "def sp_clone_ic(v)\n"
+                 "  c = v.dup\n"
+                 "  c.initialize_copy(v) if c.responds_to?(:initialize_copy)\n"
+                 "  SpFrz.freeze(c) if SpFrz.frozen?(v)\n"
+                 "  c\n"
+                 "end\n"
+                 "def sp_clone_frz(v)\n"
+                 "  c = v.dup\n"
+                 "  c.initialize_copy(v) if c.responds_to?(:initialize_copy)\n"
+                 "  SpFrz.freeze(c)\n"
+                 "  c\n"
+                 "end\n\n");
+  }
+  if (g.clone_unfreeze) {
+    buf_puts(&b, "def sp_clone_unfreeze(v)\n"
+                 "  if v.nil?\n"
+                 "    raise ArgumentError.new(\"can't unfreeze NilClass\")\n"
+                 "  end\n"
+                 "  case v\n"
+                 "  when Bool\n"
+                 "    raise ArgumentError.new(v ? \"can't unfreeze TrueClass\" : "
+                 "\"can't unfreeze FalseClass\")\n"
+                 "  when Int64\n"
+                 "    raise ArgumentError.new(\"can't unfreeze Integer\")\n"
+                 "  when Float64\n"
+                 "    raise ArgumentError.new(\"can't unfreeze Float\")\n"
+                 "  when Symbol\n"
+                 "    raise ArgumentError.new(\"can't unfreeze Symbol\")\n"
+                 "  end\n"
+                 "  c = v.dup\n"
+                 "  c.initialize_copy(v) if c.responds_to?(:initialize_copy)\n"
+                 "  c\n"
                  "end\n\n");
   }
 
