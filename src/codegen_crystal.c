@@ -53859,6 +53859,52 @@ static int cr_ivar_surface_ok(CrGen *g, ClassInfo *cl, int i) {
   return nameset_has(&g->ivar_set_names, cl->ivars[i]);
 }
 
+/* A `class << self` def in one of these is unreachable through the name the call
+   site spells: the reopening is emitted as `struct Float64` (or a generic, or
+   the module-form `Class`), and Crystal answers `Float.big?` with
+   "undefined method 'big?' for Float.class". Such a body keeps the refusal. */
+static int cr_cls_core_reopen_name(const char *n) {
+  static const char *core[] = {
+    "Integer", "Numeric", "Float", "Rational", "Complex", "Symbol", "String",
+    "StringIO", "Array", "Hash", "Set", "Range", "Regexp", "MatchData", "Time",
+    "IO", "Dir", "File", "FileTest", "ENV", "Proc", "Method", "Binding",
+    "Class", "Module", "Object", "BasicObject", "Kernel", "Struct", "Data",
+    "Comparable", "Enumerable", "Math", "GC", "Process", "Signal",
+    "ObjectSpace", "NilClass", "TrueClass", "FalseClass", "Exception",
+    "Thread", "Fiber", "Mutex", "Queue", "Channel", "Random", "Enumerator",
+    NULL
+  };
+  if (!n) return 1;
+  for (int i = 0; core[i]; i++) if (sp_streq(n, core[i])) return 1;
+  return 0;
+}
+
+/* `class << self` written in a class or module body, whose whole body is plain
+   `def m`s. Ruby defines each on the class itself -- the very scope `def self.m`
+   in that position gets, and the analyzer agrees (`is_cmethod` with this class
+   id) -- so the emitter writes each def and drops the singleton node, which has
+   no separate Crystal meaning to carry. Anything the gate does not accept
+   (`class << obj`, `class << Const`, an `attr_*` macro, a visibility call, a
+   constant, a conditional def) falls through to today's named refusal. */
+static int cr_sclass_self_defs(CrGen *g, int node, int cid) {
+  int rx = cr_def_recv_peel(g->nt, nt_ref(g->nt, node, "expression"));
+  if (rx < 0 || nt_kind(g->nt, rx) != NK_SelfNode) return 0;
+  int body = nt_ref(g->nt, node, "body");
+  if (body < 0 || !sp_streq(nt_type(g->nt, body), "StatementsNode")) return 0;
+  int n = 0;
+  const int *arr = nt_arr(g->nt, body, "body", &n);
+  if (n <= 0) return 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, arr[i]) != NK_DefNode) return 0;
+    /* `def self.m` or `def obj.m` inside the singleton body means a DIFFERENT
+       scope (the singleton class's own), which this arm does not model. */
+    if (nt_ref(g->nt, arr[i], "receiver") >= 0) return 0;
+    Scope *s = cr_scope_for_def(g->c, arr[i]);
+    if (!s || !s->is_cmethod || s->class_id != cid) return 0;
+  }
+  return 1;
+}
+
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node) {
   int saved_type_body = g->in_type_body;
@@ -54915,6 +54961,21 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
               s->is_cmethod = was_cm;
             }
           }
+        }
+      } else if (kk == NK_SingletonClassNode &&
+                 !cr_cls_core_reopen_name(ci->name) &&
+                 cr_sclass_self_defs(g, arr[i], self_ci)) {
+        /* `class << self` whose body is nothing but plain defs: every one is a
+           method of THIS class -- the analyzer attached it as a class method --
+           so each rides the same def emitter `def self.m` uses and the singleton
+           node itself emits nothing. A body with anything else in it keeps the
+           `class << obj` refusal. */
+        int sbody = nt_ref(g->nt, arr[i], "body");
+        int sn = 0;
+        const int *sarr = nt_arr(g->nt, sbody, "body", &sn);
+        for (int j = 0; j < sn; j++) {
+          Scope *s = cr_scope_for_def(g->c, sarr[j]);
+          if (s) cr_emit_method(g, s, b);
         }
       } else if (kk == NK_ClassNode || kk == NK_ModuleNode) {
         /* nested class/module: emit recursively (Crystal is lenient about the
@@ -56632,7 +56693,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
         if (ci8 >= 0 && any8) {
           char cbuf8[CR_CLASSNAME_CAP];
           cr_emitted_class_name(c, ci8, cbuf8, sizeof cbuf8);
-          buf_printf(&b, "%s %s\n", kk == NK_ModuleNode ? "module" : "class", cbuf8);
+          /* The reopening spells the type the way its declaration does: Ruby's
+             `class Float`/`class Integer`/`class Symbol` are Crystal STRUCTS, so
+             `class Float` here would fail with "Float is not a class, it's a
+             struct" (the same rename cr_emit_class's header makes). */
+          const char *rn8 = ci8 >= 0 && ci8 < c->nclasses ? c->classes[ci8].name : NULL;
+          if (kk != NK_ModuleNode && rn8 && sp_streq(rn8, "Integer"))
+            buf_puts(&b, "struct Int\n");
+          else if (kk != NK_ModuleNode && rn8 && sp_streq(rn8, "Float"))
+            buf_puts(&b, "struct Float64\n");
+          else if (kk != NK_ModuleNode && rn8 && sp_streq(rn8, "Symbol"))
+            buf_puts(&b, "struct Symbol\n");
+          else
+            buf_printf(&b, "%s %s\n", kk == NK_ModuleNode ? "module" : "class", cbuf8);
           /* A constant in this class body whose value reads a local cannot be a
              plain Crystal constant (its initializer names no local), so the
              body's statements are emitted with their locals as class variables

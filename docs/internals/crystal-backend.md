@@ -31949,3 +31949,45 @@ the shape (the bucket's programs carry other refusals).
 
 Counts: expected **2,314 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 86 / REFUSED
 6,722** at HEAD (next adoption confirms).
+
+### Phase n137 — `class << self` whose body is plain defs (2026-11-26, iteration 111)
+
+`class << obj` was the largest remaining SPELLING bucket: 171 programs mention
+it and 19 refuse on it as their ONLY obstacle. Probing the C backend showed the
+analyzer already treats a `class << self; def m; end; end` body as the enclosing
+class's own singleton methods (the C emitter writes `sp_C_s_cls_method` beside
+`sp_C_s_alpha`, the same spelling `def self.m` gets), so only the Crystal
+emitter dropped the node: `cr_emit_class`'s body walk had no
+`NK_SingletonClassNode` branch, the node fell into the class-body detach, and
+Pass 2 emitted it as a statement, where `cr_emit_expr`'s default refused it.
+
+The rung is the narrow emission: `cr_sclass_self_defs` accepts a singleton node
+whose receiver is `self` (through parentheses), whose body is a
+`StatementsNode` of one or more receiver-less `NK_DefNode`s, each with a scope
+the analyzer marked `is_cmethod` on THIS class; the branch emits each def
+through `cr_emit_method`, exactly as the sibling `NK_DefNode` branch does, and
+the singleton node itself emits nothing. The fourth condition is
+`cr_cls_core_reopen_name`: a def inside a reopened builtin whose Crystal
+spelling differs (`class Float` → `struct Float64`, a generic container, the
+module-form `Class`) is unreachable through the name the call site spells —
+Crystal answers `Float.big?` with "undefined method 'big?' for Float.class", and
+`struct Float ... end` reopens a *separate* type that loses `Float::INFINITY`
+and `Float.new` (both probed). That shape keeps the named refusal until the
+parked class-value rung.
+
+Everything the gate rejects — `class << obj` on an object or a constant,
+`attr_*` in the singleton body, a visibility wrapper, a conditional def, a
+constant or a body statement in the singleton body — falls through to today's
+named refusal, so the 17 remaining bucket programs are untouched.
+
+Manifest delta exactly 2 programs (2,438 emitted / 6,721 refused):
+`test_class_singleton_def` and `test_nested_module_singleton_name`
+REFUSED→**PASS**, byte-identical to CRuby, 0 regressions, 0 new DIFF, 0
+exposures. Gate green (`agree=141 refuse=16 diverge=0`). Note
+`2026-11-26-class-self-plain-defs.md`, which also records the stale-object
+hazard: two concurrent `make` jobs left a `bin/spinel` whose emission differed
+from the committed source's, so every measurement was re-taken from a single
+clean build.
+
+Counts: expected **2,316 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 86 / REFUSED
+6,720** at HEAD (next adoption confirms).
