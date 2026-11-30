@@ -32261,3 +32261,61 @@ four baselined verdicts that re-emit and hold (`test_data_dup_clone_frozen`,
 Counts: **2,334 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,700** at
 HEAD, expected (the claim stays measured at `20261127-064315`, 1 emitter commit of
 drift).
+
+### Phase n143 — `MatchData#values_at`: the group-index space, Range runs, name lookups (2026-11-28, iteration 119)
+
+Four programs refused on `method 'values_at' is not available on this receiver
+(Crystal's MatchData has no values_at)` at every one of their sites. The gap is
+not the missing name: Ruby's group INDEX SPACE is not Crystal's. When a pattern
+names any group, Ruby's `size`/`values_at` index only the NAMED groups, in group
+order, with duplicates kept as separate steps, while Crystal's `size`/`[i]`
+count every group (measured: `/(?<a>x)(y)(?<b>w)/` is size 3 in Ruby, 4 in
+Crystal). Only a method OF `Regex::MatchData` can read the regexp's group table
+(`name_table` is private to the type), so the translation is a gated reopen with
+`sp_va_at` (Ruby index → Crystal group), `sp_va_index` (Ruby's `to_int`, whose
+TypeError names the value through `sp_conv_name`) and the public
+`sp_rb_values_at(keys : Array)`.
+
+The call becomes ONE array literal of keys —
+`(recv).not_nil!.sp_rb_values_at([k0, k1, ...])` — because Ruby evaluates every
+argument (and any side effect inside one) before resolving a single group,
+which `test_matchdata_values_at_arg_order` pins with its `mark` calls. The arm in
+`cr_emit_call_special` claims EVERY `values_at` on a receiver `comp_ntype` proves
+is a MatchData, so nothing can fall through to a native call that cannot build;
+a block, a splat, a forwarded argument or a key the emitter may spell as an
+`SpValue` is refused BY NAME; a mutable-String key takes `.to_s` (Ruby's
+`to_str`); `argc == 0` is `Array(String | Nil).new`.
+
+The index rules, probed on CRuby 4.0.9 (the earlier note's H3 was wrong about
+negatives): an Integer/Float key truncates, a negative one adds the index space,
+and the slot it lands on at 0 is Ruby's nil — a negative key reaches capture
+groups only, never the whole match (`-5` is nil for a four-group pattern while
+`-4` is group 1); a Range WALKS inclusively and unclamped (`1..9` answers nine
+entries), raises `RangeError: <range> out of range` when a GIVEN begin is still
+negative, ignores `exclude_end?` for an endless end, and answers nil past the
+last group; a String/Symbol name reads `named_captures` (IndexError for an
+unknown name, nil for a non-participating group, the LAST group for a
+duplicate). The two exception classes get an `inspect(io)` so `$!` renders
+Ruby's `#<RangeError: ...>` with the space Crystal's default omits, and `$~`'s
+read arm gained `values_at` beside `[]`, `.nil?`, a bool context and a print
+argument.
+
+Claiming the four exposed their next seam: `poly_idx`'s `m[k]` with
+`k = byname ? :x : 2` is a union key Crystal has no overload for, so
+`cr_emit_index_call`'s MatchData arm routes a POLY/UNKNOWN key through
+`sp_rb_index`, Ruby's run-time dispatch. It reuses the same integer and
+name rules, but a RANGE is Array slicing over the Ruby-space array (it CLAMPS
+and answers nil for a begin past the end), deliberately NOT `values_at`'s
+raising walk — `m[3..7]` is `["113", "8"]` and `m[6..7]` is nil, where
+`values_at(3..7)` answers nils to the end.
+
+Manifest delta exactly the four programs (2,459 → 2,463 emitted / 6,700 → 6,696
+refused), all REFUSED→**PASS** byte-identical to CRuby 4.0.9, and no other
+program's emission changed at all. 0 PASS regressions, 0 new DIFF, 0 exposures;
+gate green (`agree=141 refuse=16 diverge=0`). Notes
+`2026-11-27-matchdata-values-at.md` (semantics) and `n143-reapply.md` (the
+rebuild kit the reconciliation turn left).
+
+Counts: **2,338 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,696** at
+HEAD, expected (the claim stays measured at `20261127-064315`, 2 emitter commits
+of drift; the FULL backstop run is overdue).

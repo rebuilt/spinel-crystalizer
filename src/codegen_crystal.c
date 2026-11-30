@@ -1446,6 +1446,10 @@ typedef struct {
   int uses_md_neg;      /* a negative integer MatchData index was emitted; the
                            sp_matchdata_neg helper (groups-only negative
                            indexing) is appended only then. */
+  int uses_md_values_at; /* MatchData#values_at was emitted; the gated
+                            Regex::MatchData reopen (Ruby's group-index space,
+                            Range runs, name lookups and conversion errors) is
+                            appended only then. */
   int uses_round_neg;   /* a poly `.round(<=0)` was emitted; the tag-dispatching
                            sp_round_neg helper is appended only then. */
   int uses_flt_nd;      /* a Float rounding call with a runtime ndigits was
@@ -17624,10 +17628,12 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     { TY_IO,     "stat",   "Crystal's IO/File has no #stat; use File.info" },
     /* Ruby's MatchData surface beyond what Crystal's Regex::MatchData carries.
        `offset`/`byteoffset` have no equivalent (begin/end and byte_begin/
-       byte_end do), `values_at` does not exist, and `names` is not exposed (the
-       lazy named-capture index is, through named_captures). */
+       byte_end do) and `names` is not exposed (the lazy named-capture index is,
+       through named_captures). `values_at` IS translated: the sp_rb_values_at
+       arm of cr_emit_call_special claims every such call on a proven MatchData
+       receiver and names its own refusal for an argument it cannot resolve, so
+       it is deliberately not listed here. */
     { TY_MATCHDATA, "offset",     "Crystal's MatchData has no offset; use begin/end" },
-    { TY_MATCHDATA, "values_at",  "Crystal's MatchData has no values_at" },
     { TY_MATCHDATA, "byteoffset", "Crystal's MatchData has byte_begin/byte_end, not byteoffset" },
     { TY_MATCHDATA, "bytebegin",  "Crystal's MatchData spells it byte_begin" },
     { TY_MATCHDATA, "byteend",    "Crystal's MatchData spells it byte_end" },
@@ -19952,6 +19958,8 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
           boolctx = nt_ref(g->nt, par, "left") == id;
         if (prt || boolctx ||
             (pn && sp_streq(pn, "nil?") && nt_ref(g->nt, par, "receiver") == id) ||
+            (pn && sp_streq(pn, "values_at") &&
+             nt_ref(g->nt, par, "receiver") == id) ||
             (pn && sp_streq(pn, "[]") && nt_ref(g->nt, par, "receiver") == id)) {
           g->uses_last_match = 1;
           if (prt) g->uses_md_render = 1;
@@ -30511,6 +30519,21 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        slice semantics there are their own tail. */
     if (rt == TY_MATCHDATA && argc >= 1) {
       TyKind at = comp_ntype(g->c, argv[0]);
+      /* A key whose analyzer type is a poly/union (`k = byname ? :x : 2`):
+         Ruby's MatchData#[] dispatches on the run-time kind, while Crystal's
+         overloads are all-or-nothing, so the read goes through the reopen's
+         run-time dispatcher (the same group-index mapping values_at uses). */
+      if (at == TY_POLY || at == TY_UNKNOWN) {
+        int svm0 = g->nil_ok;
+        g->nil_ok = 0;
+        g->uses_md_values_at = 1;
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".not_nil!.sp_rb_index(");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ")");
+        g->nil_ok = svm0;
+        return 1;
+      }
       int svm = g->nil_ok;
       int qform = (svm || cr_in_print_context(g, id)) && argc == 1 &&
                   (at == TY_INT || at == TY_BIGINT ||
@@ -46939,6 +46962,53 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ")");
     return 1;
   }
+  /* `MatchData#values_at` (Ruby's rb_mdata_values_at): Crystal's MatchData has
+     no `values_at`, so the call becomes ONE array literal of keys handed to the
+     gated `Regex::MatchData#sp_rb_values_at` reopen. Building the literal first
+     is what makes Ruby's evaluation order observable: every argument (and any
+     side effect inside one) runs before a single group is resolved, which
+     test_matchdata_values_at_arg_order pins. The gate claims EVERY values_at on
+     a receiver the emitter PROVES is a MatchData, so nothing can fall through
+     to a native call that cannot build; a block, a splat, a forwarded argument
+     or an argument the emitter may spell as an SpValue is refused BY NAME. A
+     mutable-String (TY_STRBUF) key is Ruby's String, so it takes `.to_s`. */
+  if (recv >= 0 && name && sp_streq(name, "values_at") &&
+      comp_ntype(g->c, recv) == TY_MATCHDATA &&
+      !cr_user_method_ok(g, name, TY_MATCHDATA, 0)) {
+    int bad = block >= 0;
+    for (int i = 0; i < argc && !bad; i++) {
+      NodeKind ak = nt_kind(g->nt, argv[i]);
+      if (ak == NK_SplatNode || ak == NK_BlockArgumentNode ||
+          ak == NK_KeywordHashNode || ak == NK_ForwardingArgumentsNode ||
+          cr_node_is_spvalue(g, argv[i]))
+        bad = 1;
+    }
+    if (bad) {
+      cr_mark_unsupported(g, id, "MatchData#values_at with an argument or a "
+                                "block the emitter cannot resolve statically");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    g->uses_md_values_at = 1;
+    if (argc == 0) {
+      buf_puts(b, "Array(String | Nil).new");
+      return 1;
+    }
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".not_nil!.sp_rb_values_at([");
+    for (int i = 0; i < argc; i++) {
+      if (i) buf_puts(b, ", ");
+      if (comp_ntype(g->c, argv[i]) == TY_STRBUF) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, argv[i], b);
+        buf_puts(b, ").to_s");
+      } else {
+        cr_emit_expr(g, argv[i], b);
+      }
+    }
+    buf_puts(b, "])");
+    return 1;
+  }
 
   return 0;
 }
@@ -62001,6 +62071,140 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return nil if i < -(m.size - 1)\n"
     "  m[i]?\n"
     "end\n\n");
+
+  /* Ruby's MatchData#values_at (see cr_emit_call_special). Crystal's MatchData
+     has no values_at, and its group index space is NOT Ruby's: `size`/`[i]`
+     count every group, while Ruby (when the pattern names any group) indexes
+     only the NAMED groups, in group order, with duplicates kept as separate
+     index steps. Only a method OF the type can read the regexp's group table,
+     so this is a reopen. Appended only when used. */
+  if (g.uses_md_values_at) {
+    cr_prelude_conv_name_def(&g, &b);
+    buf_puts(&b,
+    "class TypeError < Exception\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << \"#<\" << self.class << \": \" << message << \">\"\n"
+    "  end\n"
+    "end\n"
+    "class RangeError < Exception\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << \"#<\" << self.class << \": \" << message << \">\"\n"
+    "  end\n"
+    "end\n"
+    "def sp_rng_txt(r)\n"
+    "  b = r.begin\n"
+    "  e = r.end\n"
+    "  \"#{b.nil? ? \"\" : b}#{r.excludes_end? ? \"...\" : \"..\"}#{e.nil? ? \"\" : e}\"\n"
+    "end\n"
+    "struct Regex::MatchData\n"
+    "  private def sp_va_index(v) : Int64\n"
+    "    case v\n"
+    "    when Int, Float then v.to_i64\n"
+    "    when Nil\n"
+    "      raise TypeError.new(\"no implicit conversion from nil to integer\")\n"
+    "    else\n"
+    "      raise TypeError.new(\"no implicit conversion of #{sp_conv_name(v)} into Integer\")\n"
+    "    end\n"
+    "  end\n"
+    "\n"
+    "  private def sp_va_at(i : Int) : String?\n"
+    "    tbl = regex.name_table\n"
+    "    if tbl.empty?\n"
+    "      self[i]?\n"
+    "    elsif i == 0\n"
+    "      self[0]?\n"
+    "    else\n"
+    "      g = tbl.keys[i - 1]?\n"
+    "      g.nil? ? nil : self[g]?\n"
+    "    end\n"
+    "  end\n"
+    "\n"
+    "  private def sp_va_list : Array(String | Nil)\n"
+    "    tbl = regex.name_table\n"
+    "    n = 1 + (tbl.empty? ? size - 1 : tbl.size)\n"
+    "    out = [] of String | Nil\n"
+    "    n.times { |i| out << sp_va_at(i) }\n"
+    "    out\n"
+    "  end\n"
+    "\n"
+    "  # Ruby's MatchData#[] on a key whose kind is only known at run time.\n"
+    "  # A RANGE is Array slicing over the Ruby-space array (m[3..7] CLAMPS and\n"
+    "  # m[6..7] is nil), which is exactly Crystal's Array#[]? there, while\n"
+    "  # values_at WALKS the same indexes and raises on a begin before the whole\n"
+    "  # match -- the two differ, so they are separate methods.\n"
+    "  def sp_rb_index(k) : String | Array(String | Nil) | Nil\n"
+    "    case k\n"
+    "    when Nil\n"
+    "      raise TypeError.new(\"no implicit conversion from nil to integer\")\n"
+    "    when Int, Float\n"
+    "      tbl = regex.name_table\n"
+    "      n = 1 + (tbl.empty? ? size - 1 : tbl.size)\n"
+    "      i = k.to_i64\n"
+    "      neg = i < 0\n"
+    "      i += n if neg\n"
+    "      i >= 0 && i < n && !(neg && i == 0) ? sp_va_at(i) : nil\n"
+    "    when Range\n"
+    "      sp_va_list[k]?\n"
+    "    when String, Symbol\n"
+    "      s = k.to_s\n"
+    "      caps = named_captures\n"
+    "      unless caps.has_key?(s)\n"
+    "        raise IndexError.new(\"undefined group name reference: #{s}\")\n"
+    "      end\n"
+    "      caps[s]?\n"
+    "    else\n"
+    "      raise TypeError.new(\"no implicit conversion of #{sp_conv_name(k)} into Integer\")\n"
+    "    end\n"
+    "  end\n"
+    "\n"
+    "  def sp_rb_values_at(keys : Array) : Array(String | Nil)\n"
+    "    out = [] of String | Nil\n"
+    "    tbl = regex.name_table\n"
+    "    caps = named_captures\n"
+    "    n = 1 + (tbl.empty? ? size - 1 : tbl.size)\n"
+    "    keys.each do |k|\n"
+    "      case k\n"
+    "      when Nil\n"
+    "        raise TypeError.new(\"no implicit conversion from nil to integer\")\n"
+    "      when Int, Float\n"
+    "        # A negative INTEGER key counts back from the group count, but the\n"
+    "        # slot it lands on at 0 is Ruby's nil (a group index, never the\n"
+    "        # whole match -- measured).\n"
+    "        i = k.to_i64\n"
+    "        neg = i < 0\n"
+    "        i += n if neg\n"
+    "        out << (i >= 0 && i < n && !(neg && i == 0) ? sp_va_at(i) : nil)\n"
+    "      when Range\n"
+    "        # A begin before the first group raises RangeError naming the\n"
+    "        # range; an end passes nil past the last group; the walk is\n"
+    "        # INCLUSIVE and is not clamped (Ruby's 1..9 answers nine entries).\n"
+    "        lo = k.begin.nil? ? 0_i64 : sp_va_index(k.begin)\n"
+    "        if !k.begin.nil? && lo < 0\n"
+    "          lo += n\n"
+    "          if lo < 0\n"
+    "            raise RangeError.new(\"#{sp_rng_txt(k)} out of range\")\n"
+    "          end\n"
+    "        end\n"
+    "        last = k.end.nil? ? (n - 1).to_i64 : sp_va_index(k.end)\n"
+    "        unless k.end.nil?\n"
+    "          last += n if last < 0\n"
+    "          last -= 1 if k.excludes_end?\n"
+    "        end\n"
+    "        lo.upto(last) { |i| out << (i >= 0 && i < n ? sp_va_at(i) : nil) }\n"
+    "      when String, Symbol\n"
+    "        s = k.to_s\n"
+    "        unless caps.has_key?(s)\n"
+    "          raise IndexError.new(\"undefined group name reference: #{s}\")\n"
+    "        end\n"
+    "        out << caps[s]?\n"
+    "      else\n"
+    "        raise TypeError.new(\"no implicit conversion of #{sp_conv_name(k)} into Integer\")\n"
+    "      end\n"
+    "    end\n"
+    "    out\n"
+    "  end\n"
+    "end\n\n");
+  }
 
   /* Kernel#puts on an Array flattens (see cr_emit_call_special). Appended only
      when used. */

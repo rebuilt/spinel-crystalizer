@@ -90,3 +90,45 @@ The rule is `i < 0 → i += size` (which lands back below 0) → nil.
   through to a native call that cannot build. `argc == 0` is `Array(String |
   Nil).new`. A `TY_STRBUF` (mutable-String) key is converted with `.to_s`,
   which is exactly Ruby's `to_str` for a String.
+
+## LANDED (iteration 119) — and the two corrections to the notes above
+
+The rung landed as ONE commit: the arm, the gated reopen, the `$~` claim, and a
+second seam that claiming the four programs exposed. Two claims in the notes
+above were MEASURED WRONG first:
+
+- **`values_at(1,3)` is two indexes, not index+length.** Expected output of
+  `test/matchdata_values_at_range` for `/(l)(l)(o)/` is `["l", "o"]` — groups 1
+  and 3 — so the STATE line about `rb_mdata_values_at` sharing Array's
+  index+length rule was wrong, and the kit's per-argument design was right.
+- **H3 ("a negative index is always nil") is wrong.** Probed CRuby 4.0.9:
+  `values_at(-1)` is `"8"` and `-4` is `"H"` for `/(.)(.)(\d+)(\d)/`; what is
+  nil is the slot a negative key lands on at 0 (`-5` → nil). So the rule is
+  `i += n if i < 0`, then nil when the result is `< 0`, `>= n`, OR was `0` from a
+  negative key. Floats truncate first (`-4.9` → `-4`, `-0.5` → 0 → the whole
+  match). A RANGE begin is allowed to land on 0 (`-6..2` on a six-slot space is
+  the whole match onward), which is why the integer arm and the range arm cannot
+  share one predicate.
+
+Two more measured facts that shaped the code:
+
+- **`m[Range]` is NOT `values_at(Range)`.** `m[3..7]` answers `["113", "8"]` and
+  `m[6..7]` answers nil (Array's clamping slice), while `values_at(3..7)` walks
+  to index 7 and answers nils as well; `m[-6..2]` is nil where
+  `values_at(-6..2)` raises RangeError. The poly-key index helper therefore
+  keeps two separate paths and the Range one delegates to Crystal's own
+  `Array#[]?` over the Ruby-space array (probed identical on all nine shapes,
+  including beginless/endless and `[]` for `2..1`).
+- **`sp_conv_name` is exactly Ruby's TypeError text** (`nil` → "nil",
+  `true` → "true", else the Ruby class name), so both conversion errors route
+  through it; `sp_ruby_class_name` alone would print `Bool`/`NilClass`.
+
+Next seam the claim exposed (now closed): `poly_idx`'s `m[k]` with
+`k = byname ? :x : 2` is a `(Int64 | Symbol)` union, which no Crystal overload
+accepts — the MatchData index arm now sends a POLY/UNKNOWN key to `sp_rb_index`.
+
+Verification: the four programs are PASS byte-identically to their `.expected`;
+manifest delta is exactly those four rows (2,463 emitted / 6,696 refused), so no
+other program's emission moved; `crystal_agent_gate.sh` green
+(`agree=141 refuse=16 diverge=0`, reject PASS, manifest PASS, inventory PASS at
+34 rows).
