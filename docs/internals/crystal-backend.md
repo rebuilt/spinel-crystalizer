@@ -32692,3 +32692,53 @@ no status moves; 0 regressions, 0 new DIFF, no inventory row owed.
 Counts: **2,364 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,662**
 expected at HEAD (the claim stays measured at `20261130-193614`, 8 emitter
 commits of drift). Note `2026-11-30-to-f-any-nomethod-gate.md`.
+
+### n154 — an included module's parameter takes a statically-nil argument (2026-12-01, iteration 11) (+1 PASS)
+
+`test_toplevel_include_copied_method_nil_arg` emits (at the n153 HEAD)
+
+```
+module IM
+def f(h : Int64)
+  M.f(h)
+end
+```
+
+and its caller `f(ys[0])` — `ys` an empty array literal — hands `nil` (the
+`[]` arm folds a statically out-of-range literal index read to Ruby's nil),
+so `crystal build` stopped at `expected argument #1 to 'f' to be Int64, not
+Nil`. The parameter has to take the nil (`def f(h : Int64?)` builds and
+answers CRuby byte-identically), but the pre-emission nil-argument scan could
+not reach that decision for two reasons the measurement separated:
+
+- a BARE call of a method an included module defines does not resolve through
+  `cr_callee_scope` (it matches only a top-level or enclosing-class def),
+  although `cr_user_method_ok_own` already accepts the call through
+  `cr_top_includes_reach`. The top-level `include` set is now recorded before
+  the pre-emission scans (it used to be filled in Pass 1, after them), and the
+  scan resolves such a callee the same way;
+- the scan's only triggers were a literal nil (and three call shapes), while
+  this argument is `ys[0]`: the new `cr_arg_read_folds_nil` mirrors the `[]`
+  fold's own conditions (`cr_static_array_len`, a literal out-of-range index,
+  and the fold's `cr_fold_nil_at_definite_param`/`cr_index_read_stored_through`
+  guards) so the `nil` the emitter ships is the `nil` the scan sees.
+
+A statically-proven nil does not bypass the body gate blindly: the parameter
+is marked nilable only when the body is exactly one call forwarding the
+parameter unchanged to another user method whose own parameter carries no
+definite annotation (Crystal infers it per call site) or already accepts nil
+(`cr_param_forwarded_nil_ok`). The target's body is `M.f(h)`, whose parameter
+is TY_POLY — unannotated.
+
+Manifest delta is exactly ONE program — the target, REFUSED→**PASS**,
+byte-identical to CRuby 4.0.9 on all three lines (2,496 emitted / 6,663
+refused). A 12-program top-level-`include` subset re-ran with the target as the
+only transition (no PASS lost, no new DIFF). The ledger gains
+`included_module_param_takes_nil` (`agree=150`).
+
+Counts: **2,365 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED 6,663**
+expected at HEAD (2,496 emitted; the claim stays measured at `20261130-193614`,
+9 emitter commits of drift). The n153 handoff line's BUILDFAIL 97 / REFUSED
+6,662 was one each off against the manifest's 2,496 emitted (the post-change
+total has to be 2,496 = PASS+DIFF+EXITDIFF+BUILDFAIL). Note
+`2026-11-30-included-module-param-annotation.md`.

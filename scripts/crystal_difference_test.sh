@@ -1954,6 +1954,35 @@ r = []
 end
 p r' 'class NoMethodError < NameError'
 
+# A bare call of a method an INCLUDED module defines resolves through Object's
+# top-level include, exactly as `cr_user_method_ok_own` already accepts it, so
+# the nil-argument scan has to resolve that callee too.  The call site here is
+# an out-of-range read of an empty array literal, which the `[]` arm folds to
+# Ruby's nil: the parameter must take `?` or the fold hands nil to a definite
+# `Int64` annotation and the emitted call cannot compile.
+expect_agree "included_module_param_takes_nil" 'module IM
+  def f(h)
+    M.f(h)
+  end
+end
+
+module M
+  def self.f(h)
+    (h || 0.0).to_f
+  end
+
+  include IM
+end
+
+include M
+
+xs = []
+3.times { xs << 5 }
+p M.f(xs[0])
+p f(xs[0])
+ys = []
+p f(ys[0])' 'def f(h : Int64?)'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

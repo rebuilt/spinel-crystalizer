@@ -1728,6 +1728,11 @@ static int cr_str_mut_frozen_raise(CrGen *g, const char *name, int recv,
 static int cr_recv_is_fresh_str_slice(CrGen *g, int recv);
 static int cr_str_slice_bang_nil(CrGen *g, int id);
 static int cr_slice_nil_arg(CrGen *g, int id);
+static int cr_arg_read_folds_nil(CrGen *g, int id, int depth);
+static int cr_param_forwarded_nil_ok(CrGen *g, Scope *callee, const char *pn);
+static int cr_static_array_len(CrGen *g, int recv, int *out_len);
+static int cr_index_read_stored_through(CrGen *g, int id);
+static int cr_fold_nil_at_definite_param(CrGen *g, int id);
 static void cr_scan_nilable_params(CrGen *g);
 static void cr_scan_nilable_ivar_writes(CrGen *g);
 static void cr_scan_nil_default_params(CrGen *g);
@@ -6365,6 +6370,92 @@ static int cr_body_nilable_store_reads(CrGen *g, int id, const char *name,
   return n;
 }
 
+/* The emitter writes Ruby's nil for this node: an out-of-range literal index
+   read of an array whose length is statically known. The `[]` read arm folds
+   that read to `nil` (Ruby answers nil, Crystal's `[]` raises), unless the
+   fold's own guard keeps the raising spelling at a definite parameter or the
+   read is stored through -- both mirrored here so a caller that PROVES nil and
+   the write that ships nil can never disagree. */
+static int cr_arg_read_folds_nil(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 3) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_arg_read_folds_nil(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_StatementsNode) {
+    int last = cr_tail_stmt(g, id);
+    return last >= 0 && cr_arg_read_folds_nil(g, last, depth + 1);
+  }
+  if (k != NK_CallNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n || !sp_streq(n, "[]")) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  int argc = 0; const int *av = call_args(g->nt, id, &argc);
+  if (argc != 1 || !av || nt_kind(g->nt, av[0]) != NK_IntegerNode) return 0;
+  int r = nt_ref(g->nt, id, "receiver");
+  if (r < 0) return 0;
+  if (cr_index_read_stored_through(g, id) ||
+      cr_fold_nil_at_definite_param(g, id))
+    return 0;
+  int len = 0;
+  if (!cr_static_array_len(g, r, &len)) return 0;
+  long long v = nt_int(g->nt, av[0], "value", 0);
+  long long ix = v < 0 ? v + len : v;
+  return ix < 0 || ix >= len;
+}
+
+/* A parameter whose body is exactly one call handing the parameter unchanged to
+   another user method: the wider `T?` annotation can only be safe when the
+   callee's own parameter carries no definite annotation (Crystal infers it per
+   call site) or already accepts nil. Used for an argument the emitter PROVES
+   nil, where the parameter must take the nil and the body must be able to hold
+   it. */
+static int cr_param_forwarded_nil_ok(CrGen *g, Scope *callee, const char *pn) {
+  if (!callee || callee->body < 0 || !pn) return 0;
+  int body = callee->body;
+  /* A body with more than one statement can use the parameter before the
+     forward (`x = h + 1; g(h)`), which a `T?` slot would break: only the pure
+     forward is proven. */
+  if (nt_kind(g->nt, body) == NK_StatementsNode) {
+    int n = 0;
+    nt_arr(g->nt, body, "body", &n);
+    if (n != 1) return 0;
+  }
+  int tail = cr_tail_stmt(g, body);
+  if (tail < 0 || nt_kind(g->nt, tail) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, tail, "block") >= 0) return 0;
+  int recv = nt_ref(g->nt, tail, "receiver");
+  if (recv >= 0 && nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (rn && sp_streq(rn, pn)) return 0;     /* used as a receiver */
+  }
+  const char *nm = nt_str(g->nt, tail, "name");
+  if (!nm) return 0;
+  Scope *tc = cr_callee_scope_of_node(g, nm, tail);
+  if (!tc || tc == callee || !tc->pnames) return 0;
+  int argc = 0; const int *argv = call_args(g->nt, tail, &argc);
+  int idx = -1;
+  for (int i = 0; i < argc && argv; i++) {
+    if (nt_kind(g->nt, argv[i]) != NK_LocalVariableReadNode) continue;
+    const char *an = nt_str(g->nt, argv[i], "name");
+    if (!an || !sp_streq(an, pn) || comp_scope_of(g->c, argv[i]) != callee)
+      continue;
+    if (idx >= 0) return 0;                   /* the name twice */
+    idx = i;
+  }
+  if (idx < 0 || idx >= tc->nparams) return 0;
+  const char *tpn = tc->pnames[idx];
+  if (!tpn) return 0;
+  if (cr_param_is_nilable(g, tc, tpn)) return 1;
+  LocalVar *tl = scope_local(tc, tpn);
+  if (!tl) return 0;
+  if (tl->nullable_int) return 1;
+  /* No definite Crystal annotation: the instantiation takes the argument's
+     type at each call site, nil included. */
+  if (tl->type == TY_POLY || tl->type == TY_UNKNOWN) return 1;
+  if (cr_body_tests_local(g, tc->body, tpn, 0)) return 1;
+  return 0;
+}
+
 static void cr_scan_nilable_params(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
@@ -6377,6 +6468,7 @@ static void cr_scan_nilable_params(CrGen *g) {
       if (nt_kind(g->nt, argv[a]) == NK_NilNode ||
           cr_is_seedless_sym_fold(g, argv[a]) ||
           cr_slice_nil_arg(g, argv[a]) ||
+          cr_arg_read_folds_nil(g, argv[a], 0) ||
           cr_call_may_nil(g, argv[a])) any_nil = 1;
     if (!any_nil) continue;
     int recv = nt_ref(g->nt, id, "receiver");
@@ -6395,13 +6487,31 @@ static void cr_scan_nilable_params(CrGen *g) {
             sp_streq(c2->name, nm)) callee = c2;
       }
     }
+    /* A BARE call of a method an included module defines resolves through
+       Object's include in Crystal exactly as Ruby's top-level `include` does
+       (cr_user_method_ok_own accepts it the same way), but cr_callee_scope
+       matches only a top-level or enclosing-class def. The marking walk must
+       see that callee, or a nil argument at it stays a definite annotation and
+       the emitted call cannot compile. */
+    if (!callee && recv < 0) {
+      for (int si = 1; si < g->c->nscopes && !callee; si++) {
+        Scope *c2 = &g->c->scopes[si];
+        if (!c2->name || !sp_streq(c2->name, nm) || c2->def_node < 0) continue;
+        if (c2->is_cmethod) continue;   /* `include` mixes instance methods */
+        if (c2->class_id >= 0 && cr_top_includes_reach(g, c2->class_id))
+          callee = c2;
+      }
+    }
     if (!callee || !callee->pnames) continue;
     for (int a = 0; a < argc && a < callee->nparams; a++) {
       int lit_nil = nt_kind(g->nt, argv[a]) == NK_NilNode;
-      int fold = !lit_nil && cr_is_seedless_sym_fold(g, argv[a]);
-      int slice = !lit_nil && !fold && cr_slice_nil_arg(g, argv[a]);
-      int maynil = !lit_nil && !fold && !slice && cr_call_may_nil(g, argv[a]);
-      if (!lit_nil && !fold && !maynil && !slice) continue;
+      int fold_nil = !lit_nil && cr_arg_read_folds_nil(g, argv[a], 0);
+      int fold = !lit_nil && !fold_nil && cr_is_seedless_sym_fold(g, argv[a]);
+      int slice = !lit_nil && !fold_nil && !fold &&
+                  cr_slice_nil_arg(g, argv[a]);
+      int maynil = !lit_nil && !fold_nil && !fold && !slice &&
+                   cr_call_may_nil(g, argv[a]);
+      if (!lit_nil && !fold_nil && !fold && !maynil && !slice) continue;
       const char *cpn = callee->pnames[a];
       if (!cpn) continue;
       /* A call that MAY answer nil (`maybe_string(true)`) is the same widening
@@ -6415,11 +6525,18 @@ static void cr_scan_nilable_params(CrGen *g) {
          matters most for a VALUE-position setter, whose argument is the
          emitter's own temporary and so cannot assert at the call. */
       int stores_only = 0, reads_other = 0;
-      if (!lit_nil &&
+      if (!lit_nil && !fold_nil &&
           cr_body_nilable_store_reads(g, callee->body, cpn, 0, &reads_other) > 0 &&
           !reads_other)
         stores_only = 1;
-      if (!lit_nil && !cr_body_tests_local(g, callee->body, cpn, 0) &&
+      /* An argument the emitter PROVES nil (the statically out-of-range `[]`
+         fold) reaches the parameter for certain, so the annotation must take
+         the nil -- but only a body that hands the value on to another method
+         whose own parameter already accepts it can hold the wider slot without
+         moving the build error into the body. */
+      if (fold_nil) {
+        if (!cr_param_forwarded_nil_ok(g, callee, cpn)) continue;
+      } else if (!lit_nil && !cr_body_tests_local(g, callee->body, cpn, 0) &&
           /* Ruby's String#slice! miss carries nil for a slice outside the
              String; a body that only RENDERS the value answers Ruby's nil, so
              the annotation widens (the same rule cr_scan_nil_default_params
@@ -57765,6 +57882,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  r\n"
       "end\n\n");
   }
+  /* Record the program modules a DIRECT top-level `include` names, BEFORE the
+     pre-emission scans: a bare call of one of their (or their own includes')
+     methods resolves through Object's include in Crystal, exactly as Ruby's
+     top-level include does, so cr_user_method_ok_own accepts it -- and the
+     parameter marking (cr_scan_nilable_params) has to resolve the same callee,
+     or a nil argument at it keeps a definite annotation. */
+  if (tstmts) {
+    for (int k = 0; k < tn; k++) {
+      int ids[64], nids = 0;
+      if (!cr_toplevel_include_claim(&g, tstmts[k], ids, 64, &nids)) continue;
+      for (int i = 0; i < nids; i++) {
+        int dup = 0;
+        for (int q = 0; q < g.ntop_includes; q++)
+          if (g.top_includes[q] == ids[i]) { dup = 1; break; }
+        if (!dup && g.ntop_includes < 64)
+          g.top_includes[g.ntop_includes++] = ids[i];
+      }
+    }
+  }
   cr_scan_nilable_params(&g);
   /* The parameter half of the gap model, asked after cr_scan_gap_arrays has
      pinned the widened arrays (Pass 1 emits the defs from this mark). */
@@ -57939,23 +58075,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  end\n"
       "end\n\n");
 
-  /* Record the program modules a DIRECT top-level `include` names, BEFORE Pass 1
-     emits any method body: a bare call of one of their (or their own includes')
-     methods resolves through Object's include in Crystal, exactly as Ruby's
-     top-level include does, so cr_user_method_ok_own accepts it. */
-  if (tstmts) {
-    for (int k = 0; k < tn; k++) {
-      int ids[64], nids = 0;
-      if (!cr_toplevel_include_claim(&g, tstmts[k], ids, 64, &nids)) continue;
-      for (int i = 0; i < nids; i++) {
-        int dup = 0;
-        for (int q = 0; q < g.ntop_includes; q++)
-          if (g.top_includes[q] == ids[i]) { dup = 1; break; }
-        if (!dup && g.ntop_includes < 64)
-          g.top_includes[g.ntop_includes++] = ids[i];
-      }
-    }
-  }
+  /* (The top-level `include` set was recorded before the pre-emission scans,
+     which ask cr_top_includes_reach to resolve a bare call.) */
 
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
      available to the executable statements that follow -- matching Ruby, where a
