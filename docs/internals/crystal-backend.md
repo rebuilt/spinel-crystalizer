@@ -33719,3 +33719,21 @@ The local factory (`st = Struct.new(:x, :y)`) stays a named refusal: a Crystal
 local cannot hold a type — the parked class-value model. Zero regressions, zero
 new DIFF, no inventory rows owed. Counts at HEAD: **2,430 PASS / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,587** (the next adoption confirms).
+
+## Phase n178 — adoption of run `20261201-132011`
+
+The driver's delta run `20261201-132011` (taken at the n177 HEAD `de4b27473`,
+dirty=0) is adopted: `test/crystal_corpus_baseline.txt` is re-baselined in
+place from its `results.txt` (9,159 rows, same keys, same order, 32 status
+changes, 0 regressions), the 34 DIFF programs match the clean inventory
+(28 structural, 6 environmental), and the claim line now points at the run.
+
+Its 32 transitions are exactly the forward steps of phases n169–n177: 24
+REFUSED→PASS and 8 REFUSED→BUILDFAIL exposures, each measured at its own phase
+(`test_env_assoc_argument`, `test_env_as_value`, `test_env_rassoc_argument`,
+`test_const_get_literal_resolves`, `test_nested_class_named_like_untabled_builtin`,
+`test_issue_3046`, `test_predicates_on_boxed_array`, `test_while_hoist_skips_block`).
+
+HEAD now equals the adopted run: **PASS 2,430 / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 106 / REFUSED 6,587** (2,572 emitted of 9,159). The emitter-commit
+drift since the last measurement is reset to zero.

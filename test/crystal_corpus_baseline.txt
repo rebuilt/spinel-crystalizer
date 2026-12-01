@@ -337,7 +337,7 @@ REFUSED     test_array_splice_poly_source
 REFUSED     test_array_splice
 REFUSED     test_array_splice_to_ary
 REFUSED     test_array_splice_widen
-REFUSED     test_array_store_empty_container_widens
+PASS        test_array_store_empty_container_widens
 REFUSED     test_array_subclass_alias_builtin
 REFUSED     test_array_subclass_boxed_convert
 REFUSED     test_array_subclass_boxed_methods
@@ -439,7 +439,7 @@ REFUSED     test_attr_writer_beside_io
 REFUSED     test_attr_writer_poly_mixed_kinds
 REFUSED     test_autoload_dir_interpolation
 REFUSED     test_autoload_expand_path
-REFUSED     test_autoload_literal_path
+PASS        test_autoload_literal_path
 PASS        test_back_ref
 REFUSED     test_backtick_long_output_thread_gc
 REFUSED     test_backtick_pipe_not_inherited
@@ -698,7 +698,7 @@ REFUSED     test_block_param_table_rows
 REFUSED     test_block_param_trailing_comma
 REFUSED     test_block_param_types_binding_plan
 PASS        test_block_param_walk_name_collision
-REFUSED     test_block_param_widen_multi_struct
+PASS        test_block_param_widen_multi_struct
 REFUSED     test_block_param_written_bp_suffix
 REFUSED     test_block_presence_decided_at_runtime
 REFUSED     test_block_proc_binding_plan
@@ -1717,7 +1717,7 @@ REFUSED     test_combination_chain_in_destructured_block
 BUILDFAIL   test_combination_each_spread_value
 REFUSED     test_combination_returns_enumerator
 PASS        test_combinations_yield_ivar
-REFUSED     test_compact_class_alias_head_scope
+PASS        test_compact_class_alias_head_scope
 PASS        test_compact_class_path_namespace
 PASS        test_compact_class_path_same_leaf
 PASS        test_compact_path_ancestor_parent
@@ -1868,7 +1868,7 @@ REFUSED     test_const_get_implicit_self
 REFUSED     test_const_get_leaf_shared_by_class_and_value
 PASS        test_const_get_literal_escapes_one_class
 PASS        test_const_get_literal
-REFUSED     test_const_get_literal_resolves
+BUILDFAIL   test_const_get_literal_resolves
 REFUSED     test_const_get_qualified_path
 REFUSED     test_const_get_receiver_first
 REFUSED     test_const_get_runtime_name_many
@@ -2020,7 +2020,7 @@ REFUSED     test_data_no_member_writers
 REFUSED     test_data_no_struct_iterators
 PASS        test_data_not_diggable
 REFUSED     test_data_reopen_beside_colliding_const
-REFUSED     test_data_reopen_method
+PASS        test_data_reopen_method
 PASS        test_data_reopen_reader
 PASS        test_data_respond_to
 REFUSED     test_data_struct_ivar_get_nil
@@ -2505,12 +2505,12 @@ REFUSED     test_enum_with_index_map
 REFUSED     test_enum_with_index_source_root
 PASS        test_enum_with_index_value
 PASS        test_enum_with_object
-REFUSED     test_env_assoc_argument
-REFUSED     test_env_as_value
+BUILDFAIL   test_env_assoc_argument
+BUILDFAIL   test_env_as_value
 REFUSED     test_env_delete_block_values
 REFUSED     test_env_delete_string_parameter
 REFUSED     test_env_fetch_block_result
-REFUSED     test_env_fetch_default_value
+PASS        test_env_fetch_default_value
 REFUSED     test_env_frozen_mutators
 REFUSED     test_env_frozen_reads
 REFUSED     test_env_full_surface
@@ -2522,7 +2522,7 @@ PASS        test_env_nil_string_to_s
 REFUSED     test_env_nul_bytes
 REFUSED     test_env_op_assign
 REFUSED     test_env_pair_frozen_reads
-REFUSED     test_env_rassoc_argument
+BUILDFAIL   test_env_rassoc_argument
 REFUSED     test_env_snapshot_argument_order
 REFUSED     test_env_store_boxed_result
 PASS        test_env_store_key_operand
@@ -3239,7 +3239,7 @@ PASS        test_hash_eq_empty_literal
 REFUSED     test_hash_eql_values
 PASS        test_hash_eq_nullable_value
 PASS        test_hash_except
-REFUSED     test_hash_fetch_block_int_min
+PASS        test_hash_fetch_block_int_min
 PASS        test_hash_fetch_block_key
 PASS        test_hash_fetch_block_key_type
 PASS        test_hash_fetch_block_nil_int_key
@@ -3318,14 +3318,14 @@ REFUSED     test_hash_new_block_return
 REFUSED     test_hash_new_capacity_computed
 REFUSED     test_hash_new_container_elem
 PASS        test_hash_new_default_block_assign
-REFUSED     test_hash_new_default_empty
+PASS        test_hash_new_default_empty
 REFUSED     test_hash_new_default_local_beside_object_arg
 REFUSED     test_hash_new_default_or_write_slot
 REFUSED     test_hash_new_default_positions
 REFUSED     test_hash_new_default_proc
 REFUSED     test_hash_new_default_widens_value
 REFUSED     test_hash_new_direct_receiver
-REFUSED     test_hash_new_param_default
+PASS        test_hash_new_param_default
 REFUSED     test_hash_nil_block_body
 REFUSED     test_hash_nil_key_caller_local
 PASS        test_hash_nil_key_local_copy
@@ -3382,7 +3382,7 @@ REFUSED     test_hash_replace_empty_block
 REFUSED     test_hash_replace_self
 PASS        test_hash_replace_variants
 REFUSED     test_hash_replace_widens_receiver
-REFUSED     test_hash_respond_to_to_hash
+PASS        test_hash_respond_to_to_hash
 REFUSED     test_hash_return_backprop_polypoly
 REFUSED     test_hash_return_nullable_calls
 REFUSED     test_hash_return_nullable_numeric
@@ -3828,9 +3828,9 @@ REFUSED     test_integer_numeric_projection
 REFUSED     test_integer_poly_arg_methods
 REFUSED     test_integer_powmod_large_residues
 REFUSED     test_integer_pow_negative_exponent
-REFUSED     test_integer_pow_negative_unit_huge_exponent
-REFUSED     test_integer_pow_negative_unit
-REFUSED     test_integer_pow_zero_negative_literal
+PASS        test_integer_pow_negative_unit_huge_exponent
+PASS        test_integer_pow_negative_unit
+PASS        test_integer_pow_zero_negative_literal
 REFUSED     test_integer_rational_complex_ops
 REFUSED     test_integer_round_large_precision
 PASS        test_integer_shift_float_and_coerce
@@ -4044,7 +4044,7 @@ PASS        test_isa_narrow
 REFUSED     test_is_a_nil_object_slot
 REFUSED     test_isa_scalar_arm_dead
 PASS        test_isa_self_in_base_method
-REFUSED     test_is_a_string_narrow_to_primitive
+PASS        test_is_a_string_narrow_to_primitive
 PASS        test_is_a_subclass_in_inherited_method
 PASS        test_is_a_toplevel_scoped_const
 REFUSED     test_is_a_undefined_const
@@ -4083,7 +4083,7 @@ REFUSED     test_issue_2886
 PASS        test_issue_2887
 PASS        test_issue_2888
 PASS        test_issue_2889
-REFUSED     test_issue_2890
+PASS        test_issue_2890
 REFUSED     test_issue_2892
 REFUSED     test_issue_2893
 PASS        test_issue_2894
@@ -4179,7 +4179,7 @@ PASS        test_issue_2995
 PASS        test_issue_2996
 REFUSED     test_issue_2997
 REFUSED     test_issue_2998
-REFUSED     test_issue_3000
+PASS        test_issue_3000
 PASS        test_issue_3001
 PASS        test_issue_3002
 REFUSED     test_issue_3003
@@ -4225,7 +4225,7 @@ REFUSED     test_issue_3042
 REFUSED     test_issue_3043
 PASS        test_issue_3044
 PASS        test_issue_3045
-REFUSED     test_issue_3046
+BUILDFAIL   test_issue_3046
 REFUSED     test_issue_3047b
 REFUSED     test_issue_3047
 REFUSED     test_issue_3048
@@ -4592,7 +4592,7 @@ REFUSED     test_kernel_conversions
 REFUSED     test_kernel_conv_nil_container
 REFUSED     test_kernel_conv_nullable_nil
 REFUSED     test_kernel_conv_protocol
-REFUSED     test_kernel_dir
+PASS        test_kernel_dir
 REFUSED     test_kernel_exec
 PASS        test_kernel_fail_alias
 PASS        test_kernel_float_integer_strict
@@ -5260,7 +5260,7 @@ PASS        test_nested_catch
 PASS        test_nested_class_inherits_outer_same_name
 PASS        test_nested_class_module_const_resolution
 REFUSED     test_nested_class_named_like_builtin
-REFUSED     test_nested_class_named_like_untabled_builtin
+BUILDFAIL   test_nested_class_named_like_untabled_builtin
 REFUSED     test_nested_container_array_surface
 REFUSED     test_nested_empty_rows_push_evidence
 REFUSED     test_nested_ensure_handler
@@ -5275,7 +5275,7 @@ PASS        test_nested_module_singleton_name
 REFUSED     test_nested_pattern_data_deconstruct
 REFUSED     test_nested_proc_arg_channel
 PASS        test_nested_send_dispatch
-REFUSED     test_nested_struct_name_collision
+PASS        test_nested_struct_name_collision
 REFUSED     test_nested_table_boxed_by_reference
 PASS        test_nested_table_iter
 REFUSED     test_nested_thread_body_self
@@ -6323,7 +6323,7 @@ REFUSED     test_predicate_block_next_value
 REFUSED     test_predicate_block_p_value
 REFUSED     test_predicate_block_short_circuit
 REFUSED     test_predicate_class_arg
-REFUSED     test_predicates_on_boxed_array
+BUILDFAIL   test_predicates_on_boxed_array
 REFUSED     test_pre_execution
 REFUSED     test_prepend_after_call_default
 REFUSED     test_prepend_after_call_in_method
@@ -6612,7 +6612,7 @@ REFUSED     test_raise_drops_catch_entries
 REFUSED     test_raise_non_exception
 REFUSED     test_raise_non_exception_typeerror
 PASS        test_raise_only_method_more_positions
-REFUSED     test_raise_only_method_value_overridden
+PASS        test_raise_only_method_value_overridden
 REFUSED     test_raise_only_method_value
 PASS        test_raise_receiver_typed_local
 REFUSED     test_raise_rejects_invalid_arguments
@@ -6646,7 +6646,7 @@ PASS        test_range_begin_end_polyarr_include_delete_bang
 REFUSED     test_range_beginless_float_max_n
 REFUSED     test_range_beginless_reverse_each
 REFUSED     test_range_blockless_enumerators
-REFUSED     test_range_blockless_predicates
+PASS        test_range_blockless_predicates
 PASS        test_range_blockless_sort_by_enumerator
 REFUSED     test_range_boxed_endpoints
 REFUSED     test_range_boxed_minmax
@@ -7007,7 +7007,7 @@ REFUSED     test_require_relative_dir_head
 REFUSED     test_require_relative_long_computed_head
 REFUSED     test_require_relative_tree
 REFUSED     test_require_rewrites_tail
-REFUSED     test_require_rewrites_tree
+PASS        test_require_rewrites_tree
 REFUSED     test_require_same_line
 REFUSED     test_require_unreachable
 REFUSED     test_require_unsupported_lib
@@ -8371,12 +8371,12 @@ PASS        test_struct_member_write
 REFUSED     test_struct_methods
 REFUSED     test_struct_minmax
 REFUSED     test_struct_new_class_value_args
-REFUSED     test_struct_new_splat_constant
+PASS        test_struct_new_splat_constant
 REFUSED     test_struct_new_splat_members
 REFUSED     test_struct_nil_member_unbounded_store
 REFUSED     test_struct_qualified_name_members
 PASS        test_struct
-REFUSED     test_struct_reopen_method
+PASS        test_struct_reopen_method
 REFUSED     test_struct_reopen_without_record_class
 REFUSED     test_struct_self_class_new_splat
 REFUSED     test_struct_string_member_gc_root
@@ -8539,7 +8539,7 @@ REFUSED     test_system_program_argv0_pair
 REFUSED     test_system_splat_kernel_receiver
 REFUSED     test_syswrite_poly
 REFUSED     test_table_row_copy_push
-REFUSED     test_tail_iter_call_receiver
+PASS        test_tail_iter_call_receiver
 DIFF        test_tail_iter_receiver_more
 REFUSED     test_tail_iter_receiver_poly_return
 PASS        test_tail_ivar_write_nullable_number
@@ -9000,7 +9000,7 @@ REFUSED     test_when_splat_rational_complex
 PASS        test_when_string_range
 PASS        test_while_break_value
 REFUSED     test_while_break_value_tail
-REFUSED     test_while_hoist_skips_block
+BUILDFAIL   test_while_hoist_skips_block
 PASS        test_while_tail_return_type
 PASS        test_while_until_as_value
 REFUSED     test_widened_param_reaches_its_callee
