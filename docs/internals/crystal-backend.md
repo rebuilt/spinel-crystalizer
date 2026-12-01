@@ -33489,3 +33489,46 @@ those five transitions and no regression. The difference ledger gains
 `env_enumeration_is_a_snapshot` (AGREE, `agree=165 refuse=18 diverge=0`).
 Counts at HEAD: **2,417 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 /
 REFUSED 6,602**. Note `2026-12-01-env-to-h.md`.
+
+### Phase n172 — `Hash.new(default)` off a first-binding shape: the analyzer's `__hash_new_default` (iteration 29, 2026-12-01)
+
+`expand_literal_splat_args` (src/analyze.c) renames a `Hash.new`/`Hash.new(d)`
+written in an ARGUMENT position or as an optional parameter's default to the
+internal `__hash_new_default`, because neither position has a variable whose
+key/value usage could pick a hash variant; the call is typed the
+universally-boxed PolyPoly hash. The `Hash` constant receiver and the arguments
+survive the rename, and the Crystal emitter's `name[0]=='_'` synthesized-helper
+block refused the name, so all four corpus programs carrying it stayed REFUSED.
+
+The arm gives the two shapes exact spellings. With no argument, the empty
+carrier: the optional parameter's own analyzer type when it names one, else the
+parameter's own body stores (the new `cr_param_stored_kv`, K from the first
+`h[k]`/`h[k] = v`/`h[k] op= v` use inside that def, V from a plain store or the
+default's kind — the compound store's operand kind must agree, so
+`Hash.new(0.0)` plus an Integer stays refused), else the boxed
+`Hash(SpValue, SpValue).new` an argument position already uses. With a default,
+`sp_hash_dflt(<K, V>.new, <default>)`, whose reopen answers the default for a
+missing key AND `default`; the boxed carrier takes the default boxed when the
+kind cannot be named.
+
+Three of the four go **REFUSED→PASS** byte-identically to CRuby 4.0.9:
+`test_array_store_empty_container_widens`, `test_hash_new_param_default` (both
+optional-parameter shapes, from the body's own `memo[n] += 1` / `memo001[n] =
+n001` stores) and `test_hash_respond_to_to_hash` (the boxed carrier keeps
+`respond_to?(:to_hash)` true). `test_hash_new_default_empty` now emits and moves
+to a measured next seam the refusal had hidden (`e = Hash.new` binds a local the
+analyzer typed POLY, so `e.size` was already lowered to `sp_send_any(e, …)`,
+which takes an `SpValue` where the wedge spells the carrier) — an exposure at
+the boxed-local dispatch model, not folded in.
+
+The eight VALUE-position programs of the same census bucket re-measured
+unchanged and stay refused: four are `t=50` boxed-union locals (a conditional
+alias, a hash handed to a user method that stores, a default-only hash whose
+only evidence is reads) and four are the `t=30` boxed KEY carrier (`x[1] += 2.5`,
+`counts[[0, 0]] += 1`), the parked boxed-container model.
+
+Manifest delta is exactly those four programs (2,557 → 2,561 emitted / 6,598
+refused of 9,159). The difference ledger gains
+`hash_new_default_off_a_first_binding` (AGREE, `agree=166 refuse=18
+diverge=0`). Counts at HEAD: **2,420 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL
+105 / REFUSED 6,598**. Note `2026-12-01-hash-new-default-value-position-n172.md`.

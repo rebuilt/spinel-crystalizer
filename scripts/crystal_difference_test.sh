@@ -2303,6 +2303,27 @@ p ENV.to_h.key?("ZZ_SNAP")
 p ENV.keys.count { |k| k == "ZZ_SNAP" }
 p ENV.fetch("ZZ_MISS") { |k| "missing:#{k}" }
 ' 'ENV.to_h'
+
+# `Hash.new(d)` written in an ARGUMENT position or as an optional parameter's
+# default is renamed `__hash_new_default` (the analyzer cannot pick a variant
+# there). The default rides through sp_hash_dflt, so a missing key AND
+# `default` answer it, and the destination names the kind when it can (the
+# optional parameter's own stores) or takes the boxed carrier when it cannot.
+expect_agree "hash_new_default_off_a_first_binding" 'def bump(n, memo = Hash.new(0))
+  memo[n] += 1
+  memo
+end
+p bump(:a)
+p bump(:a)
+def tag(t, memo = Hash.new(""))
+  memo[t] += "y"
+  memo
+end
+p tag(:k)
+p Hash.new(0)
+p [] << Hash.new(7)
+' 'sp_hash_dflt(Hash(Symbol, Int64).new, 0_i64)|Hash(SpValue, SpValue).new'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

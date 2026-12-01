@@ -3164,6 +3164,83 @@ static int cr_find_stored_kv(CrGen *g, const char *varname, TyKind *k, TyKind *v
   return 0;
 }
 
+/* `def f(n, h = Hash.new(d))`: the analyzer leaves an optional parameter's own
+   type unresolved when only the BODY types it (`h[n] += 1` never
+   back-propagates onto the parameter). Name K from the first index use of `h`
+   inside THAT def, and V from the default's own kind (`hint`) when Ruby's
+   `h[k] op= v` stores the same kind: the store's operand kind must agree, so a
+   `Hash.new(0.0)` whose body adds an Integer keeps the refusal rather than
+   widening to a Float the emitter would have to convert. With no `hint` (a
+   bare `Hash.new`) the value kind comes from a plain `h[k] = v` store, the
+   same evidence the local decl wedge reads through cr_find_stored_kv, scoped
+   so another method's same-named local cannot answer. *OUT receives
+   `Hash(<K>, <V>)` and *VT the value kind. */
+static int cr_param_stored_kv(CrGen *g, Scope *ps, const char *pn, TyKind hint,
+                              Buf *out, TyKind *vt_out) {
+  if (!ps || !pn) return 0;
+  TyKind kread = TY_UNKNOWN;
+  for (int id = 0; id < g->nt->count; id++) {
+    NodeKind kd = nt_kind(g->nt, id);
+    int recv = -1, argc = 0; const int *argv = NULL;
+    TyKind v = TY_UNKNOWN;
+    TyKind opk = TY_UNKNOWN;   /* a compound write's operand kind */
+    if (kd == NK_CallNode) {
+      const char *nm = nt_str(g->nt, id, "name");
+      if (!nm) continue;
+      int is_set = sp_streq(nm, "[]="), is_get = sp_streq(nm, "[]");
+      if (!is_set && !is_get) continue;
+      recv = nt_ref(g->nt, id, "receiver");
+      argv = call_args(g->nt, id, &argc);
+      if (is_set) {
+        if (argc < 2) continue;
+        v = comp_ntype(g->c, argv[1]);
+      } else if (argc != 1) continue;
+    } else if (kd == NK_IndexOperatorWriteNode) {
+      /* `h[k] op= v` keeps its own node kind: its type is the stored value,
+         and the operand's own kind must agree with the default's when there
+         is one. */
+      recv = nt_ref(g->nt, id, "receiver");
+      int iargs = nt_ref(g->nt, id, "arguments");
+      argv = iargs >= 0 ? nt_arr(g->nt, iargs, "arguments", &argc) : NULL;
+      if (argc != 1) continue;
+      opk = comp_ntype(g->c, nt_ref(g->nt, id, "value"));
+      v = hint != TY_UNKNOWN ? hint : comp_ntype(g->c, id);
+    } else continue;
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, pn)) continue;
+    if (comp_scope_of(g->c, id) != ps) continue;
+    TyKind k = comp_ntype(g->c, argv[0]);
+    if (k == TY_UNKNOWN) continue;
+    if (kread == TY_UNKNOWN) kread = k;
+    if (v == TY_UNKNOWN || v == TY_POLY) continue;
+    if (opk != TY_UNKNOWN && opk != v) continue;
+    Buf kb; memset(&kb, 0, sizeof kb);
+    Buf vb; memset(&vb, 0, sizeof vb);
+    if (!cr_map_type(g, k, &kb) || !kb.p) { free(kb.p); continue; }
+    if (!cr_map_type(g, v, &vb) || !vb.p) { free(kb.p); free(vb.p); continue; }
+    buf_printf(out, "Hash(%s, %s)", kb.p, vb.p);
+    if (vt_out) *vt_out = v;
+    free(kb.p); free(vb.p);
+    return 1;
+  }
+  /* Only KEY evidence (a default-only hash whose body just reads it): the
+     value kind is the default's, which is exactly what a missing key answers. */
+  if (kread != TY_UNKNOWN && hint != TY_UNKNOWN) {
+    Buf kb; memset(&kb, 0, sizeof kb);
+    Buf vb; memset(&vb, 0, sizeof vb);
+    int ok = cr_map_type(g, kread, &kb) && kb.p &&
+             cr_map_type(g, hint, &vb) && vb.p;
+    if (ok) {
+      buf_printf(out, "Hash(%s, %s)", kb.p, vb.p);
+      if (vt_out) *vt_out = hint;
+    }
+    free(kb.p); free(vb.p);
+    if (ok) return 1;
+  }
+  return 0;
+}
+
 /* The key type of the first `h[...]` read of local `varname`, for a
    `Hash.new { ... }` whose only key evidence is reads (no `h[k] = v` store).
    Whole-program and name-keyed, matching cr_find_stored_kv beside it. */
@@ -50112,6 +50189,105 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
        (Crystal's stdlib answers them). We never emit those bodies, so a call to
        one would dangle -- refuse it rather than ship a reference to nothing. */
     if (name[0] == '_' && name[1] == '_') {
+      /* `Hash.new` / `Hash.new(default)` in an ARGUMENT position, or as an
+         optional parameter's default value, is renamed to the analyzer's
+         internal `__hash_new_default` (expand_literal_splat_args,
+         src/analyze.c): neither position has a variable whose key/value usage
+         could pick a hash variant, so the call is typed the universally-boxed
+         PolyPoly hash. The two shapes still have exact Crystal spellings:
+         - no argument: the empty carrier a bare `Hash.new` in value position
+           already emits (`Hash(SpValue, SpValue).new`), or the CONCRETE
+           `Hash(K, V).new` when the context names one (an optional
+           parameter's own analyzer type);
+         - one argument: Ruby's default. When the context names a concrete hash
+           whose value type is the default's, `sp_hash_dflt` carries it with
+           Ruby's default reader; otherwise the boxed carrier takes it with the
+           default boxed, which is what the PolyPoly kind means.
+         The receiver is the `Hash` constant node the desugar left alone. */
+      if (recv >= 0 && block < 0 && sp_streq(name, "__hash_new_default") &&
+          nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+          sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "",
+                   "Hash")) {
+        int par = g->parent ? g->parent[id] : -1;
+        int optpar = par >= 0 && nt_kind(g->nt, par) == NK_OptionalParameterNode;
+        int argpos = par >= 0 && nt_type(g->nt, par) &&
+                     sp_streq(nt_type(g->nt, par), "ArgumentsNode");
+        const char *pn = optpar ? nt_str(g->nt, par, "name") : NULL;
+        Scope *ps = comp_scope_of(g->c, id);
+        Buf hs; memset(&hs, 0, sizeof hs);
+        TyKind vt = TY_UNKNOWN;
+        int named = 0;
+        /* The context's own evidence first: an optional parameter's analyzer
+           type, or the callee parameter's concrete hash kind at an argument. */
+        TyKind ctx = TY_UNKNOWN;
+        if (optpar && ps && pn) {
+          LocalVar *lv = scope_local(ps, pn);
+          if (lv && lv->type != TY_UNKNOWN) ctx = lv->type;
+        } else if (argpos) {
+          ctx = cr_arg_param_hash_ty(g, id);
+        }
+        if (ctx != TY_UNKNOWN && cr_map_type(g, ctx, &hs) && hs.p) {
+          const char *sep = strrchr(hs.p, ',');
+          named = 1;
+          if (argc == 1) {
+            Buf db; memset(&db, 0, sizeof db);
+            TyKind dt = comp_ntype(g->c, argv[0]);
+            if (!cr_map_type(g, dt, &db) || !db.p || !sep ||
+                strncmp(sep + 2, db.p, strlen(db.p)) != 0 ||
+                sep[2 + strlen(db.p)] != ')')
+              named = 0;
+            free(db.p);
+          }
+          if (!named) { free(hs.p); memset(&hs, 0, sizeof hs); }
+        } else { free(hs.p); memset(&hs, 0, sizeof hs); }
+        /* An optional parameter the analyzer left unresolved: its own body's
+           stores name K and V (the decl wedge's evidence, scoped to this def). */
+        if (!named && optpar && argc <= 1) {
+          /* A default-only hash has no K evidence of its own, so a body that
+             never indexes the parameter keeps the refusal. */
+          TyKind hint = argc == 1 ? comp_ntype(g->c, argv[0]) : TY_UNKNOWN;
+          int got = cr_param_stored_kv(g, ps, pn, hint, &hs, &vt);
+          if (got) {
+            named = 1;
+            if (argc == 1 && comp_ntype(g->c, argv[0]) != vt) {
+              free(hs.p); memset(&hs, 0, sizeof hs);
+              named = 0;
+            }
+          }
+        }
+        if (named && argc == 0) {
+          buf_printf(b, "%s.new", hs.p);
+          free(hs.p);
+          return;
+        }
+        if (named && argc == 1) {
+          g->uses_hash_dflt = 1;
+          buf_puts(b, "sp_hash_dflt(");
+          buf_puts(b, hs.p);
+          buf_puts(b, ".new, ");
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, ")");
+          free(hs.p);
+          return;
+        }
+        free(hs.p);
+        /* No nameable concrete hash: in an ARGUMENT position the boxed carrier
+           is exact -- the value is handed to a callee that cannot name the kind
+           either -- and carries Ruby's default through the same helper. An
+           optional parameter has to agree with its body's stores, so it keeps
+           the refusal rather than shipping a carrier the body cannot accept. */
+        if (argpos && argc == 0) {
+          buf_puts(b, "Hash(SpValue, SpValue).new");
+          return;
+        }
+        if (argpos && argc == 1) {
+          g->uses_hash_dflt = 1;
+          buf_puts(b, "sp_hash_dflt(Hash(SpValue, SpValue).new, sp_box(");
+          cr_emit_expr(g, argv[0], b);
+          buf_puts(b, "))");
+          return;
+        }
+      }
       /* Kernel#__dir__ answers the SOURCE FILE's directory, a fact of the
          table: the parser stamps a required file's own directory on the node
          (#4839), so `an_node_dir` resolves it exactly as the C backend does
