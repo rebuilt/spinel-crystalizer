@@ -54741,6 +54741,91 @@ static int cr_ivar_reads_safe(CrGen *g, ClassInfo *ci, const char *name) {
   return 1;
 }
 
+/* A bare `extend M` / `extend A::B` whose arguments are all constants naming a
+   PROGRAM class/module: the analyzer has already resolved M's instance methods
+   as singleton methods of the receiving type, so Crystal needs the mixin to
+   exist as a type member and nothing else. A builtin mixin (`Forwardable`,
+   `Enumerable`, `Comparable`, ...) keeps the old refusal -- Crystal's own
+   `extend` would need the module as a Crystal type member whose surface the
+   analyzer did not model. A non-constant argument (`extend expr`) and a mixed
+   list (`extend M, :sym`) are not this shape. */
+static int cr_name_reopened(CrGen *g, const char *name);
+static int cr_emit_const_path_text(CrGen *g, int id, Buf *b);
+static int cr_extend_shape(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "extend")) return 0;
+  if (nt_ref(g->nt, id, "receiver") >= 0) return 0;
+  int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+  if (argc < 1 || !argv) return 0;
+  for (int i = 0; i < argc; i++) {
+    NodeKind k = nt_kind(g->nt, argv[i]);
+    if (k != NK_ConstantReadNode && k != NK_ConstantPathNode) return 0;
+    const char *leaf = nt_str(g->nt, argv[i], "name");
+    int ci = leaf ? comp_class_index(g->c, leaf) : -1;
+    if (ci < 0 || ci >= g->c->nclasses || !g->c->classes[ci].name) return 0;
+  }
+  return 1;
+}
+
+/* `extend M` in a class/module body: emit Crystal's own `extend`, whose
+   instance methods become singleton methods of the type exactly as Ruby's
+   `extend` makes them. A program CLASS (Ruby allows extending a class, Crystal
+   cannot), a module the program reopens (Crystal resolves the mixin where it is
+   written, so methods added later would be invisible) and a constant name this
+   emitter spells some other way keep the named refusal. Returns 1 when the
+   statement was handled (emitted, or refused by name). */
+static int cr_extend_decl(CrGen *g, int id, Buf *b) {
+  if (!cr_extend_shape(g, id)) return 0;
+  int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+  for (int i = 0; i < argc; i++) {
+    const char *leaf = nt_str(g->nt, argv[i], "name");
+    int mi = leaf ? comp_class_index(g->c, leaf) : -1;
+    if (mi < 0 || mi >= g->c->nclasses || !g->c->classes[mi].name) return 0;
+    if (!comp_class_is_module(g->c, &g->c->classes[mi])) {
+      cr_mark_unsupported(g, id,
+        "extend of a class (Crystal's `extend` takes a module)");
+      return 1;
+    }
+    if (cr_name_reopened(g, g->c->classes[mi].name)) {
+      cr_mark_unsupported(g, id,
+        "extend of a module the program reopens (Crystal resolves the mixin "
+        "where it is written, so a later reopen's methods would be invisible)");
+      return 1;
+    }
+  }
+  for (int i = argc - 1; i >= 0; i--) {
+    /* Crystal's `extend` takes ONE module per statement (Ruby's comma list is
+       not parsed), so each argument is its own line, in Ruby's REVERSE order:
+       `extend A, B` appends B's methods first, so A's win. */
+    buf_puts(b, "  extend ");
+    /* Spell the mixin the way its DECLARATION does: a collision-renamed module
+       (`Flags` -> `Sp_Flags`) or a nested one is emitted under a name the
+       written constant does not spell. */
+    const char *leaf = nt_str(g->nt, argv[i], "name");
+    int mi = leaf ? comp_class_index(g->c, leaf) : -1;
+    char ebn[CR_CLASSNAME_CAP];
+    ebn[0] = '\0';
+    if (mi >= 0 && mi < g->c->nclasses && g->c->classes[mi].name)
+      cr_emitted_class_name(g->c, mi, ebn, sizeof ebn);
+    Buf tb; memset(&tb, 0, sizeof tb);
+    const char *spelled = NULL;
+    if (cr_emit_const_path_text(g, argv[i], &tb) && tb.p) spelled = tb.p;
+    if (ebn[0] && (!spelled || strcmp(ebn, spelled) != 0))
+      buf_puts(b, ebn);
+    else if (spelled)
+      buf_puts(b, spelled);
+    else {
+      free(tb.p);
+      cr_mark_unsupported(g, id, "extend of a constant this emitter cannot spell");
+      return 1;
+    }
+    free(tb.p);
+    buf_puts(b, "\n");
+  }
+  return 1;
+}
+
 /* `module_function`, `private`/`public`/`protected`, and `extend`: declaration-
    only class/module-body statements. Bare, or with symbol arguments (a named
    method list); the modifier forms (`private def m`, `module_function def m`) are
@@ -57636,6 +57721,10 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                   sp_streq(nt_str(g->nt, arr[i], "name"), "attr_writer") ||
                   sp_streq(nt_str(g->nt, arr[i], "name"), "attr_accessor"))) {
         continue;   /* resolved into ci->readers/writers, emitted below */
+      } else if (kk == NK_CallNode && cr_extend_decl(g, arr[i], b)) {
+        /* `extend M` / `extend A::B`: Crystal's own mixin makes M's instance
+           methods singleton methods of this type, which is Ruby's `extend`. */
+        continue;
       } else if (kk == NK_CallNode && cr_visibility_decl(g, arr[i])) {
         /* `module_function`, `private`/`public`/`protected` (bare or listing
            symbols), and `extend self`/`extend M`: declaration-only statements
@@ -57671,7 +57760,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           if (nt_kind(g->nt, arr[j]) != NK_CallNode) continue;
           const char *cn9 = nt_str(g->nt, arr[j], "name");
           if (cn9 && (sp_streq(cn9, "include") || sp_streq(cn9, "prepend") ||
-                      sp_streq(cn9, "extend")))
+                      (sp_streq(cn9, "extend") && !cr_extend_shape(g, arr[j]))))
             risky = 1;
         }
         /* A bare call whose name is a Crystal MACRO (`record`, `getter`,

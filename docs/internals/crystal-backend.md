@@ -33212,3 +33212,46 @@ literal, the IO and `Integer.try_convert(2.9)` truncation rows). The other two
 `try_convert_family` (`agree=159 refuse=17 diverge=0`). Counts at HEAD:
 **2,392 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,634**. Note
 `2026-12-01-try-convert.md`.
+
+### n165 — a class-body `extend <Constant>` emits Crystal's mixin
+
+`extend M` in a class/module body names a program module whose instance methods
+Ruby installs as singleton methods of the receiving type. The emitter's
+`cr_visibility_decl` accepted only a Symbol list or `self` there, so a constant
+argument fell into the generic class-body branch, whose `risky` scan then found
+a call named `extend` in the body and refused the WHOLE body with
+`a side-effecting statement in a class/module body`. Seven programs refused
+solely on that line, and the census bucket held sixteen.
+
+The rung emits Crystal's own mixin instead of skipping the statement:
+`cr_extend_shape` recognises `extend <program constant>` (one or more
+`ConstantReadNode`/`ConstantPathNode` arguments, no receiver, every leaf naming
+a program class/module), and `cr_extend_decl` writes `extend <emitted name>` into
+the type body — one line per argument, in Ruby's REVERSE order (Ruby's
+`extend A, B` appends B's methods first, so A's win; Crystal's `extend` parses
+one module per statement and the naive forward order gave B the precedence,
+measured as a DIFF on `sclass_include_module_methods`). The mixin is spelled the
+way its DECLARATION is (`Flags` is emitted as `Sp_Flags`), which the first
+version got wrong: the bare constant resolved to Crystal's builtin `Flags`
+annotation. The `risky` scan no longer counts a consumable `extend` as risky, so
+a body statement beside it is emitted in place. A builtin mixin (`Forwardable`,
+`Enumerable`, `Comparable`) keeps the old refusal, as do `extend <non-constant>`,
+a mixed argument list, `extend` of a program CLASS (Crystal's `extend` takes a
+module) and `extend` of a module the program reopens (Crystal resolves the mixin
+where it is written, so a later reopen's methods would be invisible).
+
+Manifest delta is exactly 16 programs: **13 REFUSED→PASS** byte-identical to
+CRuby 4.0.9 (`class_macro_never_called`, `class_macro_called_from_another_macro`,
+`class_macro_keyword_param_attr_reader`, `class_macro_named_only_where_it_goes`,
+`class_macro_through_superclass`, `class_body_macro_reverse`,
+`class_macro_self_name`, `macro_inspect_runtime`,
+`define_method_computed_name_implicit_rescue`, `extend_module`,
+`extend_module_local_to_sibling`, `issue_3177`,
+`sclass_include_module_methods`) and 3 REFUSED→BUILDFAIL exposures at their own
+next seam (a module method that assigns an instance variable, which Crystal
+cannot declare on a mixin: `can't declare instance variables in <M> because <C>
+extends it`, and one argument-type mismatch), so no new DIFF and no PASS
+regression. The difference ledger gains `class_body_extend_constant_decl`
+(`agree=160 refuse=17 diverge=0`). Counts at HEAD: **2,405 PASS / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 100 / REFUSED 6,618**. Note
+`2026-12-01-extend-constant-decl.md`.

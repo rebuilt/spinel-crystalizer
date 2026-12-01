@@ -2172,6 +2172,31 @@ end
 p Array.try_convert([1]).size
 ' 'sp_try_conv_array|sp_try_conv_integer'
 
+expect_agree "class_body_extend_constant_decl" 'module Greet
+  def hi = "hi"
+  def twice = hi + hi
+end
+module Outer
+  module Deep
+    def deep = "deep"
+  end
+end
+class C
+  extend Greet
+end
+class D
+  extend Outer::Deep
+end
+module Mac
+  def tag = :tag
+end
+class E
+  extend Mac
+  X = 1
+end
+p C.hi, C.twice, D.deep, E.tag, E::X
+' 'extend Greet|extend Outer::Deep'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi
