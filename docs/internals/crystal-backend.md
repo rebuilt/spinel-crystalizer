@@ -32797,3 +32797,41 @@ re-ran with no other transition. The ledger gains
 Counts: expected at HEAD **2,366 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 /
 REFUSED 6,661** (2,498 emitted; the claim stays measured at `20261130-193614`,
 10 emitter commits of drift). Note `2026-12-01-object-clone-surface.md`.
+
+### Phase n156 — adoption of run `20261201-003930` (iteration 13, 2026-12-01)
+
+The driver's delta run `20261201-003930`, taken at the iteration-12 HEAD
+(`6eb5e30aa`, dirty=0, `kind=delta`, `COMPLETE`), is adopted as the new
+baseline. Its cache key includes the toolchain fingerprint (Crystal 1.19.1,
+CRuby 4.0.9), so every verdict it reused was measured by the same compiler, and
+a delta run qualifies. `test/crystal_corpus_baseline.txt` is re-baselined in
+place from the run's `results.txt` (9,159 rows, same keys, same order, 31
+changed status rows), the 34 DIFF programs match the committed inventory
+exactly (`crystal_diff_inventory.sh`: 28 structural, 6 environmental), and the
+claim line is re-pointed at the run, resetting the emitter-commit drift to
+zero.
+
+The 31 transitions are all forward and are exactly the work the live `## NEXT`
+block already recorded: 24 REFUSED→PASS and 7 REFUSED→BUILDFAIL, with no
+baselined PASS lost. The gains are the `retry` lowering
+(`test_default_retry_counts_up`, `test_rescue`, `test_retry_beside_ensure`, the
+three `test_string_split_*_retry*` programs), the included-module copy
+(`test_toplevel_include_*`, `test_module_included_class_and_toplevel`,
+`test_cls_fact_toplevel_include_bare_call`,
+`test_toplevel_include_copied_method_nil_arg`), Time's accessor renames
+(`test_time_local_before_1900`, `test_time_shift_typeerror`), n155's
+`Object#clone` gain (`test_object_defaults_parity`) and
+`test_bundle_string_a` / `test_empty_hash_method_return` / `test_exception_cause`
+/ `test_features` / `test_hangs_548` / `test_issue_3169` /
+`test_step_prelude_order` / `test_string_embedded_nul_transform`. The seven
+exposures stop at their next, unrelated seam:
+`test_bool_nil_immediate_edges` (`TrueClass.new`), `test_bundle_misc_c_33`
+(`Time#wday`), `test_hash_local_widened_past_initializer`,
+`test_module_method_call_per_includer`, `test_setjmp_local_volatile`,
+`test_time_min_poly_slot` (union-member `min`) and `test_time_new_year_string`
+(`Time.new("2021")`).
+
+Counts: **2,366 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,661**,
+0 regressions, 2,498 emitted of 9,159. The projected BUILDFAIL 97 was one high;
+the emitted total confirms the run. No source changed, so no manifest
+regeneration was owed.
