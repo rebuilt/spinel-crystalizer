@@ -33299,3 +33299,35 @@ that single transition. The difference ledger gains
 `module_function_nilable_param_through_mixin` (`agree=161 refuse=17
 diverge=0`). Counts at HEAD: **2,406 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 99
 / REFUSED 6,618**. Note `2026-12-01-module-function-nilable-arg.md`.
+
+### Phase n167 — adoption of run `20261201-072754` (iteration 24, 2026-12-01)
+
+The driver's delta run `20261201-072754`, taken at the iteration-23 HEAD
+(`381c1852e`, dirty=0, `kind=delta`, `COMPLETE`, 45 programs re-run), is adopted
+as the new baseline. Its cache key includes the toolchain fingerprint (Crystal
+1.19.1, CRuby 4.0.9), so every verdict it reused was measured by the same
+compiler, and a delta run qualifies.
+`test/crystal_corpus_baseline.txt` is re-baselined in place from the run's
+`results.txt` (9,159 rows, same keys, same order, 43 changed status rows), the
+34 DIFF programs match the committed inventory exactly
+(`crystal_diff_inventory.sh`: 28 structural, 6 environmental), and the claim
+line is re-pointed at the run, resetting the emitter-commit drift to zero.
+
+The 43 transitions are all forward — 40 PASS gains (one BUILDFAIL→PASS and 39
+REFUSED→PASS) and 3 REFUSED→BUILDFAIL exposures — with no baselined PASS lost,
+and they are exactly the work the live `## NEXT` history recorded for phases
+n157–n166: the immediate-class allocators and `Bool#=~` (1, n157), the computed
+`send`/`public_send` dispatch (4, n158), `class << obj` plain defs (1, n159),
+Ruby's top-level instance variables (10, n160), the nested-literal foreign
+element push (1, n161), `fetch` with a block on a poly/union receiver (1,
+n162), the `Regexp` constant in a class test (7, n163), the `try_convert` family
+(1, n164), the class-body `extend <Constant>` mixin (13, n165) and the
+`module_function` nilable parameter (1, n166). The three exposures stop at
+their next, unrelated seam: `test_str_param_borrow` (an arithmetic operand on
+the computed-send union answer), `test_class_macro_reached_by_forwarding_or_op_assign`
+and `test_extend_module_ivar` (Crystal allows no instance variable in a module a
+class extends).
+
+Counts: **2,406 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,619**,
+0 regressions, 2,540 emitted of 9,159. No source changed, so no manifest
+regeneration was owed.

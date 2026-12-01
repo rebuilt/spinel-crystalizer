@@ -423,7 +423,7 @@ REFUSED     test_attr_index_shift_op_assign
 REFUSED     test_attr_op_assign_boxed_operand_arm
 REFUSED     test_attr_op_assign_value_mixed_writers
 PASS        test_attr_op_write_method_tail_branch
-REFUSED     test_attr_op_write_method_value
+PASS        test_attr_op_write_method_value
 REFUSED     test_attr_op_write_value
 REFUSED     test_attr_or_and_write_nil_value
 REFUSED     test_attr_or_write_slot_kinds
@@ -723,7 +723,7 @@ PASS        test_bool_case_equality
 PASS        test_bool_is_a_true_false
 PASS        test_bool_local_bitwise_op_assign
 PASS        test_bool_logical_operators
-BUILDFAIL   test_bool_nil_immediate_edges
+PASS        test_bool_nil_immediate_edges
 REFUSED     test_bool_nil_reopen_one_side
 REFUSED     test_bool_reopen_sides
 REFUSED     test_bool_reopen_sides_self_and_nil
@@ -1172,7 +1172,7 @@ REFUSED     test_bundle_misc_c_26
 PASS        test_bundle_misc_c_30
 PASS        test_bundle_misc_c_31
 BUILDFAIL   test_bundle_misc_c_33
-REFUSED     test_bundle_misc_c_34
+PASS        test_bundle_misc_c_34
 BUILDFAIL   test_bundle_misc_c_35
 REFUSED     test_bundle_misc_c_36
 REFUSED     test_bundle_misc_c_37
@@ -1404,7 +1404,7 @@ REFUSED     test_class_body_local_scope
 REFUSED     test_class_body_macro_builtin_literal
 REFUSED     test_class_body_macro_expansion
 REFUSED     test_class_body_macro_long_elsif
-REFUSED     test_class_body_macro_reverse
+PASS        test_class_body_macro_reverse
 REFUSED     test_class_body_macro_scoped_alias
 REFUSED     test_class_body_macro_state
 REFUSED     test_class_body_method_defined_namespaced_string
@@ -1477,15 +1477,15 @@ REFUSED     test_class_level_ivar_string_alias
 REFUSED     test_class_level_ivar_string
 PASS        test_class_literal_constructors
 REFUSED     test_class_lt_builtin_parent
-REFUSED     test_class_macro_called_from_another_macro
+PASS        test_class_macro_called_from_another_macro
 PASS        test_class_macro_guard_after
-REFUSED     test_class_macro_keyword_param_attr_reader
-REFUSED     test_class_macro_named_only_where_it_goes
+PASS        test_class_macro_keyword_param_attr_reader
+PASS        test_class_macro_named_only_where_it_goes
 REFUSED     test_class_macro_name_of_an_attr_reader
-REFUSED     test_class_macro_never_called
-REFUSED     test_class_macro_reached_by_forwarding_or_op_assign
-REFUSED     test_class_macro_self_name
-REFUSED     test_class_macro_through_superclass
+PASS        test_class_macro_never_called
+BUILDFAIL   test_class_macro_reached_by_forwarding_or_op_assign
+PASS        test_class_macro_self_name
+PASS        test_class_macro_through_superclass
 PASS        test_class_maker_through_send
 REFUSED     test_class_member_beats_kernel
 REFUSED     test_class_method_attr_macro
@@ -1930,7 +1930,7 @@ REFUSED     test_const_two_classes_versions
 PASS        test_container_alias_mixed_string_element
 REFUSED     test_container_alias_widen_holders
 REFUSED     test_container_alias_widen_readers
-REFUSED     test_container_literal_through_sequence
+PASS        test_container_literal_through_sequence
 PASS        test_container_loop_root
 PASS        test_container_read_blockless_enumerator
 REFUSED     test_container_read_builtin_methods
@@ -2096,7 +2096,7 @@ REFUSED     test_defined_yield_no_block
 REFUSED     test_define_method_alias_block_next
 REFUSED     test_define_method_alias_string_block_next
 REFUSED     test_define_method_capture_visibility
-REFUSED     test_define_method_computed_name_implicit_rescue
+PASS        test_define_method_computed_name_implicit_rescue
 REFUSED     test_define_method_each_block_params
 REFUSED     test_define_method_each_loop_var_arg
 REFUSED     test_define_method_each_unroll_typed_apart
@@ -2211,7 +2211,7 @@ REFUSED     test_dynamic_new_initialize_proc_form_super
 REFUSED     test_dynamic_new_module_operators
 REFUSED     test_dynamic_new_post_params_reach
 PASS        test_dynamic_new_skips_modules
-REFUSED     test_dynamic_new_toplevel_ivar
+PASS        test_dynamic_new_toplevel_ivar
 REFUSED     test_dynamic_send_block
 REFUSED     test_dynamic_send_boxed_builtin
 REFUSED     test_dynamic_send_defined_names
@@ -2292,7 +2292,7 @@ REFUSED     test_empty_array_dup_slot
 PASS        test_empty_array_index_store_object
 REFUSED     test_empty_array_literal_receiver
 REFUSED     test_empty_array_literal_splat_push
-REFUSED     test_empty_array_literal_splat
+PASS        test_empty_array_literal_splat
 PASS        test_empty_array_local_arg_widen
 PASS        test_empty_array_loop_intermediate_push
 PASS        test_empty_array_param
@@ -2374,7 +2374,7 @@ REFUSED     test_enum_by_nil_element
 REFUSED     test_enum_call_on_late_typed_array
 REFUSED     test_enum_chain_forwarded_splat_block
 REFUSED     test_enum_chain_pair_block_rest
-REFUSED     test_enum_chain_return_value
+PASS        test_enum_chain_return_value
 REFUSED     test_enum_chain_splat_sliceb_wave6
 PASS        test_enum_chain_with_index_object
 REFUSED     test_enum_ctor_receiver_root
@@ -2667,10 +2667,10 @@ REFUSED     test_extend_many_modules_repeated
 REFUSED     test_extend_module_attr_accessor
 REFUSED     test_extend_module_block_self
 REFUSED     test_extend_module_is_a
-REFUSED     test_extend_module_ivar
-REFUSED     test_extend_module_local_to_sibling
+BUILDFAIL   test_extend_module_ivar
+PASS        test_extend_module_local_to_sibling
 REFUSED     test_extend_module_or_write_ivar
-REFUSED     test_extend_module
+PASS        test_extend_module
 REFUSED     test_extend_module_singleton_alias
 REFUSED     test_extend_module_super
 REFUSED     test_extend_rest_param_clone
@@ -3136,7 +3136,7 @@ PASS        test_global_read_by_class_body_call
 REFUSED     test_global_unset_reads_nil
 REFUSED     test_global_var_punct
 REFUSED     test_global_var
-REFUSED     test_global_written_in_block_or_begin
+PASS        test_global_written_in_block_or_begin
 PASS        test_grapheme_clusters_alias
 REFUSED     test_grapheme_on_boxed_string
 REFUSED     test_grep_chain_and_inline_tail
@@ -4347,7 +4347,7 @@ PASS        test_issue_3173
 REFUSED     test_issue_3174
 REFUSED     test_issue_3175
 REFUSED     test_issue_3176
-REFUSED     test_issue_3177
+PASS        test_issue_3177
 REFUSED     test_issue_3178
 REFUSED     test_issue_3179
 REFUSED     test_issue_3180
@@ -4559,7 +4559,7 @@ REFUSED     test_ivar_table_row_store_retyped
 REFUSED     test_ivar_table_with_subclasses
 REFUSED     test_ivar_tail_write_return
 PASS        test_ivar_ternary_mixed
-REFUSED     test_ivar_type_per_owning_class
+PASS        test_ivar_type_per_owning_class
 REFUSED     test_ivar_unset_by_ctor_reads_nil
 REFUSED     test_ivar_unset_reflection
 REFUSED     test_ivar_value_write_poly_array
@@ -4793,7 +4793,7 @@ REFUSED     test_lowered_yield_never_given_block
 PASS        test_lrama_features
 PASS        test_lvar_reassigned_in_operand
 PASS        test_lv_widen_from_callee_arg_slot
-REFUSED     test_macro_inspect_runtime
+PASS        test_macro_inspect_runtime
 REFUSED     test_main_body_split
 REFUSED     test_main_extend_include_order
 REFUSED     test_main_implicit_self_itself
@@ -5136,7 +5136,7 @@ REFUSED     test_module_extend_self
 REFUSED     test_module_extend_self_reopen
 PASS        test_module_function_ancestor_order
 REFUSED     test_module_function_dead_method_dce
-REFUSED     test_module_function_extend_include
+PASS        test_module_function_extend_include
 REFUSED     test_module_function_include_private_copy
 PASS        test_module_function_include
 REFUSED     test_module_function_includer_self
@@ -5939,7 +5939,7 @@ REFUSED     test_poly_exception_reopen_nearest
 PASS        test_poly_face_nilable_param
 REFUSED     test_poly_fdiv
 REFUSED     test_poly_fetch_block_key_param
-REFUSED     test_poly_fetch_block_param_after_read
+PASS        test_poly_fetch_block_param_after_read
 REFUSED     test_poly_fetch_block
 REFUSED     test_poly_fetch_empty_literal_default
 REFUSED     test_poly_fetch_keyword_block
@@ -6226,7 +6226,7 @@ PASS        test_poly_string_at_path_slot
 REFUSED     test_poly_string_bang_non_string_receiver
 REFUSED     test_poly_string_binary_methods
 REFUSED     test_poly_string_builtin_under_user_name
-REFUSED     test_poly_string_char_index
+PASS        test_poly_string_char_index
 REFUSED     test_poly_string_count_noarg
 PASS        test_poly_string_count_object_count
 REFUSED     test_poly_string_dump_case_options
@@ -6698,7 +6698,7 @@ REFUSED     test_range_held_case_in
 PASS        test_range_held_case
 PASS        test_range_held_elsif_ladder
 PASS        test_range_held_rescue_mod
-REFUSED     test_range_index_anything_receiver
+PASS        test_range_index_anything_receiver
 PASS        test_range_index_unbounded_receiver
 REFUSED     test_range_int_float_end
 REFUSED     test_range_last_endless
@@ -6861,7 +6861,7 @@ REFUSED     test_regexp_captures_family
 REFUSED     test_regexp_capture_slots_long_subject
 PASS        test_regexp_class_open_bracket
 REFUSED     test_regexp_class_set_range
-REFUSED     test_regexp_compile_boxed_source
+PASS        test_regexp_compile_boxed_source
 PASS        test_regexp_compile_regexp
 PASS        test_regexp_control_escape
 REFUSED     test_regexp_duplicate_group_name_reads_matched
@@ -7169,7 +7169,7 @@ PASS        test_safe_nav_chunk_family
 REFUSED     test_safe_nav_class_value_hoisted_arg
 REFUSED     test_safe_nav_hash_face_boxed
 PASS        test_safe_navigation_returns_nil
-REFUSED     test_safe_nav_int_into_nullable_slot
+PASS        test_safe_nav_int_into_nullable_slot
 PASS        test_safe_nav_iter_stmt
 REFUSED     test_safe_nav_no_c_nil_result
 PASS        test_safe_nav_or_nil
@@ -7201,7 +7201,7 @@ REFUSED     test_scan_block_body_reads_as_the_programs
 REFUSED     test_scan_block_live_subject
 REFUSED     test_scan_block_param_renamed_by_inline
 REFUSED     test_scan_block_regexp_last_match
-REFUSED     test_scan_block_tail_value
+PASS        test_scan_block_tail_value
 REFUSED     test_scan_boxed_string_pattern
 PASS        test_scan_call_subject_mutated_in_block
 PASS        test_scan_constant_subject_mutated_in_block
@@ -7260,7 +7260,7 @@ REFUSED     test_sclass_attr_body_masgn_ivar
 REFUSED     test_sclass_constant_mixin
 REFUSED     test_sclass_const_visibility
 REFUSED     test_sclass_def_default_self
-REFUSED     test_sclass_include_module_methods
+PASS        test_sclass_include_module_methods
 REFUSED     test_sclass_prepend_late_inherited
 REFUSED     test_sclass_prepend_late
 REFUSED     test_sclass_prepend_late_runs_at_prepend
@@ -7307,7 +7307,7 @@ REFUSED     test_send_computed_name_class_method
 REFUSED     test_send_computed_name_subclass_alias
 REFUSED     test_send_computed_name_user_receiver
 REFUSED     test_send_computed_writer_ivar_classes
-REFUSED     test_send_dead_code
+PASS        test_send_dead_code
 REFUSED     test_send_dispatch_gaps
 REFUSED     test_send_dispatch_review
 REFUSED     test_send_dynamic_arm_default_refused
@@ -7319,19 +7319,19 @@ REFUSED     test_send_implicit_self_runtime_name
 REFUSED     test_send_kwsplat_untyped_conditional_arm
 PASS        test_send_literal_and_user
 REFUSED     test_send_literal_enumerable_builtin
-REFUSED     test_send_local_literal_names_begin
+PASS        test_send_local_literal_names_begin
 REFUSED     test_send_local_literal_names_case_in
-REFUSED     test_send_local_literal_names_case
-REFUSED     test_send_local_literal_names_logic
-REFUSED     test_send_local_literal_names
-REFUSED     test_send_local_literal_names_rescue_modifier
-REFUSED     test_send_local_literal_names_sequence
+PASS        test_send_local_literal_names_case
+PASS        test_send_local_literal_names_logic
+PASS        test_send_local_literal_names
+PASS        test_send_local_literal_names_rescue_modifier
+PASS        test_send_local_literal_names_sequence
 REFUSED     test_send_method_raising_body
 REFUSED     test_send_missing_method_raises_at_run_time
 REFUSED     test_send_name_from_built_name_table
 REFUSED     test_send_name_from_container_local
 REFUSED     test_send_name_from_container
-REFUSED     test_send_name_past_1024_receiver_names
+PASS        test_send_name_past_1024_receiver_names
 REFUSED     test_send_name_past_literal_cap
 REFUSED     test_send_override_only_super
 REFUSED     test_send_param_handed_computed_name
@@ -7489,7 +7489,7 @@ REFUSED     test_singleton_class_body_runs
 REFUSED     test_singleton_class_conditional_def
 REFUSED     test_singleton_class_declarations
 REFUSED     test_singleton_class_define_method
-REFUSED     test_singleton_class_object
+PASS        test_singleton_class_object
 REFUSED     test_singleton_class_of_const_attr
 REFUSED     test_singleton_class_prepend_in_body
 REFUSED     test_singleton_class_value_arm
@@ -8276,7 +8276,7 @@ PASS        test_str_ord_empty
 PASS        test_str_param_borrow_beside
 REFUSED     test_str_param_borrow_changed
 PASS        test_str_param_borrow_forward
-REFUSED     test_str_param_borrow
+BUILDFAIL   test_str_param_borrow
 REFUSED     test_str_param_borrow_unseen
 REFUSED     test_str_plus_literal_and_int_to_s_digits
 PASS        test_str_poly_hash_dup_widen_from_int
@@ -8805,7 +8805,7 @@ REFUSED     test_trap_raise_rescued
 REFUSED     test_trap_runs_outside_signal_handler
 REFUSED     test_trap_throw_pending
 REFUSED     test_truncate_module_method
-REFUSED     test_try_convert_boxed_argument
+PASS        test_try_convert_boxed_argument
 PASS        test_tuple_elem_local
 PASS        test_tuple_inspect
 REFUSED     test_typed_array_adapter_method_ret
@@ -9018,7 +9018,7 @@ REFUSED     test_yield_bang_value
 REFUSED     test_yield_beside_block_param_value
 REFUSED     test_yield_block_loop_break_value
 PASS        test_yield_block_params_follow_self_lookup
-REFUSED     test_yield_block_tail_clear_store
+PASS        test_yield_block_tail_clear_store
 REFUSED     test_yield_block_tail_diverges
 PASS        test_yield_block_tail_num_iter
 PASS        test_yield_call_assigned_return
