@@ -2037,6 +2037,30 @@ b = true
 p t { b !~ /x/ }
 '
 
+# A COMPUTED `send`/`public_send` (a name held in a variable) is a run-time
+# lookup, so the emitter writes Crystal's `case` over the analyzer's candidate
+# arms: a hit calls the method, a miss raises Ruby's NoMethodError, and a name
+# that is neither a Symbol nor a String raises Ruby's TypeError. The receiver
+# and the arguments are read once each, and `public_send` keeps the program
+# object's public surface.
+expect_agree "computed_send_name_dispatch" 'class Point
+  def initialize(x) = @x = x
+  def double = @x * 2
+  def via(name) = send(name)
+end
+pt = Point.new(21)
+names = [:double]
+p names.map { |m| pt.send(m) }
+p pt.send("double")
+p pt.send(:double)
+p pt.via(:double)
+nm = :nope
+begin; pt.send(nm); rescue => e; p "#{e.class}: #{e.message}"; end
+bad = 1
+begin; pt.send(bad); rescue => e; p "#{e.class}: #{e.message}"; end
+p pt.public_send(:double)
+'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

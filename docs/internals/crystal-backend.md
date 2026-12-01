@@ -32889,3 +32889,66 @@ re-ran with that one transition and no PASS lost. The ledger gains
 Counts at HEAD: **2,367 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED
 6,661** (2,498 emitted; the claim stays measured at `20261201-003930`, one
 emitter commit of drift). Note `2026-12-01-immediate-allocators.md`.
+
+### n158 — a COMPUTED `send`/`public_send` dispatches over the analyzer's arms (2026-12-01, iteration 15) (+4 PASS)
+
+The assigned item was "`send`/`public_send` with a literal method name rewritten
+to a direct call". Measurement disproved that premise before any code landed: a
+literal Symbol/String send is ALREADY lowered by the analyzer (`shop.send(:arrive)`
+emits `shop.arrive()`), so the seven `send` and two `public_send` sole-obstacle
+programs are all COMPUTED names — the analyzer's `desugar_dynamic_send` lowers
+those into one synthesized `recv.m(args)` arm per candidate method name, stashed
+on the node under `dyn_send_arms` plus `dyn_send_complete`, which the C backend
+renders as a switch (`emit_dynamic_send`) and the Crystal emitter ignored
+entirely (so `cr_missing_method`'s `gone[]` table refused `send` by name).
+
+`cr_emit_dyn_send` (src/codegen_crystal.c, in `cr_emit_call_inner` before every
+name-keyed arm) emits that dispatch as Crystal:
+
+```
+(begin
+__spdsrN = <receiver>                       # Ruby's order: receiver, then name
+__spdswN = <name>
+__spdsnN = case __spdswN
+when String then __spdswN
+when SpStr then __spdswN.to_s
+when Symbol then __spdswN.to_s
+else raise SpNamedError.new("TypeError", "#{__spdswN.inspect} is not a symbol nor a string")
+end
+case __spdsnN
+when "arrive" then <arm>
+...
+else raise SpNamedError.new("NoMethodError", "undefined method '" + __spdsnN + "' for " + sp_nmethod_recv_name(__spdsrN))
+end
+end)
+```
+
+The gates come from what can be re-emitted exactly and from Ruby's own
+semantics: no block; no `sock_send` (a BasicSocket's `send` is a datagram write,
+not Object#send); the receiver and every argument AFTER the name side-effect-free
+(the selected arm re-emits its own receiver/argument nodes), with the name bound
+once so it may be any expression; an arm whose call did not RESOLVE on the
+receiver dropped, exactly as the C backend drops it; and `public_send` claimed
+only on a program-object receiver whose candidate names are all public in its
+chain, because emitted Crystal methods carry no visibility and a private target
+would silently succeed where Ruby raises `private method ... called for`.
+
+Measured over the nine candidate programs, each emitted, built and diffed against
+CRuby 4.0.9: four REFUSED→**PASS** byte-identically
+(`test_attr_op_write_method_value`, `test_range_index_anything_receiver`,
+`test_send_dead_code`, `test_send_name_past_1024_receiver_names` — the last is a
+1030-arm dispatch that builds in 12 s) and `test_str_param_borrow`
+REFUSED→BUILDFAIL at its next seam (the send answers a union, then an arithmetic
+operand rejects it). The other four keep the named refusal honestly:
+`test_method_runtime_name_call` (an arm needs `frozen?`/`freeze`/`hash`/`class`),
+`test_socket_send_boxed_initialize` (socket `send`), and the two `public_send`
+programs (`poly_frozen_user_defined` on a poly receiver,
+`computed_send_builtin_inherited` on builtin receivers).
+
+Manifest delta is exactly those five programs (2,503 emitted / 6,656 refused of
+9,159); the 487-program `send`-named subset re-ran 39 PASS / 4 BUILDFAIL / 444
+REFUSED, the four gains and the one exposure with no PASS lost. The ledger gains
+`computed_send_name_dispatch` (`agree=153 refuse=17 diverge=0`). Counts at HEAD:
+**2,371 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,656** (the claim
+stays measured at `20261201-003930`, two emitter commits of drift). Note
+`2026-12-01-send-literal-name.md`.

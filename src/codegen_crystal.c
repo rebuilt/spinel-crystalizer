@@ -49071,6 +49071,153 @@ static int cr_call_forwards_blkparam(CrGen *g, int id) {
   return cr_scope_blkparam_node(g, cs) >= 0;
 }
 
+/* A node whose evaluation has no observable side effect and answers the same
+   value when emitted again: the reads and literals the computed-send dispatch
+   re-emits inside the arm it selects (an array/hash/range literal whose own
+   elements are such values counts, because only the selected arm evaluates
+   it). */
+static int cr_dyn_send_effect_free(CrGen *g, int id, int depth) {
+  if (id < 0) return 1;
+  if (depth > 8) return 0;
+  if (cr_node_is_pure_read(g, id)) return 1;
+  switch (nt_kind(g->nt, id)) {
+    case NK_ArrayNode: {
+      int n = 0; const int *el = nt_arr(g->nt, id, "elements", &n);
+      for (int i = 0; i < n; i++) {
+        if (nt_kind(g->nt, el[i]) == NK_SplatNode) {
+          if (!cr_dyn_send_effect_free(g, nt_ref(g->nt, el[i], "expression"), depth + 1))
+            return 0;
+          continue;
+        }
+        if (!cr_dyn_send_effect_free(g, el[i], depth + 1)) return 0;
+      }
+      return 1;
+    }
+    case NK_HashNode: {
+      int n = 0; const int *el = nt_arr(g->nt, id, "elements", &n);
+      for (int i = 0; i < n; i++) {
+        if (!cr_dyn_send_effect_free(g, nt_ref(g->nt, el[i], "key"), depth + 1)) return 0;
+        if (!cr_dyn_send_effect_free(g, nt_ref(g->nt, el[i], "value"), depth + 1)) return 0;
+      }
+      return 1;
+    }
+    case NK_RangeNode:
+      return cr_dyn_send_effect_free(g, nt_ref(g->nt, id, "left"), depth + 1) &&
+             cr_dyn_send_effect_free(g, nt_ref(g->nt, id, "right"), depth + 1);
+    case NK_RegularExpressionNode: return 1;
+    default: return 0;
+  }
+}
+
+/* A COMPUTED `recv.send(name, args)` / `public_send`: the analyzer lowered the
+   run-time name into one synthesized `recv.m(args)` arm per candidate method
+   name (`dyn_send_arms`, complete when `dyn_send_complete`), and Ruby looks the
+   name up at run time and calls what it reaches. Emit the same thing as a
+   `case` over the normalized name with one arm per candidate and Ruby's
+   NoMethodError for anything else -- Crystal has no `send`, so the alternative
+   is the named refusal.
+
+   Only what can be re-emitted exactly is claimed: the receiver is evaluated
+   once into a temp (Ruby's order: receiver, name, arguments) and, unless the
+   analyzer's `dsr_recv` wrap already holds it in a local, must be
+   side-effect-free because each ARM re-emits its own receiver node; every
+   argument after the name must be side-effect-free for the same reason (they
+   are re-emitted in the selected arm). The name expression is bound once, so
+   it may be anything; its run-time value is normalized to a String the way
+   CRuby validates it (a String or a Symbol; anything else raises Ruby's
+   TypeError from the dispatch expression, before the arguments -- exact only
+   because they are effect-free here). An arm whose call did not RESOLVE on the
+   receiver is dropped, exactly as the C backend's emit_dynamic_send drops it:
+   that name could not reach a method, so Ruby raises NoMethodError for it.
+   A `public_send` is claimed only on a program-object receiver whose candidate
+   names are all public in its chain, because emitted Crystal methods carry no
+   visibility and a private target would silently succeed where Ruby raises
+   `private method ...`. A socket's `send` (a datagram write, `sock_send`), a
+   block, a splat/keyword argument and a receiver the arms cannot re-emit keep
+   the existing named refusal. */
+static int cr_emit_dyn_send(CrGen *g, int id, const char *name, int recv,
+                            int argc, const int *argv, int block, Buf *b) {
+  const NodeTable *nt = g->nt;
+  if (block >= 0 || recv < 0 || argc < 1 || !argv) return 0;
+  int is_pub = sp_streq(name, "public_send");
+  if (!is_pub && !sp_streq(name, "send") && !sp_streq(name, "__send__")) return 0;
+  int narm = 0;
+  const int *arms = nt_arr(nt, id, "dyn_send_arms", &narm);
+  if (narm <= 0 || !nt_int(nt, id, "dyn_send_complete", 0)) return 0;
+  if (nt_int(nt, id, "sock_send", 0)) return 0;
+  int dsr = nt_int(nt, recv, "dsr_recv", 0) ? 1 : 0;
+  if (!dsr && !cr_dyn_send_effect_free(g, cr_peek(g, recv), 0)) return 0;
+  for (int i = 1; i < argc; i++) {
+    NodeKind k = nt_kind(nt, argv[i]);
+    if (k == NK_SplatNode || k == NK_KeywordHashNode ||
+        k == NK_BlockArgumentNode || k == NK_ForwardingArgumentsNode)
+      return 0;
+    if (!cr_dyn_send_effect_free(g, cr_peek(g, argv[i]), 0)) return 0;
+  }
+  /* public_send: a private/protected target must keep the refusal (Crystal
+     methods are all public, so the call would succeed where Ruby raises) */
+  if (is_pub) {
+    TyKind rt = comp_ntype(g->c, cr_peek(g, recv));
+    if (!ty_is_object(rt)) return 0;
+    int ci = ty_object_class(rt);
+    for (int k = 0; k < narm; k++) {
+      const char *an = nt_str(nt, arms[k], "dyn_name");
+      if (an && comp_method_vis_in_chain(g->c, ci, an) != SP_VIS_PUBLIC) return 0;
+    }
+  }
+  int t = g->tmp_seq++;
+  char rcvt[32], raw[32], nmz[32];
+  snprintf(rcvt, sizeof rcvt, "__spdsr%d", t);
+  snprintf(raw, sizeof raw, "__spdsw%d", t);
+  snprintf(nmz, sizeof nmz, "__spdsn%d", t);
+  buf_puts(b, "(begin\n");
+  /* Ruby's order: the receiver, then the name, then the arguments (which the
+     selected arm evaluates). */
+  buf_printf(b, "%s = ", rcvt);
+  cr_emit_recv(g, recv, b);
+  buf_printf(b, "\n%s = ", raw);
+  cr_emit_expr(g, argv[0], b);
+  buf_printf(b, "\n%s = case %s\nwhen String then %s\nwhen SpStr then %s.to_s\n"
+                "when Symbol then %s.to_s\n"
+                "else raise SpNamedError.new(\"TypeError\", \"#{%s.inspect} is not a "
+                "symbol nor a string\")\nend\ncase %s\n",
+             nmz, raw, raw, raw, raw, raw, nmz);
+  g->uses_named_error = 1;
+  g->uses_nmethod_recv_name = 1;
+  int emitted = 0;
+  for (int k = 0; k < narm; k++) {
+    int arm = arms[k];
+    const char *an = nt_str(nt, arm, "dyn_name");
+    if (!an || !*an) continue;
+    /* the first arm of a name is the one taken */
+    int dup = 0;
+    for (int q = 0; q < k && !dup; q++) {
+      const char *qn = nt_str(nt, arms[q], "dyn_name");
+      dup = qn && sp_streq(qn, an);
+    }
+    if (dup) continue;
+    TyKind at = comp_ntype(g->c, arm);
+    if (at == TY_UNKNOWN || at == TY_VOID) {
+      /* did not resolve on this receiver/arity: no method to call */
+      if (!cr_callee_scope_of_node(g, an, arm)) continue;
+    }
+    buf_puts(b, "when \"");
+    for (const char *p = an; *p; p++) {
+      if (*p == '\\' || *p == '"') buf_printf(b, "\\%c", *p);
+      else buf_printf(b, "%c", *p);
+    }
+    buf_puts(b, "\" then ");
+    cr_emit_call(g, arm, b);
+    buf_puts(b, "\n");
+    emitted++;
+  }
+  (void)emitted;
+  buf_printf(b, "else raise SpNamedError.new(\"NoMethodError\", \"undefined method '\" + %s + "
+                "\"' for \" + sp_nmethod_recv_name(%s))\nend\nend)",
+             nmz, rcvt);
+  return 1;
+}
+
 static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
@@ -49088,6 +49235,10 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
                                              sizeof spliced_args[0]),
                                        &spliced);
   if (spliced) { argv = spliced_args; argc = spliced_n; }
+  /* A computed send/public_send the analyzer lowered to one arm per candidate
+     method name: the run-time dispatch (see cr_emit_dyn_send). Placed before
+     every name-keyed arm, because `send`'s name is not the method's. */
+  if (!spliced && cr_emit_dyn_send(g, id, name, recv, argc, argv, block, b)) return;
   /* A bare call that runs before the `def` which would answer it: Ruby has
      raised NoMethodError by then, the hoisted method table has not. `main` is
      Ruby's name for the top-level self, so it is the receiver Ruby names. */
