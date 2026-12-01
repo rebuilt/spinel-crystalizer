@@ -836,6 +836,8 @@ typedef struct {
                            Object is abstract and cannot be instantiated). */
   int uses_main_object; /* the program's top-level `self` exists: the main
                            object (SpMain/SP_MAIN) is emitted for it. */
+  int tl_ivars_ok;      /* Ruby's top-level instance variables are emitted as
+                           SpMain's accessors (see cr_tl_ivar_of). */
   int uses_respond_any; /* `respond_to?(:name)` on a boxed value went through
                            the emitted per-class name table. */
   int uses_respond_io;  /* `respond_to?(name)` on a provably plain IO handle
@@ -3662,13 +3664,227 @@ static int cr_refuse_ivar_context(CrGen *g, int id) {
      is still main's ivar -- Crystal has no object to hold it, and a top-level
      method cannot declare one ("can't use instance variables at the top
      level"). `class_id == -1` is exactly the free-function/top-level scope, so
-     both spellings are named here rather than shipped as invalid Crystal. */
+     both spellings are named here rather than shipped as invalid Crystal.
+     A program whose every top-level ivar use is within the claimed surface
+     emits them on the main object instead (cr_tl_ivar_ok). */
   if (sc && sc->class_id == -1) {
+    if (g->tl_ivars_ok) return 0;
     cr_mark_unsupported(g, id,
       "a top-level instance variable: Crystal's main has no object to hold it");
     return 1;
   }
   return 0;
+}
+
+/* ---- Ruby's top-level instance variables -----------------------------------
+   `@x` at the top level (or in a top-level `def`) is a slot of Ruby's `main`
+   object, ONE slot shared by both spellings (probed: `def f = @x; @x = 1; p f`
+   answers 1). The analyzer already models that: it registers the names on the
+   Toplevel pseudo-class with the same kinds the C backend's `civ_Toplevel_x`
+   slots use. Crystal's top level has no self either, but the emitter already
+   synthesizes the main object (`SpMain` / `SP_MAIN`) for a program that
+   mentions top-level `self`; main's ivars become accessor pairs on it.
+   The whole program is claimed only when every top-level ivar use fits the
+   surface below (cr_tl_ivar_ok_pre), so a shape this rung cannot spell keeps
+   the named refusal instead of becoming a build error. */
+
+static ClassInfo *cr_tl_ivar_ci(CrGen *g) {
+  if (!g || !g->c || g->c->toplevel_class < 0 ||
+      g->c->toplevel_class >= g->c->nclasses)
+    return NULL;
+  return &g->c->classes[g->c->toplevel_class];
+}
+
+static int cr_tl_ivar_index(CrGen *g, const char *name) {
+  ClassInfo *ci = cr_tl_ivar_ci(g);
+  if (!ci || !name) return -1;
+  for (int i = 0; i < ci->nivars; i++)
+    if (ci->ivars[i] && sp_streq(ci->ivars[i], name)) return i;
+  return -1;
+}
+
+/* True when `id` is any instance-variable node that reads/writes main's store:
+   a scope with no class (the analyzer's Toplevel pseudo-class owns it). */
+static int cr_tl_ivar_ctx(CrGen *g, int id) {
+  NodeKind k = nt_kind(g->nt, id);
+  if (k != NK_InstanceVariableReadNode && k != NK_InstanceVariableWriteNode &&
+      k != NK_InstanceVariableOrWriteNode && k != NK_InstanceVariableAndWriteNode &&
+      k != NK_InstanceVariableOperatorWriteNode &&
+      k != NK_InstanceVariableTargetNode)
+    return 0;
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!sc || sc->is_cmethod || sc->class_id != -1) return 0;
+  return cr_tl_ivar_index(g, nt_str(g->nt, id, "name")) >= 0;
+}
+
+/* The slot index when `id` is a claimed top-level ivar READ/WRITE, else -1. */
+static int cr_tl_ivar_of(CrGen *g, int id) {
+  int k = nt_kind(g->nt, id);
+  if (k != NK_InstanceVariableReadNode && k != NK_InstanceVariableWriteNode)
+    return -1;
+  if (!g->tl_ivars_ok) return -1;
+  return cr_tl_ivar_ctx(g, id) ? cr_tl_ivar_index(g, nt_str(g->nt, id, "name")) : -1;
+}
+
+/* The Crystal spelling of the SpMain slot, mirroring cr_glob_slot_type: a poly
+   CONTAINER keeps its real Crystal carrier (so its stores box elements), every
+   other kind is cr_map_type's. Returns 0 when the kind has no concrete type
+   (the program is then not claimed at all). */
+static int cr_tl_ivar_slot_type(CrGen *g, int ti, Buf *b) {
+  ClassInfo *ci = cr_tl_ivar_ci(g);
+  if (!ci || ti < 0 || ti >= ci->nivars) return 0;
+  switch (ci->ivar_types[ti]) {
+    case TY_POLY_ARRAY:      buf_puts(b, "Array(SpValue)"); return 1;
+    case TY_POLY_POLY_HASH:  buf_puts(b, "Hash(SpValue, SpValue)"); return 1;
+    case TY_STR_POLY_HASH:   buf_puts(b, "Hash(String, SpValue)"); return 1;
+    case TY_SYM_POLY_HASH:   buf_puts(b, "Hash(Symbol, SpValue)"); return 1;
+    default: break;
+  }
+  return cr_map_type(g, ci->ivar_types[ti], b) && b->p;
+}
+
+/* The key under which the empty-container pin scans register a top-level ivar:
+   the Toplevel class id with the "-1 scope" spelling the C backend uses. */
+/* True when every top-level ivar WRITE hands its slot a plain value: a write of
+   a shared-mutable String (`@x = +"k"`) needs the lend/handle model, so such a
+   program keeps the named refusal. */
+static int cr_tl_ivar_writes_plain(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 400) return 1;
+  if (nt_kind(g->nt, id) == NK_InstanceVariableWriteNode && cr_tl_ivar_ctx(g, id)) {
+    int v = nt_ref(g->nt, id, "value");
+    if (v >= 0 && cr_value_is_spstr(g, v)) return 0;
+  }
+  int nr = nt_num_refs(g->nt, id);
+  for (int i = 0; i < nr; i++)
+    if (!cr_tl_ivar_writes_plain(g, nt_ref_at(g->nt, id, i), depth + 1)) return 0;
+  int na = nt_num_arrs(g->nt, id);
+  for (int i = 0; i < na; i++) {
+    int n = 0;
+    const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (!cr_tl_ivar_writes_plain(g, a[j], depth + 1)) return 0;
+  }
+  return 1;
+}
+
+static int cr_tl_ivar_claimable(CrGen *g) {
+  ClassInfo *ci = cr_tl_ivar_ci(g);
+  if (!ci || ci->nivars <= 0) return 0;
+  for (int i = 0; i < ci->nivars; i++) {
+    /* A shared-mutable String slot needs the lend/handle model; a slot with no
+       concrete Crystal spelling (poly/unknown) would have no declared type. */
+    Buf tb; memset(&tb, 0, sizeof tb);
+    int ok = cr_tl_ivar_slot_type(g, i, &tb);
+    free(tb.p);
+    if (!ok) return 0;
+  }
+  return cr_tl_ivar_writes_plain(g, g->c->scopes[0].body, 0);
+}
+
+/* Walk the program: every top-level ivar use must be a read or a plain write.
+   An or/and/operator write, a multi-assign target, or any instance_eval block
+   (whose `@x` is the RECEIVER's) keeps the named refusal. */
+static int cr_tl_ivar_uses_ok(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 400) return 1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_InstanceVariableOrWriteNode || k == NK_InstanceVariableAndWriteNode ||
+      k == NK_InstanceVariableOperatorWriteNode ||
+      k == NK_InstanceVariableTargetNode) {
+    if (cr_tl_ivar_ctx(g, id)) return 0;
+  }
+  if (k == NK_CallNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && (sp_streq(n, "instance_eval") || sp_streq(n, "instance_exec")))
+      return 0;
+  }
+  int nr = nt_num_refs(g->nt, id);
+  for (int i = 0; i < nr; i++)
+    if (!cr_tl_ivar_uses_ok(g, nt_ref_at(g->nt, id, i), depth + 1)) return 0;
+  int na = nt_num_arrs(g->nt, id);
+  for (int i = 0; i < na; i++) {
+    int n = 0;
+    const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (!cr_tl_ivar_uses_ok(g, a[j], depth + 1)) return 0;
+  }
+  return 1;
+}
+
+
+/* True when a top-level ivar READ sits where Ruby's nil is a meaningful answer,
+   so the slot's `T?` must not be asserted: an `if`/`unless`/`while`/`until`
+   predicate, the LEFT operand of `&&`/`||` (the value a Ruby test consumes), or
+   a `return` value. Everything else needs the concrete value. */
+static int cr_tl_ivar_nil_ctx(CrGen *g, int id) {
+  int p = g->parent ? g->parent[id] : -1;
+  for (int guard = 0; p >= 0 && guard < 16; guard++) {
+    NodeKind pk = nt_kind(g->nt, p);
+    if (pk == NK_ParenthesesNode) { p = g->parent[p]; continue; }
+    if (pk == NK_StatementsNode) {
+      int n = 0;
+      nt_arr(g->nt, p, "body", &n);
+      if (n == 1) { p = g->parent[p]; continue; }
+      return 0;
+    }
+    if (pk == NK_ArgumentsNode) { p = g->parent[p]; continue; }
+    break;
+  }
+  if (p < 0) return 0;
+  switch (nt_kind(g->nt, p)) {
+    case NK_IfNode: case NK_UnlessNode:
+    case NK_WhileNode: case NK_UntilNode:
+    case NK_ReturnNode:
+      return 1;
+    case NK_AndNode: case NK_OrNode:
+      return nt_ref(g->nt, p, "left") == id;
+    default: return 0;
+  }
+}
+
+/* Emit the VALUE of a store into main's ivar slot `ti`, spelled for that slot:
+   a bare empty container takes the slot's element type (the same rule the
+   global write follows), and a poly-ARRAY slot boxes the elements into its
+   Array(SpValue) carrier so a foreign element kind still fits. */
+static void cr_emit_tl_ivar_store(CrGen *g, int ti, int val, Buf *b) {
+  ClassInfo *ci = cr_tl_ivar_ci(g);
+  TyKind t = ci ? ci->ivar_types[ti] : TY_UNKNOWN;
+  int empty = 0;
+  if (val >= 0) {
+    NodeKind vk = nt_kind(g->nt, val);
+    if (vk == NK_ArrayNode || vk == NK_HashNode) {
+      int en = 0;
+      nt_arr(g->nt, val, "elements", &en);
+      empty = (en == 0);
+    } else if (vk == NK_CallNode) {
+      const char *cn = nt_str(g->nt, val, "name");
+      int cr0 = nt_ref(g->nt, val, "receiver");
+      int na = 0;
+      call_args(g->nt, val, &na);
+      int blk = nt_ref(g->nt, val, "block");
+      if (cn && sp_streq(cn, "new") && na == 0 && blk < 0 && cr0 >= 0 &&
+          nt_kind(g->nt, cr0) == NK_ConstantReadNode) {
+        const char *rn = nt_str(g->nt, cr0, "name");
+        empty = rn && (sp_streq(rn, "Array") || sp_streq(rn, "Hash"));
+      }
+    }
+  }
+  if (empty) {
+    Buf tb; memset(&tb, 0, sizeof tb);
+    if (cr_tl_ivar_slot_type(g, ti, &tb)) {
+      buf_printf(b, "%s.new", tb.p);
+      free(tb.p);
+      return;
+    }
+    free(tb.p);
+  }
+  if (t == TY_POLY_ARRAY && val >= 0) {
+    g->uses_widen_boxed = 1;
+    buf_puts(b, "sp_boxed_arr(");
+    cr_emit_expr(g, val, b);
+    buf_puts(b, ")");
+    return;
+  }
+  cr_emit_expr(g, val, b);
 }
 
 /* The methods a Ruby-mutable SpStr answers. Only reads pinned as SpStr bypass
@@ -7554,10 +7770,14 @@ static int cr_emit_carrier_store(CrGen *g, ClassInfo *ci, const char *name,
    write and read resolves through (cr_ivar_type), so the key is stable for one
    compile and does not collide with the "%lu@%s" scope keys above. */
 static void cr_pin_ivar_key(char *out, size_t n, CrGen *g, const char *name) {
-  snprintf(out, n, "c%d@%s", g->cur_class, name ? name : "");
+  /* A top-level scope has no class id (-1); its ivars are the Toplevel
+     pseudo-class's, so the key spells that id (cr_tl_ivar_ci). */
+  int cid = g->cur_class;
+  if (cid < 0 && g->c && g->c->toplevel_class >= 0) cid = g->c->toplevel_class;
+  snprintf(out, n, "c%d@%s", cid, name ? name : "");
 }
 static void cr_pin_add_ivar(CrGen *g, NameSet *s, const char *name) {
-  if (g->cur_class < 0 || !name) return;
+  if (!name) return;
   char k[160];
   cr_pin_ivar_key(k, sizeof k, g, name);
   nameset_add_copy(s, k);
@@ -7613,7 +7833,13 @@ static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node) {
      the set question honest -- an array pin does not answer a hash consult. */
   Scope *sc = comp_scope_of(g->c, node);
   int cid = sc ? sc->class_id : -1;
+  if (cid < 0 && g->c && g->c->toplevel_class >= 0) cid = g->c->toplevel_class;
   if (cid < 0 || cid >= g->c->nclasses) return 0;
+  {
+    char k[160];
+    snprintf(k, sizeof k, "c%d@%s", cid, rn);
+    if (nameset_has(s, k)) return 1;
+  }
   int want = (s == &g->poly_hashes) ? 2 : 1;
   return cr_ivar_empty_pin(g, &g->c->classes[cid], rn) == want;
 }
@@ -10298,6 +10524,22 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
   if (k == NK_InstanceVariableReadNode) {
     if (cr_pin_has_ivar(g, &g->poly_arrays, recv)) return 1;
     if (cr_pin_has_ivar(g, &g->poly_hashes, recv)) return 2;
+    /* A top-level ivar whose declared slot is a poly container IS the naked
+       carrier (cr_tl_ivar_slot_type), so its element reads unbox and its stores
+       box -- the same rule a user global's slot follows below. */
+    if (cr_tl_ivar_ctx(g, recv)) {
+      int ti = cr_tl_ivar_index(g, nt_str(g->nt, recv, "name"));
+      ClassInfo *tci = cr_tl_ivar_ci(g);
+      if (ti >= 0 && tci) {
+        switch (tci->ivar_types[ti]) {
+          case TY_POLY_ARRAY: return 1;
+          case TY_POLY_POLY_HASH:
+          case TY_STR_POLY_HASH:
+          case TY_SYM_POLY_HASH: return 2;
+          default: break;
+        }
+      }
+    }
     return 0;
   }
   /* A CONSTANT array widened by a pushed element (see cr_const_push_widens)
@@ -20703,6 +20945,27 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         if (uf) { buf_printf(b, "%s(%s.sp_ivar_get(:\"%s\"))", uf, g->ie_ivar_recv, n); return; }
       }
       if (cr_refuse_ivar_context(g, id)) { buf_puts(b, "nil"); return; }
+      /* Ruby's top-level ivar: main's slot, emitted as the SpMain accessor the
+         main-object emission declares (cr_tl_ivar_ci). A concrete slot is
+         nilable (Ruby's unset ivar is nil), so a use that needs the value
+         asserts it exactly as a user global's read does. */
+      {
+        int ti = cr_tl_ivar_of(g, id);
+        if (ti >= 0) {
+          buf_printf(b, "SP_MAIN.sp_ti%d", ti);
+          Buf tb; memset(&tb, 0, sizeof tb);
+          int concrete = cr_tl_ivar_slot_type(g, ti, &tb);
+          free(tb.p);
+          /* Ruby's unset ivar is nil: a read the analyzer left poly/unknown
+             (a `if @x` test, a maybe-nil return) keeps that nil, while a
+             concrete use asserts exactly as a user global's read does. */
+          TyKind rt = comp_ntype(g->c, id);
+          int maynil = (rt == TY_POLY || rt == TY_UNKNOWN || rt == TY_NIL);
+          if (concrete && !saved_nil_ok && !maynil && !cr_tl_ivar_nil_ctx(g, id))
+            buf_puts(b, ".not_nil!");
+          return;
+        }
+      }
       /* A read of a boxed ivar that the analyzer NARROWED to a concrete scalar
          is unboxed back; a read left poly stays the SpValue (its own methods
          answer). Mirrors the boxed-local read in the poly-locals path. */
@@ -21425,6 +21688,18 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         cr_mark_unsupported(g, id, cr_kind_why(k, nt_type(g->nt, id)));
         buf_puts(b, "nil");
         return;
+      }
+      /* Ruby's top-level ivar assignment answers the assigned value, as a
+         local's does; the accessor's setter returns it, so the parenthesised
+         form is the whole expression. */
+      {
+        int ti = cr_tl_ivar_of(g, id);
+        if (ti >= 0) {
+          buf_printf(b, "(SP_MAIN.sp_ti%d = ", ti);
+          cr_emit_tl_ivar_store(g, ti, ival, b);
+          buf_puts(b, ")");
+          return;
+        }
       }
       int *par = an_parent_map(g->nt);
       /* Inside an instance_eval/instance_exec block the write lands in the
@@ -38652,6 +38927,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       /* Ruby's String#to_i is LENIENT ("ff" -> 0); Crystal's raises. */
       g->uses_to_i_any = 1;
       if (cr_expr_may_time(g, recv, 0)) g->uses_to_i_time = 1;
+      if (nt_safe_nav(g->nt, id)) {
+        /* `x&.to_i` answers nil when x is nil: the helper must sit inside the
+           `try`, as the generic safe-nav path spells it. */
+        char tmp[48];
+        snprintf(tmp, sizeof tmp, "__cr_sn%d", g->tmp_seq++);
+        int sav = g->nil_ok;
+        g->nil_ok = 1;
+        cr_emit_recv(g, recv, b);
+        g->nil_ok = sav;
+        buf_printf(b, ".try { |%s| sp_to_i_any(%s) }", tmp, tmp);
+        return 1;
+      }
       buf_puts(b, "sp_to_i_any(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ")");
@@ -38667,6 +38954,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
     g->uses_to_f_any = 1;
     if (cr_expr_may_time(g, recv, 0)) g->uses_to_f_time = 1;
+    if (nt_safe_nav(g->nt, id)) {
+      /* `x&.to_f` answers nil when x is nil. */
+      char tmp[48];
+      snprintf(tmp, sizeof tmp, "__cr_sn%d", g->tmp_seq++);
+      int sav = g->nil_ok;
+      g->nil_ok = 1;
+      cr_emit_recv(g, recv, b);
+      g->nil_ok = sav;
+      buf_printf(b, ".try { |%s| sp_to_f_any(%s) }", tmp, tmp);
+      return 1;
+    }
     buf_puts(b, "sp_to_f_any(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
@@ -52018,6 +52316,17 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           buf_printf(b, "__sp_mw%d = ", tmp);
           cr_emit_expr(g, val, b);
           buf_puts(b, "\n");
+          /* A SPLAT in the value list makes the emitted array's length differ
+             from the node's element count: a statically EMPTY splat contributes
+             no element (the array-literal emission drops it), so an underfilled
+             target must answer Ruby's nil rather than read past the end. */
+          int any_splat = 0;
+          {
+            int en = 0;
+            const int *els = nt_arr(g->nt, val, "elements", &en);
+            for (int i = 0; i < en; i++)
+              if (nt_kind(g->nt, els[i]) == NK_SplatNode) any_splat = 1;
+          }
           int start = rn - post_n;
           if (start < tn) start = tn;
           if (start < 0) start = 0;
@@ -52025,7 +52334,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
             int iv; const char *nm = cr_masgn_target(g, targets[i], &iv);
             cr_indent(b, indent);
             buf_printf(b, "%s = ", iv ? nm : cr_local(nm));
-            if (i < rn) buf_printf(b, "__sp_mw%d[%d]", tmp, i);
+            if (i < rn) buf_printf(b, "__sp_mw%d[%d]%s", tmp, i, any_splat ? "?" : "");
             else buf_puts(b, "nil");
             buf_puts(b, "\n");
           }
@@ -53005,6 +53314,17 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
          answers as Int32 */
       const char *name = nt_str(g->nt, id, "name");   /* includes the leading @ */
       int val = nt_ref(g->nt, id, "value");
+      /* Ruby's top-level ivar is main's slot (cr_tl_ivar_ci). */
+      {
+        int tii = cr_tl_ivar_of(g, id);
+        if (tii >= 0 && val >= 0) {
+          cr_indent(b, indent);
+          buf_printf(b, "SP_MAIN.sp_ti%d = ", tii);
+          cr_emit_tl_ivar_store(g, tii, val, b);
+          buf_puts(b, "\n");
+          return;
+        }
+      }
       /* Inside an instance_eval/instance_exec block Ruby's self is the
          RECEIVER, so the write lands in the receiver's slot, reachable only
          through its generated per-class writer (Crystal's ivars are private).
@@ -57566,6 +57886,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
   g.uses_kw_init_pred = cr_mentions_kw_init_pred(&g, c->scopes[0].body);
   /* Ruby's top-level `self` is the `main` object; see cr_top_mentions_self. */
   g.uses_main_object = cr_top_mentions_self(nt, c->scopes[0].body, 0);
+  /* Ruby's top-level ivars are main's slots: claim the program only when every
+     use fits the surface (cr_tl_ivar_uses_ok) and every slot has a Crystal
+     spelling; the SpMain object then has to exist to hold them. */
+  g.tl_ivars_ok = cr_tl_ivar_claimable(&g) &&
+                  cr_tl_ivar_uses_ok(&g, c->scopes[0].body, 0);
+  if (g.tl_ivars_ok) g.uses_main_object = 1;
   cr_scan_globals(&g, c->scopes[0].body);
   cr_scan_named_errors(&g, c->scopes[0].body);
   g.uses_std_filter = cr_program_non_std_exc(&g);
@@ -58496,6 +58822,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n"
     "SP_MAIN = SpMain.new\n\n");
+  /* main's instance variables: Ruby's top-level `@x` lives on the main object.
+     One typed slot with an accessor pair per top-level ivar; Ruby's unset ivar
+     is nil, so a concrete slot is declared `T?` and the read site decides
+     whether to assert it. A poly container keeps its real Crystal carrier so
+     its element stores box (cr_tl_ivar_slot_type). */
+  if (g.tl_ivars_ok) {
+    ClassInfo *tci = cr_tl_ivar_ci(&g);
+    buf_puts(&b, "class SpMain\n");
+    for (int i = 0; tci && i < tci->nivars; i++) {
+      Buf tb; memset(&tb, 0, sizeof tb);
+      if (!cr_tl_ivar_slot_type(&g, i, &tb)) { free(tb.p); continue; }
+      buf_printf(&b, "  @sp_ti%d : %s? = nil\n", i, tb.p);
+      buf_printf(&b, "  def sp_ti%d : %s?\n    @sp_ti%d\n  end\n", i, tb.p, i);
+      buf_printf(&b, "  def sp_ti%d=(v : %s?) : %s?\n    @sp_ti%d = v\n  end\n",
+                 i, tb.p, tb.p, i);
+      free(tb.p);
+    }
+    buf_puts(&b, "end\n\n");
+  }
   /* Ruby's `main` carries a frozen bit like any other object, and Crystal has
      no frozen state to give it: the probe (ruby 4.0.9) answers `self.frozen?`
      false, `self.freeze.frozen?` true, `self.dup.frozen?` false and

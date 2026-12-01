@@ -32997,3 +32997,55 @@ lost. The ledger gains `class_ltlt_obj_plain_defs` (`agree=154 refuse=17
 diverge=0`). Counts at HEAD: **2,372 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96
 / REFUSED 6,655** (the claim stays measured at `20261201-003930`, three emitter
 commits of drift). Note `2026-12-01-class-ltlt-obj-defs.md`.
+
+## Phase n160: Ruby's top-level instance variables
+
+`@x` at the top level (or in a top-level `def`, whose self is main too) is a
+slot of Ruby's `main` object. CRuby probe: `def f = @x; @x = 1; p f` answers 1,
+`def g; @y = 5; end; g; p @y` answers 5 — one slot, shared. The analyzer
+already models that as the Toplevel pseudo-class (the C backend's
+`civ_Toplevel_x`), so this was an EMISSION gap, not an analysis one.
+
+Crystal's top level has no self either, but the emitter already synthesizes the
+main object (`SpMain` / `SP_MAIN`) for a program that mentions top-level
+`self`. Main's ivars became accessor pairs on it (`sp_ti<index>`), typed from
+the analyzer's Toplevel ClassInfo: a concrete kind is declared `T?` (Ruby's
+unset ivar is nil) with the same poly-container carriers a user global's slot
+uses (`Array(SpValue)` / `Hash(K, SpValue)`), a poly/unknown kind or a
+shared-mutable String slot keeps the named refusal. The whole program is
+claimed only when every top-level ivar use is a read or a plain write
+(`cr_tl_ivar_uses_ok`: an or/and/operator write, a multi-assign target or any
+`instance_eval` block keeps it refused) and every write hands the slot a plain
+value.
+
+The read asserts its `T?` only where a concrete value is needed: a
+`if`/`unless`/`while`/`until` predicate, the LEFT operand of `&&`/`||` and a
+`return` value keep Ruby's nil (`cr_tl_ivar_nil_ctx`), and a slot's poly
+carrier keeps its real Crystal type, so its element stores box (`@iv[1] << "r"`
+on an `Array(SpValue)`). A bare empty container written into a concrete slot
+takes the slot's element spelling; a poly-ARRAY slot boxes its elements
+(`sp_boxed_arr`).
+
+Two divergences the rung exposed were closed the same turn rather than shipped:
+`x&.to_i`/`x&.to_f` now put the `sp_to_i_any`/`sp_to_f_any` helper inside
+`try` (it answered 0/0.0 for a nil receiver where Ruby answers nil), and a
+literal-RHS multiple assignment containing a SPLAT reads its targets with
+`[i]?`, because a statically empty splat contributes no element and an
+underfilled target must answer nil, not raise IndexError.
+
+Manifest delta is exactly 13 programs (2,504 → 2,516 emitted / 6,643 refused):
+ten REFUSED→**PASS** byte-identically to CRuby 4.0.9 (`bundle_misc_c_34`,
+`scan_block_tail_value`, `safe_nav_int_into_nullable_slot`,
+`dynamic_new_toplevel_ivar`, `global_written_in_block_or_begin`,
+`ivar_type_per_owning_class`, `yield_block_tail_clear_store`,
+`empty_array_literal_splat`, `enum_chain_return_value`,
+`poly_string_char_index`), two REFUSED→BUILDFAIL exposures at their own next
+seam (`container_literal_through_sequence`, whose local literal sits behind a
+multi-statement parentheses sequence; `poly_fetch_block_param_after_read`, a
+Float key into an Array), and one neutral re-emission
+(`test_defined_classification`). The 13-program delta re-ran through the corpus
+harness with no PASS lost, the refusal ledger's pinned top-level case moved to
+a shared-mutable-String shape (still refused), and the difference ledger gains
+`toplevel_ivar_is_mains_slot`. Counts at HEAD: **2,382 PASS / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,643**. Note
+`2026-12-01-toplevel-ivars.md`.

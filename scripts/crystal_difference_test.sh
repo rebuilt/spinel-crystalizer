@@ -2085,6 +2085,28 @@ p w.instance_of?(Widget)
 p w.is_a?(Widget)
 '
 
+# Ruby's top-level ivar is a slot of the `main` object, ONE slot shared by the
+# top-level statements and every top-level def (whose self is main too). The
+# emitter puts main's slots on the synthesized SpMain object, typed from the
+# analyzer's Toplevel pseudo-class. (A slot the analyzer leaves poly/unknown,
+# and one handed the shared-mutable String handle, keep the named refusal.)
+expect_agree "toplevel_ivar_is_mains_slot" '@x = 1
+def f = @x
+p f
+p @x
+def g
+  @y = 5
+end
+g
+p @y
+def bump
+  @x = @x + 1
+end
+bump
+p @x
+@ok = "yes"
+p @ok if @ok' 'SP_MAIN.sp_ti'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

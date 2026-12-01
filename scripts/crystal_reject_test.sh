@@ -46,7 +46,11 @@ expect_refuse "the constant 'Module'"        'p Module'
 # refusal at its Ruby line.
 expect_refuse "an instance variable in a class method" \
   'class C; def self.x = @x; end'
-expect_refuse "a top-level instance variable" '@x = 1'
+# A top-level ivar is main's slot and is emitted on the SpMain object -- except
+# when its value is the shared-mutable String handle, which needs the lend
+# model (a method that REASSIGNS the ivar must still append to the String it
+# was handed), so that shape keeps its named refusal.
+expect_refuse "a top-level instance variable" '@v = +"a"; @v << "b"'
 expect_refuse "a return at the top level" 'return 1'
 expect_refuse "ENV.delete with a block" 'ENV.delete("SPINEL_NOPE") { 1 }'
 expect_refuse "Thread.new" 'Thread.new { 1 }'
