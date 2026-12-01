@@ -33596,3 +33596,35 @@ assignment on a local bound to an Int32 reader still overflows (`n = s.size; n
 the operand — has to carry the conversion; that is a separate, wider rung.
 Counts at HEAD: **2,421 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
 6,598** (unchanged by this phase; the next adoption confirms).
+
+## Phase n175 — the read-only `Hash.new(default)` local (2026-12-01)
+
+n173 built and reverted this rung because the emitted program then crashed on
+the mixed-width integer arithmetic that `k.size + m` triggered; n174 fixed that
+family, so the two pieces are re-applied here and `test/hash_fetch_block_int_min`
+turns REFUSED→**PASS** byte-identically to CRuby 4.0.9.
+
+A `Hash.new(d)` local the analyzer leaves `TY_POLY` (its key has no store
+evidence) is nameable when the binding is READ-ONLY: the key comes from the
+reads themselves (`cr_find_hash_read_key`) and the value is the default's own
+kind — Ruby answers the default for a miss, so every value the program can see
+is a `V`. `cr_local_index_stored` keeps the branch off a binding the program
+stores into, and `cr_reads_default_proc` (factored out of `cr_hash_dflt_claim`)
+keeps it off a program that reads `default_proc`/`to_proc`. The declaration
+emits `e : Hash(Int64, Int64) = sp_hash_dflt(Hash(Int64, Int64).new, m)`.
+
+The same program exposed a second seam the refusal had hidden: `d.fetch(1)` on
+a block-form `Hash.new { ... }` local is the runtime's `SpDefaultHash`, whose
+Ruby-faithful `sp_hash_fetch` had no arm. Ruby's `fetch` IGNORES the default
+proc and raises KeyError, which is exactly the inner `h.h.fetch(k)` with a
+block; the arm is appended only when a one-argument scalar-key fetch was
+emitted on a local in `default_hashes` (`cr_local_block_dflthash` and the new
+`uses_hash_fetch_dflthash` gate), so the manifest delta stays at one program.
+
+Manifest delta is exactly **one program** (2,562 emitted / 6,597 refused of
+9,159). A 379-program subset (`Hash.new` users ∪ `.fetch` users) shows that
+single REFUSED→PASS and no PASS→anything row. Zero regressions, zero new DIFF,
+no inventory rows owed. Counts at HEAD: **2,422 PASS / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 104 / REFUSED 6,597** (the next adoption confirms). Residual:
+`sp_hash_fetch_any` (a key that may be nil or of another kind) still has no
+`SpDefaultHash` arm; no corpus program emits one.

@@ -966,6 +966,9 @@ typedef struct {
                               was emitted; the runtime-key helper is appended. */
   int uses_hash_fetch_d; /* Hash#fetch(key, default) with such a key; the
                             default-aware helper is appended. */
+  int uses_hash_fetch_dflthash; /* Hash#fetch(key) on a block-form
+                                   `Hash.new { ... }` local (SpDefaultHash);
+                                   its Ruby-faithful KeyError arm is appended. */
   int uses_hash_dig_any; /* Hash#dig with such a key; Ruby's nil-for-a-miss
                             helper is appended. */
   int uses_int_bit;     /* Integer#[] bit read / bit field was emitted; the
@@ -2450,6 +2453,45 @@ static int cr_program_has_dflt_hash(CrGen *g) {
   return g->dflt_hash;
 }
 
+/* Does the program read `default_proc` or `to_proc` anywhere?  Both faces stay
+   unmodelled, so any `Hash.new(default)` in such a program keeps the refusal
+   even when its carrier is nameable. */
+static int cr_reads_default_proc(CrGen *g) {
+  for (int i = 0; i < g->nt->count; i++) {
+    if (nt_kind(g->nt, i) != NK_CallNode) continue;
+    const char *m = nt_str(g->nt, i, "name");
+    if (m && (sp_streq(m, "default_proc") || sp_streq(m, "to_proc"))) return 1;
+  }
+  return 0;
+}
+
+/* Does the program store into a same-named local anywhere (`name[...] = ...`)?
+   A READ-ONLY default local's key comes from its reads; a program that stores
+   into a same-named binding carries the store evidence the ordinary wedge
+   reads, so the read-only branch leaves it alone. */
+static int cr_local_index_stored(CrGen *g, const char *varname) {
+  if (!varname) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !(sp_streq(nm, "[]=") || sp_streq(nm, "store"))) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (rn && sp_streq(rn, varname)) return 1;
+  }
+  return 0;
+}
+
+/* True when the read is a local bound to a `Hash.new { ... }` call: the wedge
+   emits that binding as the runtime's SpDefaultHash wrapper (never the plain
+   value-default Hash), so a `fetch` on it needs its own helper arm. */
+static int cr_local_block_dflthash(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  return n && nameset_has(&g->default_hashes, n);
+}
+
 /* Can this `Hash.new(default)` call be translated? 1 when the given analyzer
    type T names a CONCRETE Hash(K, V) whose value type is exactly the default's
    own type, and when the program reads neither `default_proc` nor `to_proc`.
@@ -2499,11 +2541,7 @@ static int cr_hash_dflt_claim(CrGen *g, int call_id, TyKind t, Buf *hs,
   }
   free(hd.p);
   if (!ok) return 0;
-  for (int i = 0; i < g->nt->count; i++) {
-    if (nt_kind(g->nt, i) != NK_CallNode) continue;
-    const char *m = nt_str(g->nt, i, "name");
-    if (m && (sp_streq(m, "default_proc") || sp_streq(m, "to_proc"))) return 0;
-  }
+  if (cr_reads_default_proc(g)) return 0;
   if (boxed) *boxed = vboxed;
   return 1;
 }
@@ -46282,6 +46320,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     }
     if (kscalar) {
       g->uses_key_error_key = 1;
+      if (cr_local_block_dflthash(g, recv)) g->uses_hash_fetch_dflthash = 1;
       buf_puts(b, "sp_hash_fetch(");
       cr_emit_recv(g, recv, b);
       buf_puts(b, ", ");
@@ -53546,6 +53585,32 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
             return;
           }
           free(hs.p);
+        }
+        /* A READ-ONLY `Hash.new(d)` whose analyzer local type stayed POLY: the
+           hash is only read (`e.fetch(5, 0)`, `e[5]`), so the key comes from
+           the reads themselves and the value is the default's own kind (Ruby
+           answers the default for a miss, so every value the program can see is
+           a V). A store into the binding anywhere, or a program that reads
+           `default_proc`/`to_proc`, keeps the value-position refusal. */
+        if (!wedge_ok && hdefarg >= 0 && hblock < 0 && lt == TY_POLY &&
+            !cr_local_index_stored(g, name) && !cr_reads_default_proc(g)) {
+          TyKind rk = TY_UNKNOWN;
+          Buf kb0; memset(&kb0, 0, sizeof kb0);
+          Buf vb0; memset(&vb0, 0, sizeof vb0);
+          if (cr_find_hash_read_key(g, name, &rk) &&
+              cr_map_type(g, rk, &kb0) && kb0.p &&
+              cr_map_type(g, comp_ntype(g->c, hdefarg), &vb0) && vb0.p) {
+            g->uses_hash_dflt = 1;
+            cr_indent(b, indent);
+            buf_printf(b, "%s : Hash(%s, %s) = sp_hash_dflt(Hash(%s, %s).new, ",
+                       cr_local(name), kb0.p, vb0.p, kb0.p, vb0.p);
+            cr_emit_expr(g, hdefarg, b);
+            buf_puts(b, ")\n");
+            free(kb0.p); free(vb0.p);
+            nameset_add(&g->locals, name);
+            return;
+          }
+          free(kb0.p); free(vb0.p);
         }
         TyKind kt, vt;
         Buf kb, vb; memset(&kb, 0, sizeof kb); memset(&vb, 0, sizeof vb);
@@ -61487,6 +61552,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "    nil\n"
       "  end\n"
       "end\n");
+    /* A block-form `Hash.new { ... }` local is the SpDefaultHash wrapper: its
+       inner Hash answers a missing key through the block, while Ruby's `fetch`
+       IGNORES the default proc and raises KeyError. The inner fetch with a
+       block is exactly that, and the block carries Ruby's message and key. */
+    if (g.uses_hash_fetch_dflthash) buf_printf(&b,
+      "def sp_hash_fetch(h : SpDefaultHash(K, V), k : K) : V forall K, V\n"
+      "  h.h.fetch(k) do\n"
+      "    e = KeyError.new(\"key not found: #{k.inspect}\")\n"
+      "    e.sp_key = k\n"
+      "%s"
+      "    raise e\n"
+      "  end\n"
+      "end\n", srecv);
     if (g.uses_hash_fetch_any) buf_printf(&b,
       "def sp_hash_fetch_any(h : Hash(K, V), k) : V forall K, V\n"
       "  kk = sp_hash_key_find(h, k)\n"
