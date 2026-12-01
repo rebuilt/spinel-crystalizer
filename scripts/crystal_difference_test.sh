@@ -2061,6 +2061,30 @@ begin; pt.send(bad); rescue => e; p "#{e.class}: #{e.message}"; end
 p pt.public_send(:double)
 '
 
+expect_agree "class_ltlt_obj_plain_defs" 'class Widget
+  def initialize(n)
+    @n = n
+  end
+  def label
+    "w#{@n}"
+  end
+end
+w = Widget.new(1)
+class << w
+  def label
+    "custom-#{super}"
+  end
+  def extra
+    "x"
+  end
+end
+p w.label
+p w.extra
+p w.class
+p w.instance_of?(Widget)
+p w.is_a?(Widget)
+'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

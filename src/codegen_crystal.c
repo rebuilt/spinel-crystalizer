@@ -36038,6 +36038,25 @@ static int cr_emit_object_copy(CrGen *g, const CrCall *c, Buf *b) {
   return 1;
 }
 
+/* Ruby hides a singleton class: an object whose emitted class is one of the
+   analyzer's synthesized `<Host>__sg_N` classes (`def obj.m` and
+   `class << obj` both make one) answers its HOST class for `.class` and
+   `instance_of?`. Answers that host's class index, or -1 when the type is not
+   a singleton-class instance. */
+static int cr_sg_birth_class(CrGen *g, TyKind ty) {
+  if (!ty_is_object(ty)) return -1;
+  int ci = ty_object_class(ty);
+  if (ci < 0 || ci >= g->c->nclasses) return -1;
+  ClassInfo *cif = &g->c->classes[ci];
+  if (!cif->name || !strstr(cif->name, "__sg_")) return -1;
+  for (int d = 0; d < 64; d++) {
+    int h = g->c->classes[ci].is_singleton_of;
+    if (h <= 0) break;
+    ci = h - 1;
+  }
+  return ci;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* Ruby's IMMEDIATE classes have no allocator: `TrueClass.new`,
@@ -43737,6 +43756,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       if (sp_streq(name, "instance_of?")) {
         int ici = cn ? comp_class_index(g->c, cn) : -1;
         if (ici < 0 && cn) ici = cr_class_by_alias_leaf(g, cn);  /* an alias leaf */
+        /* An object built from a `<Host>__sg_N` class (a `def obj.m` /
+           `class << obj` singleton) has that class as its birth class in
+           Crystal, while Ruby's `instance_of?` answers the HOST -- a
+           singleton class is invisible. Both classes are known here, so the
+           answer is the static name comparison (the Object/new stand-in's birth
+           class is named Object, which also answers `instance_of?(Object)`). */
+        int bci = recv >= 0 ? cr_sg_birth_class(g, comp_ntype(g->c, recv)) : -1;
+        if (bci >= 0 && cn && !(ici >= 0 && comp_class_is_module(g->c, &g->c->classes[ici]))) {
+          const char *hn = class_ruby_name(g->c, bci);
+          const char *an = ici >= 0 ? class_ruby_name(g->c, ici) : cn;
+          buf_puts(b, (hn && an && sp_streq(hn, an)) ? "true" : "false");
+          return 1;
+        }
         if (ici >= 0) {
           if (comp_class_is_module(g->c, &g->c->classes[ici])) {
             buf_puts(b, "false");
@@ -46125,6 +46157,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   }
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "class") &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    /* Ruby hides a singleton class: an object whose emitted class is one of
+       the synthesized `<Host>__sg_N` classes (a `def obj.m` or a
+       `class << obj` singleton) answers its HOST, so the class value is the
+       host's Ruby name. */
+    {
+      int bci = cr_sg_birth_class(g, comp_ntype(g->c, recv));
+      if (bci >= 0) {
+        const char *hn = class_ruby_name(g->c, bci);
+        buf_puts(b, "SpClassName.new(\"");
+        cr_emit_escaped(b, hn ? hn : "Object", hn ? strlen(hn) : 6);
+        buf_puts(b, "\")");
+        return 1;
+      }
+    }
     /* Ruby's `SomeModule.class` is Module; Crystal's module `.class` is Class.
        Answer the Ruby class value through the same name shim. */
     if (nt_kind(g->nt, recv) == NK_ConstantReadNode) {
@@ -55787,6 +55833,47 @@ static int cr_sclass_self_defs(CrGen *g, int node, int cid) {
   return 1;
 }
 
+/* `class << obj; def m; ...; end; end` written as a STATEMENT is the BLOCK
+   form of `def obj.m`: the analyzer's register_singleton_defs already
+   reattached every body def to the object's synthesized `<Host>__sg_N` class
+   (analyze_scope.c:3175 names this node), so the emitter has nothing new to
+   model -- it writes each def inside a reopening of that class at the
+   statement's position, exactly what the `def obj.m` statement arm does. Ruby
+   defines the methods where the statement runs, and so does this. A body with
+   anything else in it (an `attr_*` macro, a visibility call, a constant, a
+   conditional def) and a def whose scope is not attached to a singleton class
+   keep today's named `class << obj` refusal. */
+static int cr_emit_sclass_obj(CrGen *g, int node, Buf *b) {
+  int ex = cr_def_recv_peel(g->nt, nt_ref(g->nt, node, "expression"));
+  if (ex < 0 || nt_kind(g->nt, ex) == NK_SelfNode) return 0;
+  int body = nt_ref(g->nt, node, "body");
+  if (body < 0 || !sp_streq(nt_type(g->nt, body), "StatementsNode")) return 0;
+  int n = 0;
+  const int *arr = nt_arr(g->nt, body, "body", &n);
+  if (n <= 0) return 0;
+  char cbs[64][CR_CLASSNAME_CAP];
+  if (n > 64) return 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, arr[i]) != NK_DefNode) return 0;
+    /* `def self.m` / `def o.x` in the singleton body means a different scope. */
+    if (nt_ref(g->nt, arr[i], "receiver") >= 0) return 0;
+    Scope *s = cr_scope_for_def(g->c, arr[i]);
+    if (!s || s->class_id < 0 || s->class_id >= g->c->nclasses) return 0;
+    ClassInfo *ci = &g->c->classes[s->class_id];
+    if (!ci->name || !strstr(ci->name, "__sg_")) return 0;
+    cbs[i][0] = '\0';
+    cr_emitted_class_name(g->c, s->class_id, cbs[i], sizeof cbs[i]);
+    if (!cbs[i][0]) return 0;
+  }
+  for (int i = 0; i < n; i++) {
+    Scope *s = cr_scope_for_def(g->c, arr[i]);
+    buf_printf(b, "class %s\n", cbs[i]);
+    cr_emit_method(g, s, b);
+    buf_puts(b, "end\n");
+  }
+  return 1;
+}
+
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node) {
   int saved_type_body = g->in_type_body;
@@ -58661,6 +58748,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
         }
         continue;
       }
+      /* `class << obj; def m; ...; end; end` at the top level: the analyzer
+         attached each plain def to the object's synthesized singleton class,
+         so the defs are emitted here, where the statement runs. */
+      if (kk == NK_SingletonClassNode && cr_emit_sclass_obj(&g, tstmts[k], &b))
+        continue;
       /* A top-level `include Math` is a marker (see the pre-scan); Crystal has
          no top-level mixin, and the bare calls are mapped at their sites. */
       if (kk == NK_CallNode && g.includes_math) {

@@ -32952,3 +32952,48 @@ REFUSED, the four gains and the one exposure with no PASS lost. The ledger gains
 **2,371 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,656** (the claim
 stays measured at `20261201-003930`, two emitter commits of drift). Note
 `2026-12-01-send-literal-name.md`.
+
+### n159 — `class << obj; def m; ...; end; end` emits at its statement (2026-12-01, iteration 16) (+1 PASS)
+
+The item was the census's `class << obj` bucket (18 sole obstacles). The
+measurement reshaped it before any code landed: `class << obj` is
+`cr_kind_why`'s generic name for EVERY `NK_SingletonClassNode` refusal, so the
+bucket aggregates several shapes. Scanning all 171 corpus programs that mention
+`class <<` with `SPINEL_CRYSTAL_WHYS=1` leaves ten whose ONLY reason is that
+node, and only `test/singleton_class_object.rb` has a non-self receiver: the
+other nine are `class << self` bodies of `attr_accessor` on a module (the parked
+module-singleton accessor dispatch), a class-body local statement, a `def`
+wrapped in `if`, and a reopened builtin (n137's parked class-value case).
+
+The analyzer already models the local/constant form:
+`register_singleton_defs` (src/analyze_scope.c) lists `NK_SingletonClassNode`
+as "the block form of def obj.m", so it synthesizes/reuses the object's
+`<Host>__sg_N` subclass and reattaches every body `DefNode` to it. The emitter
+declares that class in Pass 1 and emits a `def (obj).m` at its statement; it had
+no arm for the singleton NODE, which fell through to the named refusal. The new
+`cr_emit_sclass_obj` writes each def inside a reopening of its own singleton
+class at the statement's position (Ruby's timing) and consumes the node, gated
+on a body of receiverless plain defs whose scopes are all attached to a `__sg_`
+class; an `attr_*`, a visibility call, a constant, a conditional def or a
+receiver with no synthesized class keeps the refusal.
+
+Two static answers had to join it, because a Crystal object's `class` IS the
+synthesized subclass where Ruby's `.class`/`instance_of?` report the birth
+class: `cr_sg_birth_class` walks the `is_singleton_of` chain to the host, the
+`.class` arm answers `SpClassName.new(<host ruby name>)` for such a receiver,
+and `instance_of?` answers the static name comparison (so
+`W.instance_of?(Widget)` is true and `Object.new`'s stand-in answers
+`instance_of?(Object)` true, as CRuby does). The prelude's demangler is NOT
+touched: an earlier version cut `__sg_` inside `sp_demangle_class_name`, which
+re-emits every program (SpClassName is unconditional), so the singleton
+knowledge stays at these two call sites.
+
+Manifest delta is exactly ONE program (2,503 → 2,504 emitted / 6,655 refused):
+`test/singleton_class_object` REFUSED→**PASS** byte-identically to CRuby 4.0.9
+(seven lines: a `super` through the singleton method, `.class`, `is_a?`,
+`instance_of?`, and a local plus a constant receiver). The 236-program
+`class <<` / `instance_of?` subset re-ran with that one transition and no PASS
+lost. The ledger gains `class_ltlt_obj_plain_defs` (`agree=154 refuse=17
+diverge=0`). Counts at HEAD: **2,372 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96
+/ REFUSED 6,655** (the claim stays measured at `20261201-003930`, three emitter
+commits of drift). Note `2026-12-01-class-ltlt-obj-defs.md`.
