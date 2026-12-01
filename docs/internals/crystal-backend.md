@@ -33532,3 +33532,32 @@ refused of 9,159). The difference ledger gains
 `hash_new_default_off_a_first_binding` (AGREE, `agree=166 refuse=18
 diverge=0`). Counts at HEAD: **2,420 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL
 105 / REFUSED 6,598**. Note `2026-12-01-hash-new-default-value-position-n172.md`.
+
+## Phase n173 — the bare `Hash.new` local's size read (2026-12-01)
+
+The read-only `Hash.new(default)` local that n172's handoff assigned was
+measured first and found BLOCKED: the wedge branch plus a gated
+`sp_hash_fetch(SpDefaultHash)` overload emit the target, which then builds but
+crashes on `k.size + m` because **Crystal's mixed Int arithmetic takes the
+RECEIVER's width** (`Int32#+(Int64)` answers Int32 and overflow-checks the
+argument; `1 + Int64::MIN` raises `Arithmetic overflow` where Ruby answers the
+sum). Spinel's analyzer types both sides Integer, so the emitter has no width
+fact: this is a latent-divergence family of its own, and the target would have
+turned REFUSED→DIFF. Both changes were reverted and the item is parked in
+BLOCKERS; the two notes are
+`2026-12-01-hash-new-default-read-only-local-n173.md` and
+`2026-12-01-bare-hash-new-local-reader-n173.md`.
+
+The turn then landed the next frontier item, n172's exposure
+`test_hash_new_default_empty`: `e = Hash.new` (no argument, no block) is
+emitted as the boxed carrier `Hash(SpValue, SpValue)` — a real Crystal Hash —
+while the analyzer's POLY type made its `e.size` a dynamic `sp_send_any(e, …)`,
+which takes only an `SpValue` (and has no Hash arm). `cr_local_bare_hash_new`
+accepts a local whose SINGLE write in its own scope is a bare `Hash.new` whose
+call type is not concretely mappable (the same fact the carrier arm uses), and
+its `size`/`length` read is emitted natively (`.size()`; Ruby's `Hash#length`
+IS `size`, Crystal has no `Hash#length`). One REFUSED→**PASS** byte-identical
+to CRuby 4.0.9, manifest delta exactly that one program (2,561 emitted / 6,598
+refused of 9,159), zero regressions. The ledger gains
+`bare_hash_new_local_reader`. Counts at HEAD: **2,421 PASS / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,598** (the next adoption confirms).

@@ -2324,6 +2324,19 @@ p Hash.new(0)
 p [] << Hash.new(7)
 ' 'sp_hash_dflt(Hash(Symbol, Int64).new, 0_i64)|Hash(SpValue, SpValue).new'
 
+# A local whose ONLY write is a bare `Hash.new` is emitted as the boxed carrier
+# `Hash(SpValue, SpValue)` (a real Crystal Hash), so its size/length read is a
+# NATIVE call, not the boxed sp_send_any seam (which takes only an SpValue and
+# has no container arm). Ruby answers 0 before any key is inserted, `length` IS
+# `size` on a Hash, and the boxed values render as Ruby's inspect.
+expect_agree "bare_hash_new_local_reader" 'h = Hash.new
+p h.size
+p h.length
+h[:a] = 1
+p h.size
+p h
+' 'Hash(SpValue, SpValue).new|.size()'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

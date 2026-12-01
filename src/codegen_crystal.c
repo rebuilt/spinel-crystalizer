@@ -4696,6 +4696,28 @@ static int cr_local_default_hash(CrGen *g, int recv) {
   return w >= 0 && cr_call_returns_dflt_hash(g, w);
 }
 
+/* True when the read is a local whose only write (in its own scope) is a bare
+   `Hash.new` -- no argument, no block -- whose analyzer type is not concrete.
+   The emitter spells that value as the boxed carrier
+   `Hash(SpValue, SpValue)`, a real Crystal Hash, so a reader Crystal's Hash has
+   must NOT go through the boxed `sp_send_any` seam (which takes an SpValue). */
+static int cr_local_bare_hash_new(CrGen *g, int read) {
+  if (read < 0 || nt_kind(g->nt, read) != NK_LocalVariableReadNode) return 0;
+  int w = cr_local_single_write_value(g, read);
+  if (w < 0 || nt_kind(g->nt, w) != NK_CallNode) return 0;
+  if (!sp_streq(nt_str(g->nt, w, "name"), "new")) return 0;
+  int r = nt_ref(g->nt, w, "receiver");
+  if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) return 0;
+  if (!sp_streq(nt_str(g->nt, r, "name"), "Hash")) return 0;
+  int argc = 0;
+  call_args(g->nt, w, &argc);
+  if (argc != 0 || nt_ref(g->nt, w, "block") >= 0) return 0;
+  Buf probe; memset(&probe, 0, sizeof probe);
+  int concrete = cr_map_type(g, comp_ntype(g->c, w), &probe);
+  free(probe.p);
+  return !concrete;
+}
+
 /* True when the first push to local `varname` is an SpStr value. */
 static int cr_push_write_is_strbuf(CrGen *g, int id);
 static int cr_read_is_spstr_elem_param(CrGen *g, int id, const char *name);
@@ -38255,6 +38277,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       cr_ivar_read_slot_is_hash(g, recv)) {
     cr_emit_recv(g, recv, b);
     buf_printf(b, ".%s()", name);
+    return 1;
+  }
+  /* A POLY LOCAL whose only write is a bare `Hash.new` is the boxed carrier
+     `Hash(SpValue, SpValue)` the emitter spells there, not an SpValue, so the
+     boxed seam cannot take it; Crystal's `size` answers Ruby's count for it
+     (the values are SpValues, which do not affect the count) and Ruby's
+     `length` IS `size` on a Hash (Crystal has no `Hash#length`). */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      (sp_streq(name, "size") || sp_streq(name, "length")) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0) &&
+      cr_local_bare_hash_new(g, recv)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".size()");
     return 1;
   }
   if (recv >= 0 && block < 0 && argc == 0 && cr_node_is_spvalue(g, recv) &&
