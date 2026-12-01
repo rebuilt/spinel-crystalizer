@@ -32835,3 +32835,57 @@ Counts: **2,366 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,661**,
 0 regressions, 2,498 emitted of 9,159. The projected BUILDFAIL 97 was one high;
 the emitted total confirms the run. No source changed, so no manifest
 regeneration was owed.
+
+### n157 — the immediate classes have no allocator, and a Bool has no `=~` (2026-12-01, iteration 14) (+1 PASS)
+
+`test_bool_nil_immediate_edges` was the one program n155 turned into a build
+error, and its remaining seams are pure spellings. At HEAD it emitted
+
+```
+Bool.new()      # TrueClass.new
+Bool.new()      # FalseClass.new
+Nil.new()       # NilClass.new
+true.!~(/x/)
+```
+
+and Crystal rejects the first with `undefined method 'new' for Bool.class`,
+while `Object#=~` answers nil for any receiver, so the `!~` line answered `true`
+where CRuby raises.
+
+CRuby 4.0.9 was probed for every shape first: the three allocators raise
+`NoMethodError: undefined method 'new' for class <TrueClass|FalseClass|NilClass>`
+(an argument is evaluated before the dispatch fails), `true =~ /x/` and
+`true !~ /x/` both raise `undefined method '=~' for true` (the message names
+`=~` for both spellings, and the operand is evaluated first), and NilClass
+defines both (`nil =~ /x/` is nil, `nil !~ /x/` is true), so a nil receiver is
+not this arm's shape. A hand-patched emitted program with the four raises (plus
+the `class NameError`/`class NoMethodError` declarations) was byte-identical to
+CRuby before any source changed.
+
+Two arms at the top of `cr_emit_call_special`, both keyed on facts the analyzer
+does not carry:
+
+- `name == "new"` with a `ConstantReadNode` receiver named TrueClass,
+  FalseClass or NilClass (and no program class of that name) evaluates every
+  argument and raises Ruby's text naming the CONSTANT — both boolean classes are
+  spelled `Bool` in Crystal, so keying on the emitted type would lose the name.
+  A class VALUE reached through a variable stays the class-value model.
+- `=~`/`!~` with a definite Bool receiver — a `true`/`false` literal, or the
+  analyzer's BOOL kind (spelled `__spbN = recv` so the value is read once and
+  the message can name `true`/`false` at run time) — evaluates the receiver and
+  the operand, then raises. A program method of the name and a reopened
+  TrueClass/FalseClass stand it down.
+
+`g->rb_exc_no_method` declares NoMethodError (and its NameError parent) for the
+gate that already carries every raise site.
+
+Manifest delta is exactly ONE program (2,498 emitted / 6,661 refused unchanged —
+the target was emitted before too): `test_bool_nil_immediate_edges`
+BUILDFAIL→**PASS**, byte-identical to CRuby (12/12 lines). A 67-program subset
+(every program mentioning `!~`, plus every `*clone*`/`*immediate*`/`*bool*` test)
+re-ran with that one transition and no PASS lost. The ledger gains
+`immediate_allocators_and_bool_match` (`agree=152 refuse=17 diverge=0`).
+
+Counts at HEAD: **2,367 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 95 / REFUSED
+6,661** (2,498 emitted; the claim stays measured at `20261201-003930`, one
+emitter commit of drift). Note `2026-12-01-immediate-allocators.md`.

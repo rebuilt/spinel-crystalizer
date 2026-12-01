@@ -2014,6 +2014,29 @@ b = a.clone(freeze: true)
 b << 3
 p b'
 
+# Ruby's IMMEDIATE classes have neither an allocator nor `=~`: `TrueClass.new`,
+# `FalseClass.new` and `NilClass.new` raise NoMethodError naming the CLASS (an
+# argument is evaluated first), and `true =~ /x/` / `true !~ /x/` raise naming
+# `=~` by VALUE ("for true" / "for false"). Crystal spells the constants
+# `Bool`/`Nil` and gives Object#=~ a nil answer for any receiver, so the emitter
+# spells both raises; NilClass defines both, so `nil !~ /x/` stays true.
+expect_agree "immediate_allocators_and_bool_match" 'def t
+  yield
+rescue => e
+  "#{e.class}: #{e.message}"
+end
+p t { TrueClass.new }
+p t { FalseClass.new }
+p t { NilClass.new }
+p t { TrueClass.new(1) }
+p t { true =~ /x/ }
+p t { true !~ /x/ }
+p t { false !~ /x/ }
+p((nil =~ /x/), (nil !~ /x/))
+b = true
+p t { b !~ /x/ }
+'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

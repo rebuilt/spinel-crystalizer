@@ -36040,6 +36040,72 @@ static int cr_emit_object_copy(CrGen *g, const CrCall *c, Buf *b) {
 
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* Ruby's IMMEDIATE classes have no allocator: `TrueClass.new`,
+     `FalseClass.new` and `NilClass.new` all raise NoMethodError naming the
+     CLASS (`undefined method 'new' for class TrueClass`, CRuby 4.0.9 probed;
+     any arguments are evaluated before the dispatch fails). Crystal spells
+     those constants `Bool`/`Bool`/`Nil`, whose `.new` is a build error or a
+     different value, so the arm keys on the CONSTANT's name -- a program class
+     of the same name wins, and a class VALUE reached through a variable stays
+     the class-value model. */
+  if (recv >= 0 && name && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (rn && (sp_streq(rn, "TrueClass") || sp_streq(rn, "FalseClass") ||
+               sp_streq(rn, "NilClass")) &&
+        comp_class_index(g->c, rn) < 0) {
+      g->rb_exc_no_method = 1;
+      if (argc > 0) {
+        buf_puts(b, "(begin\n");
+        for (int i = 0; i < argc; i++) {
+          cr_emit_expr(g, argv[i], b);
+          buf_puts(b, "\n");
+        }
+        buf_printf(b, "raise NoMethodError.new(\"undefined method 'new' for "
+                      "class %s\")\nend)", rn);
+      } else {
+        buf_printf(b, "raise NoMethodError.new(\"undefined method 'new' for "
+                      "class %s\")", rn);
+      }
+      return 1;
+    }
+  }
+  /* Ruby answers `true =~ /x/` and `true !~ /x/` (and the FalseClass pair) with
+     NoMethodError naming `=~` -- neither class defines it -- after evaluating
+     the operand (CRuby 4.0.9 probed). Crystal's Object#=~ answers nil for any
+     receiver, so the emitted call would answer `nil`/`true` where Ruby raises.
+     A definite Bool receiver (a literal, or the analyzer's BOOL kind) takes
+     the raise; a program method of the name and a reopened TrueClass/
+     FalseClass stand it down. NilClass defines both, so a nil receiver is not
+     this arm's shape. */
+  if (recv >= 0 && block < 0 && name && argc == 1 &&
+      (sp_streq(name, "=~") || sp_streq(name, "!~"))) {
+    int blit = nt_kind(g->nt, recv) == NK_TrueNode ? 1
+             : nt_kind(g->nt, recv) == NK_FalseNode ? 0 : -1;
+    if ((blit >= 0 || comp_ntype(g->c, recv) == TY_BOOL) &&
+        comp_class_index(g->c, "TrueClass") < 0 &&
+        comp_class_index(g->c, "FalseClass") < 0 &&
+        !cr_user_method_ok(g, name, TY_BOOL, 0)) {
+      g->rb_exc_no_method = 1;
+      buf_puts(b, "(begin\n");
+      int btm = -1;
+      if (blit < 0) {
+        btm = g->tmp_seq++;
+        buf_printf(b, "__spb%d = ", btm);
+        cr_emit_expr(g, recv, b);
+        buf_puts(b, "\n");
+      }
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "\n");
+      if (blit >= 0)
+        buf_printf(b, "raise NoMethodError.new(\"undefined method '=~' for "
+                      "%s\")\nend)", blit ? "true" : "false");
+      else
+        buf_printf(b, "raise NoMethodError.new(\"undefined method '=~' for \" "
+                      "+ (__spb%d ? \"true\" : \"false\"))\nend)", btm);
+      return 1;
+    }
+  }
   /* Ruby's Regexp#names / #named_captures: Crystal's Regex has neither, so a
      gated `class Regex` reopen reads the group-name table. `names` is the group
      order with duplicate names COLLAPSED (`/(?<a>x)(?<a>z)/.names` is ["a"]),
