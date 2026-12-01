@@ -2198,7 +2198,7 @@ REFUSED     test_dsend_recv_unsettled_join
 REFUSED     test_dup_drops_singleton_methods
 REFUSED     test_dup_drops_singleton
 REFUSED     test_dup_in_base_method_subclass
-REFUSED     test_dup_in_proc_declares_pool
+PASS        test_dup_in_proc_declares_pool
 REFUSED     test_dup_in_proc_subclass
 PASS        test_duplicate_underscore_params
 REFUSED     test_dup_untyped_index_write_shape
@@ -4200,7 +4200,7 @@ REFUSED     test_issue_3017
 PASS        test_issue_3018
 PASS        test_issue_3019
 REFUSED     test_issue_3020
-REFUSED     test_issue_3021
+PASS        test_issue_3021
 REFUSED     test_issue_3022
 REFUSED     test_issue_3023
 REFUSED     test_issue_3024b
@@ -4919,11 +4919,11 @@ PASS        test_matchdata_match_by_name
 REFUSED     test_matchdata_methods
 PASS        test_matchdata_named_groups
 REFUSED     test_matchdata_object_method
-REFUSED     test_matchdata_values_at_arg_order
+PASS        test_matchdata_values_at_arg_order
 REFUSED     test_matchdata_values_at_byteoffset
-REFUSED     test_matchdata_values_at_named
-REFUSED     test_matchdata_values_at_open_range
-REFUSED     test_matchdata_values_at_range
+PASS        test_matchdata_values_at_named
+PASS        test_matchdata_values_at_open_range
+PASS        test_matchdata_values_at_range
 PASS        test_matchdata_value_varargs_symstr
 PASS        test_matchdata_whole_match
 REFUSED     test_match_frame_pre_post_restore
@@ -5357,7 +5357,7 @@ REFUSED     test_nil_narrowing
 REFUSED     test_nil_narrowing_redo
 REFUSED     test_nil_narrowing_singleton_builtin_names
 REFUSED     test_nil_nonbang_shuffle_sort_names
-REFUSED     test_nil_object_dup_clone
+PASS        test_nil_object_dup_clone
 REFUSED     test_nil_object_local_call_raises
 REFUSED     test_nil_only_local_into_number
 REFUSED     test_nil_only_local_int_param
@@ -5495,7 +5495,7 @@ REFUSED     test_object_default_display
 REFUSED     test_object_defaults_parity
 REFUSED     test_object_display_equal_ivdefined
 REFUSED     test_object_dup_copies
-REFUSED     test_object_dup_initialize_copy
+PASS        test_object_dup_initialize_copy
 REFUSED     test_object_eq_array_is_false
 PASS        test_object_freeze_flag
 REFUSED     test_object_freeze_module_isa
@@ -6875,7 +6875,7 @@ PASS        test_regexp_equality_options
 PASS        test_regexp_error_catchable
 REFUSED     test_regexp_error_flag_suffix
 PASS        test_regexp_escape_control
-REFUSED     test_regexp_group_name_validation
+PASS        test_regexp_group_name_validation
 PASS        test_regexp_gsub_zero_width
 BUILDFAIL   test_regexp_hash_flags
 PASS        test_regexp_inline_comment
@@ -6902,8 +6902,8 @@ REFUSED     test_regexp_match_shared_string_operand
 REFUSED     test_regexp_multibyte_literal_atom
 PASS        test_regexp_named_backref
 PASS        test_regexp_named_capture_match
-REFUSED     test_regexp_named_disables_numbered
-REFUSED     test_regexp_names_meta
+PASS        test_regexp_named_disables_numbered
+PASS        test_regexp_names_meta
 REFUSED     test_regexp_new_boxed
 PASS        test_regexp_new_from_regexp_source
 PASS        test_regexp_new_literal
@@ -6921,7 +6921,7 @@ PASS        test_regexp_quoted_named_group
 REFUSED     test_regexp_reflection
 PASS        test_regexp_render_source_variable
 PASS        test_regexp_repeated_group_capture
-REFUSED     test_regexp_repeated_group_name
+PASS        test_regexp_repeated_group_name
 REFUSED     test_regexp_replacement_named_group
 REFUSED     test_regexp_required_literal
 REFUSED     test_regexp_skipped_search_marks

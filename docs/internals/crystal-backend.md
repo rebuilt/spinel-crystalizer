@@ -32369,3 +32369,28 @@ behaviour).
 Counts: **2,342 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,692** at
 HEAD, expected (the claim stays measured at `20261127-064315`, 4 emitter commits
 of drift; the FULL backstop run is overdue).
+
+### Phase n145 — adoption of run `20261130-193614` (iteration 2, 2026-11-30)
+
+The driver's FULL run `20261130-193614`, taken at the iteration-1 HEAD
+(`761ea48b2`, dirty=0), is adopted as the new baseline. Every program was
+measured against CRuby 4.0.9 with the current toolchain fingerprint (Crystal
+1.19.1), so the baseline's verdicts and the committed emission manifest agree.
+The baseline is re-baselined in place from the run's `results.txt` (9,159 rows,
+same keys, same order, 12 status changes), its 34 DIFF programs match the
+committed inventory exactly, and `crystal_diff_inventory.sh` passes.
+
+The twelve transitions are exactly the forward steps of phases n142–n144:
+four `Object#dup`/`#clone` gains (`test_dup_in_proc_declares_pool`,
+`test_nil_object_dup_clone`, `test_object_dup_initialize_copy`,
+`test_issue_3021`), four `MatchData#values_at` gains
+(`test_matchdata_values_at_range`, `test_matchdata_values_at_arg_order`,
+`test_matchdata_values_at_named`, `test_matchdata_values_at_open_range`) and
+four `Regexp#names`/`#named_captures` gains
+(`test_regexp_group_name_validation`, `test_regexp_named_disables_numbered`,
+`test_regexp_names_meta`, `test_regexp_repeated_group_name`), all
+REFUSED→PASS. No baselined PASS moved. The claim is re-pointed at the adopted
+run, so the drift is reset to zero emitter commits.
+
+Counts: **2,342 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,692**,
+0 regressions, 0 new DIFF, 2,467 emitted of 9,159.
