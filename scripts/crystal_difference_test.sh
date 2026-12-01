@@ -2444,6 +2444,18 @@ p P.new(x: 1, y: 2)
 p P.new(1, 2)
 '
 
+# File::SEPARATOR and File::PATH_SEPARATOR are Strings (Crystal's SEPARATOR is a
+# Char and it has no PATH_SEPARATOR), and Process.spawn's out:/err: redirect a
+# stream to a path the child opens itself, answering the pid at once.
+expect_agree "file_separator_and_spawn_redirect" 'p [File::NULL, File::SEPARATOR, File::PATH_SEPARATOR]
+h = { out: File::NULL }
+p h[:out]
+pid = Process.spawn("echo", "SHOULD-NOT-APPEAR", out: File::NULL, err: File::NULL)
+sleep 0.3
+p pid > 0
+puts "redirected"
+'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

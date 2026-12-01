@@ -33917,3 +33917,40 @@ Ruby prints `#<data Q>` — the Data surface arm requires at least one member.
 Counts at HEAD: **2,443 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
 6,572** (2,587 emitted; the adopted run is `20261201-132011` at 2,430 PASS). The
 next adoption confirms.
+
+## Phase n183 — `File::SEPARATOR` is a String; `Process.spawn` with `out:`/`err:` redirects (2026-12-01)
+
+`test/file_null_constant.rb` carried two independent seams. `File::SEPARATOR`
+was emitted verbatim, and Crystal's `File::SEPARATOR` is a `Char`, so
+`[File::NULL, File::SEPARATOR]` printed `["/dev/null", '/']` where Ruby prints
+the String `"/"`; Crystal has no `File::PATH_SEPARATOR` at all (Ruby: `":"`), so
+a read of it did not build. `cr_const_remap` now spells both as Ruby's String
+payload, gated on no program class named `File` (the open-flag arm's rule).
+
+The second seam was `Process.spawn(cmd, arg, out: File::NULL, err: File::NULL)`.
+Crystal has no `Process.spawn`; its asynchronous spawner is `Process.new`, whose
+stream arguments are an `IO` or a `Process::Redirect` and whose default is
+`Redirect::Close` where Ruby INHERITS an unnamed stream. The new arm in
+`cr_call_remap` claims a `Process.spawn` on the `Process` constant with at most
+one trailing keyword hash whose literal Symbol keys are `out`/`err`: a String
+value (a path, `File::NULL` included) is opened `File.open(v, "w")` here, an IO
+value is passed through, and every unnamed stream is
+`Process::Redirect::Inherit`. The emitted form binds temps, closes the parent's
+own copies once the child holds them, and answers `.pid` (Crystal's is already
+an Int64), exactly as Ruby's spawn does. Anything else keeps a named refusal: a
+third option (`in:`, `chdir:`), a `**` splat or computed key, a duplicate key, a
+stream value that is neither a String nor an IO, and a command that is not a
+plain String literal — Ruby runs a single-string command through `/bin/sh` when
+it carries whitespace or a metacharacter, and `Process.new` cannot, which is why
+`test/process_spawn_command_line.rb` and the bare `spawn("echo hi")` of
+`test/kernel_spawn_bare.rb` keep their refusals (they then need `$?` and
+`Errno::ENOENT` anyway).
+
+Manifest delta is exactly **1 program** (2,588 emitted / 6,571 refused of
+9,159): `test/file_null_constant` goes REFUSED→**PASS** byte-identically to
+CRuby 4.0.9. The 24-program `Process.spawn` family re-ran with that single
+transition and no other move. 0 regressions, 0 new DIFF, no inventory rows owed.
+
+Counts at HEAD: **2,444 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
+6,571** (2,588 emitted; the adopted run is `20261201-132011` at 2,430 PASS). The
+next adoption confirms.

@@ -16783,6 +16783,14 @@ static int cr_const_remap(CrGen *g, const char *path, const char *leaf, Buf *b) 
     long fv = cr_open_flag_of(leaf);
     if (fv >= 0) { buf_printf(b, "%ld_i64", fv); return 1; }
   }
+  /* Ruby's File::SEPARATOR and File::PATH_SEPARATOR are Strings. Crystal's
+     File::SEPARATOR is a Char (it prints '/') and it has no PATH_SEPARATOR at
+     all, so a read of either would print the wrong value or fail to build. A
+     program's own `class File` keeps its constants. */
+  if (path && sp_streq(path, "File") && comp_class_index(g->c, "File") < 0) {
+    if (sp_streq(leaf, "SEPARATOR")) { buf_puts(b, "\"/\""); return 1; }
+    if (sp_streq(leaf, "PATH_SEPARATOR")) { buf_puts(b, "\":\""); return 1; }
+  }
   /* Ruby's Float::INFINITY is a constant VALUE, and a positive-zero divisor is
      the Crystal expression with exactly that value (verified: it compiles and
      prints Infinity). Writing the constant name itself would not compile. A bare
@@ -19084,6 +19092,108 @@ static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
     buf_puts(b, "Path.new(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ").absolute?");
+    return 1;
+  }
+  /* Ruby's Process.spawn(cmd, *args, out: <path|io>, err: <path|io>): Crystal
+     has no Process.spawn, and its Process.new -- the ASYNCHRONOUS spawner --
+     takes an IO or a Redirect per stream rather than a path, and CLOSES every
+     stream the call does not name where Ruby inherits it. The arm opens each
+     named path for writing here, hands the IO to Process.new (closing the
+     parent's own copy once the child holds it), leaves every unnamed stream at
+     Redirect::Inherit, and answers the pid, as Ruby does. Anything else -- a
+     third option, a `**` splat, a computed key, a stream value that is neither
+     a String nor an IO, or a command that is not a plain String literal --
+     keeps a named refusal: Ruby runs a single-string command through /bin/sh
+     when it carries whitespace or a metacharacter, which Process.new cannot. */
+  if (sp_streq(mod, "Process") && sp_streq(name, "spawn") && argc >= 1) {
+    int nargs = argc;
+    int soff = -1, serr = -1, sbad = 0;
+    if (nt_kind(g->nt, argv[argc - 1]) == NK_KeywordHashNode) {
+      int kw = argv[argc - 1];
+      int n = 0; const int *els = nt_arr(g->nt, kw, "elements", &n);
+      if (n > 0) nargs = argc - 1;
+      for (int i = 0; i < n && !sbad; i++) {
+        int e = els[i];
+        if (e < 0 || nt_kind(g->nt, e) != NK_AssocNode) { sbad = 1; break; }
+        int k = nt_ref(g->nt, e, "key"), v = nt_ref(g->nt, e, "value");
+        if (k < 0 || v < 0 || nt_kind(g->nt, k) != NK_SymbolNode) { sbad = 1; break; }
+        const char *ks = nt_str(g->nt, k, "value");
+        int *slot = NULL;
+        if (ks && sp_streq(ks, "out")) slot = &soff;
+        else if (ks && sp_streq(ks, "err")) slot = &serr;
+        else { sbad = 1; break; }
+        if (*slot >= 0) { sbad = 1; break; }   /* duplicate keyword */
+        *slot = v;
+      }
+    }
+    int scmd = (nargs >= 1) ? cr_peek(g, argv[0]) : -1;
+    const char *scmds = (scmd >= 0 && nt_kind(g->nt, scmd) == NK_StringNode)
+                        ? nt_str(g->nt, scmd, "content") : NULL;
+    if (!scmds) sbad = 1;
+    for (const char *p = scmds; p && *p && !sbad; p++) {
+      unsigned char ch = (unsigned char)*p;
+      if (ch <= ' ' || ch == 0x7f ||
+          strchr("|&;<>()$`\\\"'*?[]{}~!#", (int)ch)) sbad = 1;
+    }
+    for (int i = 1; i < nargs && !sbad; i++) {
+      if (comp_ntype(g->c, argv[i]) != TY_STRING || cr_value_is_spstr(g, argv[i]))
+        sbad = 1;
+    }
+    /* A stream value is a PATH Ruby opens for the child (a String) or an
+       already-open IO. `in:` and `:child` redirects are not modelled. */
+    int sisp[2]; sisp[0] = sisp[1] = -1;   /* 1 = path (open here), 0 = IO */
+    for (int si = 0; si < 2 && !sbad; si++) {
+      int v = si ? serr : soff;
+      if (v < 0) continue;
+      if (comp_ntype(g->c, v) == TY_IO) { sisp[si] = 0; continue; }
+      if (cr_value_is_spstr(g, v)) { sbad = 1; break; }
+      NodeKind vk = nt_kind(g->nt, v);
+      if (comp_ntype(g->c, v) == TY_STRING || vk == NK_StringNode ||
+          vk == NK_InterpolatedStringNode) { sisp[si] = 1; continue; }
+      sbad = 1;
+    }
+    if (sbad) {
+      cr_mark_unsupported(g, id,
+        "Process.spawn with an option other than a literal `out:`/`err:` "
+        "path, or a command that is not a plain String literal");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    int base = g->tmp_seq; g->tmp_seq += 3;
+    buf_puts(b, "(begin\n");
+    if (sisp[0] == 1) {
+      buf_printf(b, "__spspo%d = File.open(", base);
+      cr_emit_expr(g, soff, b);
+      buf_puts(b, ", \"w\")\n");
+    }
+    if (sisp[1] == 1) {
+      buf_printf(b, "__spspe%d = File.open(", base);
+      cr_emit_expr(g, serr, b);
+      buf_puts(b, ", \"w\")\n");
+    }
+    buf_printf(b, "__spspp%d = Process.new(", base);
+    cr_emit_expr(g, scmd, b);
+    if (nargs > 1) {
+      buf_puts(b, ", [");
+      for (int i = 1; i < nargs; i++) {
+        if (i > 1) buf_puts(b, ", ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      buf_puts(b, "] of String");
+    }
+    buf_puts(b, ", input: Process::Redirect::Inherit, output: ");
+    if (sisp[0] == 1) buf_printf(b, "__spspo%d", base);
+    else if (sisp[0] == 0) cr_emit_expr(g, soff, b);
+    else buf_puts(b, "Process::Redirect::Inherit");
+    buf_puts(b, ", error: ");
+    if (sisp[1] == 1) buf_printf(b, "__spspe%d", base);
+    else if (sisp[1] == 0) cr_emit_expr(g, serr, b);
+    else buf_puts(b, "Process::Redirect::Inherit");
+    buf_puts(b, ")\n");
+    if (sisp[0] == 1) buf_printf(b, "__spspo%d.close\n", base);
+    if (sisp[1] == 1) buf_printf(b, "__spspe%d.close\n", base);
+    buf_printf(b, "__spspp%d.pid", base);
+    buf_puts(b, "\nend)");
     return 1;
   }
   /* Ruby's Dir.pwd is Crystal's Dir.current (both answer the cwd as a String). */
