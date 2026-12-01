@@ -1983,6 +1983,37 @@ p f(xs[0])
 ys = []
 p f(ys[0])' 'def f(h : Int64?)'
 
+# Ruby's `clone` carries the frozen bit and takes the `freeze:` flag. On a
+# value the backend spells as a Crystal builtin (an immediate, a String, an
+# Array, a Hash) Crystal's own copy IS Ruby's, so only the flag needs a
+# spelling: an immediate cannot be unfrozen (`ArgumentError: can't unfreeze
+# <Class>`), and the frozen bit of a clone result is the flag itself, which is
+# exact at a direct `frozen?` read.
+expect_agree "clone_freeze_flag_on_builtins" 'def t
+  yield
+rescue => e
+  "#{e.class}: #{e.message}"
+end
+p t { true.clone(freeze: false) }
+p t { 5.clone(freeze: false) }
+p t { :a.clone(freeze: false) }
+p t { nil.clone(freeze: false) }
+p "hi".clone(freeze: false).frozen?
+p "hi".clone(freeze: true).frozen?
+arr = [1, 2]
+p arr.clone(freeze: true).frozen?
+p arr.clone(freeze: false).frozen?
+p arr.clone
+p 5.clone, :a.clone, nil.clone' 'can'"'"'t unfreeze'
+
+# A container whose frozen bit COULD be observed (the program mutates some
+# container) keeps the refusal: a `clone(freeze: true)` copy would be mutated
+# silently where Ruby raises FrozenError.
+expect_refuse "method 'clone' is not in the Crystal subset" 'a = [1, 2]
+b = a.clone(freeze: true)
+b << 3
+p b'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

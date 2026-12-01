@@ -32742,3 +32742,58 @@ expected at HEAD (2,496 emitted; the claim stays measured at `20261130-193614`,
 6,662 was one each off against the manifest's 2,496 emitted (the post-change
 total has to be 2,496 = PASS+DIFF+EXITDIFF+BUILDFAIL). Note
 `2026-11-30-included-module-param-annotation.md`.
+
+### n155 — Ruby's `Object#clone` on a builtin receiver (2026-12-01, iteration 12) (+1 PASS)
+
+The census named 16 programs still refusing on `method 'clone' is not in the
+Crystal subset`, exactly one of them (`test_hash_default_through_derived_hashes`)
+with `clone` as its ONLY refusal reason. Two measurements reshaped the item
+before any code landed:
+
+- adding "clone" to `cr_builtin_ok` and rebuilding gave **0 PASS** over the 62
+  `.clone` programs; the one "sole obstacle" program is a multi-rung one after
+  all. Its clone receiver is a `SpDefaultHash` (a wrapper class whose
+  `Object#dup` would share the inner Hash, so the copy needs its own helper),
+  and its emitted `SpDefaultHash(Int64, String)` block stores an Array — the
+  parked boxed-container seam. The other 15 each carry a second rung: poly
+  ivars, `extend`, `Object.new`, `self.class`, a Hash `freeze`,
+  `instance_variable_defined?`, `coerce`/`to_int`/`intern`, `__callee__`,
+  OpenStruct, Proc.
+- Crystal's own copy IS Ruby's for the builtin receivers (probed: a Hash keeps
+  its default BLOCK through `clone`, an Array/String copy, an immediate answers
+  itself), so only Ruby's frozen bit and the `freeze:` flag needed a spelling.
+
+`cr_emit_builtin_clone` (after `cr_emit_object_copy`, which keeps nil and user
+objects) claims `clone` for
+
+- the immediates (`Int`/`BigInt`/`Float`/`Symbol`/`Bool`): the receiver
+  itself, or Ruby's exact `ArgumentError: can't unfreeze <Class>` for a literal
+  `freeze: false` (a Bool needs a literal receiver to name TrueClass or
+  FalseClass, since the model types it `Bool` either way);
+- an immutable String, an Array or a plain Hash: `(recv).dup`. A mutable SpStr,
+  a boxed value, a default-proc Hash (its `dup` would alias the inner Hash) and
+  a nilable receiver keep their refusal;
+- the frozen bit is answered STATICALLY at a direct `frozen?` read of a clone
+  result (`cr_clone_node_flag`), which is exact because the emitter spelled the
+  copy itself and nothing else can have touched it;
+- `freeze: true` on a CONTAINER is claimed only when the program mutates no
+  container at all (the new `cr_scan_container_mutation`), because a frozen copy
+  mutated later would succeed silently where Ruby raises FrozenError; a
+  flagless clone is claimed only when the program has no `freeze` call at all.
+
+The measured trap: the first version answered the flag at EVERY clone result and
+regressed `test_data_dup_clone_frozen` PASS→DIFF — a Data stays frozen through
+`clone(freeze: false)`. The static arm therefore mirrors the emitter's own
+receiver gate and lets a user class (Data included) fall through to the Data
+arm. Manifest delta is exactly TWO programs (2,496 → 2,498 emitted / 6,661
+refused): `test_object_defaults_parity` REFUSED→**PASS** byte-identical to CRuby
+4.0.9, and `test_bool_nil_immediate_edges` REFUSED→BUILDFAIL at its next,
+unrelated seam (`TrueClass.new`; its three `can't unfreeze` messages and its
+`frozen?` read are emitted correctly). The whole 62-program `.clone` bucket
+re-ran with no other transition. The ledger gains
+`clone_freeze_flag_on_builtins` and the refusal
+`clone(freeze: true) where a container is mutated`.
+
+Counts: expected at HEAD **2,366 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 /
+REFUSED 6,661** (2,498 emitted; the claim stays measured at `20261130-193614`,
+10 emitter commits of drift). Note `2026-12-01-object-clone-surface.md`.

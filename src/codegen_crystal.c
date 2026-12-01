@@ -849,6 +849,9 @@ typedef struct {
                            carries Ruby's frozen bit. */
   int clone_unfreeze;   /* a `clone(freeze: false)` was emitted, so the helper
                            raising Ruby's `can't unfreeze <Class>` exists. */
+  int container_mutates; /* some call (or index store) mutates a container, so
+                            a `clone(freeze: true)` copy's frozen bit could be
+                            observed by a later mutation and keeps its refusal. */
   NameSet struct_defs;  /* "c<ci>:<name>" methods synthesized from a Struct
                            block's literal-conditioned define_method. */
   int uses_mut_slice;   /* a mutable-String `s[start, len]` slice. */
@@ -9791,6 +9794,34 @@ static void cr_scan_container_freeze(CrGen *g) {
   }
   free(par);
   if (has && !unchecked) g->uses_container_freeze = 1;
+}
+
+/* Does the program mutate ANY container at all? A `clone(freeze: true)` answers
+   a frozen copy whose bit this backend does not track; if the program can
+   mutate a container, that mutation could hit the copy and Ruby would raise
+   FrozenError where the emitted program would succeed. Gated on that fact, a
+   frozen clone is claimed only in a program that cannot observe the bit. */
+static void cr_scan_container_mutation(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  for (int i = 0; i < nt->count; i++) {
+    NodeKind k = nt_kind(nt, i);
+    if (k == NK_IndexOperatorWriteNode) {
+      int recv = nt_ref(nt, i, "receiver");
+      if (recv < 0) continue;
+      TyKind rt = comp_ntype(g->c, recv);
+      if (cr_container_freeze_ty(rt) || ty_is_obj_array(rt))
+        { g->container_mutates = 1; return; }
+      continue;
+    }
+    if (k != NK_CallNode) continue;
+    const char *n = nt_str(nt, i, "name");
+    int recv = nt_ref(nt, i, "receiver");
+    if (!n || recv < 0) continue;
+    if (!sp_streq(n, "[]=") && !cr_container_mutator_name(n)) continue;
+    TyKind rt = comp_ntype(g->c, recv);
+    if (cr_container_freeze_ty(rt) || ty_is_obj_array(rt))
+      { g->container_mutates = 1; return; }
+  }
 }
 
 /* What a bare container literal creates, and therefore what a slot receiving it
@@ -35781,6 +35812,12 @@ static void cr_emit_fmt_value(CrGen *g, int id, const int *argv, int argc,
   return;
 }
 
+/* The literal `freeze:` flag of a `clone` CALL node, or -1 when the shape is
+   anything else. Used to answer the frozen bit of a clone result statically at
+   its `frozen?` read (which is exact: the copy the emitter just spelled is a
+   fresh value whose bit is the flag). */
+static int cr_clone_node_flag(CrGen *g, int id);
+
 /* Ruby reads `clone`'s arguments into the single `freeze:` flag: any positional
    argument, splat, other key, repeated flag, or a flag whose value is not a
    literal true/false is something Ruby raises for the call or something the
@@ -35831,6 +35868,107 @@ static int cr_clone_freeze_kw(CrGen *g, const CrCall *c, int *known, int *val) {
       seen = 1;
     }
   }
+  return 1;
+}
+
+static int cr_clone_node_flag(CrGen *g, int id) {
+  if (id < 0) return -1;
+  if (nt_kind(g->nt, id) == NK_ParenthesesNode)
+    return cr_clone_node_flag(g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")));
+  if (nt_kind(g->nt, id) != NK_CallNode) return -1;
+  const char *n = nt_str(g->nt, id, "name");
+  if (!n || !sp_streq(n, "clone")) return -1;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0 || nt_ref(g->nt, id, "block") >= 0) return -1;
+  /* Only the receivers cr_emit_builtin_clone spells answer the flag: a user
+     class (a Data included) may override the copy and keep its own bit. */
+  if (cr_any_method_named(g, "clone") || cr_any_method_named(g, "initialize_copy") ||
+      cr_any_method_named(g, "initialize_clone")) return -1;
+  {
+    TyKind rt = comp_ntype(g->c, recv);
+    int ok = rt == TY_INT || rt == TY_BIGINT || rt == TY_FLOAT ||
+             rt == TY_SYMBOL || rt == TY_BOOL ||
+             (rt == TY_STRING && !cr_value_is_spstr(g, recv) &&
+              !cr_read_is_spstr(g, recv)) ||
+             ((ty_is_array(rt) || ty_is_obj_array(rt)) &&
+              !cr_node_is_spvalue(g, recv)) ||
+             (ty_is_hash(rt) && !cr_node_is_spvalue(g, recv) &&
+              !cr_local_default_hash(g, recv) &&
+              !cr_local_hash_new_block(g, recv));
+    if (!ok) return -1;
+  }
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  CrCall c = { id, n, recv, argc, argv, -1 };
+  int known = 0, val = 0;
+  if (!cr_clone_freeze_kw(g, &c, &known, &val)) return -1;
+  return known ? val : -1;
+}
+
+/* Ruby's `clone` on a value the backend spells as a CRYSTAL builtin -- an
+   immediate, a definite String, an Array or a Hash: Crystal's own `clone` is
+   Ruby's shallow copy for every one of them (probed: a Hash keeps its default
+   block, an Array/String copies), so the only fact left is Ruby's frozen bit.
+     - `freeze: false` answers an UNFROZEN copy. An immediate cannot be
+       unfrozen, so Ruby raises `ArgumentError: can't unfreeze <Class>`; the
+       boolean's class name needs a LITERAL receiver, since the model types it
+       `Bool` either way.
+     - `freeze: true` answers a FROZEN copy. That is claimed only where the bit
+       cannot be observed: a String is never mutated in place by this backend
+       (every String mutator is refused or goes through SpStr), and a container
+       only when the program mutates NO container at all (`container_mutates`),
+       because a frozen copy could otherwise be mutated silently where Ruby
+       raises FrozenError.
+     - no flag copies the receiver's own bit, so it is claimed only when the
+       program has no `freeze` call at all (nothing in it can be frozen).
+   The `frozen?` READ of a clone result is answered statically at the read
+   (cr_clone_node_flag), which is why the frozen copy needs no registry entry.
+   A mutable String handle (SpStr), a boxed value, a default-proc Hash (its
+   `dup` would share the inner Hash) and a nilable receiver keep their refusal. */
+static int cr_emit_builtin_clone(CrGen *g, const CrCall *c, Buf *b) {
+  if (!c->name || !sp_streq(c->name, "clone")) return 0;
+  if (c->recv < 0 || c->block >= 0) return 0;
+  if (cr_any_method_named(g, c->name)) return 0;
+  if (cr_program_has_object_singleton(g)) return 0;
+  int known = 0, val = 0;
+  if (!cr_clone_freeze_kw(g, c, &known, &val)) return 0;
+  TyKind rt = comp_ntype(g->c, c->recv);
+  if (rt == TY_INT || rt == TY_BIGINT || rt == TY_FLOAT ||
+      rt == TY_SYMBOL || rt == TY_BOOL) {
+    if (known && !val) {
+      const char *cls = rt == TY_INT ? "Integer" : rt == TY_BIGINT ? "Integer"
+                      : rt == TY_FLOAT ? "Float" : rt == TY_SYMBOL ? "Symbol"
+                      : NULL;
+      if (!cls) {                     /* Bool: only a literal names its class */
+        NodeKind rk = nt_kind(g->nt, c->recv);
+        if (rk == NK_TrueNode) cls = "TrueClass";
+        else if (rk == NK_FalseNode) cls = "FalseClass";
+        else return 0;
+      }
+      buf_printf(b, "raise ArgumentError.new(\"can't unfreeze %s\")", cls);
+      return 1;
+    }
+    /* `freeze: true` and a flagless clone both answer the receiver itself. */
+    cr_emit_recv(g, c->recv, b);
+    return 1;
+  }
+  int str = rt == TY_STRING && !cr_value_is_spstr(g, c->recv) &&
+            !cr_read_is_spstr(g, c->recv);
+  int arr = (ty_is_array(rt) || ty_is_obj_array(rt)) &&
+            !cr_node_is_spvalue(g, c->recv);
+  int hsh = ty_is_hash(rt) && !cr_node_is_spvalue(g, c->recv) &&
+            !cr_local_default_hash(g, c->recv) &&
+            !cr_local_hash_new_block(g, c->recv);
+  if (!str && !arr && !hsh) return 0;
+  if (cr_recv_nil_assert(g, c->recv) || cr_maybe_missing(g, c->recv)) return 0;
+  if (!known) {
+    if (g->has_freeze_call) return 0;  /* the receiver's own bit could be set */
+  } else if (val) {
+    if (!str && g->container_mutates) return 0;
+  }
+  buf_puts(b, "(");
+  cr_emit_recv(g, c->recv, b);
+  buf_puts(b, ").dup");
   return 1;
 }
 
@@ -36697,6 +36835,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
   if (cr_emit_object_copy(g, c, b)) return 1;
+  if (cr_emit_builtin_clone(g, c, b)) return 1;
   /* A mutable SpStr is the backend's Ruby String handle; its curated read
      surface lacks the prefix/suffix predicates. Mark the gated reopen, then
      let the ordinary call emit the Crystal spelling (`starts_with?`). The
@@ -50040,6 +50179,16 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     if (!user_meth && argc == 0 && block < 0 && sp_streq(name, "frozen?") &&
         recv >= 0 && !cr_node_is_spvalue(g, recv)) {
       TyKind frt = cr_recv_ty(g, recv);
+      /* A clone result's bit IS its literal `freeze:` flag: the emitter spells
+         the copy itself, so nothing else can have touched it. Exact for an
+         immediate, a String and a container alike. */
+      {
+        int cfl = cr_clone_node_flag(g, recv);
+        if (cfl >= 0) {
+          buf_puts(b, cfl ? "true" : "false");
+          return;
+        }
+      }
       int imm = (frt == TY_NIL || frt == TY_INT || frt == TY_BIGINT ||
                  frt == TY_FLOAT || frt == TY_SYMBOL || frt == TY_BOOL ||
                  frt == TY_RATIONAL || frt == TY_COMPLEX);
@@ -57751,6 +57900,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_freeze_facts(&g);
   cr_scan_object_clone(&g);
   cr_scan_container_freeze(&g);
+  cr_scan_container_mutation(&g);
   cr_scan_frozen_error_receiver(&g);
   cr_scan_spstr_params(&g);
   /* The boxed/mutable-handle element carrier's flags, and the frozen model they
