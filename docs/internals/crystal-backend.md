@@ -33678,3 +33678,44 @@ other move; zero regressions, zero new DIFF, no inventory rows owed. The
 ledger gains `integer_pow_negative_literal`. Counts at HEAD: **2,425 PASS /
 DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,594** (the next adoption
 confirms).
+
+## Phase n177 — a `Struct.new`/`Data.define` factory at a QUALIFIED constant
+
+A `Name = Struct.new(...)` / `Data.define(...)` written inside a `module` or
+`class` body is already registered by the analyzer as a class of its own at that
+lexical depth (`stamp_const_write_encl` -> `ClassInfo.enclosing_class`), so
+`comp_class_index` + `cr_emitted_class_name` already spelt every use site
+`R::Cam`. Only the Crystal emitter lacked the arm: a class-body
+`NK_ConstantWriteNode` took the "pure declaration" path and emitted the write
+verbatim, which names Crystal's own `Struct.new` factory and hit the hard
+refusal "only a top-level S = Struct.new(..) is translated".
+
+`cr_struct_def_nested_ci` (over `cr_struct_def_ci` + `enclosing_class`) gates one
+new arm in `cr_emit_class`'s body walk, which emits the generated type at the
+write's own position with its leaf name — exactly how a nested `class X` node is
+emitted. The splatted member list (`Token = Struct.new(*TOKEN_KEYS)`, a constant
+written once to a symbol array) needs nothing extra: `resolve_symbol_list`
+already follows it, and the `do ... end` body rides `class_def_body`.
+
+Manifest delta is exactly **7 programs** (2,572 emitted / 6,587 refused of
+9,159), two more than the six sole-obstacle programs because two further
+programs carried a nested Struct constant among several obstacles. All seven
+were re-run:
+
+* **5 REFUSED→PASS** byte-identically to CRuby 4.0.9:
+  `test_block_param_widen_multi_struct`, `test_compact_class_alias_head_scope`,
+  `test_nested_struct_name_collision`, `test_struct_new_splat_constant` and
+  `test_tail_iter_call_receiver`.
+* 2 REFUSED→BUILDFAIL exposures, each measured in
+  `experiments/2026-12-01-nested-struct-constant.md`:
+  `test_const_get_literal_resolves` (a Struct constructor reachable only through
+  a LOCAL class value, which needs the short-constructor site found through a
+  local *and* a nilable member read in an arithmetic operand) and
+  `test_nested_class_named_like_untabled_builtin` (three leaf classes named
+  `Monitor` plus the stdlib `Monitor#synchronize`, which the backend has no
+  model for).
+
+The local factory (`st = Struct.new(:x, :y)`) stays a named refusal: a Crystal
+local cannot hold a type — the parked class-value model. Zero regressions, zero
+new DIFF, no inventory rows owed. Counts at HEAD: **2,430 PASS / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 106 / REFUSED 6,587** (the next adoption confirms).

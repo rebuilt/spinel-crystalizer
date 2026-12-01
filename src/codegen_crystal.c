@@ -1897,6 +1897,9 @@ static int cr_is_seedless_sym_fold(CrGen *g, int id);
 static int cr_map_type(CrGen *g, TyKind t, Buf *b);
 static void cr_class_type_name(const char *qname, int nested, char *out, size_t cap);
 static const char *cr_emitted_class_name(Compiler *c, int ci, char *buf, size_t n);
+/* A `Name = Struct.new(...)` / `Data.define(...)` definition (defined below,
+   just above the top-level Pass 1 walk). */
+static int cr_struct_def_ci(Compiler *c, int node);
 /* True when some visible call site of a scope omits positional param `pi`
    (defined below, near the class-body scans). */
 static int cr_param_omitted_anywhere(CrGen *g, Scope *s, int pi);
@@ -57288,6 +57291,16 @@ static int cr_core_reopen_distributable(CrGen *g, ClassInfo *ci) {
   return ok;
 }
 
+/* The class a `Name = Struct.new(...)` / `Data.define(...)` written DIRECTLY in
+   `self_ci`'s body defines, or -1. The analyzer registers such a write at any
+   lexical depth (`stamp_const_write_encl` -> `ClassInfo.enclosing_class`), so
+   the emitter only has to place the generated type where the write sits. */
+static int cr_struct_def_nested_ci(CrGen *g, int node, int self_ci) {
+  int sci = cr_struct_def_ci(g->c, node);
+  if (sci < 0 || sci >= g->c->nclasses || self_ci < 0) return -1;
+  return g->c->classes[sci].enclosing_class == self_ci ? sci : -1;
+}
+
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node) {
   int saved_type_body = g->in_type_body;
@@ -58439,6 +58452,15 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           if (wrap) buf_puts(b, "end\n");
         }
         else cr_mark_unsupported(g, arr[i], "a nested class/module");
+      } else if (kk == NK_ConstantWriteNode &&
+                 cr_struct_def_nested_ci(g, arr[i], self_ci) >= 0) {
+        /* `Name = Struct.new(...)` / `Data.define(...)` inside THIS body: the
+           analyzer registered it as a class of its own, so emit the generated
+           Crystal type here with its leaf name, exactly as a nested
+           `class Name` node is emitted. Emitting the write verbatim would name
+           Crystal's own `Struct.new` factory, which has no form. */
+        cr_emit_class(g, &g->c->classes[cr_struct_def_nested_ci(g, arr[i], self_ci)],
+                      b, 0, depth + 1, arr[i]);
       } else if (kk == NK_ConstantWriteNode &&
                  !cr_node_has_kind(g->nt, nt_ref(g->nt, arr[i], "value"),
                                    NK_LocalVariableReadNode, 0)) {
