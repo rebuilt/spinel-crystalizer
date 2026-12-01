@@ -1098,6 +1098,10 @@ typedef struct {
   int uses_aref_any;    /* an index read on a poly/union receiver went through
                            sp_aref_any (Hash arm answers Ruby's nil-or-value
                            read, else NoMethodError). */
+  int uses_fetch_any;   /* fetch(key) with a BLOCK on a poly/union receiver went
+                           through sp_fetch_any (Hash arm answers the value or
+                           yields the KEY, Array arm the element or yields the
+                           INDEX, else NoMethodError). */
   int uses_poly_at;     /* an INTEGER index read on a poly/union receiver that
                            includes a program class's own `[]` went through
                            sp_poly_at (String arm answers Ruby's one-character
@@ -45951,6 +45955,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       return 1;
     }
   }
+  /* Ruby's fetch(key) { |k| } on a receiver Crystal spells as a UNION: the
+     emitted union has no single `fetch` at all (a Hash's block form takes the
+     hash's own key kind, an Array's an Integer index), while Ruby answers the
+     stored value / the element, calling the block with the KEY / the INDEX on a
+     miss. The gated helper dispatches on the run-time kind. Restricted to a
+     POLY/UNKNOWN receiver that is a local whose single write is a CALL (the
+     shape the emitted union comes from) and to a program that defines no
+     `fetch` of its own. */
+  if (recv >= 0 && block >= 0 && argc == 1 && sp_streq(name, "fetch") &&
+      (srt == TY_POLY || srt == TY_UNKNOWN) &&
+      nt_kind(g->nt, recv) == NK_LocalVariableReadNode &&
+      cr_local_write_call(g, recv) >= 0 &&
+      !cr_program_defines_method(g, "fetch") &&
+      !cr_any_method_named(g, "fetch")) {
+    g->uses_fetch_any = 1;
+    g->uses_named_error = 1;
+    g->uses_eql = 1;   /* Ruby's Hash key equality (eql? with class-strict
+                          numbers) is what the Hash arm scans with. */
+    buf_puts(b, "sp_fetch_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    cr_emit_block(b, g, block, 0, recv, name);
+    return 1;
+  }
   /* Ruby's Hash#fetch(key, default) answers the default for a key that misses
      -- including the nil/foreign key a typed Crystal Hash rejects at compile
      time (its native fetch takes the receiver's own key kind). */
@@ -62670,6 +62700,56 @@ char *codegen_program_crystal(const NodeTable *nt) {
     buf_puts(&b,
       "def sp_aref_any(x, k)\n"
       "  raise SpNamedError.new(\"NoMethodError\", \"undefined method '[]' for #{sp_nmethod_recv_name(x)}\")\n"
+      "end\n\n");
+  }
+
+  /* Ruby's fetch(key) { |k| } on a poly/union receiver. Crystal's emitted union
+     has no single `fetch`: a Hash's block form only takes the hash's own key
+     kind, an Array's an Integer index. Ruby answers the stored value or the
+     element, and calls the block with the KEY (Hash) or the INDEX (Array) on a
+     miss. A run-time dispatch, because the union's member list is not carried.
+     The Hash arm scans with sp_eql (Ruby's eql?, class-strict numbers) so a key
+     of another kind is the MISS Ruby sees; the Array arm converts the index
+     with Ruby's to_int (a Float truncates, probed) and raises Ruby's two
+     TypeError texts. */
+  if (g.uses_fetch_any) {
+    cr_prelude_recv_name_def(&g, &b); /* the missing-method arm names its receiver */
+    cr_prelude_conv_name_def(&g, &b);
+    buf_puts(&b,
+      "def sp_fetch_int(k)\n"
+      "  return k.to_i64 if k.is_a?(Int)\n"
+      "  return k.to_f64.to_i64 if k.is_a?(Float)\n"
+      "  if k.responds_to?(:to_int)\n"
+      "    v = k.to_int\n"
+      "    unless v.is_a?(Int)\n"
+      "      raise SpNamedError.new(\"TypeError\", \"can't convert #{sp_conv_name(k)} to Integer (#{sp_conv_name(k)}#to_int gives #{sp_conv_name(v)})\")\n"
+      "    end\n"
+      "    return v.to_i64\n"
+      "  end\n"
+      "  if k.nil?\n"
+      "    raise SpNamedError.new(\"TypeError\", \"no implicit conversion from nil to integer\")\n"
+      "  end\n"
+      "  raise SpNamedError.new(\"TypeError\", \"no implicit conversion of #{sp_conv_name(k)} into Integer\")\n"
+      "end\n"
+      "def sp_fetch_any(x, k : K, &block : K -> U) forall K, U\n"
+      "  if x.is_a?(Hash)\n"
+      "    x.each do |hk, hv|\n"
+      "      return hv if sp_eql(hk, k)\n"
+      "    end\n"
+      "    block.call(k)\n"
+      "  elsif x.is_a?(Array)\n"
+      "    i = sp_fetch_int(k)\n"
+      "    if i < 0\n"
+      "      i += x.size\n"
+      "    end\n"
+      "    if i < 0 || i >= x.size\n"
+      "      block.call(k)\n"
+      "    else\n"
+      "      x[i]\n"
+      "    end\n"
+      "  else\n"
+      "    raise SpNamedError.new(\"NoMethodError\", \"undefined method 'fetch' for #{sp_nmethod_recv_name(x)}\")\n"
+      "  end\n"
       "end\n\n");
   }
 

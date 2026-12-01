@@ -2118,6 +2118,24 @@ g = [[7], [8]]
 g[0] << "t"
 p g' 'sp_shovel_boxed'
 
+# Ruby's fetch(key) { |k| } on a receiver that may be a Hash or an Array: the
+# emitted union has no single `fetch`, so a run-time dispatch answers the stored
+# value / the element and calls the block with the KEY / the INDEX on a miss.
+# The Hash arm compares keys with Ruby's eql? (class-strict numbers), so a key
+# of another kind (a Float, nil, true, an Array) is the miss Ruby sees.
+expect_agree "fetch_block_on_union_receiver" 'def pick(n) = n > 0 ? {"a" => 1, :s => 2, 3 => 4} : [10, 20]
+x = pick(1)
+p(x.fetch(9) { |k| k * 2 })
+p(x.fetch(2.5) { |k| k + 1 })
+p(x.fetch(3) { |k| k * 2 })
+p(x.fetch(nil) { |k| k.inspect })
+p(x.fetch(true) { |k| k ? "yes" : "no" })
+p(x.fetch([1, 2]) { |k| k.size })
+a = pick(0)
+p(a.fetch(5) { |i| i * 3 })
+p(a.fetch(1) { |i| i * 3 })
+p(a.fetch(2.5) { |i| i * 3 })' 'sp_fetch_any'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

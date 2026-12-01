@@ -33094,3 +33094,40 @@ transition, and the difference ledger gains
 `nested_literal_element_push_widens_both`. Counts at HEAD: **2,383 PASS / DIFF
 34 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,642**. Note
 `2026-12-01-nested-literal-element-push.md`.
+
+## Phase n162: `fetch` with a block on a poly/union receiver
+
+`test/poly_fetch_block_param_after_read` emits `x.fetch(k) { |k| ... }` on a
+local whose single write is a method returning a Hash or an Array, so the
+receiver's Crystal type is a UNION and has no single `fetch`: a Hash's block
+form takes only the hash's own key kind and an Array's only an Integer index,
+while Ruby answers the stored value or the element and, on a miss, calls the
+block with the KEY (Hash) or the INDEX (Array) — any key kind at all (`2.5`,
+`nil`, `true`, `[1, 2]`, `1..3` are all misses).
+
+Two probes shaped the form. Giving the helper one overload per member (a
+`Hash(K, V)` and an `Array(T)` arm, each `&block : K -> U forall K`) makes
+Crystal split the union correctly but trips a compiler bug
+(`BUG: missing var __temp…`) whenever the block body is an ARRAY LITERAL; a
+single method with a run-time `if x.is_a?(Hash) … elsif x.is_a?(Array)` instead
+built and answered CRuby exactly. A zero-parameter block (`{ :none }`) is
+accepted against the restriction.
+
+The new gated `sp_fetch_any(x, k : K, &block : K -> U)` therefore dispatches on
+the run-time kind: the Hash arm scans with `sp_eql` (Ruby's `eql?`, class-strict
+for numbers) and yields the KEY on a miss, so a key of another kind is the miss
+Ruby sees rather than a compile error; the Array arm converts the index through
+`sp_fetch_int` (Ruby's `to_int`: an Integer as is, a Float truncated — probed,
+`[10, 20].fetch(2.5) { |i| i * 3 }` answers 7.5 — the `responds_to?(:to_int)`
+protocol, and Ruby's two TypeError texts, the nil one worded "from nil to
+integer"); the catch-all raises Ruby's `undefined method 'fetch'` NoMethodError.
+The emitter arm is gated on a POLY/UNKNOWN receiver that is a local whose single
+write is a CALL, and on a program that defines no `fetch` of its own.
+
+Manifest delta is exactly ONE program, `test_poly_fetch_block_param_after_read`,
+which goes from a build error to **PASS** byte-identically to CRuby 4.0.9 (all
+seventeen printed lines, Hash and Array receivers alike). All 39 `*fetch*`
+programs re-ran with that single transition (17 PASS / 22 REFUSED, no
+regression), and the difference ledger gains `fetch_block_on_union_receiver`.
+Counts at HEAD: **2,384 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED
+6,642**. Note `2026-12-01-poly-fetch-block.md`.
