@@ -2197,6 +2197,35 @@ end
 p C.hi, C.twice, D.deep, E.tag, E::X
 ' 'extend Greet|extend Outer::Deep'
 
+# A module_function method is both a module method and a private instance
+# method, so a class that EXTENDS and INCLUDES the module gets it twice: as the
+# class method `extend` transplanted and as the instance method `include` made.
+# A class method that hands an already-nilable parameter to it must reach the
+# module's def with `T?`, because Ruby's own body nil-TESTS the value (the
+# guard raises) -- an assertion at the call would raise where Ruby answers.
+expect_agree "module_function_nilable_param_through_mixin" 'module Coordinates
+  module_function
+  def coordinate(value)
+    raise ArgumentError, "bad" if value.nil?
+    value
+  end
+end
+class Foo
+  extend Coordinates
+  include Coordinates
+  def self.parse(arg) = coordinate(arg)
+  def inst(arg) = coordinate(arg)
+end
+p Foo.parse(3)
+p Foo.new.inst(4)
+p Coordinates.coordinate(5)
+begin
+  Foo.parse(nil)
+rescue ArgumentError => e
+  puts e.message
+end
+' 'coordinate(value : Int64?)'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

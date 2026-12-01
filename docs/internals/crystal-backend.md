@@ -33255,3 +33255,47 @@ regression. The difference ledger gains `class_body_extend_constant_decl`
 (`agree=160 refuse=17 diverge=0`). Counts at HEAD: **2,405 PASS / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 100 / REFUSED 6,618**. Note
 `2026-12-01-extend-constant-decl.md`.
+
+### n166 — a nilable argument reaching a `module_function`'s parameter
+
+`module_function` makes a method BOTH a module method and a private instance
+method, so `class Foo; extend Coordinates; include Coordinates; end` gets it
+twice, and the Crystal emitter spells the module's def once (`def self.x` plus
+the instance copy n165's module_function arm already emitted). A class method
+that is itself widened (`def self.parse(arg)` becomes `Int64?` because a call
+site passes `nil`) then hands that nil to `coordinate(arg)`, and Crystal
+resolved it — through the `extend` — to the module's instance def, whose
+parameter the analyzer typed `Int64` from the module's own `Coordinates.coordinate(5)`
+site. The build stopped with `expected argument #1 to 'Foo.coordinate' to be
+Int64, not Nil`, while CRuby runs the module's own `raise ArgumentError, "bad"
+if value.nil?` guard.
+
+An assertion at the call is the WRONG translation here: it would raise a nil
+crash where Ruby answers `ArgumentError, "bad"` from inside the callee. The
+right one is the existing widening rule (a callee parameter whose own body
+nil-TESTS it takes `T?`), which the pre-pass never applied for two reasons:
+
+* the argument's nil-ness was only detected for a literal nil / a fold / a
+  call that may answer nil — never for a READ of a local the emitter itself
+  declares `T?` (the new `cr_arg_read_may_nil`: `nullable_int`, `obj_may_nil`,
+  or a `cr_param_is_nilable` parameter, looking through parentheses and a
+  statements tail);
+* `cr_callee_scope(..., bare=1)` matches only a top-level or
+  `cur_class` def, so the bare call inside a class body resolved to nothing.
+  The analyzer records a per-class COPY per mixin (`is_include_copy` /
+  `is_extend_copy` / `is_prepend_copy`) that shares the module def's node while
+  the emitter emits the module's own scope, so the new
+  `cr_callee_scope_mixin_copy` finds the copy in the enclosing class's chain and
+  returns `cr_scope_for_def` of its def — the module's scope, which is the one
+  whose parameter type is written. A class body resolves through `extend` (every
+  extend copy is a class method), an instance body through `include`/`prepend`
+  (an extend copy is not in the instance chain).
+
+`test_module_function_extend_include` **BUILDFAIL→PASS**, byte-identical to
+CRuby 4.0.9 (`bad` printed from the module's own guard). Manifest delta is
+exactly that one program (2,540 emitted / 6,619 refused), 0 PASS regressions and
+no new DIFF; the 117-program `module_function`/`extend` family subset re-ran with
+that single transition. The difference ledger gains
+`module_function_nilable_param_through_mixin` (`agree=161 refuse=17
+diverge=0`). Counts at HEAD: **2,406 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 99
+/ REFUSED 6,618**. Note `2026-12-01-module-function-nilable-arg.md`.

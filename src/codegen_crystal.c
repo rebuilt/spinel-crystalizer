@@ -6683,6 +6683,64 @@ static int cr_param_forwarded_nil_ok(CrGen *g, Scope *callee, const char *pn) {
   return 0;
 }
 
+/* A read of a local the emitter itself declares `T?` -- a parameter a call site
+   hands nil (`Foo.parse(nil)` makes `arg : Int64?`), a local a nil-branch
+   conditional binds. Handing one to another method is exactly the
+   cr_scan_nilable_params widening: the callee must take the nil when its own
+   body nil-TESTS the parameter (Ruby's guard), because the alternative -- an
+   assertion at the call -- would raise where Ruby answers. */
+static int cr_arg_read_may_nil(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 3) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_arg_read_may_nil(g, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_StatementsNode) {
+    int last = cr_tail_stmt(g, id);
+    return last >= 0 && cr_arg_read_may_nil(g, last, depth + 1);
+  }
+  if (k != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!n || !sc) return 0;
+  LocalVar *lv = scope_local(sc, n);
+  if (lv && (lv->nullable_int || lv->obj_may_nil)) return 1;
+  return cr_param_is_nilable(g, sc, n);
+}
+
+/* A bare call of a method the enclosing class gets from `include`/`extend` of a
+   PROGRAM module: the analyzer records a per-class COPY (is_include_copy /
+   is_extend_copy / is_prepend_copy) that shares the module def's node, and the
+   Crystal emitter spells the module's own def once (`def x` / `def self.x`),
+   so the widening has to land on the scope cr_scope_for_def answers -- the
+   module's. A class method resolves through `extend` (and a module_function
+   copy is the class method the extension introduced), an instance method
+   through `include`/`prepend`. */
+static Scope *cr_callee_scope_mixin_copy(CrGen *g, const char *name, int call) {
+  if (!name || call < 0) return NULL;
+  Scope *cs = comp_scope_of(g->c, call);
+  int cid = cs ? cs->class_id : -1;
+  if (cid < 0 || cid >= g->c->nclasses) return NULL;
+  int want_cm = cs->is_cmethod;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *c2 = &g->c->scopes[s];
+    if (!c2->name || !sp_streq(c2->name, name) || c2->def_node < 0) continue;
+    if (!(c2->is_include_copy || c2->is_extend_copy || c2->is_prepend_copy))
+      continue;
+    if (c2->class_id < 0) continue;
+    int under = 0;
+    for (int k = cid; k >= 0 && k < g->c->nclasses; k = g->c->classes[k].parent)
+      if (k == c2->class_id) { under = 1; break; }
+    if (!under) continue;
+    /* A class body resolves through `extend` (every extend copy is a class
+       method), an instance body through `include`/`prepend` (an extend copy is
+       NOT in the instance chain). */
+    if (want_cm != c2->is_cmethod) continue;
+    Scope *orig = cr_scope_for_def(g->c, c2->def_node);
+    if (orig && orig->pnames) return orig;
+  }
+  return NULL;
+}
+
 static void cr_scan_nilable_params(CrGen *g) {
   for (int id = 0; id < g->nt->count; id++) {
     if (nt_kind(g->nt, id) != NK_CallNode) continue;
@@ -6696,12 +6754,16 @@ static void cr_scan_nilable_params(CrGen *g) {
           cr_is_seedless_sym_fold(g, argv[a]) ||
           cr_slice_nil_arg(g, argv[a]) ||
           cr_arg_read_folds_nil(g, argv[a], 0) ||
+          cr_arg_read_may_nil(g, argv[a], 0) ||
           cr_call_may_nil(g, argv[a])) any_nil = 1;
     if (!any_nil) continue;
     int recv = nt_ref(g->nt, id, "receiver");
     TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
     Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
     if (!callee) callee = cr_constructor_scope(g, nm, recv);
+    /* A bare call of a method the enclosing class gets from a mixin of a
+       PROGRAM module (a copy scope, whose def the module emits). */
+    if (!callee && recv < 0) callee = cr_callee_scope_mixin_copy(g, nm, id);
     /* A class/module-method call (`M.maybe(nil)`) does not resolve through the
        receiver's inferred type (a constant has no object class), so match the
        scope by the class the constant names. */
@@ -6738,7 +6800,10 @@ static void cr_scan_nilable_params(CrGen *g) {
                   cr_slice_nil_arg(g, argv[a]);
       int maynil = !lit_nil && !fold_nil && !fold && !slice &&
                    cr_call_may_nil(g, argv[a]);
-      if (!lit_nil && !fold_nil && !fold && !maynil && !slice) continue;
+      int nilread = !lit_nil && !fold_nil && !fold && !slice && !maynil &&
+                    cr_arg_read_may_nil(g, argv[a], 0);
+      if (!lit_nil && !fold_nil && !fold && !maynil && !slice && !nilread)
+        continue;
       const char *cpn = callee->pnames[a];
       if (!cpn) continue;
       /* A call that MAY answer nil (`maybe_string(true)`) is the same widening
