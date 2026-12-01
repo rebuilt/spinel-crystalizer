@@ -733,6 +733,8 @@ typedef struct {
                            sp_arr_gap_store helper is appended only then. */
   int uses_re_escape;   /* Regexp.escape/quote on a String was emitted; the
                            sp_re_escape helper is appended only then. */
+  int uses_try_convert; /* Klass.try_convert(x) was emitted; the sp_try_conv_*
+                           overload set is appended only then. */
   int uses_regexp_opts; /* Regexp.new/compile with an options argument was
                            emitted; sp_regexp_new is appended only then. */
   int uses_regexp_new_any; /* Regexp.new/compile with a COMPUTED pattern was
@@ -1729,6 +1731,8 @@ static int cr_call_is_fresh_str_build(CrGen *g, int id);
 static int cr_local_write_is_fresh_str_build(CrGen *g, int id, int val);
 static int cr_iter_returns_self(const char *n);
 static int cr_call_may_nil(CrGen *g, int call);
+static int cr_call_is_try_convert(CrGen *g, int call);
+static int cr_arg_is_scalar_box(CrGen *g, int id);
 static int cr_recv_is_spstr_slice(CrGen *g, int recv);
 static int cr_str_value_is_fresh(CrGen *g, int id, int depth);
 static int cr_recv_is_frozen_str_value(CrGen *g, int id, int depth);
@@ -16274,9 +16278,44 @@ static int cr_recv_nil_assert(CrGen *g, int recv) {
   /* A `match` call (or a user method whose tail is one) answers
      `MatchData | Nil`. */
   if (!assert_nil) assert_nil = cr_call_maybe_matchdata(g, recv);
+  /* A `Klass.try_convert(x)` answers nil for a value that is not one of the
+     class. */
+  if (!assert_nil) assert_nil = cr_call_is_try_convert(g, recv);
   return assert_nil;
 }
 
+/* A `Klass.try_convert(x)` call over one of the six classes the emitter
+   translates (see the arm in cr_emit_call_special): the answer is nil when the
+   value is not one of the class, so a receiver use is Ruby's NoMethodError on
+   that nil. */
+static int cr_call_is_try_convert(CrGen *g, int call) {
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm || !sp_streq(nm, "try_convert")) return 0;
+  int r = nt_ref(g->nt, call, "receiver");
+  if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) return 0;
+  const char *cn = nt_str(g->nt, r, "name");
+  if (!cn || comp_class_index(g->c, cn) >= 0) return 0;
+  return sp_streq(cn, "Array") || sp_streq(cn, "Hash") || sp_streq(cn, "String") ||
+         sp_streq(cn, "Integer") || sp_streq(cn, "IO") || sp_streq(cn, "Regexp");
+}
+
+/* A value the emitter spells as a bare `SpValue` (a boxed SCALAR): a local
+   bound from a boxed element read, or a poly instance variable the class
+   assigns. A pinned container (`Array(SpValue)`, `Hash(SpValue, SpValue)`) is
+   NOT this: the boxed container is still a real Array/Hash at run time, so
+   `try_convert` dispatches on it correctly. */
+static int cr_arg_is_scalar_box(CrGen *g, int id) {
+  if (id < 0 || !cr_recv_boxed(g, id)) return 0;
+  /* A pinned CONTAINER (a local, ivar or constant whose slot is
+     `Array(SpValue)`/`Hash(SpValue, SpValue)`) is a real Array/Hash at run
+     time; the helper's overloads dispatch on it correctly. */
+  NodeKind k = nt_kind(g->nt, id);
+  if ((k == NK_LocalVariableReadNode || k == NK_InstanceVariableReadNode ||
+       k == NK_ConstantReadNode) && cr_recv_pin_kind(g, id))
+    return 0;
+  return 1;
+}
 /* Ruby's NilClass answers `dup` and `clone` (each is the receiver), so a nil
    receiver is not the failure there: `z = y.dup` answers nil and the NEXT call
    raises. A class that defines the name keeps its own method, whose receiver is
@@ -44384,6 +44423,49 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
 
+  /* Ruby's `Klass.try_convert(x)`: the value itself when it already is one of
+     that class, nil otherwise. `Array`/`Hash`/`String`/`Integer`/`IO` consult
+     one conversion method (`to_ary`/`to_hash`/`to_str`/`to_int`/`to_io`, probed
+     on CRuby 4.0.9: an Integer is answered as-is, a Float TRUNCATES through
+     `to_int`, and a class defining `to_re` still answers nil for Regexp, which
+     consults nothing). Crystal has no such class methods, so each name gets a
+     gated helper: one restricted overload per accepting kind plus a nil
+     catch-all, which Crystal dispatches through a union argument at run time.
+     A program class that defines the conversion name keeps the refusal (the
+     catch-all would answer Ruby's `to_ary` call with nil), and so does a
+     `String.try_convert` argument that may be a mutable SpStr (Ruby answers the
+     string itself; the catch-all would answer nil). */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "try_convert") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    const char *cn = nt_str(g->nt, recv, "name");
+    const char *helper = NULL, *conv = NULL;
+    if (cn && comp_class_index(g->c, cn) < 0) {
+      if (sp_streq(cn, "Array")) { helper = "sp_try_conv_array"; conv = "to_ary"; }
+      else if (sp_streq(cn, "Hash")) { helper = "sp_try_conv_hash"; conv = "to_hash"; }
+      else if (sp_streq(cn, "String")) { helper = "sp_try_conv_string"; conv = "to_str"; }
+      else if (sp_streq(cn, "Integer")) { helper = "sp_try_conv_integer"; conv = "to_int"; }
+      else if (sp_streq(cn, "IO")) { helper = "sp_try_conv_io"; conv = "to_io"; }
+      else if (sp_streq(cn, "Regexp")) helper = "sp_try_conv_regexp";
+    }
+    if (helper && (!conv || !cr_program_defines_method(g, conv)) &&
+        !(cn && sp_streq(cn, "String") && cr_value_may_spstr(g, argv[0])) &&
+        !cr_arg_is_scalar_box(g, argv[0])) {
+      g->uses_try_convert = 1;
+      buf_printf(b, "%s(", helper);
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (helper) {
+      cr_mark_unsupported(g, id, "a `Klass.try_convert(x)` whose answer the "
+                                 "helper cannot reproduce (the program defines "
+                                 "the conversion method, x may be a mutable "
+                                 "String for String.try_convert, or x is a "
+                                 "boxed value)");
+      return 1;
+    }
+  }
+
   /* Ruby's `Regexp.escape` / `Regexp.quote` answer a fresh String with every
      regexp metacharacter (and every control byte) escaped. Crystal has no
      counterpart and the class is spelled Regex, so the call goes through the
@@ -66562,6 +66644,52 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_then) buf_puts(&b,
     "def sp_then(x : T, &block : T -> U) : U forall T, U\n"
     "  yield x\n"
+    "end\n\n");
+
+  /* Klass.try_convert: the value when it already is one of the class, nil
+     otherwise. Crystal dispatches a union argument across these overloads at
+     run time, one arm per member, and the result type is the union of the
+     matching answers. `Integer.try_convert` takes Ruby's `to_int` answer: an
+     Integer as-is, a Float TRUNCATED toward zero (probed on CRuby 4.0.9). */
+  if (g.uses_try_convert) buf_puts(&b,
+    "def sp_try_conv_array(v : Array(T)) : Array(T) forall T\n"
+    "  v\n"
+    "end\n"
+    "def sp_try_conv_array(v) : Nil\n"
+    "  nil\n"
+    "end\n"
+    "def sp_try_conv_hash(v : Hash(K, V)) : Hash(K, V) forall K, V\n"
+    "  v\n"
+    "end\n"
+    "def sp_try_conv_hash(v) : Nil\n"
+    "  nil\n"
+    "end\n"
+    "def sp_try_conv_string(v : String) : String\n"
+    "  v\n"
+    "end\n"
+    "def sp_try_conv_string(v) : Nil\n"
+    "  nil\n"
+    "end\n"
+    "def sp_try_conv_integer(v : Int) : Int64\n"
+    "  v.to_i64\n"
+    "end\n"
+    "def sp_try_conv_integer(v : Float) : Int64\n"
+    "  v.to_i64\n"
+    "end\n"
+    "def sp_try_conv_integer(v) : Nil\n"
+    "  nil\n"
+    "end\n"
+    "def sp_try_conv_regexp(v : Regex) : Regex\n"
+    "  v\n"
+    "end\n"
+    "def sp_try_conv_regexp(v) : Nil\n"
+    "  nil\n"
+    "end\n"
+    "def sp_try_conv_io(v : IO) : IO\n"
+    "  v\n"
+    "end\n"
+    "def sp_try_conv_io(v) : Nil\n"
+    "  nil\n"
     "end\n\n");
 
   /* Regexp.escape / Regexp.quote: every regexp metacharacter and every control

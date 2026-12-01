@@ -2155,6 +2155,23 @@ p(Regexp === 1)
 p(/x/ =~ "x")
 ' 'is_a?(Regex)|when Regex'
 
+expect_agree "try_convert_family" 'a = [1, 2]
+p Array.try_convert(a).equal?(a)
+p Array.try_convert("x")
+h = { k: 1 }
+p Hash.try_convert(h).equal?(h)
+p String.try_convert("s"), String.try_convert(:s)
+p Integer.try_convert(2.9), Integer.try_convert(-2.9), Integer.try_convert("7")
+p Regexp.try_convert(/r/), Regexp.try_convert("r")
+p IO.try_convert($stdout).equal?($stdout), IO.try_convert(1)
+vals = [[1], { b: 2 }, "str", 7, 2.5, /re/, nil, :sym]
+vals.each do |v|
+  p [Array.try_convert(v), Hash.try_convert(v), String.try_convert(v),
+     Integer.try_convert(v), Regexp.try_convert(v)]
+end
+p Array.try_convert([1]).size
+' 'sp_try_conv_array|sp_try_conv_integer'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

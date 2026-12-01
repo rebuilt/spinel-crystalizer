@@ -33177,3 +33177,38 @@ which Crystal has no class methods for at all (the emitted
 `Array.try_convert(x)` is a build error), so that program is a helper-family
 rung, not a spelling. Counts at HEAD: **2,391 PASS / DIFF 34 / EXITDIFF 2 /
 BUILDFAIL 97 / REFUSED 6,635**. Note `2026-12-01-regexp-class-test.md`.
+
+**Phase n164 (2026-12-01): `Klass.try_convert(x)` for the six Ruby classes.**
+
+Ruby answers the value itself when it already is one of the class and nil
+otherwise; `Array`/`Hash`/`String`/`Integer`/`IO` consult one conversion method
+(`to_ary`/`to_hash`/`to_str`/`to_int`/`to_io`) and `Regexp` consults nothing (a
+class defining `to_re` still answers nil, probed on CRuby 4.0.9), while
+`Integer.try_convert` TRUNCATES a Float through `to_int`. Crystal has none of
+these class methods, so the calls go through a gated prelude set — one helper
+per class, built as one restricted overload per accepting kind plus a nil
+catch-all (`sp_try_conv_array(v : Array(T)) : Array(T) forall T` beside
+`sp_try_conv_array(v) : Nil`), which Crystal dispatches through a union
+argument at run time, one arm per member, the result type being the union of
+the matching answers (probed: `/tmp/exp/tryconv/{a,b}.cr`). The emitter claims
+a `ConstantReadNode` receiver naming one of the six when no program class owns
+the name; a conversion protocol the program defines itself, an argument that
+may be a mutable `SpStr` for `String.try_convert`, and an argument the emitter
+spells as a bare boxed `SpValue` (a poly-element read or an element read of a
+pinned boxed container, but not the boxed CONTAINER itself) keep a named
+refusal — the catch-all would answer nil where Ruby calls `to_ary`. A receiver
+use of the call is nil on a miss, so `cr_recv_nil_assert` routes it through
+`sp_nil_recv`/`.not_nil!` exactly as it does for a user method whose tail may
+answer nil.
+
+Manifest delta is exactly one program: `test_try_convert_boxed_argument`
+REFUSED→**PASS**, byte-identical to CRuby 4.0.9 across all 21 lines (the
+`Array.new`/`Hash.new` identity answers, the eight per-kind rows of the mixed
+literal, the IO and `Integer.try_convert(2.9)` truncation rows). The other two
+`*try_convert*` programs keep their refusals for their own, unrelated seams
+(`arysub_try_convert` needs Array-subclass `replace` and `class.allocate`;
+`boxed_class_try_convert` needs class values, 64-bit overflow and
+`rescue NoMethodError`), so no new DIFF. The difference ledger gains
+`try_convert_family` (`agree=159 refuse=17 diverge=0`). Counts at HEAD:
+**2,392 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,634**. Note
+`2026-12-01-try-convert.md`.
