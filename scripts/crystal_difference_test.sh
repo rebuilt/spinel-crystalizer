@@ -2351,6 +2351,29 @@ p n + big
 p s.size + big
 ' '.to_i64'
 
+# Ruby's `**` and Integer#pow with a literal NEGATIVE exponent answer an
+# Integer for a base of 1 or -1, the Rational 1/base**|e| for every other
+# non-zero base, and ZeroDivisionError for a zero base. Crystal's Int#**
+# compiles and then raises ArgumentError at run time for every negative
+# exponent, so the emitter decides each statically known base.
+expect_agree "integer_pow_negative_literal" 'p 1 ** -3, (-1) ** -3, (-1) ** -4
+p (2 ** -1).class
+p 2 ** -2
+begin
+  0 ** -1
+rescue ZeroDivisionError => e
+  puts e.message
+end
+p 1.pow(-1), (-2).pow(-3)
+a = [3, 0]
+p a[0].pow(-2)
+begin
+  a[1] ** -1
+rescue ZeroDivisionError => e
+  p e.message
+end
+' 'sp_rat_make'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

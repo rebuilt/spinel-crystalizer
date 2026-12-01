@@ -33628,3 +33628,53 @@ no inventory rows owed. Counts at HEAD: **2,422 PASS / DIFF 34 / EXITDIFF 2 /
 BUILDFAIL 104 / REFUSED 6,597** (the next adoption confirms). Residual:
 `sp_hash_fetch_any` (a key that may be nil or of another kind) still has no
 `SpDefaultHash` arm; no corpus program emits one.
+
+## Phase n176 — `Integer#pow` and `**` with a literal negative exponent (2026-12-01)
+
+Ruby's `**` and `Integer#pow` with a NEGATIVE Integer exponent answer by the
+VALUE of the base: an Integer for a base of 1 or -1 (`1.pow(-1)` is 1,
+`(-1).pow(-9223372036854775807)` is -1 — no huge intermediate is built), the
+Rational `1 / base**|e|` for every other non-zero base (`2 ** -2` is `(1/4)`),
+and `ZeroDivisionError: divided by 0` for a zero base. Crystal's `Int#**`
+compiles and then raises `ArgumentError` at run time for EVERY negative
+exponent, so the emitter spelled a latent divergence (`p 2 ** -2` crashed),
+and `pow` has no Crystal method at all — the four `*pow*` corpus programs
+refused before reaching either.
+
+`cr_int_pow_base_lit` resolves a side-effect-free base to an Integer literal —
+an `IntegerNode`, parentheses, a local whose only write is one, a
+constant-index read of an array literal (inline, or a local whose only write is
+the literal with no direct mutator, the rule `cr_expr_definite_nil` already
+uses), a `lit * lit` product, and `Integer.sqrt(lit)` — and
+`cr_emit_int_pow_neg` decides that base at emission: the ±1 Integer answers as
+a literal, a zero base as `(raise DivisionByZeroError.new("divided by 0"))`,
+and every other base as `sp_rat_make(±1, |base|**|e|)` with the denominator
+computed (and overflow-checked) in the compiler. A denominator past Int64 is a
+named refusal, not a wrapped answer. `cr_emit_int_pow` also claims `pow` with a
+NON-negative literal exponent, which is plain `**` on a numeric receiver, and
+gates every arm on a program-defined `pow`/`**`.
+
+One `.class` fold rides along: a statically answered Rational is Ruby's
+`Rational`, while the emitted value's Crystal class name is `SpRational`, so
+`cr_pow_static_class` answers the class directly (`(2 ** -1).class`). The
+Integer answers are ±1, whose runtime name is already `Integer`, so no prelude
+change was needed and the manifest delta stays at the three programs.
+
+The residual is measured and recorded: a base the emitter only knows is an
+Integer (`def f(n) = n ** -2`) keeps today's native spelling, whose union
+answer cannot be named (a boxed or union result's `.class` renders
+`SpRational`, probed in `experiments/2026-12-01-integer-pow-negative-exponent.md`),
+so the runtime form waits on naming the Rational class in the always-emitted
+shim. `pow(e, mod)` stays refused (modular; the C backend spells it
+`sp_powmod*`).
+
+Manifest delta is exactly **three programs** (2,565 emitted / 6,594 refused of
+9,159): `test/integer_pow_negative_unit`,
+`test/integer_pow_negative_unit_huge_exponent` and
+`test/integer_pow_zero_negative_literal` all go REFUSED→**PASS**
+byte-identically to CRuby 4.0.9 and to their `.expected`. A 12-program
+`*pow*`/rational subset re-ran with exactly those three transitions and no
+other move; zero regressions, zero new DIFF, no inventory rows owed. The
+ledger gains `integer_pow_negative_literal`. Counts at HEAD: **2,425 PASS /
+DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,594** (the next adoption
+confirms).

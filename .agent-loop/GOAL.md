@@ -4038,7 +4038,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       default: HEAD reads **PASS 2,353 / DIFF 34 / BUILDFAIL 94 / REFUSED
       6,676** (9,159 programs, 2,483 emitted), the baseline still measured at
       run `20261130-193614` plus four emitter commits awaiting the driver's
-      next run.
+      next run. Phases n149–n175 then carry HEAD to **2,422 PASS / DIFF 34 /
+      BUILDFAIL 104 / REFUSED 6,597**, and phase n176 (2026-12-01) gives
+      `Integer#pow` and `**` Ruby's answer for a LITERAL NEGATIVE exponent
+      (an Integer for a base of 1 or -1, the Rational `1/base**|e|` otherwise
+      and `ZeroDivisionError: divided by 0` for a zero base, against Crystal's
+      run-time `ArgumentError`): **3 REFUSED→PASS** over a three-program
+      manifest delta, 0 regressions, so HEAD reads **PASS 2,425 / DIFF 34 /
+      BUILDFAIL 104 / REFUSED 6,594**.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

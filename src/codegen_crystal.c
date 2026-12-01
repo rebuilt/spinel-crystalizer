@@ -1840,6 +1840,8 @@ static int cr_call_answers_boxed_obj_ivar(CrGen *g, int id);
 static int cr_shovel_recv_boxed_elem(CrGen *g, int recv);
 static int cr_shovel_recv_boxed_hash_elem(CrGen *g, int recv);
 static int cr_local_literal_array(CrGen *g, int id, int *out);
+static int cr_emit_int_pow(CrGen *g, int id, int recv, const char *name,
+                           int argc, const int *argv, int block, Buf *b);
 static int cr_pin_has(CrGen *g, NameSet *s, int node, const char *name);
 static const char *cr_scope_name(Scope *s);
 static int cr_local_default_hash(CrGen *g, int recv);
@@ -25869,6 +25871,13 @@ static int cr_expr_emits_i32(CrGen *g, int id) {
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* Ruby's `**` and `Integer#pow` with a literal exponent: a negative
+     exponent answers an Integer for a base of 1 or -1, a Rational for any
+     other non-zero base and raises ZeroDivisionError for a zero base, while
+     Crystal's Int#** raises ArgumentError at run time for EVERY negative
+     exponent. `pow` has no Crystal method at all. A literal exponent decides
+     the shape; anything else keeps the existing path. */
+  if (cr_emit_int_pow(g, id, recv, name, argc, argv, block, b)) return 1;
   /* A rational on the RIGHT of an immediate: Crystal has no coercion protocol,
      so the left side is lifted into the SpRational value (`1 - r` keeps Ruby's
      operand order) and a Float left side takes the Float answer Ruby answers.
@@ -30468,6 +30477,167 @@ static int cr_expr_definite_nil(CrGen *g, int id, int depth) {
   if (v < 0) v += n;
   if (v < 0 || v >= n) return 0;
   return cr_expr_definite_nil(g, els[(int)v], depth + 1);
+}
+
+/* A side-effect-free base expression that is statically an Integer: an
+   IntegerNode, through parentheses, a local whose only write is one, a
+   constant-index read of an array literal (inline, or a local whose only write
+   is the literal with no direct mutator -- the rule cr_expr_definite_nil
+   already uses), a `lit * lit` product, or `Integer.sqrt(lit)`. Ruby's `**`
+   with a negative exponent answers by the VALUE of the base (1/-1 stay
+   Integer, any other non-zero base is the Rational 1/base**|e|), so the
+   emitter can decide the answer exactly when the base is known here. */
+static int cr_int_pow_base_lit_d(CrGen *g, int id, long long *out, int depth) {
+  if (id < 0 || depth > 3) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_IntegerNode) { *out = nt_int(g->nt, id, "value", 0); return 1; }
+  if (k == NK_ParenthesesNode)
+    return cr_int_pow_base_lit_d(g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")),
+                                 out, depth + 1);
+  if (k == NK_LocalVariableReadNode) {
+    int v = cr_local_single_write_value(g, id);
+    return v >= 0 && cr_int_pow_base_lit_d(g, v, out, depth + 1);
+  }
+  if (k != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  int argc = 0;
+  const int *av = call_args(g->nt, id, &argc);
+  if (argc != 1 || !av) return 0;
+  if (sp_streq(nm, "[]") && nt_kind(g->nt, av[0]) == NK_IntegerNode) {
+    int r = nt_ref(g->nt, id, "receiver");
+    int arr = -1;
+    if (r >= 0 && nt_kind(g->nt, r) == NK_ArrayNode) arr = r;
+    else if (!cr_local_literal_array(g, r, &arr)) return 0;
+    if (arr < 0 || nt_kind(g->nt, arr) != NK_ArrayNode) return 0;
+    int n = 0;
+    const int *els = nt_arr(g->nt, arr, "elements", &n);
+    if (!els || n == 0) return 0;
+    long long v = nt_int(g->nt, av[0], "value", 0);
+    if (v < 0) v += n;                      /* Ruby counts from the end */
+    if (v < 0 || v >= n) return 0;
+    return cr_int_pow_base_lit_d(g, els[(int)v], out, depth + 1);
+  }
+  if (sp_streq(nm, "*")) {
+    long long a = 0, b = 0, p = 0;
+    if (!cr_int_pow_base_lit_d(g, nt_ref(g->nt, id, "receiver"), &a, depth + 1) ||
+        !cr_int_pow_base_lit_d(g, av[0], &b, depth + 1))
+      return 0;
+    if (__builtin_mul_overflow(a, b, &p)) return 0;   /* the slot cannot hold it */
+    *out = p;
+    return 1;
+  }
+  if (sp_streq(nm, "sqrt")) {
+    int r = nt_ref(g->nt, id, "receiver");
+    const char *cn = r >= 0 ? nt_str(g->nt, r, "name") : NULL;
+    long long v = 0;
+    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode || !cn ||
+        !sp_streq(cn, "Integer") || comp_class_index(g->c, cn) >= 0)
+      return 0;
+    if (!cr_int_pow_base_lit_d(g, av[0], &v, depth + 1) || v < 0) return 0;
+    unsigned long long lo = 0, hi = 3037000499ULL;      /* floor(sqrt(2^63-1)) */
+    while (lo < hi) {
+      unsigned long long mid = lo + (hi - lo + 1) / 2;
+      if (mid * mid <= (unsigned long long)v) lo = mid; else hi = mid - 1;
+    }
+    *out = (long long)lo;
+    return 1;
+  }
+  return 0;
+}
+
+static int cr_int_pow_base_lit(CrGen *g, int id, long long *out) {
+  return cr_int_pow_base_lit_d(g, id, out, 0);
+}
+
+/* Ruby's `x ** e` and `x.pow(e)` with a NEGATIVE Integer exponent: an Integer
+   for a base of 1 or -1 (whatever the exponent's size -- Ruby builds no huge
+   intermediate), a Rational 1/base**|e| for every other non-zero base, and
+   ZeroDivisionError for a zero base. Crystal's Int#** compiles and then raises
+   ArgumentError at run time for ANY negative exponent, so every such call is
+   either decided here (a statically known base) or routed through the gated
+   runtime helper. Answers 1 when it emitted the call. */
+static int cr_emit_int_pow_neg(CrGen *g, int id, int recv, long long e, Buf *b) {
+  if (recv < 0 || e >= 0) return 0;
+  long long bv = 0;
+  if (cr_int_pow_base_lit(g, recv, &bv)) {
+    if (bv == 1) { buf_puts(b, "1_i64"); return 1; }
+    if (bv == -1) { buf_puts(b, (e & 1) ? "-1_i64" : "1_i64"); return 1; }
+    if (bv == 0) {
+      /* Ruby's 0 ** -1 is 1/0: ZeroDivisionError with the division's text. */
+      buf_puts(b, "(raise DivisionByZeroError.new(\"divided by 0\"))");
+      return 1;
+    }
+    long long ae = e < 0 ? -e : e;
+    unsigned long long m = (unsigned long long)(bv < 0 ? -bv : bv);
+    unsigned long long den = 1;
+    int ovf = 0;
+    for (long long i = 0; i < ae; i++)
+      if (__builtin_mul_overflow(den, m, &den)) { ovf = 1; break; }
+    if (ovf || den > 9223372036854775807ULL) {
+      cr_mark_unsupported(g, id, "a negative power whose exact Rational "
+                                "denominator does not fit the emitted Int64 slot");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    g->uses_rational = 1;
+    buf_printf(b, "sp_rat_make(%d_i64, %llu_i64)",
+               ((bv < 0) && (e & 1)) ? -1 : 1, den);
+    return 1;
+  }
+  /* A base the emitter only knows is an Integer answers Integer-or-Rational by
+     VALUE. The runtime form needs a union result, and a union's `.class`
+     answers the emitted SpRational name rather than Ruby's Rational (measured
+     in experiments/2026-12-01-integer-pow-negative-exponent.md), so a
+     non-literal base keeps today's path. The native `**` it emits raises at
+     run time; that latent divergence is unchanged by this rung and recorded. */
+  (void)id;
+  return 0;
+}
+
+/* Ruby's `pow(e)` with a literal exponent is `**`; a negative exponent takes
+   the rule above and a non-negative one the native product (Crystal's Int has
+   no `pow` at all). `pow(e, mod)` is modular and is left to the refusal. */
+static int cr_emit_int_pow(CrGen *g, int id, int recv, const char *name,
+                           int argc, const int *argv, int block, Buf *b) {
+  if (block >= 0 || recv < 0 || argc != 1 || !argv) return 0;
+  if (!(sp_streq(name, "pow") || sp_streq(name, "**"))) return 0;
+  int a = cr_peek(g, argv[0]);
+  if (a < 0 || nt_kind(g->nt, a) != NK_IntegerNode) return 0;
+  long long e = nt_int(g->nt, a, "value", 0);
+  if (cr_program_defines_method(g, name)) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (cr_user_method_ok(g, name, rt, 1)) return 0;
+  if (e < 0) return cr_emit_int_pow_neg(g, id, recv, e, b);
+  if (sp_streq(name, "**")) return 0;          /* the native operator is right */
+  if (rt != TY_INT && rt != TY_BIGINT && rt != TY_FLOAT) return 0;
+  buf_puts(b, "((");
+  cr_emit_recv(g, recv, b);
+  buf_printf(b, ") ** %lld_i64)", e);
+  return 1;
+}
+
+/* The Ruby class a statically answered `Integer ** negative-literal` holds: an
+   Integer for a base of 1 or -1, a Rational for every other non-zero base.
+   Answers 1 and fills `out` (16 bytes) when the answer is static. */
+static int cr_pow_static_class(CrGen *g, int id, char *out) {
+  int k = cr_peek(g, id);
+  if (k < 0 || nt_kind(g->nt, k) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, k, "name");
+  if (!nm || !(sp_streq(nm, "**") || sp_streq(nm, "pow"))) return 0;
+  int argc = 0;
+  const int *av = call_args(g->nt, k, &argc);
+  if (argc != 1 || !av) return 0;
+  int a = cr_peek(g, av[0]);
+  if (a < 0 || nt_kind(g->nt, a) != NK_IntegerNode) return 0;
+  long long e = nt_int(g->nt, a, "value", 0);
+  if (e >= 0) return 0;                  /* the native product's class is fine */
+  long long bv = 0;
+  if (!cr_int_pow_base_lit(g, nt_ref(g->nt, k, "receiver"), &bv)) return 0;
+  if (bv == 0) return 0;                 /* that answer raises; keep the path */
+  snprintf(out, 16, "%s", (bv == 1 || bv == -1) ? "Integer" : "Rational");
+  return 1;
 }
 
 /* Every read of the local is the receiver of a plain `[]` read, so the array
@@ -47019,6 +47189,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   }
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "class") &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    /* A statically answered `Integer ** negative-literal` is an Integer or a
+       Rational by VALUE (`2 ** -1` is (1/2)); the emitted SpRational's own
+       class name is not Ruby's, so answer Ruby's class directly. Only a
+       non-zero literal base reaches this (a zero base raises first, and stays
+       on the runtime path below). */
+    {
+      char pcs[16];
+      if (cr_pow_static_class(g, recv, pcs)) {
+        buf_printf(b, "SpClassName.new(\"%s\")", pcs);
+        return 1;
+      }
+    }
     /* Ruby hides a singleton class: an object whose emitted class is one of
        the synthesized `<Host>__sg_N` classes (a `def obj.m` or a
        `class << obj` singleton) answers its HOST, so the class value is the
