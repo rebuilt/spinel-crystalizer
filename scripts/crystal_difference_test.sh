@@ -858,6 +858,13 @@ for kv in {"k" => 1}
   p kv
 end' 'sp_masgn_at(__spf'
 
+# Ruby's Time#min is the MINUTE of the hour (Crystal spells it `minute`, and
+# Crystal's `min` is Enumerable#min, which a Time does not have), and
+# #utc_offset is the offset in whole SECONDS (Crystal spells it `offset`).
+expect_agree "time_min_is_the_minute" 't = Time.utc(2026, 5, 16, 9, 30, 15)
+p [t.min, t.utc_offset]
+p t.min' '.minute'
+
 # ---- REFUSE: no Crystal counterpart, so refuse cleanly and name it ----------
 
 # A `proc { }`/`Proc.new { }`/`->(..) { }`/`lambda { }` LITERAL bound to a

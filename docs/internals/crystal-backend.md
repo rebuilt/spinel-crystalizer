@@ -32394,3 +32394,35 @@ run, so the drift is reset to zero emitter commits.
 
 Counts: **2,342 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,692**,
 0 regressions, 0 new DIFF, 2,467 emitted of 9,159.
+
+### Phase n146 — Time's `min` and `utc_offset` are Time accessors (iteration 3, 2026-11-30) (+2 PASS)
+
+Ruby's `Time#min` is the minute of the hour, while Crystal's `min` is
+Enumerable#min — a Time is not enumerable, so the call was refused by name
+(`Crystal spells the minute of the hour minute`). The accessor rung adds a
+zero-argument rename in `cr_translate_name` for a receiver the emitter PROVES
+is a Time (a definite `TY_TIME`, a Time arithmetic result, or an element read of
+an all-Time literal), and removes the `{ TY_TIME, "min", ... }` row of
+`cr_missing_method`. The same measured probe (Crystal 1.19.1: `Time#offset` is
+an Int32 of whole seconds) showed Ruby's `utc_offset` — and its `gmtoff` /
+`gmt_offset` aliases — is the same accessor shape, so the arm covers those
+names as `minute` / `offset`. A program-defined method of either name keeps its
+own dispatch through `cr_user_method_ok`.
+
+Manifest delta is exactly the five programs whose only refusal was this call
+(0 collateral). A targeted run of all five goes from 0 PASS / 5 REFUSED to
+**2 PASS / 3 BUILDFAIL**:
+
+- `test_time_shift_typeerror` and `test_time_local_before_1900`
+  REFUSED→**PASS** (byte-identical to CRuby 4.0.9);
+- `test_bundle_misc_c_33` (next seam `Time#wday`, then `isdst`/`Time.new(2026)`),
+  `test_time_new_year_string` (next seam `Time.new(String)`) and
+  `test_time_min_poly_slot` (a union-member `min` on `(String | Time | Nil)`,
+  the parked member-list dispatch) are recorded REFUSED→BUILDFAIL exposures.
+
+The ledger gains `time_min_is_the_minute` (`expect_agree`), so the rename
+cannot regress silently. Gate green (`agree=142 refuse=16 diverge=0`).
+
+Counts: **2,344 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,687**
+expected at HEAD (the claim stays measured at `20261130-193614`, 1 emitter
+commit of drift). Note `2026-11-30-time-min-rung.md`.

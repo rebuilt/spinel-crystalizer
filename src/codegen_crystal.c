@@ -17433,6 +17433,19 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
       (comp_ntype(g->c, recv) == TY_TIME || cr_expr_is_time_elem(g, recv)) &&
       !cr_user_method_ok(g, n, TY_TIME, 0))
     return sp_streq(n, "tv_sec") ? "to_unix" : "utc?";
+  /* Ruby's Time#min is the minute of the hour; Crystal spells it `minute`
+     (`min` on a Time is Enumerable#min, which Crystal's Time does not have).
+     The same receiver proofs the other Time accessors use: a definite Time, a
+     Time arithmetic result, or an element read of an all-Time literal. */
+  if ((sp_streq(n, "min") || sp_streq(n, "utc_offset") ||
+       sp_streq(n, "gmtoff") || sp_streq(n, "gmt_offset")) && recv >= 0 &&
+      (comp_ntype(g->c, recv) == TY_TIME || cr_expr_is_time_result(g, recv) ||
+       cr_expr_is_time_elem(g, recv)) &&
+      !cr_user_method_ok(g, n, TY_TIME, 0)) {
+    int margc = 0;
+    call_args(g->nt, id, &margc);
+    if (margc == 0) return sp_streq(n, "min") ? "minute" : "offset";
+  }
   /* Enumerable#inject is Enumerable#reduce; the shared desugarer rewrites the
      symbol/block forms in place but keeps the `inject` name. The operator
      form given BY A VARIABLE (`a.inject(op)` for an op local, which the
@@ -17724,7 +17737,6 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     { TY_SYMBOL, "downcase",   "Crystal cannot create a Symbol at run time (symbols are compile-time)" },
     { TY_SYMBOL, "capitalize", "Crystal cannot create a Symbol at run time (symbols are compile-time)" },
     { TY_SYMBOL, "swapcase",   "Crystal cannot create a Symbol at run time (symbols are compile-time)" },
-    { TY_TIME,   "min",    "Crystal spells the minute of the hour `minute`" },
     { TY_TIME,   "to_a",   "Crystal's Time has no to_a" },
     { TY_TIME,   "asctime", "Crystal's Time has no asctime; format it" },
     { TY_RANDOM, "bytes",  "Crystal's Random has next_bytes, not Ruby's bytes(n)" },
