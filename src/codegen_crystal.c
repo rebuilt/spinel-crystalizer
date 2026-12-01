@@ -59392,8 +59392,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
      declares a class of that name itself. The mutable-String helpers' immutable
      receiver arm names the method too, so every program that emits one of those
      blocks needs the declaration as well. */
-  if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_case_op ||
-      g.uses_len_any || g.uses_sum_any || g.uses_no_method_error ||
+  if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_to_f_any ||
+      g.uses_case_op || g.uses_len_any || g.uses_sum_any ||
+      g.uses_no_method_error ||
       g.uses_mut_aset || g.uses_mut_insert || g.uses_mut_prepend ||
       g.uses_mut_prepend_n || g.uses_nomethod_union || g.uses_rat_rz) {
     int u_name = comp_class_index(g.c, "NameError") >= 0;

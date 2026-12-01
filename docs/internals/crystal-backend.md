@@ -32666,3 +32666,29 @@ union). 0 regressions, 0 new DIFF, 0 inventory rows owed. The ledger gains
 Counts: **2,364 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,662**
 expected at HEAD (the claim stays measured at `20261130-193614`, 7 emitter
 commits of drift). Note `2026-11-30-safe-nav-push-nil.md`.
+
+### n153 — the `sp_to_f_any` catch-all declares `NoMethodError` (2026-11-30, iteration 10) (0 PASS, latent fix)
+
+The `NoMethodError` class-declaration gate in `codegen_program_crystal` listed
+`uses_to_i_any` but not `uses_to_f_any`, although the `sp_to_f_any` prelude
+block ends in the same `raise NoMethodError.new(...)` catch-all (the
+`to_f` arm reaches the helper for a poly/union or read-back-SpStr receiver).
+Crystal resolves a constant inside a generic def only when an overload is
+INSTANTIATED, so the gap is invisible unless a call site actually sends a
+kind no typed arm covers — a user object read out of a mixed literal. A probe
+`[Foo.new, 2.0].each { |x| p x.to_f }` emitted the catch-all with no
+declaration and `crystal build` stopped at `undefined constant NoMethodError`;
+with `uses_to_f_any` in the gate the same program builds and answers CRuby's
+`NoMethodError` text. The ledger gains `to_f_catch_all_declares_nomethoderror`.
+
+Manifest delta is exactly THREE programs, all re-run: the two baselined PASSes
+whose `to_f` helper block gains the (unused) declarations hold PASS
+(`test_shared_string_read_back_conversions`, `test_time_to_f_nanosecond_count`),
+and `test_toplevel_include_copied_method_nil_arg` stays BUILDFAIL at its next
+seam (`expected argument #1 to 'f' to be Int64, not Nil` — the include
+monomorphization item). No corpus program instantiates the catch-all today, so
+no status moves; 0 regressions, 0 new DIFF, no inventory row owed.
+
+Counts: **2,364 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,662**
+expected at HEAD (the claim stays measured at `20261130-193614`, 8 emitter
+commits of drift). Note `2026-11-30-to-f-any-nomethod-gate.md`.

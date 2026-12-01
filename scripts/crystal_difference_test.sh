@@ -1938,6 +1938,22 @@ a = [1]
 p a&.push((log << :b; 2)), a, log
 p n&.unshift((log << :c; 3)), log' '.try {'
 
+# The `sp_to_f_any` catch-all raises NoMethodError, and Crystal only resolves
+# the constant when a call site INSTANTIATES that generic overload (a boxed or
+# union receiver holding a user object).  The class declaration must therefore
+# travel with `uses_to_f_any` alone, not only with the other producers.
+expect_agree "to_f_catch_all_declares_nomethoderror" 'class Foo; end
+r = []
+[Foo.new, 2.0].each do |x|
+  begin
+    r << x.to_f
+  rescue => e
+    r << e.class.to_s
+    r << e.message
+  end
+end
+p r' 'class NoMethodError < NameError'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi
