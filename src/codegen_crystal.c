@@ -21029,6 +21029,19 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       }
       const char *n = nt_str(g->nt, id, "name");
       if (n) {
+        /* `case x when Regexp`: Ruby's Module#=== instance test, and Crystal
+           spells the class Regex. A when condition is the only position where
+           the constant has no value meaning of its own (`p Regexp`,
+           `Regexp.new(...)` keep their own arms), so only that shape is
+           remapped. */
+        if (sp_streq(n, "Regexp") && comp_class_index(g->c, "Regexp") < 0) {
+          int par = g->parent ? g->parent[id] : -1;
+          if (par >= 0 && nt_type(g->nt, par) &&
+              sp_streq(nt_type(g->nt, par), "WhenNode")) {
+            buf_puts(b, "Regex");
+            return;
+          }
+        }
         /* `include Math` exposes PI and E as top-level constants. */
         if (g->includes_math && (sp_streq(n, "PI") || sp_streq(n, "E"))) {
           int user = 0;
@@ -48005,6 +48018,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       g->nil_ok = sav_nok;
       return 1;
     }
+    /* Ruby's Regexp IS Crystal's Regex, and `Regexp === x` is Module#=== (the
+       instance test), NOT Regex#=== -- the operand may be any kind, so the
+       test is an `is_a?` and never a match. */
+    if (cn && sp_streq(cn, "Regexp") && comp_class_index(g->c, "Regexp") < 0 &&
+        !cr_node_is_spvalue(g, argv[0])) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ".is_a?(Regex))");
+      g->nil_ok = sav_nok;
+      return 1;
+    }
     /* Ruby's `Object`/`BasicObject`/`Kernel` answer true for every value, but
        the operand still runs (Ruby reads it once), so fold to a begin/end that
        evaluates it. `Numeric` is Crystal's Number. `Comparable` is Crystal's
@@ -60496,7 +60520,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      blocks needs the declaration as well. */
   if (g.uses_step || g.uses_step_iter || g.uses_to_i_any || g.uses_to_f_any ||
       g.uses_case_op || g.uses_len_any || g.uses_sum_any ||
-      g.uses_no_method_error ||
+      g.uses_no_method_error || g.uses_match_any ||
       g.uses_mut_aset || g.uses_mut_insert || g.uses_mut_prepend ||
       g.uses_mut_prepend_n || g.uses_nomethod_union || g.uses_rat_rz) {
     int u_name = comp_class_index(g.c, "NameError") >= 0;
@@ -66426,6 +66450,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "def sp_match_any(x : SpStr, p) : Bool\n  sp_match_p(x.to_s, p)\nend\n"
       "def sp_match_any(x : Symbol, p) : Bool\n  sp_match_p(x.to_s, p)\nend\n"
       "def sp_match_any(x : Regex, p) : Bool\n  sp_match_p(x, p)\nend\n"
+      /* A NILABLE regexp receiver (a method whose arms answer Regex or nil):
+         Crystal keeps the union whole and would pick the generic arm below,
+         where `Regex` has no `match?` (its spelling is sp_match_p) and nil has
+         no receiver at all. Ruby answers the match for the regexp and raises
+         its NoMethodError for nil. */
+      "def sp_match_any(x : Regex?, p) : Bool\n"
+      "  raise NoMethodError.new(\"undefined method 'match?' for nil\") if x.nil?\n"
+      "  sp_match_p(x, p)\nend\n"
       "def sp_match_any(x : Nil, p) : Bool\n"
       "  raise NoMethodError.new(\"undefined method 'match?' for nil\")\nend\n"
       "def sp_match_any(x : Int, p) : Bool\n"

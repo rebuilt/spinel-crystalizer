@@ -33131,3 +33131,49 @@ programs re-ran with that single transition (17 PASS / 22 REFUSED, no
 regression), and the difference ledger gains `fetch_block_on_union_receiver`.
 Counts at HEAD: **2,384 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED
 6,642**. Note `2026-12-01-poly-fetch-block.md`.
+
+## Phase n163: the `Regexp` constant in a class test and `case ... when Regexp`
+
+`Regexp` is the one Ruby core class whose Crystal spelling differs AND whose
+non-value meaning the emitter already knew: the `is_a?`/`kind_of?` arm folds it
+to `(recv).is_a?(Regex)` (Ruby's Regexp is Crystal's Regex), but the two other
+class-test spellings read the constant itself, where `cr_missing_const` refuses
+"Crystal spells the class Regex; there is no Regexp". Eight programs refused
+solely on that read: `Regexp === exp` (the `send_local_literal_names` family and
+five control-flow variants), `case x … when Regexp` (another variant and
+`regexp_compile_boxed_source`), and `Regexp.try_convert` (a separate rung, see
+below).
+
+Two spelling arms, no runtime helper:
+
+- the `===` constant arm maps `Regexp` to Ruby's Module#=== instance test,
+  `(operand).is_a?(Regex)` — NOT `Regex#===`, which takes only a String, while
+  Module#=== accepts any operand kind and never sets `$~`. Guarded on no program
+  class named `Regexp` and a non-boxed operand;
+- a bare `Regexp` constant read whose direct PARENT is a `WhenNode` emits
+  Crystal's `Regex`; a when condition is the only position where the constant
+  has no value meaning of its own (`p Regexp` and `Regexp.new(...)` keep their
+  own arms and refusals). Crystal's `Regex` is an ordinary type for `when`, so
+  the case still narrows the subject in each arm — which is why the `case`
+  form is kept instead of being lowered to an if/elsif chain.
+
+The same measurement exposed a latent prelude bug: `sp_match_any` (the gated
+poly-receiver `match?` helper) raises `NoMethodError`, but `uses_match_any` was
+not in the NoMethodError declaration gate, and its nilable-receiver shape
+(`Regex | Nil`, from a method whose arms answer a regexp or nil) fell through to
+the generic arm where Crystal's `Regex` has no `match?`. The gate now lists
+`uses_match_any`, and the helper gains a `x : Regex?` overload that answers the
+match through `sp_match_p` and raises Ruby's nil NoMethodError otherwise.
+
+Manifest delta is exactly the programs that read `Regexp` in these two
+positions or emit `sp_match_any`; the whole blast radius (every `match?` user
+plus every `*regexp*`/`*regex*`/`*match*` program, 288 files) re-ran with seven
+REFUSED→**PASS** and no other move: `test_send_local_literal_names` and its
+`_begin`/`_case`/`_logic`/`_rescue_modifier`/`_sequence` shapes (byte-identical
+to CRuby 4.0.9) and `test_regexp_compile_boxed_source`. The difference ledger
+gains `regexp_constant_class_test`. `test_try_convert_boxed_argument` stays
+REFUSED: it needs `Array`/`Hash`/`String`/`Integer`/`IO`/`Regexp.try_convert`,
+which Crystal has no class methods for at all (the emitted
+`Array.try_convert(x)` is a build error), so that program is a helper-family
+rung, not a spelling. Counts at HEAD: **2,391 PASS / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 97 / REFUSED 6,635**. Note `2026-12-01-regexp-class-test.md`.

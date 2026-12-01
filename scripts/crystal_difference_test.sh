@@ -2136,6 +2136,25 @@ p(a.fetch(5) { |i| i * 3 })
 p(a.fetch(1) { |i| i * 3 })
 p(a.fetch(2.5) { |i| i * 3 })' 'sp_fetch_any'
 
+# Ruby's Regexp IS Crystal's Regex, and there is no Regexp constant: a class
+# test is Module#=== (the instance test, never a match), so `Regexp === x`
+# spells an `is_a?(Regex)` and `case x when Regexp` spells `when Regex` (which
+# narrows the subject in that arm). The constant itself has no value meaning.
+expect_agree "regexp_constant_class_test" 'def kind(x)
+  case x
+  when Regexp then "re:" + x.source
+  else Regexp === x ? "eq" : "no"
+  end
+end
+p kind(/a/)
+p kind("a")
+p kind(nil)
+p kind(2)
+p(Regexp === /b/)
+p(Regexp === 1)
+p(/x/ =~ "x")
+' 'is_a?(Regex)|when Regex'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi
