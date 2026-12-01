@@ -1450,6 +1450,12 @@ typedef struct {
                             Regex::MatchData reopen (Ruby's group-index space,
                             Range runs, name lookups and conversion errors) is
                             appended only then. */
+  int uses_md_namespace; /* MatchData#captures/#to_a/#size was emitted; the
+                            reopen's Ruby group-index-space helpers are appended
+                            only then (they delegate to the native forms for a
+                            pattern with no named groups). */
+  int uses_rx_names;    /* Regexp#names/#named_captures was emitted; the gated
+                           class Regex reopen is appended only then. */
   int uses_round_neg;   /* a poly `.round(<=0)` was emitted; the tag-dispatching
                            sp_round_neg helper is appended only then. */
   int uses_flt_nd;      /* a Float rounding call with a runtime ndigits was
@@ -12809,6 +12815,102 @@ static void cr_re_put_sanitized_name(Buf *b, const char *name, size_t len) {
   }
 }
 
+/* The same two maps for a `Regexp.new`/`Regexp.compile` STRING literal, whose
+   pattern is emitted as string TEXT rather than through the regexp-literal
+   emitter: a group NAME PCRE2 cannot spell (`(?<)>x)`, `(?<a-b>x)`,
+   `(?<a b>x)` -- Ruby allows any byte after the first) is sanitized exactly as
+   the literal path sanitizes it, and a NUMERIC `\k<1>` / `\k<-1>` backreference
+   (Ruby's numbered and relative forms) becomes PCRE2's `\g{1}` / `\g{-1}`
+   (a digit-leading name is rejected by PCRE2, and `\k<name>` stays for a name).
+   The engine check has already run on the ORIGINAL pattern, so a pattern Ruby
+   rejects still reads as its RegexpError. Returns 1 when the text changed. */
+static int cr_re_sanitize_names(const char *s, size_t len, Buf *out) {
+  int changed = 0, in_class = 0;
+  size_t i = 0;
+  while (i < len) {
+    unsigned char c = (unsigned char)s[i];
+    if (!in_class && c == '(' && i + 3 < len && s[i + 1] == '?' &&
+        s[i + 2] == '<' && s[i + 3] != '=' && s[i + 3] != '!') {
+      size_t q = i + 3;
+      while (q < len && s[q] != '>') q++;
+      if (q < len && q > i + 3) {
+        size_t nl = q - (i + 3);
+        if (!cr_re_name_ok(s + i + 3, nl)) {
+          buf_puts(out, "(?<");
+          cr_re_put_sanitized_name(out, s + i + 3, nl);
+          buf_puts(out, ">");
+          i = q + 1;
+          changed = 1;
+          continue;
+        }
+      }
+    }
+    if (!in_class && c == '\\' && i + 2 < len && s[i + 1] == 'k' &&
+        s[i + 2] == '<') {
+      size_t q = i + 3;
+      int digits = 0;
+      while (q < len && s[q] >= '0' && s[q] <= '9') { q++; digits++; }
+      if (digits == 0 && q < len && s[q] == '-') {
+        size_t r = q + 1;
+        int rd = 0;
+        while (r < len && s[r] >= '0' && s[r] <= '9') { r++; rd++; }
+        if (rd > 0 && r < len && s[r] == '>') {
+          buf_puts(out, "\\g{");
+          buf_putn(out, s + q + 1, (size_t)rd);
+          buf_puts(out, "}");
+          i = r + 1;
+          changed = 1;
+          continue;
+        }
+      }
+      if (digits > 0 && q < len && s[q] == '>') {
+        buf_puts(out, "\\g{");
+        buf_putn(out, s + i + 3, (size_t)digits);
+        buf_puts(out, "}");
+        i = q + 1;
+        changed = 1;
+        continue;
+      }
+      if (digits == 0) {
+        size_t e = i + 3;
+        while (e < len && s[e] != '>') e++;
+        if (e < len) {
+          size_t nl = e - (i + 3);
+          if (nl > 0 && !cr_re_name_ok(s + i + 3, nl)) {
+            buf_puts(out, "\\k<");
+            cr_re_put_sanitized_name(out, s + i + 3, nl);
+            buf_puts(out, ">");
+            i = e + 1;
+            changed = 1;
+            continue;
+          }
+        }
+      }
+    }
+    if (!in_class && c == '\\' && i + 2 < len && s[i + 1] == 'k' &&
+        s[i + 2] == '\'') {
+      size_t e = i + 3;
+      while (e < len && s[e] != '\'') e++;
+      if (e < len) {
+        size_t nl = e - (i + 3);
+        if (nl > 0 && !cr_re_name_ok(s + i + 3, nl)) {
+          buf_puts(out, "\\k'");
+          cr_re_put_sanitized_name(out, s + i + 3, nl);
+          buf_puts(out, "'");
+          i = e + 1;
+          changed = 1;
+          continue;
+        }
+      }
+    }
+    if (c == '[') in_class = 1;
+    else if (c == ']') in_class = 0;
+    buf_putn(out, s + i, 1);
+    i++;
+  }
+  return changed;
+}
+
 static int cr_re_rewrite_unicode(const char *s, size_t len, int esc_slash, Buf *out);
 static void cr_emit_regex_pat_raw(Buf *b, const char *s);
 
@@ -17608,7 +17710,8 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     { TY_FIBER, "[]=",      "Crystal's Fiber has no fiber-local []=" },
     { TY_REGEX, "match?",  "Crystal spells it on the String (str.matches?(re))" },
     { TY_REGEX, "eql?",    "Crystal compares Regex with ==" },
-    { TY_REGEX, "names",   "Crystal exposes named captures lazily, not as a name list" },
+    /* `names`/`named_captures` ARE translated: the gated class Regex reopen
+       exposes both on Crystal's group-name table (see cr_emit_call_special). */
     { TY_IO,     "winsize", "Crystal exposes the terminal size only through io/console's ioctl; there is no IO#winsize" },
     { TY_STRING, "[]=",    "Crystal's String is immutable and has no []=; a Ruby index-assign needs a mutable buffer" },
     { TY_STRING, "sum",    "Crystal's String has no sum (Ruby's byte checksum)" },
@@ -35400,6 +35503,41 @@ static int cr_emit_object_copy(CrGen *g, const CrCall *c, Buf *b) {
 
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* Ruby's Regexp#names / #named_captures: Crystal's Regex has neither, so a
+     gated `class Regex` reopen reads the group-name table. `names` is the group
+     order with duplicate names COLLAPSED (`/(?<a>x)(?<a>z)/.names` is ["a"]),
+     and `named_captures` collects every group index per name -- both measured
+     on CRuby 4.0.9. */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      comp_ntype(g->c, recv) == TY_REGEX &&
+      (sp_streq(name, "names") || sp_streq(name, "named_captures")) &&
+      !cr_user_method_ok(g, name, TY_REGEX, 0)) {
+    g->uses_rx_names = 1;
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, sp_streq(name, "names") ? ".names" : ".named_captures");
+    return 1;
+  }
+  /* Ruby's MatchData#captures / #to_a / #size / #length use the NAMED group
+     index space when the pattern names any group: only the named groups count,
+     in group order, with duplicates as separate steps (the unnamed groups are
+     not captures at all -- CRuby 4.0.9, probed). Crystal's readers count every
+     group and its `captures` even SKIPS the named ones, so the gated reopen's
+     helpers map the space; they delegate to the native forms for a pattern with
+     no named groups, where the two agree. `$~.size` already applies the rule
+     through SpLM.size. */
+  if (recv >= 0 && block < 0 && argc == 0 &&
+      comp_ntype(g->c, recv) == TY_MATCHDATA &&
+      nt_kind(g->nt, recv) != NK_GlobalVariableReadNode &&
+      (sp_streq(name, "captures") || sp_streq(name, "to_a") ||
+       sp_streq(name, "size") || sp_streq(name, "length")) &&
+      !cr_user_method_ok(g, name, TY_MATCHDATA, 0)) {
+    g->uses_md_namespace = 1;
+    cr_emit_recv(g, recv, b);
+    if (sp_streq(name, "captures")) buf_puts(b, ".sp_rb_captures");
+    else if (sp_streq(name, "to_a")) buf_puts(b, ".sp_rb_to_a");
+    else buf_puts(b, ".sp_rb_size");
+    return 1;
+  }
   /* A Range count argument Ruby rejects (NUM2LONG) is an inline TypeError. */
   if (cr_range_count_arg_raise(g, name, recv, argc, argv, b)) return 1;
   /* A Rational reaching an operator the emitted value has no arm for: the
@@ -43381,16 +43519,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       {
         Buf rb; memset(&rb, 0, sizeof rb);
         int dch = pat ? cr_re_rewrite_dialect(eff, eff_len, at_match, &rb) : 0;
-        if (dch || eff != pat) {
-          const char *outp = dch ? rb.p : eff;
-          size_t outn = dch ? rb.len : eff_len;
+        const char *cur = dch ? rb.p : eff;
+        size_t curn = dch ? rb.len : eff_len;
+        /* Ruby's group names may hold bytes PCRE2 cannot spell, and its
+           `\k<N>`/`\k<-N>` are NUMBERED backreferences; the regexp-LITERAL
+           path already applies these two maps and this path did not. */
+        Buf sn; memset(&sn, 0, sizeof sn);
+        int snch = pat ? cr_re_sanitize_names(cur, curn, &sn) : 0;
+        if (dch || snch || eff != pat) {
+          const char *outp = snch ? sn.p : cur;
+          size_t outn = snch ? sn.len : curn;
           buf_puts(b, "Regex.new(\"");
           cr_emit_escaped(b, outp, outn);
           buf_puts(b, "\")");
+          free(sn.p);
           free(rb.p);
           free(cl.p);
           return 1;
         }
+        free(sn.p);
         free(rb.p);
       }
       free(cl.p);
@@ -62205,6 +62352,69 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n\n");
   }
+
+  /* Ruby's Regexp#names / #named_captures (see cr_emit_call_special): Crystal's
+     Regex has neither, and only a method OF the type can read the group-name
+     table. `names` is group order with duplicate names collapsed (Ruby 4.0.9:
+     `/(?<a>x)(?<a>z)/.names` is ["a"]); `named_captures` collects each group
+     index per name. `name_table`'s insertion order is not group order, so the
+     keys are sorted. Appended only when used. */
+  if (g.uses_rx_names) buf_puts(&b,
+    "class Regex\n"
+    "  def names : Array(String)\n"
+    "    tbl = name_table\n"
+    "    return [] of String if tbl.empty?\n"
+    "    out = [] of String\n"
+    "    tbl.keys.sort.each do |i|\n"
+    "      n = tbl[i]\n"
+    "      out << n unless out.includes?(n)\n"
+    "    end\n"
+    "    out\n"
+    "  end\n"
+    "\n"
+    "  def named_captures : Hash(String, Array(Int32))\n"
+    "    tbl = name_table\n"
+    "    h = {} of String => Array(Int32)\n"
+    "    tbl.keys.sort.each do |i|\n"
+    "      n = tbl[i]\n"
+    "      (h[n] ||= [] of Int32) << i\n"
+    "    end\n"
+    "    h\n"
+    "  end\n"
+    "end\n\n");
+
+  /* Ruby's named-group capture space on the MatchData READERS (see
+     cr_emit_call_special): when the pattern names any group, `captures`,
+     `to_a` and `size` count only the named groups, in group order, with
+     duplicates as separate steps; an unnamed pattern delegates to the native
+     forms, where both languages agree. Appended only when used. */
+  if (g.uses_md_namespace) buf_puts(&b,
+    "struct Regex::MatchData\n"
+    "  private def sp_rb_named_index : Array(Int32)\n"
+    "    regex.name_table.keys.sort\n"
+    "  end\n"
+    "\n"
+    "  def sp_rb_captures : Array(String | Nil)\n"
+    "    idx = sp_rb_named_index\n"
+    "    return captures if idx.empty?\n"
+    "    out = [] of String | Nil\n"
+    "    idx.each { |g| out << self[g]? }\n"
+    "    out\n"
+    "  end\n"
+    "\n"
+    "  def sp_rb_to_a : Array(String | Nil)\n"
+    "    idx = sp_rb_named_index\n"
+    "    return to_a if idx.empty?\n"
+    "    out = [self[0]?] of String | Nil\n"
+    "    idx.each { |g| out << self[g]? }\n"
+    "    out\n"
+    "  end\n"
+    "\n"
+    "  def sp_rb_size : Int32\n"
+    "    idx = sp_rb_named_index\n"
+    "    idx.empty? ? size : 1 + idx.size\n"
+    "  end\n"
+    "end\n\n");
 
   /* Kernel#puts on an Array flattens (see cr_emit_call_special). Appended only
      when used. */

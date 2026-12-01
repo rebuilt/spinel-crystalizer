@@ -32319,3 +32319,53 @@ rebuild kit the reconciliation turn left).
 Counts: **2,338 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,696** at
 HEAD, expected (the claim stays measured at `20261127-064315`, 2 emitter commits
 of drift; the FULL backstop run is overdue).
+
+### Phase n144 — `Regexp#names` / `#named_captures` and Ruby's named-group capture space (2026-11-30, iteration 1)
+
+Four programs refused on the `{ TY_REGEX, "names" }` row of
+`cr_missing_method`. The row was the whole refusal but not the whole gap.
+`MatchData#names` already translated (its `named_captures.keys`), and
+`Regexp#names`/`#named_captures` are now a gated `class Regex` reopen over
+Crystal's public `name_table` (a `Hash(Int32, String)` whose insertion order is
+NOT group order, so its keys are sorted): `names` is group order with duplicate
+names collapsed (`/(?<a>x)(?<a>z)/.names` is `["a"]`), `named_captures`
+collects every group index per name.
+
+The other two seams were measured first. CRuby 4.0's NAMED-GROUP CAPTURE SPACE
+is not Crystal's: when a pattern names any group, Ruby's `captures`/`to_a`/
+`size` count only the named groups, in group order, with duplicates as separate
+steps (the unnamed groups are not captures at all — `"a1".match(/(?<l>[a-z])(\d)/)`
+answers `[["a"], ["a1", "a"], 2]`), while Crystal counts every group and its
+`captures` even SKIPS the named ones. `captures`, `to_a`, `size` and `length` on
+a proven MatchData receiver now go through the reopen's `sp_rb_captures`/
+`sp_rb_to_a`/`sp_rb_size`, which delegate to the native forms for a pattern with
+no names (where the two languages agree); `$~.size` already applied the rule
+through `SpLM.size`, and a `$~` global receiver keeps that arm. And a
+`Regexp.new` STRING literal needed the map the regexp-LITERAL path already had:
+Ruby allows group names PCRE2 cannot spell (`(?<)>x)`, `(?<a-b>x)`,
+`(?<a b>x)`) and reads `\k<1>`/`\k<-1>` as NUMBERED backreferences, so
+`cr_re_sanitize_names` applies `cr_re_put_sanitized_name` to declarations and
+`\k` names and spells a numeric backreference `\g{N}`/`\g{-N}`; the engine check
+still runs on the ORIGINAL pattern, so a pattern CRuby rejects reads as its
+`RegexpError`.
+
+Manifest delta is exactly the four targets newly emitted
+(`regexp_group_name_validation`, `regexp_named_disables_numbered`,
+`regexp_names_meta`, `regexp_repeated_group_name`: 2,463 → 2,467 emitted /
+6,696 → 6,692 refused) plus six baselined verdicts that re-emit and HOLD PASS
+(`regexp_alternation_priority`, `regexp_match_data`, `regexp_matchdata_caps`,
+`regexp_pike_capture_and_bol`, `regexp_quantifier_alt_loopback`,
+`regexp_quoted_named_group`); all ten were re-run through the corpus harness and
+report PASS. 4 REFUSED→PASS, 0 PASS regressions, 0 new DIFF, 0 exposures. Gate
+green (`agree=141 refuse=16 diverge=0`). Note
+`2026-11-30-regexp-names-rung.md`.
+
+Residuals recorded: `MatchData#[]` integer/negative/Range indexing stays
+Crystal's group space on a named pattern (pre-existing latent divergence; the
+corpus filenames ask only indices that coincide), and a punctuated group name
+answers its SANITIZED name from `names`/`named_captures` (the literal-pattern
+behaviour).
+
+Counts: **2,342 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 89 / REFUSED 6,692** at
+HEAD, expected (the claim stays measured at `20261127-064315`, 4 emitter commits
+of drift; the FULL backstop run is overdue).
