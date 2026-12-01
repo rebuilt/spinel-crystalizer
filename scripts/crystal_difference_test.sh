@@ -1022,6 +1022,22 @@ p r.respond_to?(:gets), r.respond_to?(:winsize), r.respond_to?(:sync)
 p r.respond_to?(:to_a), r.respond_to?(:nope), $stdout.respond_to?(:fileno)
 r.close
 w.close'
+# Ruby's IO#gets keeps the terminator unless `chomp:` says otherwise, and an
+# EMPTY separator is paragraph mode; Crystal's gets chomps by DEFAULT and its
+# gets("") reads the whole stream, so the emitter passes Ruby's truthiness
+# through and routes "" to the paragraph helper.
+expect_agree "io_gets_chomp_and_paragraph" 'r, w = IO.pipe
+w.write("a\r\nb\n\nc\nd")
+w.close
+p r.gets(chomp: true)
+p r.gets(chomp: false)
+r.close
+r, w = IO.pipe
+w.write("a\nb\n\nc\nd")
+w.close
+p r.gets("")
+p r.gets("", chomp: true)
+r.close'
 # `respond_to?(:literal)` on a rescued exception answers per runtime class: the
 # binding is Crystal's catch-all Exception, so a name only some program class
 # defines is tested by class, a private name answers only to include_all, and

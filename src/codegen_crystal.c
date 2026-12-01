@@ -1081,6 +1081,9 @@ typedef struct {
                            codepoint or a String's first character). */
   int uses_io_read_may; /* IO#read got a maybe-nil length and went through
                            sp_io_read_may (Ruby reads the rest of the stream). */
+  int uses_io_gets_para; /* IO#gets with an EMPTY separator (Ruby's paragraph
+                            mode, which Crystal's gets("") does not implement)
+                            went through sp_rb_io_gets_para. */
   int uses_readbyte_any; /* IO#readbyte on a poly/IO receiver went through
                             sp_readbyte_any (Ruby's EOFError at EOF; Crystal's
                             read_byte answers nil, and a program class may own
@@ -1724,6 +1727,17 @@ static int cr_param_is_gap_array(CrGen *g, Scope *s, const char *name);
    walk (cr_gap_read_ok) and by the operator emitter, which must agree. */
 static int cr_recv_gap_array(CrGen *g, int recv);
 static int cr_peek(CrGen *g, int id);
+/* A KeywordHashNode whose whole content is one `<name>: <value>` assignment:
+   the value node, or -1. Shared by the IO line-read arms and `raise ...,
+   cause:`. */
+static int cr_kw_one(CrGen *g, int kw, const char *name);
+/* Emit Ruby's truthiness of a `chomp:` keyword value as a Crystal Bool:
+   a literal true/false directly, anything else through sp_truthy. */
+static void cr_emit_chomp_bool(CrGen *g, int val, Buf *b);
+/* Is a side-effect-free literal naming the UTF-8 encoding? (`encoding:` on
+   File.readlines selects a decode the backend does not perform; UTF-8 is the
+   emitted String's own encoding and the corpus's source.) */
+static int cr_enc_utf8_literal(CrGen *g, int val);
 static const char *cr_nilint_op_name(const char *n);
 static int cr_read_is_gap_elem(CrGen *g, int id);
 static int cr_nilint_operand_call(CrGen *g, const int *par, int read);
@@ -18969,11 +18983,76 @@ static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
   }
   /* Ruby's File.readlines keeps the line terminators that split('\n') drops;
      Crystal's read_lines strips them, so read the bytes and split with the
-     terminators kept -- byte-identical to Ruby, including the empty file ([]). */
-  if (sp_streq(mod, "File") && sp_streq(name, "readlines") && argc == 1) {
-    buf_puts(b, "File.read(");
+     terminators kept -- byte-identical to Ruby, including the empty file ([]).
+     `chomp:` is Ruby's truthiness, `encoding:` selects a decode the backend
+     does not perform (accepted only for a literal naming UTF-8, the emitted
+     String's own encoding, and only when it has no side effects), and a
+     separator travels through sp_rb_lines -- the helper String#lines already
+     uses, so paragraph mode (""), a nil "do not split" and a multi-byte
+     separator all answer Ruby's pieces. */
+  if (sp_streq(mod, "File") && sp_streq(name, "readlines") && argc >= 1) {
+    int fsep = -1, fkw = -1, fbad = 0;
+    for (int a = 1; a < argc; a++) {
+      NodeKind ak = nt_kind(g->nt, argv[a]);
+      if (ak == NK_KeywordHashNode) {
+        if (fkw >= 0) fbad = 1;
+        fkw = argv[a];
+        continue;
+      }
+      if (fsep >= 0 || ak == NK_SplatNode || ak == NK_BlockArgumentNode) {
+        fbad = 1;
+        break;
+      }
+      fsep = argv[a];
+    }
+    int fchomp = -1, fenc = -1;
+    if (fkw >= 0) {
+      fchomp = cr_kw_one(g, fkw, "chomp");
+      fenc = cr_kw_one(g, fkw, "encoding");
+      if ((fchomp < 0) == (fenc < 0)) fbad = 1;
+    }
+    if (fenc >= 0 && !cr_enc_utf8_literal(g, fenc)) fbad = 1;
+    if (fsep >= 0) {
+      /* The helper's separator parameter is String?: a nil "do not split" and
+         a String. Anything else (an Integer limit is not a readlines argument
+         in Ruby either -- it is a TypeError) keeps the named refusal. */
+      NodeKind sk = nt_kind(g->nt, fsep);
+      TyKind st = comp_ntype(g->c, fsep);
+      if (!(sk == NK_NilNode || st == TY_NIL ||
+            ((st == TY_STRING || sk == NK_StringNode) &&
+             !cr_value_is_spstr(g, fsep))))
+        fbad = 1;
+    }
+    if (fbad) {
+      cr_mark_unsupported(g, id, "File.readlines with an argument other than "
+                                 "`chomp:`, `encoding: 'utf-8'` and a String "
+                                 "separator");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    if (fsep < 0) {
+      buf_puts(b, "File.read(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").lines(chomp: ");
+      if (fchomp >= 0) cr_emit_chomp_bool(g, fchomp, b);
+      else buf_puts(b, "false");
+      buf_puts(b, ")");
+      return 1;
+    }
+    g->uses_str_lines = 1;
+    buf_puts(b, "sp_rb_lines(File.read(");
     cr_emit_expr(g, argv[0], b);
-    buf_puts(b, ").lines(chomp: false)");
+    buf_puts(b, "), ");
+    {
+      int sv = g->nil_ok;
+      g->nil_ok = 1;   /* Ruby's missing separator is nil: no split */
+      cr_emit_expr(g, fsep, b);
+      g->nil_ok = sv;
+    }
+    buf_puts(b, ", ");
+    if (fchomp >= 0) cr_emit_chomp_bool(g, fchomp, b);
+    else buf_puts(b, "false");
+    buf_puts(b, ")");
     return 1;
   }
   /* Ruby's File.binread reads the raw bytes; Crystal's File.read is byte-safe
@@ -30023,25 +30102,67 @@ static int cr_raise_str_arg(CrGen *g, int id) {
   return t == TY_STRING || t == TY_STRBUF || cr_raise_msg_is_spstr(g, id);
 }
 
+/* A KeywordHashNode whose whole content is one `<name>: <value>` assignment
+   with a LITERAL Symbol key. Answers the value node, or -1 for any other
+   shape (a double-splat, a second key, a computed or quoted key). */
+static int cr_kw_one(CrGen *g, int kw, const char *name) {
+  if (kw < 0 || !name || nt_kind(g->nt, kw) != NK_KeywordHashNode) return -1;
+  int n = 0;
+  const int *els = nt_arr(g->nt, kw, "elements", &n);
+  if (n != 1 || !els || els[0] < 0) return -1;
+  if (nt_kind(g->nt, els[0]) != NK_AssocNode) return -1;   /* `**opts` */
+  int key = nt_ref(g->nt, els[0], "key");
+  int val = nt_ref(g->nt, els[0], "value");
+  if (key < 0 || val < 0 || nt_kind(g->nt, key) != NK_SymbolNode) return -1;
+  const char *ks = nt_str(g->nt, key, "value");
+  if (!ks || !sp_streq(ks, name)) return -1;
+  return val;
+}
+
+/* Ruby's `chomp:` is TRUTHINESS (probed: 0 and "" chomp, nil and false do
+   not), while Crystal's keyword takes a Bool, so anything that is not a
+   literal boolean value goes through the prelude's sp_truthy. */
+static void cr_emit_chomp_bool(CrGen *g, int val, Buf *b) {
+  int k = cr_peek(g, val);
+  if (k >= 0 && nt_kind(g->nt, k) == NK_TrueNode) { buf_puts(b, "true"); return; }
+  if (k >= 0 && nt_kind(g->nt, k) == NK_FalseNode) { buf_puts(b, "false"); return; }
+  g->uses_truthy_pred = 1;
+  buf_puts(b, "sp_truthy(");
+  cr_emit_expr(g, val, b);
+  buf_puts(b, ")");
+}
+
+/* A literal naming the UTF-8 encoding (`encoding: 'utf-8'` / `:utf_8`). The
+   backend reads the bytes as Crystal's own UTF-8 String, so accepting the
+   keyword for exactly that encoding is the identity; every other encoding (and
+   every computed value, which could also have side effects) keeps the named
+   refusal. */
+static int cr_enc_utf8_literal(CrGen *g, int val) {
+  int k = cr_peek(g, val);
+  if (k < 0) return 0;
+  NodeKind kk = nt_kind(g->nt, k);
+  const char *s = NULL;
+  if (kk == NK_StringNode) s = nt_str(g->nt, k, "content");
+  else if (kk == NK_SymbolNode) s = nt_str(g->nt, k, "value");
+  if (!s) return 0;
+  static const char *const ok[] = { "utf-8", "utf8", "UTF-8", "UTF8",
+                                    "Utf-8", "Utf8", NULL };
+  for (int i = 0; ok[i]; i++)
+    if (sp_streq(s, ok[i])) return 1;
+  return 0;
+}
+
 /* The `cause:` entry of a `raise`'s trailing keyword hash -- Ruby's only
    keyword there. Returns 1 with *cause set when the hash is EXACTLY one
    `cause:` association, 0 for any other shape (a double-splat, a second key,
    a computed key: the caller keeps the named refusal). */
 static int cr_raise_cause_kw(CrGen *g, int kw, int *cause) {
-  if (kw < 0 || nt_kind(g->nt, kw) != NK_KeywordHashNode) return 0;
-  int n = 0;
-  const int *els = nt_arr(g->nt, kw, "elements", &n);
-  if (n != 1 || !els || els[0] < 0) return 0;
-  int el = els[0];
-  if (nt_kind(g->nt, el) != NK_AssocNode) return 0;   /* `**opts` */
-  int key = nt_ref(g->nt, el, "key");
-  int val = nt_ref(g->nt, el, "value");
-  if (key < 0 || val < 0 || nt_kind(g->nt, key) != NK_SymbolNode) return 0;
-  const char *ks = nt_str(g->nt, key, "value");
-  if (!ks || !sp_streq(ks, "cause")) return 0;
-  *cause = val;
+  int v = cr_kw_one(g, kw, "cause");
+  if (v < 0) return 0;
+  *cause = v;
   return 1;
 }
+
 
 /* The exception VALUE Ruby's `raise` builds, WITHOUT the raise verb, so a
    `cause:` form can hand it to the cause helper. Covers the shapes the
@@ -41134,6 +41255,110 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
 
+  /* Ruby's IO#gets takes `chomp:` as a keyword; Crystal's IO#gets has the same
+     keyword with the OPPOSITE default (Crystal chomps unless told otherwise),
+     so Ruby's truthiness is passed through. Crystal spells the no-argument
+     form, a String separator and an Integer limit exactly; a nil separator
+     ("read the rest") and a String separator beside a limit have no Crystal
+     overload, and an EMPTY separator is Ruby's paragraph mode, which Crystal's
+     gets("") does not implement -- those go through sp_rb_io_gets_para (the
+     probed paragraph model) or a NAMED refusal instead of the build error the
+     generic emitter would ship. */
+  if (block < 0 && argc >= 1 && sp_streq(name, "gets") &&
+      !cr_recv_boxed(g, recv)) {
+    int gsep = -1, glim = -1, gkw = -1, gbad = 0;
+    for (int a = 0; a < argc; a++) {
+      NodeKind ak = nt_kind(g->nt, argv[a]);
+      if (ak == NK_KeywordHashNode) {
+        if (gkw >= 0) gbad = 1;
+        gkw = argv[a];
+        continue;
+      }
+      if (ak == NK_SplatNode || ak == NK_BlockArgumentNode) { gbad = 1; break; }
+      if (gsep < 0) gsep = argv[a];
+      else if (glim < 0) glim = argv[a];
+      else gbad = 1;
+    }
+    int gch = -1;
+    if (gkw >= 0) {
+      gch = cr_kw_one(g, gkw, "chomp");
+      if (gch < 0) gbad = 1;   /* another keyword keeps the generic refusal */
+    }
+    int ioish = recv < 0 || comp_ntype(g->c, recv) == TY_IO ||
+                (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+                 (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
+                  sp_streq(nt_str(g->nt, recv, "name"), "STDIN")));
+    NodeKind sk = gsep >= 0 ? nt_kind(g->nt, gsep) : NK_NilNode;
+    TyKind st = gsep >= 0 ? comp_ntype(g->c, gsep) : TY_NIL;
+    int sep_nil = gsep >= 0 && (sk == NK_NilNode || st == TY_NIL);
+    int sep_para = 0;
+    if (gsep >= 0 && sk == NK_StringNode &&
+        nt_str(g->nt, gsep, "content") &&
+        nt_str_len(g->nt, gsep, "content") == 0)
+      sep_para = 1;
+    int sep_str = gsep >= 0 && !sep_nil && !sep_para &&
+                  (sk == NK_StringNode ||
+                   (st == TY_STRING && !cr_value_is_spstr(g, gsep)));
+    int lim_int = glim >= 0 && comp_ntype(g->c, glim) == TY_INT;
+    /* Without a keyword the generic emission is already Crystal's exact
+       answer for a separator or a limit alone; only the shapes it cannot
+       spell are claimed here. */
+    if (!gbad && ioish && (gkw >= 0 || sep_para)) {
+      if (sep_nil || (!sep_para && !sep_str && gsep >= 0) ||
+          (!sep_para && glim >= 0 && !lim_int)) {
+        cr_mark_unsupported(g, id, gsep >= 0 && sep_nil
+            ? "gets with a nil separator (Ruby reads the rest of the stream)"
+            : "gets with an argument shape Crystal's IO has no overload for");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      if (!sep_para && sep_str && glim >= 0) {
+        cr_mark_unsupported(g, id, "gets with a String separator beside a limit "
+                                   "(Crystal's IO#gets takes a limit only with "
+                                   "a Char separator)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      int nok = g->nil_ok;   /* cr_emit_recv clears it for the receiver */
+      if (sep_para) {
+        g->uses_io_gets_para = 1;
+        buf_puts(b, "sp_rb_io_gets_para(");
+        if (recv < 0) buf_puts(b, "STDIN");
+        else if (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+                 (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
+                  sp_streq(nt_str(g->nt, recv, "name"), "STDIN")))
+          buf_puts(b, nt_str(g->nt, recv, "name"));
+        else cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        if (glim >= 0) cr_emit_expr(g, glim, b);
+        else buf_puts(b, "nil");
+        buf_puts(b, ", ");
+        if (gch >= 0) cr_emit_chomp_bool(g, gch, b);
+        else buf_puts(b, "false");
+        buf_puts(b, ")");
+        if (!nok) buf_puts(b, ".not_nil!");
+        return 1;
+      }
+      if (recv < 0) buf_puts(b, "gets");
+      else if (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+               (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
+                sp_streq(nt_str(g->nt, recv, "name"), "STDIN")))
+        buf_puts(b, nt_str(g->nt, recv, "name"));
+      else cr_emit_recv(g, recv, b);
+      buf_puts(b, ".gets(");
+      if (gsep >= 0) {
+        cr_emit_expr(g, gsep, b);
+        buf_puts(b, ", ");
+      }
+      buf_puts(b, "chomp: ");
+      if (gch >= 0) cr_emit_chomp_bool(g, gch, b);
+      else buf_puts(b, "false");
+      buf_puts(b, ")");
+      if (!nok) buf_puts(b, ".not_nil!");
+      return 1;
+    }
+  }
+
   /* A File/IO#gets answers nil at EOF and, unlike Crystal's default, keeps the
      line's terminator in Ruby. Emit the chomp:false form in EVERY position; in
      a nil-intolerant one (`f.gets.size`) Ruby raises on a nil read, so
@@ -48214,6 +48439,37 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      keeps the named refusal: the separator's KIND has to be provable, because
      Ruby raises TypeError for anything that is not a String, and a computed
      `chomp:` has to reach Ruby's falsiness, not Crystal's. */
+  /* Ruby's IO#each_line takes `chomp:`; Crystal's IO#each_line has the same
+     keyword AND the same default (both keep the terminator), so Ruby's
+     truthiness passes straight through. A separator, a limit or a used value
+     keeps its named refusal: Crystal's IO reader has no Ruby-faithful
+     separator/limit model (a span read, a limit that falls inside a character)
+     in this backend yet. */
+  if (recv >= 0 && block >= 0 && argc == 1 && sp_streq(name, "each_line") &&
+      nt_kind(g->nt, argv[0]) == NK_KeywordHashNode &&
+      !cr_recv_boxed(g, recv)) {
+    int ech = cr_kw_one(g, argv[0], "chomp");
+    int eio = comp_ntype(g->c, recv) == TY_IO ||
+              (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+               (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
+                sp_streq(nt_str(g->nt, recv, "name"), "STDIN")));
+    if (ech >= 0 && eio) {
+      if (cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) return 0;
+      if (g->cur_ctx.value) {
+        cr_mark_unsupported(g, id, "a used IO#each_line (Ruby answers the "
+                                   "receiver; Crystal answers nil)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".each_line(chomp: ");
+      cr_emit_chomp_bool(g, ech, b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
+  }
+
   if (recv >= 0 && comp_ntype(g->c, recv) == TY_STRING && sp_streq(name, "each_line")) {
     if (argc > 0) {
       if (cr_user_method_ok(g, name, TY_STRING, 0)) {
@@ -64247,6 +64503,59 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_io_read_may(io : IO, n : Int?) : String?\n"
     "  return io.gets_to_end if n.nil?\n"
     "  sp_io_read(io, n)\n"
+    "end\n\n");
+
+  /* Ruby's IO#gets with an EMPTY separator is paragraph mode: leading "\n"
+     bytes are skipped, the paragraph ends at two CONSECUTIVE "\n" bytes
+     (yesterday's "\r\n" is content, so a whole "\r\n" file is one paragraph),
+     a limit caps its bytes, and `chomp: true` strips every trailing
+     "\n"/"\r\n" (probed over eight contents against CRuby 4.0.9). Crystal's
+     gets("") reads the REST of the stream instead, so those calls come here.
+     Appended only when used. */
+  if (g.uses_io_gets_para) buf_puts(&b,
+    "def sp_rb_para_chomp(s : String) : String\n"
+    "  e = s.bytesize\n"
+    "  while e > 0\n"
+    "    if e >= 2 && s.byte_at(e - 2) == 13_u8 && s.byte_at(e - 1) == 10_u8\n"
+    "      e -= 2\n"
+    "    elsif s.byte_at(e - 1) == 10_u8\n"
+    "      e -= 1\n"
+    "    else\n"
+    "      break\n"
+    "    end\n"
+    "  end\n"
+    "  String.new(s.to_slice[0, e])\n"
+    "end\n"
+    "def sp_rb_io_gets_para(io : IO, limit : Int?, chomp : Bool) : String?\n"
+    "  if lim = limit\n"
+    "    if lim == 0\n"
+    "      return nil if io.peek.nil?\n"
+    "      return \"\"\n"
+    "    end\n"
+    "  end\n"
+    "  first = nil.as(UInt8?)\n"
+    "  loop do\n"
+    "    b = io.read_byte\n"
+    "    return nil if b.nil?\n"
+    "    next if b == 10_u8\n"
+    "    first = b\n"
+    "    break\n"
+    "  end\n"
+    "  buf = IO::Memory.new\n"
+    "  buf.write_byte(first.not_nil!)\n"
+    "  n = 1_i64\n"
+    "  unless limit && n >= limit\n"
+    "    prev = first.not_nil! == 10_u8\n"
+    "    while (c = io.read_byte)\n"
+    "      buf.write_byte(c)\n"
+    "      n += 1\n"
+    "      break if prev && c == 10_u8\n"
+    "      break if limit && n >= limit\n"
+    "      prev = c == 10_u8\n"
+    "    end\n"
+    "  end\n"
+    "  s = buf.to_s\n"
+    "  chomp ? sp_rb_para_chomp(s) : s\n"
     "end\n\n");
 
   /* Ruby's String#sub/#gsub with a maybe-nil pattern or replacement: Crystal

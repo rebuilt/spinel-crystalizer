@@ -33825,3 +33825,53 @@ rows owed.
 
 Counts at HEAD: **2,438 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED
 6,577** (the next adoption confirms).
+
+## Phase n181 — the `chomp:` / `encoding:` keyword family on IO/File line reads (2026-12-01)
+
+The six `a keyword-argument hash in a positional position` programs whose
+keyword sits on a line read are one bucket but not one seam:
+`test/io_lines_chomp_paragraph.rb` alone exercises Ruby's whole `IO#gets`
+surface (paragraph mode, a limit inside a character, invalid UTF-8 leads), so
+this phase claims the shapes whose Ruby answer is exactly expressible and
+refuses the rest BY NAME instead of shipping the build error the generic
+emitter did.
+
+`File.readlines` gains its `argc >= 2` arms: a `chomp:` keyword emits
+`File.read(path).lines(chomp: <truthiness>)`, an `encoding:` keyword is
+accepted only for a side-effect-free literal naming UTF-8 (the emitted
+String's own encoding and the corpus's source), and a separator travels
+through the existing `sp_rb_lines` helper `String#lines` uses, so paragraph
+mode, a nil "do not split" and a multi-byte separator agree with Ruby.
+
+`gets` gains the same keyword: Crystal's `IO#gets` takes `chomp:` with the
+OPPOSITE default (it chomps unless told otherwise), and Ruby's value is
+TRUTHINESS (probed: `chomp: 0` and `chomp: ""` chomp, `nil`/`false` do not),
+so a non-literal goes through `sp_truthy`. The shapes Crystal spells exactly
+are the no-argument form, a String separator and an Integer limit; an EMPTY
+separator is Ruby's paragraph mode, which Crystal's `gets("")` does not
+implement (it reads the rest of the stream), so it goes to the new gated
+`sp_rb_io_gets_para(io, limit, chomp)` — leading `"\n"` bytes skipped, the
+paragraph ending at two CONSECUTIVE `"\n"` bytes (`"\r\n"` is content),
+`chomp: true` stripping every trailing `"\n"`/`"\r\n"`, a limit capping the
+bytes. A nil separator and a String separator beside a limit now REFUSE by
+name rather than emitting a call Crystal has no overload for. `each_line`
+with `chomp:` alone, in statement position, emits Crystal's
+`each_line(chomp: <truthiness>)` (the defaults agree in both languages).
+
+Manifest delta is exactly **4 programs** (2,586 emitted / 6,573 refused of
+9,159): `test/argf_gets_chomp`, `test/file_readlines`,
+`test/file_readlines_long_line` and `test/io_stdin_lines_chomp_paragraph` all
+go REFUSED→**PASS** byte-identically to CRuby 4.0.9 (the corpus feeds
+`/dev/null`; `test/argf_gets_chomp` still evaluates its `chomp:` argument, so
+the `flag` line is printed before its nil). 0 regressions, 0 new DIFF, no
+inventory rows owed. `test/boxed_file_gets_args` keeps its refusal: its
+handle is a MIXED-literal element read (`[File.open(p), 0][0]`), so every
+`gets`/`readline` on it needs the parked emitted-union dispatch, and its EOF
+class renders `IO::EOFError` where Ruby prints `EOFError`.
+`test/io_lines_chomp_paragraph` keeps its refusal on the separator/limit
+`each_line`/`readlines`/`foreach` shapes its conformance matrix tests.
+
+Counts at HEAD: **2,442 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
+6,573** (2,586 emitted; the adopted run is `20261201-132011` at 2,430 PASS, and
+n179/n180 added three + five PASS with one BUILDFAIL exposure each). The next
+adoption confirms.
