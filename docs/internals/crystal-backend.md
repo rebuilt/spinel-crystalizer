@@ -32426,3 +32426,50 @@ cannot regress silently. Gate green (`agree=142 refuse=16 diverge=0`).
 Counts: **2,344 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 92 / REFUSED 6,687**
 expected at HEAD (the claim stays measured at `20261130-193614`, 1 emitter
 commit of drift). Note `2026-11-30-time-min-rung.md`.
+
+### Phase n147 — Ruby's `retry` lowered to a synthetic begin loop (iteration 4, 2026-11-30) (+8 PASS)
+
+Ruby's `retry` — valid only inside a rescue clause — restarts the begin body.
+Crystal has no form for it, so every program that used one was refused by
+name (`a retry`). The lowering emits such a begin inside a synthetic
+`while true` and represents the retry as a raise of a gated `SpRetry`
+exception; the raise unwinds exactly like Ruby's jump (through any `ensure`
+the clause opened, and past the clause it came from) and the loop catches it.
+An `ensure` on the lowered begin is emitted OUTSIDE the loop, because Ruby runs
+it once, when the construct finally exits (measured: `tries 3` then
+`ensure after retry` once), and a VALUE-position begin rides Crystal's
+`break <expr>` so the loop answers the begin's own value.
+
+Soundness is carried by `cr_retry_scan`, which decides per begin: every retry
+must belong to THIS begin (a retry under a nested begin with its own rescue
+clause gets that begin's own wrapper; a retry under a rescue MODIFIER would be
+swallowed by the modifier's emitted catch-all, measured in CRuby where
+`(retry if n < 4) rescue nil` still retries), no `break`/`next`/`redo` in the
+body, clauses or else clause may bind to the synthetic loop (only outside its
+own block/loop), an `ensure` with a `return` keeps the existing
+`SpEnsureReturn` rewrite, and a program that reads `$!` inside an `ensure`
+body keeps the refusal (the emitted SpErr slot is stale there — the
+propagating-exception model is a separate rung).
+
+Manifest delta is exactly the nine programs whose only refusal was the retry
+(0 collateral) — a targeted run of all eleven retry-sole programs goes from
+0 PASS / 11 REFUSED to **8 PASS / 1 BUILDFAIL / 2 REFUSED**:
+
+- `test_rescue`, `test_exception_cause`, `test_retry_beside_ensure`,
+  `test_hangs_548`, `test_default_retry_counts_up`,
+  `test_string_split_local_each_retry`, `test_string_split_map_bang_retry` and
+  `test_string_split_local_each_in_retrying_rescue` REFUSED→**PASS**
+  (byte-identical to CRuby 4.0.9);
+- `test_setjmp_local_volatile` REFUSED→BUILDFAIL (its next seam is a local
+  assigned inside the begin and read in the ensure: `Int64 | Nil` into an
+  `Int64` setter);
+- `test_ensure_after_rescue_raise` and `test_modifier_rescue_return_pops` stay
+  REFUSED on purpose (the `$!`-in-ensure and the rescue-modifier shapes).
+
+The ledger gains `retry_restarts_the_begin` (`expect_agree`), pinning the
+ensure-once and valued-begin rules. Gate green (`agree=143 refuse=16
+diverge=0`).
+
+Counts: **2,352 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,678**
+expected at HEAD (the claim stays measured at `20261130-193614`, 1 emitter
+commit of drift). Note `2026-11-30-retry-lowering.md`.

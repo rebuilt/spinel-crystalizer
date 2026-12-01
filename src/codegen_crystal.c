@@ -1391,6 +1391,17 @@ typedef struct {
   int uses_ensure_return; /* a `return` inside an `ensure` was rewritten as a
                            raise of SpEnsureReturn (Crystal forbids `return`
                            from an ensure); the class is appended only then. */
+  int uses_retry;      /* a `retry` in a rescue clause was lowered to a raise of
+                          SpRetry caught by a synthetic begin loop; the class
+                          is appended only then. */
+  int retry_emit;      /* emitting the clause bodies of the begin being
+                          lowered: an NK_RetryNode raises SpRetry. */
+  int retry_skip_ens;  /* the node id of the begin whose ensure the retry
+                          lowering emits OUTSIDE its synthetic loop, so the
+                          recursive emission of that same begin skips it. */
+  int retry_last_error_in_ensure; /* the program reads `$!` inside an ensure body,
+                                     where the emitted slot is stale; the retry
+                                     lowering keeps its named refusal. */
   int uses_stop_iter_result; /* a program class subclasses StopIteration: the
                                 runtime's synthetic class gets the `result`
                                 accessor (and a message constructor) so the
@@ -12566,6 +12577,34 @@ static int cr_mentions_last_error(CrGen *g, int id) {
   return 0;
 }
 
+/* Does the program read `$!` inside an ENSURE body? The emitted SpErr slot is
+   restored when a rescue clause finishes, so an ensure that runs while an
+   exception propagates reads a stale value -- a divergence the retry lowering
+   would expose (its synthetic loop moves the ensure), so a program with both
+   keeps the retry refusal until the propagating-exception model lands. */
+static int cr_mentions_last_error_in_ensure(CrGen *g, int id, int in_ens) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_EnsureNode) in_ens = 1;
+  if (in_ens && (k == NK_GlobalVariableReadNode ||
+                 k == NK_GlobalVariableWriteNode ||
+                 k == NK_GlobalVariableOrWriteNode ||
+                 k == NK_GlobalVariableAndWriteNode ||
+                 k == NK_GlobalVariableOperatorWriteNode)) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && sp_streq(n, "$!")) return 1;
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_mentions_last_error_in_ensure(g, nt_ref_at(g->nt, id, i), in_ens))
+      return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_mentions_last_error_in_ensure(g, a[j], in_ens)) return 1;
+  }
+  return 0;
+}
+
 /* Does the program read `Exception#cause`? Crystal's `Exception#cause` is
    always nil, so the Ruby chain is modelled only for a program that asks. */
 static int cr_mentions_cause(CrGen *g, int id) {
@@ -16761,6 +16800,70 @@ static int cr_rescue_read_outside(CrGen *g, int rescue_id, int clause, const cha
   return 0;
 }
 
+/* Ruby's `retry` restarts the begin whose rescue clause holds it. Crystal has
+   no form for it, but a raise of a dedicated exception unwinds exactly like
+   Ruby's jump -- through any ensure the clause opened, and past the clause it
+   came from -- so such a begin is emitted inside a synthetic `while true` that
+   catches the raise (see cr_emit_rescue). These scans decide whether that
+   lowering is faithful for one begin.
+
+   cr_retry_scan counts the `retry` sites that belong to THIS begin (`direct`)
+   and those that belong to some other construct (`other`: a nested begin with
+   its own rescue clause, or a rescue modifier, whose emitted catch-all would
+   swallow the raise), plus any `break`/`next`/`redo` that would bind to the
+   synthetic loop (`jump`, only outside a block/loop of its own). */
+static void cr_retry_scan(CrGen *g, int node, int nested_rescue, int jumpctx,
+                          int *direct, int *other, int *jump, int depth) {
+  if (node < 0 || depth > 4000) return;
+  NodeKind k = nt_kind(g->nt, node);
+  if (k == NK_RetryNode) {
+    if (nested_rescue) (*other)++; else (*direct)++;
+    return;
+  }
+  if (k == NK_BreakNode || k == NK_NextNode || k == NK_RedoNode) {
+    if (jumpctx == 0) (*jump)++;
+    return;
+  }
+  if (k == NK_DefNode || k == NK_LambdaNode) return;   /* its own rescue/loop */
+  if (k == NK_RescueModifierNode) nested_rescue++;
+  if (k == NK_BeginNode && nt_ref(g->nt, node, "rescue_clause") >= 0)
+    nested_rescue++;
+  if (k == NK_BlockNode || k == NK_WhileNode || k == NK_UntilNode ||
+      k == NK_ForNode)
+    jumpctx++;
+  int nr = nt_num_refs(g->nt, node);
+  for (int i = 0; i < nr; i++)
+    cr_retry_scan(g, nt_ref_at(g->nt, node, i), nested_rescue, jumpctx, direct,
+                  other, jump, depth + 1);
+  int na = nt_num_arrs(g->nt, node);
+  for (int i = 0; i < na; i++) {
+    int n = 0; const int *av = nt_arr_at(g->nt, node, i, &n);
+    for (int j = 0; j < n; j++)
+      cr_retry_scan(g, av[j], nested_rescue, jumpctx, direct, other, jump,
+                    depth + 1);
+  }
+}
+
+/* Does this subtree `return` (outside a nested def/lambda)? A return in the
+   ensure of a retry begin keeps the existing SpEnsureReturn rewrite, which
+   owns the begin/ensure shape the retry lowering would move. */
+static int cr_retry_has_return(CrGen *g, int node, int depth) {
+  if (node < 0 || depth > 4000) return 0;
+  NodeKind k = nt_kind(g->nt, node);
+  if (k == NK_ReturnNode) return 1;
+  if (k == NK_DefNode || k == NK_LambdaNode) return 0;
+  int nr = nt_num_refs(g->nt, node);
+  for (int i = 0; i < nr; i++)
+    if (cr_retry_has_return(g, nt_ref_at(g->nt, node, i), depth + 1)) return 1;
+  int na = nt_num_arrs(g->nt, node);
+  for (int i = 0; i < na; i++) {
+    int n = 0; const int *av = nt_arr_at(g->nt, node, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_retry_has_return(g, av[j], depth + 1)) return 1;
+  }
+  return 0;
+}
+
 static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
   int body   = nt_ref(g->nt, id, "statements");
   int clause = nt_ref(g->nt, id, "rescue_clause");
@@ -16768,6 +16871,10 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
   int ens_c  = nt_ref(g->nt, id, "ensure_clause");
   int else_stmts = else_c >= 0 ? nt_ref(g->nt, else_c, "statements") : -1;
   int ens_stmts  = ens_c  >= 0 ? nt_ref(g->nt, ens_c,  "statements") : -1;
+  /* The retry lowering emits this begin's ensure outside its synthetic loop (so
+     it runs once, when the construct finally exits); its own recursive
+     emission skips it here. */
+  if (g->retry_skip_ens == id) ens_stmts = -1;
 
   /* An EMPTY else (`begin; 1; rescue; 2; else; end`) has an else_clause but no
      statements node, and Ruby answers nil for it: keep the handler frame so the
@@ -16775,6 +16882,65 @@ static void cr_emit_rescue(CrGen *g, int id, Buf *b, int indent) {
   if (clause < 0 && else_c < 0 && ens_stmts < 0) {
     cr_emit_begin_value_stmts(g, body, b, indent);
     return;
+  }
+
+  /* Ruby's `retry` in a rescue clause restarts the begin body, and Crystal has
+     no form for it. A raise of SpRetry unwinds exactly as Ruby's jump does
+     (through any ensure the clause opened, past the clause it came from), so
+     the begin is emitted inside a synthetic loop that catches it, with the
+     ensure -- which Ruby runs once, when the construct finally exits -- moved
+     outside the loop. cr_retry_scan refuses the shapes where the raise would be
+     swallowed or where the synthetic loop would capture a user break/next; the
+     refusal then stays the named "a `retry`" one. */
+  if (clause >= 0 && !g->retry_emit) {
+    int r_direct = 0, r_other = 0, r_jump = 0;
+    for (int rc = clause; rc >= 0; rc = nt_ref(g->nt, rc, "subsequent")) {
+      int rst = nt_ref(g->nt, rc, "statements");
+      if (rst >= 0)
+        cr_retry_scan(g, rst, 0, 0, &r_direct, &r_other, &r_jump, 0);
+    }
+    if (r_direct > 0) {
+      int bd = 0, bo = 0, bj = 0;
+      cr_retry_scan(g, body, 0, 0, &bd, &bo, &bj, 0);
+      int ed = 0, eo = 0, ej = 0;
+      if (else_stmts >= 0)
+        cr_retry_scan(g, else_stmts, 0, 0, &ed, &eo, &ej, 0);
+      int ens_ret = ens_stmts >= 0 && cr_retry_has_return(g, ens_stmts, 0);
+      if (r_other == 0 && r_jump == 0 && bj == 0 && ej == 0 && !ens_ret &&
+          !g->retry_last_error_in_ensure) {
+        g->uses_retry = 1;
+        int ind = indent;
+        if (ens_stmts >= 0) { cr_indent(b, ind); buf_puts(b, "begin\n"); ind++; }
+        cr_indent(b, ind); buf_puts(b, "while true\n");
+        cr_indent(b, ind + 1); buf_puts(b, "begin\n");
+        int sv_retry = g->retry_emit;
+        int sv_ens = ens_stmts;
+        int sv_skip = g->retry_skip_ens;
+        g->retry_emit = 1;
+        if (ens_stmts >= 0) g->retry_skip_ens = id;
+        ens_stmts = -1;          /* the ensure rides outside the loop */
+        if (g->begin_value) {
+          cr_indent(b, ind + 2); buf_puts(b, "break (");
+          cr_emit_rescue(g, id, b, ind + 2);
+          buf_puts(b, ")\n");
+        } else {
+          cr_emit_rescue(g, id, b, ind + 2);
+          cr_indent(b, ind + 2); buf_puts(b, "break\n");
+        }
+        g->retry_emit = sv_retry;
+        g->retry_skip_ens = sv_skip;
+        ens_stmts = sv_ens;
+        cr_indent(b, ind + 1); buf_puts(b, "rescue SpRetry\n");
+        cr_indent(b, ind + 1); buf_puts(b, "end\n");
+        cr_indent(b, ind); buf_puts(b, "end\n");
+        if (ens_stmts >= 0) {
+          cr_indent(b, indent); buf_puts(b, "ensure\n");
+          cr_emit_stmts(g, ens_stmts, b, indent + 1);
+          cr_indent(b, indent); buf_puts(b, "end\n");
+        }
+        return;
+      }
+    }
   }
 
   /* A `return` inside this ensure (Ruby answers it; Crystal rejects the form).
@@ -21770,6 +21936,13 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       return;
     }
     default: {
+      /* Ruby's `retry` inside the clause of the begin being lowered: the
+         synthetic loop around that begin catches the raise (cr_emit_rescue). */
+      if (k == NK_RetryNode && g->retry_emit > 0) {
+        g->uses_retry = 1;
+        buf_puts(b, "raise SpRetry.new");
+        return;
+      }
       /* An expression node outside the subset (SelfNode, GlobalVariableReadNode,
          LambdaNode, ...). Emit a placeholder and record it; the run is refused at
          the end so this never ships as a silent `nil`. */
@@ -56528,6 +56701,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* Pre-pass over the whole program for `$!`: its slot and the save/restore
      around each rescue clause are emitted only when it is actually mentioned. */
   g.uses_last_error = cr_mentions_last_error(&g, c->scopes[0].body);
+  g.retry_last_error_in_ensure =
+      cr_mentions_last_error_in_ensure(&g, c->scopes[0].body, 0);
   g.uses_exc_cause = cr_mentions_cause(&g, c->scopes[0].body);
   /* `keyword_init?` asks a Struct metaclass Crystal does not have; every
      emitted Struct class answers it statically when the program asks. */
@@ -66082,6 +66257,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    super(\"return from ensure\")\n"
     "  end\n"
     "end\n\n");
+
+  /* A `retry` in a rescue clause: the synthetic loop around the begin catches
+     this raise, which unwinds exactly like Ruby's jump (see cr_emit_rescue). */
+  if (g.uses_retry) buf_puts(&b,
+    "class SpRetry < Exception\nend\n\n");
 
   if (g.uses_store_any) buf_puts(&b,
     "def sp_store_any(a : Array(SpValue), x) : Nil\n"

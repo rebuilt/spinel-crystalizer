@@ -865,6 +865,35 @@ expect_agree "time_min_is_the_minute" 't = Time.utc(2026, 5, 16, 9, 30, 15)
 p [t.min, t.utc_offset]
 p t.min' '.minute'
 
+# Ruby's `retry` in a rescue clause restarts the begin body; Crystal has no
+# form for it, so the begin is emitted inside a synthetic loop that catches a
+# dedicated raise. The ensure must run ONCE, at the final exit, and a valued
+# begin must still answer its body's value (the second and third shapes).
+expect_agree "retry_restarts_the_begin" 'n = 0
+begin
+  n += 1
+  raise "x" if n < 3
+rescue
+  retry if n < 3
+ensure
+  puts "done #{n}"
+end
+p n
+def pd(v = 5)
+  m = 0
+  begin
+    m += 1
+    r = v + 1
+    v = 10 if m == 1
+    raise "p" if m == 1
+    r
+  rescue
+    retry
+  end
+end
+p pd
+p pd(1)' 'SpRetry'
+
 # ---- REFUSE: no Crystal counterpart, so refuse cleanly and name it ----------
 
 # A `proc { }`/`Proc.new { }`/`->(..) { }`/`lambda { }` LITERAL bound to a
