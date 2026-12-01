@@ -33411,3 +33411,45 @@ transitions. The difference ledger gains `enum_quantifier_passthrough`
 (`agree=163 refuse=17 diverge=0`). Counts at HEAD: **2,412 PASS / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 101 / REFUSED 6,610**. Note
 `2026-12-01-enum-quantifier-passthrough.md`.
+
+### Phase n170 — `Kernel#__dir__` is the source file's directory (iteration 27, 2026-12-01)
+
+Three programs refused SOLELY on `a compiler-synthesized helper call
+(__dir__)` in the n169 census: `test/kernel_dir.rb`,
+`test/autoload_literal_path.rb` and `test/require_rewrites_tree.rb`. The C
+backend has translated the call since #4839
+(`src/codegen_call_kernel.c`, `an_node_dir`), and the analyzer already types
+it `TY_STRING`; the Crystal emitter simply had no arm, so the name fell into
+`cr_emit_call_inner`'s `name[0] == '_' && name[1] == '_'` synthesized-helper
+block and reached its final refusal.
+
+The arm answers `an_node_dir`'s result through `cr_emit_escaped` as a Crystal
+string literal — the node's `src_file` (the parser stamps a required file's
+own directory on its nodes, so a required file answers its own), realpath'd,
+exactly as the C target does. A program that defines its own `__dir__` on
+Object shadows Kernel's, so `cr_program_defines_method` keeps that one on its
+own call.
+
+The same measurement exposed a second seam those two programs carry:
+`$LOAD_PATH.unshift ...` read an uninitialized global slot (`SpGlob.g_LOAD_PATH`
+is `Array(String)? = nil`, and the read asserts `.not_nil!`), so the emitted
+program died with `Nil assertion failed` where Ruby's `$LOAD_PATH` is an Array
+from the start. `$LOAD_PATH` is now the third builtin-predefined global beside
+`$DEBUG`/`$VERBOSE` and starts as an EMPTY `[ ] of String`, which is exact for a
+mutation: every `require` is resolved at compile time, so nothing here consults
+a run-time load path. A read that hands the Array itself to the program
+(`p $LOAD_PATH`, `.size`, `-`, `include?`) observes Ruby's installation's own
+default entries, which no compile-time value can reproduce, so
+`cr_load_path_read_ok` (parent is a call whose receiver is the read, named
+`unshift`/`prepend`/`push`/`append`/`<<`/`insert`/`clear`) keeps a named
+refusal there instead of answering differently.
+
+3 REFUSED→PASS, all byte-identical to CRuby 4.0.9: `test/kernel_dir`,
+`test/autoload_literal_path`, `test/require_rewrites_tree`. Manifest delta is
+exactly those three programs (2,552 emitted / 6,607 refused of 9,159), so no
+other program carries a `$LOAD_PATH` global; the 112-program
+`*require*`/`*autoload*`/`*dir*` family subset re-ran with exactly those three
+transitions and no regression. The difference ledger gains
+`kernel_dir_is_a_source_literal` (AGREE) and `load_path_value_read` (REFUSE)
+(`agree=164 refuse=18 diverge=0`). Counts at HEAD: **2,415 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 101 /
+REFUSED 6,607**. Note `2026-12-01-kernel-dir-literal.md`.

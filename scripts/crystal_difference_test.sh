@@ -2268,6 +2268,24 @@ p [nil, false].any?
 p [nil, 1].all?
 ' 'any?|all?|one?'
 
+# Kernel#__dir__ is the source file's directory, a fact of the table: the
+# parser stamps a required file's own directory on the node, so the emitter
+# answers it as a compile-time string literal (the same rule the C backend
+# gives). $LOAD_PATH is the runtime's own Array, which exists from the start
+# even though every `require` is resolved at compile time, so MUTATING it works
+# where an unset global slot was nil; handing the Array to the program (a read
+# of its entries) keeps a named refusal, because those entries are the
+# installation's own.
+expect_agree "kernel_dir_is_a_source_literal" 'p __dir__.is_a?(String)
+p __dir__.length > 0
+$LOAD_PATH.unshift "/nowhere/lib"
+$LOAD_PATH.push "/nowhere/test"
+$LOAD_PATH << "/nowhere/more"
+p :ok
+' '@@LOAD_PATH : Array(String)? = [] of String|SpGlob.g_LOAD_PATH.not_nil!.unshift'
+
+expect_refuse 'default entries' 'p $LOAD_PATH.size
+'
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

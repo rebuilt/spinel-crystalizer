@@ -20326,6 +20326,26 @@ static int cr_program_defines_method(CrGen *g, const char *name) {
   return 0;
 }
 
+/* `$LOAD_PATH` (or `$:`, `$-I`) names the runtime's OWN Array: Ruby starts it
+   with the installation's default load path, which is machine-specific and
+   cannot be reproduced at compile time. The emitted slot therefore starts as
+   an EMPTY Array, which is exact for the only shapes the emitter translates
+   -- MUTATIONS (`$LOAD_PATH.unshift`, `push`, `<<`, `insert`, `clear`) that
+   no read here observes. A read that hands the Array itself to the program
+   (`p $LOAD_PATH`, `.size`, `-`, `include?` ...) observes the default entries,
+   so it stays a named refusal rather than answering differently. */
+static int cr_load_path_read_ok(CrGen *g, int id) {
+  int up = g->parent ? g->parent[id] : -1;
+  if (up < 0 || nt_kind(g->nt, up) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, up, "receiver") != id) return 0;
+  const char *nm = nt_str(g->nt, up, "name");
+  if (!nm) return 0;
+  static const char *const mutators[] = {
+    "unshift", "prepend", "push", "append", "<<", "insert", "clear", NULL };
+  for (int i = 0; mutators[i]; i++) if (sp_streq(nm, mutators[i])) return 1;
+  return 0;
+}
+
 /* The classes that define their OWN `nil?`. Ruby lets any object answer the
    predicate, but Crystal's `nil?` is a pseudo-method that cannot be redefined,
    so those definitions are emitted as `sp_nil_pred_user` and the call sites
@@ -20859,6 +20879,17 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       if (n && sp_streq(n, "$stdout")) { buf_puts(b, "STDOUT"); return; }
       if (n && sp_streq(n, "$stderr")) { buf_puts(b, "STDERR"); return; }
       if (n && sp_streq(n, "$stdin"))  { buf_puts(b, "STDIN");  return; }
+      /* The runtime's own load path: only a mutation of its Array is
+         translated (see cr_load_path_read_ok). `$:`/`$-I` name the same Array
+         and are refused by the slot lookup below. */
+      if (n && sp_streq(n, "$LOAD_PATH") && !cr_load_path_read_ok(g, id)) {
+        cr_mark_unsupported(g, id, "$LOAD_PATH's default entries (the runtime's own "
+                            "load path, which no compile-time value can reproduce); "
+                            "only a mutation of the Array (`unshift`, `push`, `<<`) "
+                            "is translated");
+        buf_puts(b, "nil");
+        return;
+      }
       int gi = -1;
       for (int i = 0; i < g->nglobs; i++)
         if (n && sp_streq(g->globs[i], n)) { gi = i; break; }
@@ -50081,6 +50112,21 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
        (Crystal's stdlib answers them). We never emit those bodies, so a call to
        one would dangle -- refuse it rather than ship a reference to nothing. */
     if (name[0] == '_' && name[1] == '_') {
+      /* Kernel#__dir__ answers the SOURCE FILE's directory, a fact of the
+         table: the parser stamps a required file's own directory on the node
+         (#4839), so `an_node_dir` resolves it exactly as the C backend does
+         (src/codegen_call_kernel.c). It is a compile-time literal, and the
+         analyzer already types it TY_STRING. A program that defines its own
+         `__dir__` on Object shadows Kernel's, so that one keeps its call. */
+      if (recv < 0 && argc == 0 && sp_streq(name, "__dir__") &&
+          !cr_program_defines_method(g, "__dir__")) {
+        char dir[1024];
+        an_node_dir(g->nt, id, dir, sizeof dir);
+        buf_puts(b, "\"");
+        cr_emit_escaped(b, dir, strlen(dir));
+        buf_puts(b, "\"");
+        return;
+      }
       /* The counting-iterator desugar splices `str.each_char.with_index(off)
          { blk }` into `__enumw_str_chars_with_index(str, off) { blk }` (see
          the string-iterator rewrite in analyze.c): it fires when the block
@@ -58533,8 +58579,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
       const char *idn = g.globs[i] + 1;
       Buf tb; memset(&tb, 0, sizeof tb);
       /* Ruby's own $DEBUG and $VERBOSE start as FALSE, not nil (an unset
-         user global starts nil); `p(false || $VERBOSE)` answers false. */
+         user global starts nil); `p(false || $VERBOSE)` answers false.
+         $LOAD_PATH names the runtime's own Array, which exists from the start:
+         the emitter resolves every `require` at compile time, so the program
+         only ever MUTATES it (`$LOAD_PATH.unshift`, `<<`, `push` -- the shapes
+         the corpus has), and an unset slot is nil where Ruby has an Array --
+         `$LOAD_PATH.unshift` then died on the slot's `.not_nil!`. It starts
+         EMPTY because no run-time load path is consulted; a program that
+         observes Ruby's default ENTRIES is the recorded residual (those
+         entries are machine-specific and cannot match byte-for-byte anyway). */
       int builtin_false = sp_streq(idn, "DEBUG") || sp_streq(idn, "VERBOSE");
+      int builtin_arr = sp_streq(idn, "LOAD_PATH");
       int glob_spstr = nameset_has(&g.spstr_globs, g.globs[i]);
       if (!cr_glob_poly(&g, i) && cr_glob_slot_type(&g, i, &tb)) {
         if (glob_spstr && tb.p && sp_streq(tb.p, "String")) {
@@ -58543,7 +58598,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
           buf_puts(&tb, "(String | SpStr)");
         }
         buf_printf(&b, "  @@%s : %s? = %s\n", idn, tb.p,
-                   builtin_false ? "false" : "nil");
+                   builtin_false ? "false" : builtin_arr ? "[] of String" : "nil");
         buf_puts(&b, "  def self."); cr_glob_member(idn, &b);
         buf_printf(&b, " : %s?\n    @@%s\n  end\n", tb.p, idn);
         buf_puts(&b, "  def self."); cr_glob_member(idn, &b);
