@@ -33737,3 +33737,43 @@ REFUSED→PASS and 8 REFUSED→BUILDFAIL exposures, each measured at its own pha
 HEAD now equals the adopted run: **PASS 2,430 / DIFF 34 / EXITDIFF 2 /
 BUILDFAIL 106 / REFUSED 6,587** (2,572 emitted of 9,159). The emitter-commit
 drift since the last measurement is reset to zero.
+
+## Phase n179 — a `super` that reaches a program MODULE
+
+`cr_super_ok` only ever walked the SUPERCLASS chain, so a `super` in a method
+that overrides an included module's method refused with "a `super` in a class
+whose superclass has no superclass" — although `cr_include_decl` emits
+`include ::M` and Crystal's own lookup order matches Ruby's (`include M1;
+include M2` looks M2 up first, and a module's own includes follow it).
+
+Four helpers (`cr_anc_module`, `cr_anc_after`, `cr_own_instance_def`,
+`cr_chain_def_after`) build Crystal's lookup order for a class, and
+`cr_super_via_module` proves the target before the verbatim `super` is used:
+for a CLASS's method it walks everything after the class (its includes, then
+the emitted superclass chain); for a MODULE's method it requires EVERY class
+that reaches the module to answer the name after it (a disagreement keeps the
+refusal, because one emission serves them all). The arity/block guards are
+factored into `cr_super_shape_ok`, shared with the superclass walk.
+
+Two shapes are emitted as the raise Ruby would run instead of the verbatim
+`super`, because Crystal would fail to BUILD them where Ruby raises at run time
+(its error is deferred until the method is instantiated): a module mixed into
+nothing, and a class with no written superclass whose chain has no such name.
+`cr_emit_super_dead` spells CRuby's own text — "super: no superclass method
+'<name>' for an instance of <Class>" (probed on 4.0.9) — through
+`sp_nmethod_recv_name(self)`; names Object answers (public surface or the
+private protocol list in `cr_object_private_name`) and an exception class's
+Crystal superclass keep their old refusal. A module mixed in only through
+`extend`/`prepend`/`singleton_class` keeps the refusal too: that chain is the
+metaclass, which this walk does not model.
+
+Manifest delta is exactly **4 programs** (2,576 emitted / 6,583 refused of
+9,159). Three go REFUSED→**PASS** byte-identically to CRuby 4.0.9
+(`test_super_into_included_module`, `test_unresolved_super_value`,
+`test_byref_param_rebound_fresh_handed_on`); `test_super_arg_handle_pull` is a
+REFUSED→BUILDFAIL exposure at its own next seam. 0 regressions, 0 new DIFF, no
+inventory rows owed. The difference ledger gains `super_into_included_module`
+(AGREE).
+
+Counts at HEAD: **2,433 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED
+6,584** (the next adoption confirms).

@@ -20195,6 +20195,246 @@ static int cr_super_object_parent(CrGen *g, Scope *me, int fwd, int bare,
   return 1;
 }
 
+/* ---- a `super` that reaches a program MODULE -----------------------------
+   Ruby's ancestry puts a class's included modules between it and its
+   superclass, and a module's own includes behind it; Crystal's `include`
+   reproduces exactly that order (probed: `include M1; include M2` looks M2 up
+   first, `module N; include M; class C; include N; end` answers C, N, M).
+   Crystal does NOT reproduce Ruby's run-time NoMethodError for a chain with no
+   such method: the call fails to COMPILE, but only once the method is
+   instantiated. So a target is proven here before the verbatim `super` is
+   used, and the arm only ACCEPTS -- a shape it cannot prove keeps whatever
+   the superclass walk below decides. */
+
+/* Append module `m`, then the modules IT includes (last included first): the
+   order Crystal looks a module's own mixins up in. -1 when the chain is
+   deeper than `depth` or a `prepend` makes an order this walk does not
+   model. */
+static int cr_anc_module(CrGen *g, int m, int *out, int n, int max, int depth) {
+  if (m < 0 || m >= g->c->nclasses || depth > 6) return -1;
+  ClassInfo *mc = &g->c->classes[m];
+  if (mc->nprepended_mods > 0 || n >= max) return -1;
+  out[n++] = m;
+  for (int i = mc->nincluded_mods - 1; i >= 0; i--) {
+    n = cr_anc_module(g, mc->included_mods[i], out, n, max, depth + 1);
+    if (n < 0) return -1;
+  }
+  return n;
+}
+
+/* Append everything that comes AFTER level `k` in Crystal's lookup order: the
+   modules `k` includes (last included first), then the emitted superclass and
+   everything after IT. -1 when the chain is one this walk does not model. */
+static int cr_anc_after(CrGen *g, int k, int *out, int n, int max, int depth) {
+  if (k < 0 || k >= g->c->nclasses || depth > 8) return -1;
+  ClassInfo *ci = &g->c->classes[k];
+  if (ci->nprepended_mods > 0) return -1;
+  for (int i = ci->nincluded_mods - 1; i >= 0; i--) {
+    n = cr_anc_module(g, ci->included_mods[i], out, n, max, depth + 1);
+    if (n < 0) return -1;
+  }
+  int par = cr_emitted_parent(g, ci);
+  if (par < 0) return n;
+  ClassInfo *pc = &g->c->classes[par];
+  if (pc->nprepended_mods > 0 || n >= max) return -1;
+  out[n++] = par;
+  return cr_anc_after(g, par, out, n, max, depth + 1);
+}
+
+/* The def of `name` class `cid` itself carries for an instance `super`: its
+   own def, never the copy a module's method leaves behind (that copy is the
+   module's emission, already placed in the chain at the module) and never a
+   compiler-synthesized one (no Crystal def of its own). */
+static Scope *cr_own_instance_def(CrGen *g, int cid, const char *name) {
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->class_id != cid || sc->is_cmethod || !sc->name || !name) continue;
+    if (!sp_streq(sc->name, name)) continue;
+    if (sc->is_include_copy || sc->is_extend_copy || sc->is_prepend_copy) continue;
+    if (sc->cs_synth || sc->def_node < 0) continue;
+    return sc;
+  }
+  return NULL;
+}
+
+/* The first entry at or after `from` in `chain` that defines `name`, or NULL. */
+static Scope *cr_chain_def_after(CrGen *g, const int *chain, int n, int from,
+                                 const char *name) {
+  for (int i = from; i < n; i++) {
+    if (chain[i] < 0 || chain[i] >= g->c->nclasses) continue;
+    Scope *ps = cr_own_instance_def(g, chain[i], name);
+    if (ps) return ps;
+  }
+  return NULL;
+}
+
+/* The arity/block guards the superclass walk applies, factored out so the
+   module arm answers exactly the same questions. Answers 1 (emit verbatim),
+   2 (the captured-block wrapper) or 0 (refused, the reason recorded). */
+static int cr_super_shape_ok(CrGen *g, Scope *me, Scope *ps, int argc, int fwd,
+                             int plain_block, int id) {
+  int pr = 0, po = 0, odd = 0;
+  cr_def_shape(g, ps, &pr, &po, &odd);
+  if (odd) {
+    cr_mark_unsupported(g, id, "a `super` to a method with rest/keyword parameters");
+    return 0;
+  }
+  if (fwd < pr || fwd > pr + po) {
+    cr_mark_unsupported(g, id,
+        "a `super` whose argument count does not match the superclass method");
+    return 0;
+  }
+  if (plain_block && !ps->yields) {
+    cr_mark_unsupported(g, id,
+        "a `super` with a block to a method that takes no block");
+    return 0;
+  }
+  if (argc >= 0 && ps->yields && !plain_block) {
+    cr_mark_unsupported(g, id,
+        "a `super` with explicit arguments to a yielding superclass method");
+    return 0;
+  }
+  if (ps->yields && !me->yields && !plain_block) {
+    cr_mark_unsupported(g, id,
+        "a `super` to a yielding method from a method that takes no block");
+    return 0;
+  }
+  if (argc < 0 && me->yields && ps->yields) {
+    if (!cr_super_fwd_ok(g, me, id)) return 0;
+    return 2;
+  }
+  if (argc < 0 && me->yields && !ps->yields) {
+    cr_mark_unsupported(g, id,
+        "a bare `super` forwarding a block to a method that takes none");
+    return 0;
+  }
+  return 1;
+}
+
+/* Does some class reach `mod` through an include (at any depth)? The caller
+   uses 0 to know the module's instance methods are unreachable. */
+static int cr_module_included_anywhere(CrGen *g, int mod) {
+  int chain[64];
+  for (int c = 0; c < g->c->nclasses; c++) {
+    if (c == mod || comp_class_is_module(g->c, &g->c->classes[c])) continue;
+    chain[0] = c;
+    int n = cr_anc_after(g, c, chain, 1, 64, 0);
+    if (n < 0) continue;
+    for (int i = 1; i < n; i++)
+      if (chain[i] == mod) return 1;
+  }
+  return 0;
+}
+
+/* Names Ruby's Object/BasicObject answer PRIVATELY, plus the hooks the
+   runtime calls itself: a `super` to one of them reaches a real method in
+   both languages, so the dead-`super` raise must stay off it. Kept beside the
+   arm that reads it. */
+static int cr_object_private_name(const char *n) {
+  static const char *const names[] = {
+    "initialize", "initialize_copy", "initialize_clone", "initialize_dup",
+    "method_missing", "respond_to_missing?", "singleton_method_added",
+    "singleton_method_removed", "singleton_method_undefined",
+    "inherited", "included", "extended", "prepended", "method_added",
+    "const_missing", "coerce", NULL };
+  if (!n || !n[0]) return 1;
+  for (int i = 0; names[i]; i++)
+    if (sp_streq(n, names[i])) return 1;
+  return 0;
+}
+
+/* Does some module or class after `cid` in Crystal's lookup order carry a def
+   of `name`? Keeps the dead-`super` raise off a chain that HAS a target which
+   the shape guards could not prove (that shape keeps its honest refusal). */
+static int cr_chain_has_def_after(CrGen *g, int cid, const char *name) {
+  int chain[64];
+  chain[0] = cid;
+  int n = cr_anc_after(g, cid, chain, 1, 64, 0);
+  if (n < 0) return 1;   /* a chain this walk does not model: stay conservative */
+  return cr_chain_def_after(g, chain, n, 1, name) != NULL;
+}
+
+/* Is `mod` mixed into anything (an include, a prepend, or an `extend`)? An
+   `extend` gives the module's methods to the singleton, so its `super` walks
+   the metaclass chain -- a chain this walk does not prove, so the caller keeps
+   its refusal instead of the dead-`super` raise. */
+static int cr_module_mixed_anywhere(CrGen *g, int mod) {
+  if (mod < 0 || mod >= g->c->nclasses) return 0;
+  for (int c = 0; c < g->c->nclasses; c++) {
+    ClassInfo *cc = &g->c->classes[c];
+    if (c == mod) continue;
+    for (int i = 0; i < cc->nextended_mods; i++)
+      if (cc->extended_mods[i] == mod) return 1;
+    for (int i = 0; i < cc->nprepended_mods; i++)
+      if (cc->prepended_mods[i] == mod) return 1;
+  }
+  return cr_module_included_anywhere(g, mod);
+}
+
+/* The module arm: a `super` whose target is a program module's method, which
+   Crystal resolves through the same `include` mixin chain Ruby does. Returns
+   0 when it cannot prove the shape, so `cr_super_ok` keeps its own paths. */
+static int cr_super_via_module(CrGen *g, int id, int argc, int fwd,
+                               int plain_block) {
+  Scope *me = g->cur_meth;
+  if (!me || !me->name || g->cur_class < 0 || g->cur_class >= g->c->nclasses)
+    return 0;
+  if (me->is_cmethod) return 0;   /* a class method's chain is its metaclass */
+  ClassInfo *self = &g->c->classes[g->cur_class];
+  int chain[64];
+  if (!comp_class_is_module(g->c, self)) {
+    /* A class's own `super` starts after the class: its includes first, then
+       the superclass chain. */
+    chain[0] = g->cur_class;
+    int n = cr_anc_after(g, g->cur_class, chain, 1, 64, 0);
+    if (n < 0) return 0;
+    Scope *ps = cr_chain_def_after(g, chain, n, 1, me->name);
+    if (!ps) return 0;
+    return cr_super_shape_ok(g, me, ps, argc, fwd, plain_block, id);
+  }
+  /* A module's `super` is resolved against EACH includer's chain, so every
+     class that reaches the module must answer the name after it (and a
+     module no class reaches cannot run its instance methods at all: Ruby
+     raises NoMethodError there, which no emission can ever reach). */
+  if (me->is_module_function) return 0;
+  Scope *tgt = NULL;
+  int found = 0, shape = 1;
+  for (int c = 0; c < g->c->nclasses; c++) {
+    if (c == g->cur_class) continue;
+    if (comp_class_is_module(g->c, &g->c->classes[c])) continue;
+    chain[0] = c;
+    int n = cr_anc_after(g, c, chain, 1, 64, 0);
+    if (n < 0) return 0;
+    int pos = -1;
+    for (int i = 1; i < n; i++)
+      if (chain[i] == g->cur_class) { pos = i; break; }
+    if (pos < 0) continue;          /* this class does not reach the module */
+    found = 1;
+    Scope *ps = cr_chain_def_after(g, chain, n, pos + 1, me->name);
+    if (!ps) return 0;              /* Ruby raises at run time; Crystal cannot */
+    if (!tgt) tgt = ps;
+    else {
+      /* every includer must agree on the shape, or one emission cannot serve
+         them all */
+      int a = 0, b = 0, od1 = 0, d = 0, e = 0, od2 = 0;
+      cr_def_shape(g, tgt, &a, &b, &od1);
+      cr_def_shape(g, ps, &d, &e, &od2);
+      if (od1 || od2 || a != d || b != e || tgt->yields != ps->yields) shape = 0;
+    }
+  }
+  if (!found) {
+    /* No class includes the module: its instance methods are unreachable, so
+       Ruby's NoMethodError at the `super` can never be observed. Emit it as
+       the raise it is instead of leaving Crystal's build error behind. */
+    if (g->c->nclasses > 0 && cr_module_mixed_anywhere(g, g->cur_class))
+      return 0;
+    g->uses_no_method_error = 1;
+    return 3;   /* the emitter spells Ruby's run-time raise */
+  }
+  if (!tgt || !shape) return 0;
+  return cr_super_shape_ok(g, me, tgt, argc, fwd, plain_block, id);
+}
+
 /* Check that a `super` in the method being emitted has a Crystal equivalent.
    P22n made the superclass real in the emitted header, so Crystal's own
    `super` resolves the call and the translation is verbatim -- but only under
@@ -20272,6 +20512,14 @@ static int cr_super_ok(CrGen *g, int id, int argc) {
     }
     if (!other_super && !overrides) return 1;
   }
+  /* A target among the program's own MODULES: `include M` puts M's methods
+     between this class and its ancestors in both languages, and a module's
+     own `super` walks each includer's chain. Accept-only: anything this walk
+     cannot prove keeps the superclass decisions below. */
+  {
+    int via = cr_super_via_module(g, id, argc, fwd, plain_block);
+    if (via > 0) return via;
+  }
   if (par < 0) {
     /* A class with no explicit superclass still inherits Reference's builtins,
        so a `super` to one of them resolves in Crystal. Probed: `def to_s;
@@ -20280,6 +20528,20 @@ static int cr_super_ok(CrGen *g, int id, int argc) {
        Reference#initialize (given 1, expected 0)" -- so the arity must line up
        with Reference's, not the subclass's. */
     if (cr_super_builtin_parent(me->name, fwd)) return 1;
+    /* A class with no written superclass whose chain holds no such name: Ruby
+       raises NoMethodError WHEN THE CALL RUNS (measured: `def orphan =
+       super` --- "super: no superclass method 'orphan' for an instance of E"),
+       and Crystal cannot build the verbatim `super` at all. Emit the raise,
+       which is exact, but only for a name Object does not answer -- a name on
+       Object's public surface reaches Ruby's (and Crystal's) real method. */
+    if (self->parent < 0 && !comp_class_is_module(g->c, self) && !me->is_cmethod &&
+        cr_exception_superclass(g, self) == NULL &&
+        !object_public_method_name(me->name) &&
+        !cr_object_private_name(me->name) &&
+        !cr_chain_has_def_after(g, g->cur_class, me->name)) {
+      g->uses_no_method_error = 1;
+      return 3;
+    }
     /* Name WHY the parent is not carried, so the refusal says what to fix. */
     ClassInfo *p = (self->parent >= 0 && self->parent < g->c->nclasses)
                      ? &g->c->classes[self->parent] : NULL;
@@ -20378,6 +20640,19 @@ static int cr_super_ok(CrGen *g, int id, int argc) {
                        g->c->classes[g->cur_class].name ? g->c->classes[g->cur_class].name : "?",
                        me->name ? me->name : "?");
   return 0;
+}
+
+/* The `super` Ruby would raise from, spelled as the raise it is: the module
+   that holds the method is mixed into nothing, or the class's chain simply has
+   no such name, so Ruby raises NoMethodError when the call runs while Crystal
+   would fail to BUILD. The message is CRuby's own shape, "super: no superclass
+   method '<name>' for an instance of <Class>" (probed on CRuby 4.0.9). */
+static void cr_emit_super_dead(CrGen *g, Buf *b) {
+  const char *n = (g->cur_meth && g->cur_meth->name) ? g->cur_meth->name : "";
+  g->uses_nmethod_recv_name = 1;
+  buf_puts(b, "(raise NoMethodError.new(\"super: no superclass method '");
+  buf_puts(b, n);
+  buf_puts(b, "' for \" + sp_nmethod_recv_name(self)))");
 }
 
 /* True when `s` (a Ruby symbol's text, no leading colon) can be written as a
@@ -22439,7 +22714,9 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
          is the same call against the same ancestor chain P22n put in the class
          header, so the translation is verbatim once cr_super_ok vouches for it. */
       int argc = 0; const int *argv = call_args(g->nt, id, &argc);
-      if (!cr_super_ok(g, id, argc)) { buf_puts(b, "nil"); return; }
+      int sok = cr_super_ok(g, id, argc);
+      if (sok == 3) { cr_emit_super_dead(g, b); return; }
+      if (!sok) { buf_puts(b, "nil"); return; }
       buf_puts(b, "super(");
       for (int i = 0; i < argc; i++) {
         if (i) buf_puts(b, ", ");
@@ -22472,6 +22749,7 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
          answers 2 there and the call is spelled as an explicit argument list
          plus a forwarding block. */
       int ok = cr_super_ok(g, id, -1);
+      if (ok == 3) { cr_emit_super_dead(g, b); return; }
       if (!ok) { buf_puts(b, "nil"); return; }
       if (ok == 2) {
         buf_puts(b, "super(");

@@ -797,6 +797,39 @@ p a'
 expect_refuse "Hash.new(default) in value position" 'def mk; Hash.new(0); end
 p mk'
 
+# Ruby's ancestry puts a class's included modules between it and its
+# superclass, and a module's own includes behind it; Crystal's `include` gives
+# the same order, so a `super` in an overriding method reaches the module's
+# method verbatim. Crystal would only BUILD an unprovable chain lazily, so the
+# emitter proves the target before emitting.  A `super` in a module mixed into
+# nothing is Ruby's run-time NoMethodError and is emitted as that raise.
+expect_agree "super_into_included_module" 'module Greet
+  def hi = "hi"
+  def shout(x) = x.upcase
+end
+class C
+  include Greet
+  def hi = "[" + super + "]"
+  def shout(x) = "<" + super + ">"
+end
+module M1; def tag = "M1"; end
+module M2; def tag = "M2(" + super + ")"; end
+class F
+  include M1
+  include M2
+  def tag = "F[" + super + "]"
+end
+class E
+  def orphan = super
+end
+puts C.new.hi, C.new.shout("yo")
+puts F.new.tag
+begin
+  E.new.orphan
+rescue => e
+  puts "#{e.class}: #{e.message}"
+end' "include ::Greet|super"
+
 # ---- DIVERGE: emitted, but differs from CRuby on a known edge ----------------
 # A case lands here when it emits and differs from CRuby on a gap the backend
 # has never modelled: it is pinned as a known divergence rather than left as a
