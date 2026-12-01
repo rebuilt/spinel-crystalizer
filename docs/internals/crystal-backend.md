@@ -32603,3 +32603,38 @@ receiver and the computed width's evaluation order).
 Counts: **2,362 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,663**
 expected at HEAD (the claim stays measured at `20261130-193614`, 5 emitter
 commits of drift). Note `2026-11-30-string-justify-one-arg.md`.
+
+### n151 — the justify family's BOXED width: Ruby's `to_int` (2026-11-30, iteration 8) (+1 PASS)
+
+n150 left one program at the pad family's next seam. `test/issue_3169`'s width
+is `w = counts.keys.max`: the analyzer types it Integer, but `sp_arr_max`
+answers an `SpValue`, so the emitted `sp_rjust_s("x", w, " ")` had no Crystal
+overload taking an `SpValue` width. The hand-patch that unboxed `w` was already
+measured byte-identical at n150, so this is only the helper overload set.
+
+`sp_to_int_arg(v : SpValue) : Int64` implements Ruby's `to_int` on the boxed
+raw value, probed against CRuby 4.0.9: an Int is itself, a Float truncates
+toward zero, a nil raises `TypeError: no implicit conversion from nil to
+integer`, a Bool is named by VALUE (`of true into Integer`), and every other
+kind by class name (`of String into Integer`); NaN/Inf raise the three
+`RangeError: float NaN|Inf|-Inf out of range of integer` texts. It is
+deliberately NOT `sp_unbox_i`, which parses a String with `to_i` — Ruby's
+padding conversion never accepts a numeric String. The pad block (gated by
+`uses_str_pad`, already emitted by the strxr block's owner) declares
+`TypeError`/`RangeError` and gains ONE generic `w : SpValue` overload per
+method, which converts and re-dispatches through the existing
+String/SpStr/SpValue/catch-all set, so a non-String receiver keeps the same
+NoMethodError; `sp_strxr_center` gets the twin. An object defining `to_int` is
+not modelled, which the `TY_INT` width claim makes unreachable.
+
+Manifest delta is exactly SEVEN programs (`uses_str_pad`/`uses_strxr` users),
+all re-run: `test_issue_3169` REFUSED→**PASS** byte-identical to CRuby, and six
+programs hold (`test_features`, `test_bundle_string_a`,
+`test_string_embedded_nul_transform`, `test_boxed_transform_poly_answer`,
+`test_issue_3222` PASS; `test_step_prelude_order` keeps its recorded
+`sp_store_any` Nil-receiver BUILDFAIL). 0 regressions, 0 new DIFF, 0 inventory
+rows owed. The ledger gains `string_justify_boxed_width`.
+
+Counts: **2,363 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,662**
+expected at HEAD (the claim stays measured at `20261130-193614`, 6 emitter
+commits of drift). Note `2026-11-30-justify-boxed-width.md`.

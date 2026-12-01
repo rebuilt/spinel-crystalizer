@@ -59838,6 +59838,44 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_center_s(s, w : Int, pad : String) : String\n"
     "  raise NoMethodError.new(\"undefined method 'center' for #{sp_nmethod_recv_name(s)}\")\n"
+    "end\n"
+    /* A width the analyzer types Integer but the emitter spells BOXED (a value
+       read out of an SpValue, e.g. `counts.keys.max`): Crystal has no Int
+       overload for it, so one generic arm converts through Ruby's to_int.
+       Probed against CRuby 4.0.9: a Float truncates, nil answers "from nil to
+       integer", Bool is named by value, and every other kind by class name;
+       NaN/Inf raise Ruby's three RangeError texts. Not sp_unbox_i, which
+       parses a String with to_i. */
+    "class TypeError < Exception\n"
+    "end\n"
+    "class RangeError < Exception\n"
+    "end\n"
+    "def sp_to_int_arg(v : SpValue) : Int64\n"
+    "  x = v.raw\n"
+    "  case x\n"
+    "  when Int   then x.to_i64\n"
+    "  when Float\n"
+    "    raise RangeError.new(\"float NaN out of range of integer\") if x.nan?\n"
+    "    raise RangeError.new(\"float Inf out of range of integer\") if x.infinite? == 1\n"
+    "    raise RangeError.new(\"float -Inf out of range of integer\") if x.infinite? == -1\n"
+    "    x.to_i64\n"
+    "  when Nil\n"
+    "    raise TypeError.new(\"no implicit conversion from nil to integer\")\n"
+    "  when Bool\n"
+    "    raise TypeError.new(\"no implicit conversion of #{x} into Integer\")\n"
+    "  when SpValue then sp_to_int_arg(x)\n"
+    "  else\n"
+    "    raise TypeError.new(\"no implicit conversion of #{sp_ruby_class_name(x)} into Integer\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_ljust_s(s, w : SpValue, pad : String) : String\n"
+    "  sp_ljust_s(s, sp_to_int_arg(w), pad)\n"
+    "end\n"
+    "def sp_rjust_s(s, w : SpValue, pad : String) : String\n"
+    "  sp_rjust_s(s, sp_to_int_arg(w), pad)\n"
+    "end\n"
+    "def sp_center_s(s, w : SpValue, pad : String) : String\n"
+    "  sp_center_s(s, sp_to_int_arg(w), pad)\n"
     "end\n\n");
 
   /* A multiple assignment from a non-literal value (see the MultiWriteNode
@@ -64256,6 +64294,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when String then SpStr.wrap(sp_center_s(x, w, pad))\n"
     "  else raise NoMethodError.new(\"undefined method 'center' for #{sp_nmethod_recv_name(x)}\")\n"
     "  end\n"
+    "end\n"
+    "def sp_strxr_center(x, w : SpValue, pad : String) : SpStr\n"
+    "  sp_strxr_center(x, sp_to_int_arg(w), pad)\n"
     "end\n"
     "def sp_strxr_tr_s(x, from : String, to : String) : SpStr\n"
     "  case x\n"

@@ -1919,6 +1919,14 @@ p "a\0b".center(7).bytes
 p s.rjust(begin; $log << :b; w(7); end)
 p $log' 'sp_center_s(|sp_ljust_s(|sp_rjust_s('
 
+# The same family with a width the analyzer types Integer but the emitter
+# spells BOXED (`h.keys.max` is an SpValue): one generic helper arm converts
+# through Ruby's to_int, so the padding still agrees.
+expect_agree "string_justify_boxed_width" 'h = {1 => 1, 4 => 1}
+w = h.keys.max
+p "x".rjust(w), "y".ljust(w), "z".center(w), "ab".rjust(w, "*"), "cd".ljust(w, "-")
+p "s".rjust(5), "t".ljust(5, ".")' 'sp_ljust_s(|sp_rjust_s(|sp_center_s('
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi
