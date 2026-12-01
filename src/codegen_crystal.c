@@ -37514,6 +37514,133 @@ static int cr_sg_birth_class(CrGen *g, TyKind ty) {
   return ci;
 }
 
+/* Ruby's `Data.define` constructor is `(*args, **kwargs)`: positional
+   arguments fill the members left to right, keywords name them, and every
+   shape that does not cover the member list is an ArgumentError the program
+   itself can rescue (probed on CRuby 4.0.9):
+     P.new(1)                 missing keyword: :y
+     P.new                    missing keywords: :x, :y
+     P.new(x: 1, z: 2)        missing keywords: :y      (missing checked FIRST)
+     P.new(x: 1, y: 2, z: 3)  unknown keyword: :z
+     P.new(1, y: 2)           wrong number of arguments (given 2, expected 0)
+     P.new(1, 2, 3)           wrong number of arguments (given 3, expected 0..2)
+   Crystal's synthesized constructor REJECTS all of them at compile time
+   ("wrong number of arguments for 'P.new'"), so the raise Ruby runs is emitted
+   instead. Answer 1 when emitted. Answer 0 for the well-formed shapes (left to
+   the ordinary arm: a full positional list, or literal keywords naming every
+   member) and for every shape whose Ruby answer is not static here -- a splat,
+   a non-Symbol or computed key, a duplicate key, an argument with a side
+   effect (Ruby evaluates the arguments before raising), and a class chain with
+   a program `self.new` of its own. */
+static int cr_emit_data_ctor_raise(CrGen *g, int cid, const int *argv,
+                                   int argc, Buf *b) {
+  if (cid < 0 || cid >= g->c->nclasses) return 0;
+  ClassInfo *ci = &g->c->classes[cid];
+  if (!ci->is_struct || !ci->is_data) return 0;
+  int nm = ci->nivars;
+  /* A constructor the program wrote itself takes the call. */
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c]))
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *q = &g->c->scopes[s];
+      if (q->class_id == c && q->is_cmethod && q->name && sp_streq(q->name, "new"))
+        return 0;
+    }
+  /* Ruby evaluates the arguments before it raises. */
+  for (int i = 0; i < argc; i++) {
+    if (nt_kind(g->nt, argv[i]) == NK_KeywordHashNode) {
+      int en = 0; const int *els = nt_arr(g->nt, argv[i], "elements", &en);
+      for (int e = 0; els && e < en; e++) {
+        int v = nt_ref(g->nt, els[e], "value");
+        if (nt_kind(g->nt, els[e]) != NK_AssocNode || v < 0 ||
+            !cr_node_is_pure_read(g, v))
+          return 0;
+      }
+      continue;
+    }
+    if (!cr_node_is_pure_read(g, argv[i])) return 0;
+  }
+  int kwi = (argc > 0 && nt_kind(g->nt, argv[argc - 1]) == NK_KeywordHashNode)
+            ? argc - 1 : -1;
+  if (kwi >= 0) {
+    if (kwi > 0) {                 /* positional arguments beside keywords */
+      buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
+                    "(given %d, expected 0)\")", argc);
+      return 1;
+    }
+    int en = 0; const int *els = nt_arr(g->nt, argv[kwi], "elements", &en);
+    unsigned long long seen = 0;             /* one bit per member */
+    const char *unk[16]; int nunk = 0;
+    for (int e = 0; e < en; e++) {
+      int key = nt_ref(g->nt, els[e], "key");
+      const char *kn = (key >= 0 && nt_kind(g->nt, key) == NK_SymbolNode)
+                       ? nt_str(g->nt, key, "value") : NULL;
+      if (!kn || nm > 63) return 0;
+      int mi = -1;
+      for (int m = 0; m < nm; m++)
+        if (ci->ivars[m] && sp_streq(ci->ivars[m] + 1, kn)) { mi = m; break; }
+      if (mi < 0) {                            /* an unknown keyword */
+        if (nunk < 16) unk[nunk] = kn;
+        nunk++;
+        continue;
+      }
+      if (seen & (1ULL << mi)) return 0;       /* a repeat: Crystal takes it once */
+      seen |= 1ULL << mi;
+    }
+    Buf miss; memset(&miss, 0, sizeof miss);
+    int nmiss = 0;
+    for (int m = 0; m < nm; m++)
+      if (!(seen & (1ULL << m)) && ci->ivars[m]) {
+        buf_printf(&miss, "%s:%s", nmiss ? ", " : "", ci->ivars[m] + 1);
+        nmiss++;
+      }
+    if (nmiss > 0) {
+      buf_printf(b, "raise ArgumentError.new(\"%s%s\")",
+                 nmiss == 1 ? "missing keyword: " : "missing keywords: ",
+                 miss.p ? miss.p : "");
+      free(miss.p);
+      return 1;
+    }
+    free(miss.p);
+    if (nunk > 16) return 0;
+    if (nunk > 0) {
+      Buf u; memset(&u, 0, sizeof u);
+      for (int i = 0; i < nunk; i++)
+        buf_printf(&u, "%s:%s", i ? ", " : "", unk[i]);
+      buf_printf(b, "raise ArgumentError.new(\"unknown keyword%s: %s\")",
+                 nunk == 1 ? "" : "s", u.p ? u.p : "");
+      free(u.p);
+      return 1;
+    }
+    return 0;                                  /* Ruby's own call */
+  }
+  if (argc > nm) {
+    if (nm > 0)
+      buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
+                    "(given %d, expected 0..%d)\")", argc, nm);
+    else
+      buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
+                    "(given %d, expected 0)\")", argc);
+    return 1;
+  }
+  if (argc == nm) return 0;        /* a full positional list / the empty Data */
+  { /* A short positional list: the members it did not fill are missing. */
+    Buf miss; memset(&miss, 0, sizeof miss);
+    int nmiss = 0;
+    for (int m = argc; m < nm; m++)
+      if (ci->ivars[m]) {
+        buf_printf(&miss, "%s:%s", nmiss ? ", " : "", ci->ivars[m] + 1);
+        nmiss++;
+      }
+    if (nmiss == 0) { free(miss.p); return 0; }
+    buf_printf(b, "raise ArgumentError.new(\"%s%s\")",
+               nmiss == 1 ? "missing keyword: " : "missing keywords: ",
+               miss.p ? miss.p : "");
+    free(miss.p);
+    return 1;
+  }
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* Ruby's IMMEDIATE classes have no allocator: `TrueClass.new`,
@@ -42302,6 +42429,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     int sci7 = rn7 ? comp_class_index(g->c, rn7) : -1;
     if (sci7 >= 0 && sci7 < g->c->nclasses && g->c->classes[sci7].is_data) {
       ClassInfo *ci7 = &g->c->classes[sci7];
+      /* The statically decidable ArgumentError shapes (see
+         cr_emit_data_ctor_raise): Crystal's synthesized constructor would
+         reject them at compile time. */
+      if (cr_emit_data_ctor_raise(g, sci7, argv, argc, b)) return 1;
       int any_poly = 0, plain = 1;
       for (int i = 0; i < ci7->nivars; i++)
         if (cr_is_poly(ci7->ivar_types[i])) any_poly = 1;

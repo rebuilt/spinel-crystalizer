@@ -2423,6 +2423,27 @@ rescue ZeroDivisionError => e
 end
 ' 'sp_rat_make'
 
+# A Data.define constructor is `(*args, **kwargs)`: a short positional list, a
+# missing member, an unknown keyword and a positional beside a keyword are all
+# statically decidable ArgumentErrors, and Crystal's synthesized constructor
+# would reject each at compile time. The emitted raise carries Ruby's text.
+expect_agree "data_ctor_static_argument_error" 'P = Data.define(:x, :y)
+def show
+  yield
+rescue ArgumentError => e
+  puts e.message
+end
+show { P.new(1) }
+show { P.new }
+show { P.new(x: 1) }
+show { P.new(x: 1, y: 2, z: 3) }
+show { P.new(x: 1, z: 2) }
+show { P.new(1, y: 2) }
+show { P.new(1, 2, 3) }
+p P.new(x: 1, y: 2)
+p P.new(1, 2)
+'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

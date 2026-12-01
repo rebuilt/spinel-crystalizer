@@ -33875,3 +33875,45 @@ Counts at HEAD: **2,442 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
 6,573** (2,586 emitted; the adopted run is `20261201-132011` at 2,430 PASS, and
 n179/n180 added three + five PASS with one BUILDFAIL exposure each). The next
 adoption confirms.
+
+## Phase n182 — a `Data.define` constructor's statically invalid shapes are Ruby's ArgumentError (2026-12-01)
+
+`test/data_new_validation` refused on ONE site (`P.new(x: 1, y: 2, z: 3)`, "a
+keyword-argument hash in a positional position"), but all four of its calls are
+statically invalid in CRuby, which the program rescues at each one. Ruby's
+`Data.define` constructor is `(*args, **kwargs)`: positional arguments fill the
+members left to right, keywords name them, and a call that does not cover the
+member list raises. The answers were probed on CRuby 4.0.9 and every one is
+reproduced exactly: a short positional list is `missing keyword: :y`
+(`missing keywords: :x, :y` when more are absent), a MISSING member is checked
+BEFORE an unknown keyword (`P.new(x: 1, z: 2)` is `missing keywords: :y`), an
+unknown one is `unknown keyword: :z` / `unknown keywords: :q, :r`, positional
+arguments beside a keyword list are `wrong number of arguments (given 2,
+expected 0)`, and too many positionals are `(given 3, expected 0..2)` (`given
+1, expected 0` for the empty `Data.define()`).
+
+The emitter's Data arm already spelled the well-formed literal keyword list and
+a full positional list; every other shape fell through to the generic argument
+emission, where Crystal's synthesized constructor rejects it at COMPILE time
+("wrong number of arguments for 'P.new'"). `cr_emit_data_ctor_raise` decides
+each shape statically and emits the raise Ruby runs, so the compile error is now
+Ruby's runtime ArgumentError. Answer 0 — the ordinary arm — for the well-formed
+shapes and for every shape whose Ruby answer is not static here: a splat, a
+non-Symbol or computed key, a duplicate key, an argument with a side effect
+(Ruby evaluates the arguments before raising), and a class chain with a
+program `self.new` of its own. `Struct` is deliberately untouched: its constructor
+is NOT this shape (`S.new(1, y: 2)` makes `y` the positional value `{y: 2}`,
+`S.new(x: 1)` leaves the rest nil, `S.new(1,2,3)` is `struct size differs`), so
+the Struct keyword_init and short-ctor arms keep their own rules.
+
+Manifest delta is exactly **1 program** (2,587 emitted / 6,572 refused of
+9,159): `test/data_new_validation` goes REFUSED→**PASS** byte-identically to
+CRuby 4.0.9. The 74-program `*data*`/`*struct*` family subset re-ran with that
+single transition and no other move. 0 regressions, 0 new DIFF, no inventory
+rows owed. Measured residual (no corpus program): an EMPTY `Data.define()`
+emits only its `initialize`, so its `inspect` is Crystal's `#<Q:0x...>` where
+Ruby prints `#<data Q>` — the Data surface arm requires at least one member.
+
+Counts at HEAD: **2,443 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
+6,572** (2,587 emitted; the adopted run is `20261201-132011` at 2,430 PASS). The
+next adoption confirms.
