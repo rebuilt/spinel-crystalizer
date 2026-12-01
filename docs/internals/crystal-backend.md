@@ -33331,3 +33331,39 @@ class extends).
 Counts: **2,406 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,619**,
 0 regressions, 2,540 emitted of 9,159. No source changed, so no manifest
 regeneration was owed.
+
+### Phase n168 — a reopened `class Struct` / `class Data` is inherited by every generated class (iteration 25, 2026-12-01)
+
+The handoff's `to_h` bucket (3 programs whose only recorded obstacle was
+`method 'to_h' is not in the Crystal subset`) turned out to be two seams, and
+the `to_h` name was the second one's first symptom. First, the emitter already
+synthesizes `def to_h` into every generated Struct AND Data class, but the
+name allowlist accepted it only on a struct (`cl->is_struct && !cl->is_data`),
+so even a plain `Data.define(:a).new(1).to_h` refused; the arm now accepts any
+generated struct/data instance, which is what the synthesized method was always
+written for. Second — and this is why the two REOPEN programs refused — Ruby
+makes every `Struct.new`/`Data.define` class a subclass of `Struct`/`Data`, and
+the emitter wrote a reopened `class Struct` as a literal `class Struct` body
+(Crystal refuses: "Struct is not a class, it's a struct") while the generated
+classes inherited nothing. Crystal cannot carry that relation in the header (the
+reopening's own body calls `to_h`/`to_a`, and a superclass would have to give
+those a fixed return type the member types contradict), so the analyzer's
+per-class COPY of each reopening method (`is_include_copy`, sharing the def
+node, `origin_module_ci` naming the reopening) is emitted INTO each generated
+class — typed against that class's own member surface, exactly the body Ruby
+runs with `self` the concrete class. A name the class answers itself (its own
+def, a member, an attr reader/writer) wins, as in Ruby. `cr_core_copy_origin`
+recognises the copy; `cr_core_reopen_distributable` skips emitting the PURE
+reopening (instance defs only, no ivars, no singleton methods, every other use
+of the constant being the `Struct.new`/`Data.define` factory), because it has no
+independent Ruby value. Anything else keeps today's emission.
+
+3 REFUSED→PASS, 0 regressions, 0 new DIFF:
+`test/data_reopen_method`, `test/struct_reopen_method` and `test/issue_2890`,
+all byte-identical to CRuby 4.0.9. Manifest delta is exactly those three
+programs (2,543 emitted / 6,616 refused of 9,159) and a 550-program
+`Struct.new`/`Data.define`/`to_h` family subset re-ran with those single three
+transitions. The difference ledger gains
+`struct_data_reopen_method_inherited` (`agree=162 refuse=17 diverge=0`).
+Counts at HEAD: **2,409 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 98 /
+REFUSED 6,616**. Note `2026-12-01-reopen-core-struct-data.md`.

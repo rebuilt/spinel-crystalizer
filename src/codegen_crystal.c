@@ -19193,11 +19193,12 @@ static int cr_user_method_ok_own(CrGen *g, const char *name, TyKind rt, int bare
           if (strlen(w) == nl - 1 && strncmp(w, name, nl - 1) == 0) return 1;
         }
       }
-      /* to_h is a synthesized Struct method not in the name allowlist (which would
-         wrongly let it through on non-struct receivers). Accept it only on a struct
-         instance so the call reaches the generated method. (to_a/values are already
-         allowed; ==/[]/[]= bypass as operators.) */
-      if (cl->is_struct && !cl->is_data && sp_streq(name, "to_h")) return 1;
+      /* to_h is a synthesized Struct/Data method not in the name allowlist
+         (which would wrongly let it through on non-struct receivers). Accept it
+         on a generated struct OR data instance so the call reaches the
+         generated method. (to_a/values are already allowed; ==/[]/[]= bypass as
+         operators.) */
+      if (cl->is_struct && sp_streq(name, "to_h")) return 1;
     }
   return 0;
 }
@@ -56626,6 +56627,81 @@ static int cr_emit_sclass_obj(CrGen *g, int node, Buf *b) {
   return 1;
 }
 
+/* The reopened core `class Struct` / `class Data` that owns an instance method.
+   Ruby makes every `Struct.new`/`Data.define` class a subclass of Struct/Data,
+   so the analyzer records a per-class COPY of each method written in the
+   reopening (is_include_copy, sharing the reopening's def node), but the emitter
+   cannot carry the relation into the Crystal header: Crystal's `Struct` is a
+   struct (and rejects a `class Struct` reopening outright), and the reopening's
+   own body (`to_h`, `to_a`) has no member surface to type-check against, so it
+   cannot be an emitted superclass either. Its methods are therefore emitted into
+   each generated class that holds a copy (see cr_emit_class), which is exactly
+   Ruby's inheritance for a method that only uses the public member surface. */
+static int cr_core_copy_origin(CrGen *g, Scope *sc) {
+  int o = sc->origin_module_ci - 1;
+  if (o < 0 || o >= g->c->nclasses) return -1;
+  ClassInfo *p = &g->c->classes[o];
+  if (!p->name || p->is_struct || p->is_native_class) return -1;
+  if (!sp_streq(p->name, "Struct") && !sp_streq(p->name, "Data")) return -1;
+  return o;
+}
+
+/* A PURE `class Struct` / `class Data` reopening: only instance defs, no ivars,
+   no singleton methods, and no use of the constant other than the
+   `Struct.new`/`Data.define` factory (which has its own emitter arm). Such a
+   reopening has no independent Ruby value -- its methods answer on the
+   *subclasses* -- so it is not emitted as a Crystal type; the methods are
+   distributed into every generated struct/data class instead. Anything else
+   (a class method, an ivar, a body statement, a constant read as a value)
+   keeps today's emission, because dropping it would lose the Ruby behaviour. */
+static int cr_core_reopen_distributable(CrGen *g, ClassInfo *ci) {
+  if (!ci->name || ci->is_struct || ci->nivars > 0) return 0;
+  if (!sp_streq(ci->name, "Struct") && !sp_streq(ci->name, "Data")) return 0;
+  int cid = (int)(ci - g->c->classes);
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->class_id != cid) continue;
+    if (!sc->name || !sc->name[0]) continue;
+    if (sc->name[0] == '_' && sc->name[1] == '_') continue;  /* synthesized */
+    if (sc->def_node < 0 || sc->is_cmethod) return 0;
+  }
+  /* Every DECLARATION of the name must write defs only (the analyzer merges a
+     reopening's scopes into the class, so one body with a statement would lose
+     that statement). */
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_ClassNode) continue;
+    int cp = nt_ref(g->nt, id, "constant_path");
+    const char *cn = cp >= 0 ? nt_str(g->nt, cp, "name") : NULL;
+    if (!cn || !sp_streq(cn, ci->name)) continue;
+    int body = nt_ref(g->nt, id, "body");
+    if (body < 0) return 0;
+    if (!sp_streq(nt_type(g->nt, body), "StatementsNode")) return 0;
+    int n = 0;
+    const int *arr = nt_arr(g->nt, body, "body", &n);
+    for (int i = 0; i < n; i++)
+      if (nt_kind(g->nt, arr[i]) != NK_DefNode) return 0;
+  }
+  /* No other use of the constant: the factory receiver or the declaration's own
+     constant path. A `Struct::X`, a `p Struct` or a `Struct === x` would name a
+     type that is no longer emitted. */
+  int *par = an_parent_map(g->nt);
+  int ok = 1;
+  for (int id = 0; id < g->nt->count && ok; id++) {
+    if (nt_kind(g->nt, id) != NK_ConstantReadNode) continue;
+    const char *cn = nt_str(g->nt, id, "name");
+    if (!cn || !sp_streq(cn, ci->name)) continue;
+    int p = par[id];
+    if (p < 0) { ok = 0; break; }
+    NodeKind pk = nt_kind(g->nt, p);
+    if (pk == NK_ClassNode || pk == NK_ModuleNode) continue;   /* the declaration */
+    if (pk != NK_CallNode || nt_ref(g->nt, p, "receiver") != id) { ok = 0; break; }
+    const char *mn = nt_str(g->nt, p, "name");
+    if (!mn || !(sp_streq(mn, "new") || sp_streq(mn, "define"))) ok = 0;
+  }
+  free(par);
+  return ok;
+}
+
 static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
                           int depth, int node) {
   int saved_type_body = g->in_type_body;
@@ -57876,6 +57952,46 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
           cr_mark_unsupported(g, arr[i], "a side-effecting statement in a class/module body");
         }
       }
+    }
+  }
+
+  /* Ruby's `class Struct` / `class Data` reopening: every `Struct.new` /
+     `Data.define` class is a subclass of Struct/Data, so the reopening's
+     instance methods answer on every generated struct/data instance. The
+     analyzer records that as a per-class COPY of each method (see
+     cr_core_copy_origin) and Crystal cannot carry the relation in the header, so
+     the copy is emitted HERE, typed against this class's own member surface --
+     the same body Ruby runs with `self` the concrete class. A name the class
+     answers itself (its own def, a member, an attr reader/writer) wins, as in
+     Ruby. */
+  if (!is_module) {
+    int cidx = (int)(ci - g->c->classes);
+    for (int s = 1; s < g->c->nscopes; s++) {
+      Scope *sh = &g->c->scopes[s];
+      if (sh->class_id != cidx || !sh->is_include_copy || sh->is_cmethod ||
+          sh->def_node < 0 || !sh->name || !sh->name[0]) continue;
+      if (cr_core_copy_origin(g, sh) < 0) continue;
+      /* A copied initializer would fight the constructor the generated class
+         already has (Crystal takes both as overloads), and no Ruby program
+         needs one: the reopening keeps its own emission in that shape. */
+      if (sp_streq(sh->name, "initialize")) continue;
+      int own = 0;
+      for (int s2 = 1; s2 < g->c->nscopes && !own; s2++) {
+        Scope *o = &g->c->scopes[s2];
+        if (o == sh || o->class_id != cidx || o->is_cmethod || !o->name)
+          continue;
+        if (!sp_streq(o->name, sh->name)) continue;
+        /* An own def wins; of two copies the first emitted is kept. */
+        if (!o->is_include_copy || s2 < s) own = 1;
+      }
+      for (int i = 0; i < ci->nreaders && !own; i++)
+        if (sp_streq(ci->readers[i], sh->name)) own = 1;
+      for (int i = 0; i < ci->nwriters && !own; i++)
+        if (sp_streq(ci->writers[i], sh->name)) own = 1;
+      for (int i = 0; i < ci->nivars && !own; i++)
+        if (ci->ivars[i] && sp_streq(ci->ivars[i] + 1, sh->name)) own = 1;
+      if (own) continue;
+      cr_emit_method(g, sh, b);
     }
   }
 
@@ -59326,6 +59442,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
         if (cp >= 0) nm = nt_str(nt, cp, "name");
         int ci = nm ? comp_class_index(c, nm) : -1;
         if (ci >= 0) {
+          /* A PURE `class Struct` / `class Data` reopening has no independent
+             Ruby value: its methods answer on every generated struct/data
+             class, and cr_emit_class distributes them there. The reopening is
+             therefore not emitted (Crystal rejects `class Struct` outright), and
+             neither are its box helpers, which would name a type that does not
+             exist. */
+          if (cr_core_reopen_distributable(&g, &c->classes[ci])) continue;
           /* A TOP-LEVEL `class Text::Comparable` (its enclosing module declared
              elsewhere) belongs inside that module: the class body is emitted
              under its full mangled name (`Text__Comparable`) while every use

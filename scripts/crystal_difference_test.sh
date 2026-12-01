@@ -2226,6 +2226,28 @@ rescue ArgumentError => e
 end
 ' 'coordinate(value : Int64?)'
 
+expect_agree "struct_data_reopen_method_inherited" 'class Struct
+  def as_json
+    to_h
+  end
+end
+Point = Struct.new(:x, :y)
+p Point.new(1, 2).as_json
+p Point.new(1, 2).to_h
+
+class Data
+  def summary
+    "#{label}:#{to_h.size}"
+  end
+
+  def label
+    "data"
+  end
+end
+Coord = Data.define(:lat, :lng)
+p Coord.new(lat: 1, lng: 2).summary
+' 'def as_json|def summary'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi
