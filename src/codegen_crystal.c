@@ -10550,6 +10550,16 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
       int cv = cr_const_init_value(g, cn);
       if (cr_const_hash_widens(g, cn, cv)) return 2;
       if (cr_const_push_widens(g, cn, cv)) return 1;
+      /* A constant whose initializer literal an element store widened
+         (`CONST = [[1], [2]]; CONST[0] << "q"`, see
+         cr_scan_elem_literal_boxing) is emitted as the boxed carrier too, so
+         its element read is an SpValue and the store boxes. */
+      int cseq = cr_seq_value(g, cv);
+      if (cseq >= 0 && nt_kind(g->nt, cseq) == NK_ArrayNode) {
+        char ck[24];
+        snprintf(ck, sizeof ck, "n%d", cseq);
+        if (nameset_has(&g->arr_box_lits, ck)) return 1;
+      }
     }
     /* Fall through: an EMPTY-literal constant keeps its own pin below. */
   }
@@ -26713,6 +26723,118 @@ static void cr_scan_slice_boxing(CrGen *g) {
     char k[24];
     snprintf(k, sizeof k, "n%d", lit);
     nameset_add_copy(&g->arr_box_lits, k);
+  }
+}
+
+/* Ruby widens an Array in place, and that reaches THROUGH an index: with
+   `x = [[1], [2]]`, `x[0] << "q"` widens the INNER `[1]` -- the array the outer
+   literal holds at index 0 -- and the outer array then holds a widened element.
+   Crystal's `Array(Array(Int64))` cannot take the String at all, and a boxed
+   `Array(Int64)` element cannot either (`sp_shovel_boxed` falls through to its
+   scalar arm and raises), so BOTH levels take the boxed carrier: the inner
+   literal is spelt `[sp_box(1)] of SpValue`, the outer `[sp_box(<inner>), ...]
+   of SpValue` (sp_box of an Array(SpValue) is the SpBox the element store
+   appends into), and the receiver's base is a carrier too -- PINNED for a
+   local, the initializer's own literal for a constant, the analyzer's
+   poly-container slot for an ivar or a global -- so its element read is an
+   SpValue and the store is the boxed one.
+   Only a CONSTANT index selects one inner literal (any other index would need
+   every member widened, which the MIXED-literal store scan owns), and only a
+   value the inner element kind cannot hold widens anything (the same
+   cr_lit_push_needs_lift rule the fresh-literal store applies). A splat
+   argument, a hash/spstr carrier and a base with no literal keep today's
+   spelling. */
+static int cr_box_elem_literal(CrGen *g, int outer, long long idx,
+                               const int *argv, int argc) {
+  const NodeTable *nt = g->nt;
+  if (outer < 0 || nt_kind(nt, outer) != NK_ArrayNode) return 0;
+  int en = 0;
+  const int *els = nt_arr(nt, outer, "elements", &en);
+  if (!els || idx < 0 || idx >= en) return 0;
+  int inner = cr_seq_value(g, els[idx]);
+  if (inner < 0 || nt_kind(nt, inner) != NK_ArrayNode) return 0;
+  if (!cr_lit_push_needs_lift(g, inner, argv, argc)) return 0;
+  char ik[24], ok[24];
+  snprintf(ik, sizeof ik, "n%d", inner);
+  snprintf(ok, sizeof ok, "n%d", outer);
+  nameset_add_copy(&g->arr_box_lits, ik);
+  nameset_add_copy(&g->arr_box_lits, ok);
+  return 1;
+}
+
+/* The array literal an ivar/global WRITE hands its slot, through a parenthesised
+   sequence; the element store applies cr_box_elem_literal to every such literal
+   of the slot (a slot assigned in one place is the common shape, and a second
+   assignment can only be widened the same way). */
+static void cr_box_elem_literal_slot(CrGen *g, int base, long long idx,
+                                     const int *argv, int argc) {
+  const NodeTable *nt = g->nt;
+  const char *nm = nt_str(nt, base, "name");
+  if (!nm) return;
+  NodeKind wk = nt_kind(nt, base) == NK_InstanceVariableReadNode
+                    ? NK_InstanceVariableWriteNode
+                    : NK_GlobalVariableWriteNode;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != wk) continue;
+    const char *wn = nt_str(nt, id, "name");
+    if (!wn || !sp_streq(wn, nm)) continue;
+    cr_box_elem_literal(g, cr_seq_value(g, nt_ref(nt, id, "value")), idx,
+                        argv, argc);
+  }
+}
+
+static void cr_scan_elem_literal_boxing(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  if (!CR_POLY_CONTAINERS) return;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, id, "name");
+    if (!nm || !sp_streq(nm, "<<")) continue;
+    int argc = 0;
+    const int *argv = call_args(nt, id, &argc);
+    if (argc != 1 || !argv || argv[0] < 0) continue;
+    if (nt_kind(nt, argv[0]) == NK_SplatNode) continue;
+    int recv = cr_seq_value(g, nt_ref(nt, id, "receiver"));
+    if (recv < 0 || nt_kind(nt, recv) != NK_CallNode) continue;
+    const char *rn = nt_str(nt, recv, "name");
+    if (!rn || !sp_streq(rn, "[]") || nt_ref(nt, recv, "block") >= 0) continue;
+    if (nt_safe_nav(nt, recv)) continue;
+    int an = 0;
+    const int *av = call_args(nt, recv, &an);
+    if (an != 1 || !av || av[0] < 0) continue;
+    int ix = cr_seq_value(g, av[0]);
+    if (ix < 0 || nt_kind(nt, ix) != NK_IntegerNode) continue;
+    long long idx = nt_int(nt, ix, "value", -1);
+    int base = cr_seq_value(g, nt_ref(nt, recv, "receiver"));
+    if (base < 0) continue;
+    NodeKind bk = nt_kind(nt, base);
+    if (bk == NK_LocalVariableReadNode) {
+      int pk = cr_recv_pin_kind(g, base);
+      if (pk == 2 || pk == 3) continue;           /* a hash/spstr carrier */
+      int w = cr_local_single_write_value(g, base);
+      if (w < 0) continue;
+      int outer = cr_seq_value(g, w);
+      if (outer < 0 || nt_kind(nt, outer) != NK_ArrayNode) continue;
+      if (!cr_box_elem_literal(g, outer, idx, argv, argc)) continue;
+      const char *bn = nt_str(nt, base, "name");
+      Scope *bsc = comp_scope_of(g->c, base);
+      if (bn && bsc) cr_pin_add_scope(g, &g->poly_arrays, bsc, bn);
+      continue;
+    }
+    if (bk == NK_ConstantReadNode || bk == NK_ConstantPathNode) {
+      const char *cn = nt_str(nt, base, "name");
+      if (!cn) continue;
+      int outer = cr_seq_value(g, cr_const_init_value(g, cn));
+      cr_box_elem_literal(g, outer, idx, argv, argc);
+      continue;
+    }
+    if (bk == NK_InstanceVariableReadNode || bk == NK_GlobalVariableReadNode) {
+      /* Only a slot the emitter spells as the poly container can hold the
+         boxed spelling; a concrete slot keeps the refusal it has today. */
+      if (cr_recv_pin_kind(g, base) != 1) continue;
+      cr_box_elem_literal_slot(g, base, idx, argv, argc);
+      continue;
+    }
   }
 }
 
@@ -52946,6 +53068,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
       }
       /* Empty array literal whose element type the inference left poly: pin it
          from the first push so Crystal can form `[] of T`. */
+      int vlit = cr_seq_value(g, val);
       if (!nameset_has(&g->locals, name) && name &&
           nt_kind(g->nt, val) == NK_ArrayNode) {
         int en = 0; nt_arr(g->nt, val, "elements", &en);
@@ -53064,6 +53187,29 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
             cr_emit_boxed(g, els2[i], b);
           }
           buf_printf(b, "] of SpValue%s\n", gappin ? "?" : "");
+          nameset_add(&g->locals, name);
+          cr_pin_add_local(g, &g->poly_arrays, id, name);
+          return;
+        }
+      } else if (!nameset_has(&g->locals, name) && name &&
+                 vlit != val && vlit >= 0 &&
+                 nt_kind(g->nt, vlit) == NK_ArrayNode) {
+        /* The literal is the tail of a parenthesised STATEMENT SEQUENCE
+           (`x = (log << 1; [[1], [2]])`): Ruby's value IS that literal, so its
+           own pushes and stores decide the carrier, while the statements
+           before it still run -- so the sequence is emitted whole and the
+           (now boxed) literal is its tail, carrying the value's own type. Only
+           a NON-EMPTY widened literal takes this path: an empty one needs the
+           annotation the arms above spell, and keeps today's spelling. */
+        int en = 0; nt_arr(g->nt, vlit, "elements", &en);
+        if (en > 0 && cr_literal_store_widens(g, vlit, name, id)) {
+          char vk[24];
+          snprintf(vk, sizeof vk, "n%d", vlit);
+          nameset_add_copy(&g->arr_box_lits, vk);
+          cr_indent(b, indent);
+          buf_printf(b, "%s = ", cr_local(name));
+          cr_emit_expr(g, val, b);
+          buf_puts(b, "\n");
           nameset_add(&g->locals, name);
           cr_pin_add_local(g, &g->poly_arrays, id, name);
           return;
@@ -58517,6 +58663,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_proc_literals(&g);
   cr_scan_self_hold_arrays(&g);
   cr_scan_callee_store_widening(&g);
+  cr_scan_elem_literal_boxing(&g);
   cr_scan_rb_backtrace(&g);
   cr_scan_ie_ivars(&g);
   cr_scan_ie_ivar_writes(&g);

@@ -2107,6 +2107,17 @@ p @x
 @ok = "yes"
 p @ok if @ok' 'SP_MAIN.sp_ti'
 
+expect_agree "nested_literal_element_push_widens_both" 'x = (p 0; [[1], [2]])
+x[0] << "q"
+x << :sym
+p x
+c = (p 1; [[5], [6]])
+c[1] << "s"
+p c
+g = [[7], [8]]
+g[0] << "t"
+p g' 'sp_shovel_boxed'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

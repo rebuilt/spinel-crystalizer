@@ -33049,3 +33049,48 @@ a shared-mutable-String shape (still refused), and the difference ledger gains
 `toplevel_ivar_is_mains_slot`. Counts at HEAD: **2,382 PASS / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,643**. Note
 `2026-12-01-toplevel-ivars.md`.
+
+## Phase n161: a nested array literal pushed a foreign element
+
+Ruby widens an Array in place, and that reaches THROUGH an index: with
+`x = [[1], [2]]`, `x[0] << "q"` widens the INNER `[1]` — the array the outer
+literal holds at index 0 — and the outer array then holds a widened element.
+Crystal's `Array(Array(Int64))` cannot take the String at all, and a boxed
+concrete `Array(Int64)` cannot either, because `sp_shovel_boxed`'s SpBox arm
+matches only `Array(SpValue)` and otherwise falls through to `sp_scalar_send`,
+which raises `ArgumentError` (measured: `x = [[1], [2]]; x << :sym; x[0] << "q"`
+died with `undefined method '<<' for SpBox`).
+
+So both levels take the boxed carrier. `cr_scan_elem_literal_boxing` finds
+every `BASE[<integer literal>] << value` whose base resolves to an array
+literal — a local's single write, a constant's initializer, or an ivar/global
+slot the emitter already spells as the poly container — and, when the pushed
+kind is one the inner element type cannot hold (`cr_lit_push_needs_lift`, the
+rule the fresh-literal store applies), marks BOTH the inner literal and the
+outer literal as `arr_box_lits` and pins a local base into `poly_arrays`. The
+inner literal is then spelt `[sp_box(1)] of SpValue`, `sp_box` of it is the
+`SpBox(Array(SpValue))` the element store appends into, and the base's element
+read is an SpValue (hence the boxed store). A constant base answers through a
+new `arr_box_lits` check in `cr_recv_pin_kind`.
+
+`cr_seq_value` already took a parenthesised sequence's LAST statement, so the
+"single-statement parentheses" limit was in the CALLERS: the local-write arm
+tested `nt_kind(value) == NK_ArrayNode` on the raw write value, so
+`x = (log << 1; [[1], [2]])` never asked `cr_literal_store_widens`. The arm now
+computes the sequence value and, for a NON-EMPTY widened literal behind a
+sequence, emits the whole sequence (the statements before the literal still
+run) with the boxed literal as its tail. The empty-literal arms keep their own
+annotated spellings — a first version routed them through the sequence value
+too and dropped the preceding statement (`test_scan_paren_subject_kept_match`
+printed `n` 2 instead of 4); that regression is why the sequence arm is
+non-empty only.
+
+Manifest delta is exactly ONE program (2,516 emitted unchanged), which goes
+REFUSED→**PASS** byte-identically to CRuby 4.0.9:
+`container_literal_through_sequence`, whose five receivers (local, instance
+variable, global, constant and a doubly-nested sequence) all now answer Ruby's
+output. All 29 baselined PASSes matching `\[[0-9]+\] *<<` re-ran with no
+transition, and the difference ledger gains
+`nested_literal_element_push_widens_both`. Counts at HEAD: **2,383 PASS / DIFF
+34 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,642**. Note
+`2026-12-01-nested-literal-element-push.md`.
