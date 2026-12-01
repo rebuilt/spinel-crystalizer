@@ -4045,7 +4045,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       and `ZeroDivisionError: divided by 0` for a zero base, against Crystal's
       run-time `ArgumentError`): **3 REFUSED→PASS** over a three-program
       manifest delta, 0 regressions, so HEAD reads **PASS 2,425 / DIFF 34 /
-      BUILDFAIL 104 / REFUSED 6,594**.
+      BUILDFAIL 104 / REFUSED 6,594**. Run `20261201-132011` was then adopted
+      at 2,430 PASS (phase n178), n179 added a `super` into a program module
+      (+3) and phase n180 (2026-12-01) translates `raise ..., cause: <c>`
+      through a gated `sp_raise_cause` applying Ruby's rule that an explicit
+      cause replaces every implicit one, that `cause: nil` suppresses it, and
+      its `TypeError`/`ArgumentError: circular causes` checks — **5
+      REFUSED→PASS** over a twelve-program manifest delta, 0 regressions, so
+      HEAD reads **PASS 2,438 / DIFF 34 / BUILDFAIL 106 / REFUSED 6,577**
+      (2,582 emitted).
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

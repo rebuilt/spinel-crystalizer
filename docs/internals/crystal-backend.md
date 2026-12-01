@@ -33777,3 +33777,51 @@ inventory rows owed. The difference ledger gains `super_into_included_module`
 
 Counts at HEAD: **2,433 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED
 6,584** (the next adoption confirms).
+
+## Phase n180 — `raise ..., cause: <c>` (2026-12-01)
+
+The `a keyword-argument hash in a positional position` bucket was re-emitted
+per program at the n179 HEAD and grouped by the call the keyword sits under:
+57 programs refuse on it ALONE, headed by `round(half:)` (7), `raise ...,
+cause:` (6), `gets/readlines(..., chomp:)` (6) and `warn(category:)` (5). The
+`cause:` family is the smallest whose runtime model already exists on both
+sides (`SpCause`/`sp_raise`/`sp_exc_cause`, phase n868), so it is the rung.
+
+A `raise`'s trailing `NK_KeywordHashNode` sits in `arguments.arguments`, so
+every raise arm saw one argument too many and the generic tail emitted the hash
+as a positional value. `cr_raise_cause_kw` accepts the hash only when it is
+EXACTLY one `cause:` association (a double-splat, a computed key or a second
+keyword keeps the named refusal), `cr_emit_raise_payload` builds the exception
+VALUE without the raise verb (`Cls.new` / `Cls.new("Cls")` / `Cls.new(msg)` /
+`SpNamedError.new(...)` for a constant class, `RuntimeError.new(msg)` for a
+String literal, the value itself otherwise; a computed class value and a
+computed String message keep their own arms' refusals), and the call becomes
+`sp_raise_cause(<payload>, <cause>)`.
+
+`sp_raise_cause` applies CRuby's rules, each probed on 4.0.9 and matched by a
+hand-written Crystal probe before any source changed: an explicit cause
+REPLACES whatever cause the object carries (the implicit chain is never
+consulted), `cause: nil` suppresses it, a non-Exception cause is `TypeError:
+exception object expected`, a cause whose chain leads back to the object is
+`ArgumentError: circular causes`, and the object named as its own cause leaves
+its cause as it is. The final `raise` is Crystal's own, not `sp_raise`, or
+`cause: nil` inside a rescue would pick the handled exception back up. The
+payload's own value gets Ruby's `TypeError: exception class/object expected`
+when it is not an exception. The same pre-pass exposed a second seam:
+`raise <maybe-nil object>` emitted `sp_raise(x)` on a `T | Nil` slot, which
+cannot build, so that shape goes through the gated `sp_raise_obj` (a nil is
+Ruby's `exception class/object expected`).
+
+Manifest delta is exactly **12 programs** (2,582 emitted / 6,577 refused of
+9,159): the six `cause:` programs, of which 5 go REFUSED→**PASS**
+byte-identically to CRuby 4.0.9 (`test_ensure_keeps_string_raise_cause`,
+`test_exception_circular_cause`, `test_issue_2990`,
+`test_raise_cause_nil_through_ensure`, `test_raise_cause_nullable_float`) and
+`test_raise_boxed_cause` is a REFUSED→BUILDFAIL exposure at its own next seam
+(a rescued exception pushed into an `Array(SpValue)` literal: `sp_box` has no
+`Exception` arm); the other six re-emit only because the `uses_exc_cause`
+prelude block grew and all hold PASS. 0 regressions, 0 new DIFF, no inventory
+rows owed.
+
+Counts at HEAD: **2,438 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 106 / REFUSED
+6,577** (the next adoption confirms).

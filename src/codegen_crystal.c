@@ -532,6 +532,8 @@ typedef struct {
   int uses_exc_cause;   /* set by a whole-program pre-pass when any `cause` call
                            appears: Ruby's cause chain (SpCause/sp_raise) is
                            emitted only then. */
+  int uses_raise_obj;   /* a `raise <maybe-nil object>` was emitted: Ruby's
+                           TypeError for a value that is not an exception. */
   int uses_last_error;  /* set by a whole-program pre-pass when any `$!` read or
                            write exists. The SpErr slot and the save/restore
                            around every rescue clause are emitted only then, so a
@@ -30021,12 +30023,128 @@ static int cr_raise_str_arg(CrGen *g, int id) {
   return t == TY_STRING || t == TY_STRBUF || cr_raise_msg_is_spstr(g, id);
 }
 
+/* The `cause:` entry of a `raise`'s trailing keyword hash -- Ruby's only
+   keyword there. Returns 1 with *cause set when the hash is EXACTLY one
+   `cause:` association, 0 for any other shape (a double-splat, a second key,
+   a computed key: the caller keeps the named refusal). */
+static int cr_raise_cause_kw(CrGen *g, int kw, int *cause) {
+  if (kw < 0 || nt_kind(g->nt, kw) != NK_KeywordHashNode) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, kw, "elements", &n);
+  if (n != 1 || !els || els[0] < 0) return 0;
+  int el = els[0];
+  if (nt_kind(g->nt, el) != NK_AssocNode) return 0;   /* `**opts` */
+  int key = nt_ref(g->nt, el, "key");
+  int val = nt_ref(g->nt, el, "value");
+  if (key < 0 || val < 0 || nt_kind(g->nt, key) != NK_SymbolNode) return 0;
+  const char *ks = nt_str(g->nt, key, "value");
+  if (!ks || !sp_streq(ks, "cause")) return 0;
+  *cause = val;
+  return 1;
+}
+
+/* The exception VALUE Ruby's `raise` builds, WITHOUT the raise verb, so a
+   `cause:` form can hand it to the cause helper. Covers the shapes the
+   translation already spells: `raise Cls`, `raise Cls, msg`, `raise "msg"`,
+   `raise <exception object>`. Returns 0 for a shape another arm owns (a
+   computed class value, a computed String message), which then keeps its
+   named refusal. */
+static int cr_emit_raise_payload(CrGen *g, int argc, const int *argv, Buf *b) {
+  if (argc < 1 || argc > 2 || !argv) return 0;
+  int first = cr_peek(g, argv[0]);
+  int msg = argc == 2 ? cr_peek(g, argv[1]) : -1;
+  if (first >= 0 && (nt_kind(g->nt, first) == NK_ConstantReadNode ||
+                     nt_kind(g->nt, first) == NK_ConstantPathNode)) {
+    const char *nm = cr_exception_operand(g, first);
+    const char *cn = nm ? cr_exception_name(g, nm) : NULL;
+    if (!cn || !*cn) return 0;
+    /* A class whose Crystal spelling is a DIFFERENT class raises the gated
+       SpNamedError carrying the RUBY name (the raise arm's own rule). */
+    if (!sp_streq(cn, nm)) {
+      g->uses_named_error = 1;
+      buf_printf(b, "SpNamedError.new(\"%s\", ", nm);
+      if (msg >= 0) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, msg, b);
+        buf_puts(b, ").to_s");
+      }
+      else buf_printf(b, "\"%s\"", nm);
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (msg < 0) {
+      /* Ruby's message for a bare `raise Cls` is the CLASS NAME; a user class
+         keeps `Cls.new`, whose own `initialize` may take no arguments. */
+      if (comp_class_index(g->c, nm) < 0) buf_printf(b, "%s.new(\"%s\")", cn, nm);
+      else buf_printf(b, "%s.new", cn);
+      return 1;
+    }
+    int msp = cr_raise_msg_is_spstr(g, msg);
+    buf_printf(b, "%s.new(", cn);
+    if (msp) buf_puts(b, "(");
+    cr_emit_expr(g, msg, b);
+    if (msp) buf_puts(b, ").to_s");
+    buf_puts(b, ")");
+    return 1;
+  }
+  if (msg >= 0) return 0;   /* a two-argument non-class form is Ruby's TypeError */
+  if (nt_kind(g->nt, first) == NK_StringNode ||
+      nt_kind(g->nt, first) == NK_InterpolatedStringNode) {
+    buf_puts(b, "RuntimeError.new(");
+    cr_emit_expr(g, first, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* A computed class value has its own run-time dispatch chain (which raises),
+     and a computed String message's nil check does too: both keep the
+     refusal rather than duplicating those arms here. */
+  if (comp_ntype(g->c, first) == TY_CLASS) return 0;
+  if (cr_raise_str_arg(g, first)) return 0;
+  cr_emit_expr(g, first, b);
+  return 1;
+}
+
 /* Kernel call forms with no Crystal equivalent: bare `raise` (re-raise),
    `raise Cls, msg`, `raise Cls`, `exit(true/false)`, and blockless `loop`.
    Returns 1 when it emitted the call. */
 static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* Ruby's `raise ..., cause: <c>` stamps the raised exception's cause
+     EXPLICITLY: it wins over the implicit chain (the exception being handled),
+     and `cause: nil` suppresses that chain entirely. Crystal's
+     `Exception#cause` is always nil, so the chain lives in the runtime's
+     SpCause slot (iteration 868); sp_raise_cause applies Ruby's two run-time
+     checks as well (a non-Exception cause is Ruby's TypeError, a cause whose
+     chain leads back to the raised object is ArgumentError "circular
+     causes"). The keyword sits in the argument list, which is why every arm
+     above saw one argument too many. */
+  if (recv < 0 && sp_streq(name, "raise") && argc >= 1 && argv &&
+      nt_kind(g->nt, argv[argc-1]) == NK_KeywordHashNode) {
+    int cause = -1;
+    /* argc == 1 (a keyword hash and nothing else) is Ruby's ArgumentError
+       "only cause is given with no arguments"; no corpus program writes it. */
+    if (argc >= 2 && cr_raise_cause_kw(g, argv[argc-1], &cause)) {
+      Buf pl; memset(&pl, 0, sizeof pl);
+      if (cr_emit_raise_payload(g, argc - 1, argv, &pl)) {
+        g->uses_exc_cause = 1;
+        g->uses_class_render_type_error = 1;   /* Ruby's TypeError has no Crystal class */
+        buf_puts(b, "sp_raise_cause(");
+        buf_puts(b, pl.p ? pl.p : "nil");
+        cr_rb_bt_frame(g, id, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, cause, b);
+        buf_puts(b, ")");
+        free(pl.p);
+        return 1;
+      }
+      free(pl.p);
+    }
+    cr_mark_unsupported(g, id, "a `raise` with a keyword other than a literal "
+                               "`cause:`");
+    buf_puts(b, "nil");
+    return 1;
+  }
   /* With the cause chain modelled, every raise goes through sp_raise so the
      handled exception is recorded as the new one's cause; otherwise the plain
      Crystal `raise` is the exact answer. */
@@ -30193,9 +30311,20 @@ static int cr_emit_kernel_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
-  /* `raise <exception object>`: wrapped so the cause chain is recorded. */
+  /* `raise <exception object>`: wrapped so the cause chain is recorded. A value
+     that may be NIL cannot reach sp_raise (Crystal types the slot `T | Nil`),
+     and Ruby answers a TypeError for it, so that shape goes through the gated
+     sp_raise_obj. */
   if (recv < 0 && sp_streq(name, "raise") && argc == 1 && g->uses_exc_cause &&
       argv && !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    if (cr_value_may_nil_arg(g, argv[0], 0) && !cr_raise_str_arg(g, argv[0])) {
+      g->uses_raise_obj = 1;
+      g->uses_class_render_type_error = 1;
+      buf_puts(b, "sp_raise_obj(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
     buf_puts(b, "sp_raise(");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
@@ -65582,8 +65711,44 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  e.sp_cause = prev if e.sp_cause.nil? && !prev.nil? && !prev.same?(e)\n"
     "  raise e\n"
     "end\n"
+    /* Ruby's explicit `cause:` -- it REPLACES whatever cause the raised object
+       carries (the implicit one is never consulted), a nil cause suppresses the
+       chain, a non-Exception cause is Ruby's TypeError, and a cause whose chain
+       leads back to the object is ArgumentError "circular causes". The object
+       named as its own cause leaves its cause as it is. The final `raise` is
+       Crystal's own, not sp_raise: the implicit chain must not be consulted. */
+    "def sp_raise_cause(e, c) : NoReturn\n"
+    "  unless e.is_a?(Exception)\n"
+    "    sp_raise(TypeError.new(\"exception class/object expected\"))\n"
+    "  end\n"
+    "  if c.nil?\n"
+    "    e.sp_cause = nil\n"
+    "  elsif c.is_a?(Exception)\n"
+    "    unless c.same?(e)\n"
+    "      x : Exception? = c\n"
+    "      while x\n"
+    "        sp_raise(ArgumentError.new(\"circular causes\")) if x.same?(e)\n"
+    "        x = x.sp_cause\n"
+    "      end\n"
+    "      e.sp_cause = c\n"
+    "    end\n"
+    "  else\n"
+    "    sp_raise(TypeError.new(\"exception object expected\"))\n"
+    "  end\n"
+    "  raise e\n"
+    "end\n"
     "def sp_exc_cause(e : Exception) : Exception?\n"
     "  e.sp_cause\n"
+    "end\n\n");
+  /* `raise <value that may be nil>`: Crystal types the slot `T | Nil`, and
+     Ruby answers a TypeError for a value that is not an exception. Appended
+     only when such a raise was emitted. */
+  if (g.uses_raise_obj) buf_puts(&b,
+    "def sp_raise_obj(e) : NoReturn\n"
+    "  unless e.is_a?(Exception)\n"
+    "    sp_raise(TypeError.new(\"exception class/object expected\"))\n"
+    "  end\n"
+    "  sp_raise(e)\n"
     "end\n\n");
   /* The Exception reopen for a Ruby-shaped backtrace: a top-level raise records
      Spinel's frame (`file:line:in '<main>'`) on the exception, and `backtrace`
