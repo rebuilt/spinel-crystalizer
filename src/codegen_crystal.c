@@ -18478,7 +18478,9 @@ static int cr_builtin_ok(const char *n) {
        is handled by a cartesian_product rewrite in rung #2), bsearch
        disagrees on a no-match, and union/difference/take/except/default/
        delete_if/pow/ord/casecmp/swapcase/chop/to_sym/intern/delete_suffix/
-       ljust/center/then/yield_self do not exist in Crystal at all
+       then/yield_self do not exist in Crystal at all, and ljust/center DO
+       exist but are receiver-gated at cr_emit_call_special (a String pad, or a
+       one-argument call on a definite String, goes through sp_*_s there)
        (reverse_each does exist on Array and is gated in rung #2). */
     "fill", "each_index", "max", "min", "map!", "slice_when", "upto",
     "itself", "dig", "tr",
@@ -35966,7 +35968,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         (lwt == TY_INT || lwt == TY_BIGINT) &&
         (lpt == TY_STRING || (argc == 2 &&
                               nt_kind(g->nt, argv[1]) == NK_StringNode)) &&
-        (argc == 2 || l_maybe) &&
+        (argc == 2 || l_maybe || lrt == TY_STRING) &&
         !cr_user_method_ok(g, name, lrt, 0)) {
       g->uses_str_pad = 1;
       g->uses_no_method_error = 1;   /* the catch-all arm names the class */

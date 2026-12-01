@@ -32565,3 +32565,41 @@ holds constants only, which Crystal's include does not import.
 Counts: **2,359 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,668**
 expected at HEAD (the claim stays measured at `20261130-193614`, 4 emitter
 commits of drift). Note `2026-11-30-toplevel-include.md`.
+
+### n150 — Ruby's justify family with ONE argument (and a computed width)
+
+Crystal 1.21's `String#center(width)`, `#ljust(width)` and `#rjust(width)`
+agree with Ruby on every probed shape — width >= size, width < size, a negative
+width, and multibyte characters all render byte-identically, and the two-
+argument Char form agrees too. The emitter nevertheless refused a
+one-argument call on a definite String, because the `sp_*_s` pad arm's gate was
+`(argc == 2 || l_maybe)`: only the two-argument PAD STRING form (and a poly
+receiver) reached it, and the plain one-argument form fell to the name
+allowlist, which never listed `ljust`/`center` (its comment wrongly claimed
+Crystal has neither). The gate now also accepts `lrt == TY_STRING`, and the arm
+already spells the omitted pad as `" "`, Ruby's default.
+
+The width must still be statically an Integer (`TY_INT`/`TY_BIGINT`): Crystal
+REJECTS a Float width at compile time (`String#rjust(6.7)` -> "expected
+argument #1 to be Int, not Float64") while Ruby truncates it, so a Float width
+keeps its named refusal rather than becoming a build error. A computed width
+(`s.rjust(begin; $log << :b; w(7); end)`) reaches the same arm: the BeginNode
+carries analyzer type `int` and is emitted as an argument, which Crystal types
+as Int (probed; the receiver-then-argument evaluation order matches Ruby's).
+
+Manifest delta is exactly FIVE programs, all previously refused:
+**three REFUSED→PASS** (`test_features`, `test_bundle_string_a`,
+`test_string_embedded_nul_transform`, all byte-identical to CRuby 4.0.9) and two
+REFUSED→BUILDFAIL exposures at their next unrelated seam
+(`test_step_prelude_order`: `n&.push` on the nil element of `[nil, [1]][0]`
+reaches the boxed `sp_store_any` with a Nil receiver; `test_issue_3169`: a
+width local bound to `{a: 5}.keys.max` is analyzer `TY_INT` but its emitted slot
+is `SpValue`, which `sp_rjust_s(w : Int, ...)` does not take — the
+emitted-spelling/poly-width model). 0 PASS regressions, 0 new DIFF, 0 inventory
+rows owed. The ledger gains `string_justify_one_arg` (`expect_agree`, pinning
+the three helpers, the negative width, a NUL-containing receiver, a multibyte
+receiver and the computed width's evaluation order).
+
+Counts: **2,362 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,663**
+expected at HEAD (the claim stays measured at `20261130-193614`, 5 emitter
+commits of drift). Note `2026-11-30-string-justify-one-arg.md`.

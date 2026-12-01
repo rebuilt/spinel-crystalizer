@@ -1903,6 +1903,22 @@ p 2.345.round(2)
 p 1.0099.round(2)
 p 123.456.round(1)' 'sp_flt_dec'
 
+# Ruby's justify family takes an OPTIONAL pad, so the one-argument form is the
+# common one: Crystal's own `center`/`ljust`/`rjust` agree with Ruby on every
+# probed width (>= size, < size, negative, multibyte characters), so the
+# one-argument call on a definite String goes through the same sp_*_s family
+# with a space pad. The width may be a COMPUTED expression, which Crystal must
+# still type as Int (the argument is evaluated after the receiver, as in Ruby).
+expect_agree "string_justify_one_arg" '$log = []
+def w(n) = ($log << :w; n)
+s = "hi"
+p s.center(9), s.ljust(6), s.rjust(6)
+p "日本".center(6)
+p s.center(-1)
+p "a\0b".center(7).bytes
+p s.rjust(begin; $log << :b; w(7); end)
+p $log' 'sp_center_s(|sp_ljust_s(|sp_rjust_s('
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi
