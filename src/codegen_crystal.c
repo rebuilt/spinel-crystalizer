@@ -28571,6 +28571,17 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
          answers it, and each argument is stored in order. */
       char tz1[32];
       snprintf(tz1, sizeof tz1, "__spz%d", g->tmp_seq++);
+      /* Ruby's `n&.push(v)` answers nil and does NOT evaluate `v` when `n` is
+         nil, while `tap` runs for a nil receiver too, so the store's receiver
+         was `sp_store_any(nil, ...)`, which does not build. `try` is the exact
+         rewrite (the same one the generic safe-nav arm uses): it skips the
+         whole block -- receiver read inside it, so the arguments stay
+         unevaluated -- and answers nil, and the `tap` inside answers the
+         receiver otherwise. */
+      int sn = nt_safe_nav(g->nt, id);
+      char snb[48];
+      snb[0] = '\0';
+      if (sn) snprintf(snb, sizeof snb, "__crsn%d", g->tmp_seq++);
       /* A FRESH non-empty literal whose concrete element type cannot hold the
          argument (the analyzer widened the array, Ruby widens it at run time)
          cannot pass the concrete array to sp_store_any: no overload accepts
@@ -28598,10 +28609,18 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
           if (fl == 2) buf_puts(b, ").map { |__spfc| sp_box(__spfc.to_i64) }");
           else          buf_puts(b, ").map { |__spfc| sp_box(__spfc) }");
         } else {
-          cr_emit_recv(g, recv, b);
+          if (sn) {
+            int savsn = g->nil_ok;
+            g->nil_ok = 1;   /* `&.` tolerates a nil receiver by definition */
+            cr_emit_recv(g, recv, b);
+            g->nil_ok = savsn;
+          } else {
+            cr_emit_recv(g, recv, b);
+          }
         }
       }
-      buf_printf(b, ".tap { |%s| ", tz1);
+      if (sn) buf_printf(b, ".try { |%s| %s.tap { |%s| ", snb, snb, tz1);
+      else    buf_printf(b, ".tap { |%s| ", tz1);
       for (int i = 0; i < argc; i++) {
         /* An IO handle pushed into the boxed carrier needs the wrapper. */
         if (comp_ntype(g->c, argv[i]) == TY_IO) g->uses_box_io = 1;
@@ -28609,7 +28628,7 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
         cr_emit_expr(g, argv[i], b);
         buf_puts(b, "); ");
       }
-      buf_puts(b, " }");
+      buf_puts(b, sn ? " } }" : " }");
       return 1;
     }
   }

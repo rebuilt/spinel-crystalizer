@@ -32638,3 +32638,31 @@ rows owed. The ledger gains `string_justify_boxed_width`.
 Counts: **2,363 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 98 / REFUSED 6,662**
 expected at HEAD (the claim stays measured at `20261130-193614`, 6 emitter
 commits of drift). Note `2026-11-30-justify-boxed-width.md`.
+
+### n152 — the safely-navigated push on a nil receiver (2026-11-30, iteration 9) (+1 PASS)
+
+n150 and n151 left `test/step_prelude_order` at its last line: `n =
+[nil, [1]][0]` then `n&.push(begin; $log << :begin; 2; end)`. The
+value-position self-return wrap in the poly-call path's boxed-store arm emitted
+`n.tap { |__spz0| sp_store_any(__spz0, ...) }` — `tap` runs for a nil receiver
+too, so `sp_store_any` received a Nil and no overload accepts it. Ruby's `&.`
+answers nil AND does not evaluate the argument when the receiver is nil
+(probed: `p n&.push((log << :x; 2)), log` is `nil`, `[]`), so the wrap must be
+inside a `try`: `.try { |__crsnN| __crsnN.tap { |__spzN| ... } }`. `try` skips
+the whole block (arguments included) on nil and answers nil; Crystal narrows
+the block parameter to the non-nil type, so the store resolves; on a non-nil
+receiver `tap` still answers the receiver, which is Ruby's push/`<<` answer.
+The receiver read is emitted with `nil_ok = 1` (a `&.` receiver tolerates nil
+by definition). The lift arms (fresh literal / fresh builtin array) keep their
+spelling: their receiver is non-nil, so wrapping them is an identity.
+
+Manifest delta is exactly TWO programs, both re-run:
+`test_step_prelude_order` REFUSED→**PASS**, byte-identical to CRuby 4.0.9 on
+all eleven printed lines, and `test_safe_nav_push_nil_array` holds BUILDFAIL,
+now at its next seam (`sp_store_any` argument type over the corpus's element
+union). 0 regressions, 0 new DIFF, 0 inventory rows owed. The ledger gains
+`safe_nav_push_nil_receiver`.
+
+Counts: **2,364 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 97 / REFUSED 6,662**
+expected at HEAD (the claim stays measured at `20261130-193614`, 7 emitter
+commits of drift). Note `2026-11-30-safe-nav-push-nil.md`.

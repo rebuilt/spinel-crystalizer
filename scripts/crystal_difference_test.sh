@@ -1927,6 +1927,17 @@ w = h.keys.max
 p "x".rjust(w), "y".ljust(w), "z".center(w), "ab".rjust(w, "*"), "cd".ljust(w, "-")
 p "s".rjust(5), "t".ljust(5, ".")' 'sp_ljust_s(|sp_rjust_s(|sp_center_s('
 
+# Ruby's `&.` answers nil and does not evaluate the call's arguments when the
+# receiver is nil.  The boxed-store path wraps the store in `tap` (Ruby answers
+# the receiver), which runs for a nil receiver too unless the whole wrap sits
+# inside `try`.
+expect_agree "safe_nav_push_nil_receiver" 'log = []
+n = [nil, [1]][0]
+p n&.push((log << :a; 2)), log
+a = [1]
+p a&.push((log << :b; 2)), a, log
+p n&.unshift((log << :c; 3)), log' '.try {'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi
