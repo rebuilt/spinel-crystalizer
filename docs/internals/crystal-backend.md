@@ -33453,3 +33453,39 @@ transitions and no regression. The difference ledger gains
 `kernel_dir_is_a_source_literal` (AGREE) and `load_path_value_read` (REFUSE)
 (`agree=164 refuse=18 diverge=0`). Counts at HEAD: **2,415 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 101 /
 REFUSED 6,607**. Note `2026-12-01-kernel-dir-literal.md`.
+
+### Phase n171 — ENV's enumeration surface is Crystal's `ENV.to_h` snapshot (iteration 28, 2026-12-01)
+
+`desugar_env_enum` (src/analyze_desugar.c) retargets `ENV.keys`, `ENV.each`,
+`ENV.select`, `ENV.count { }`, `ENV.fetch { }`, `ENV.to_h`, `ENV.assoc` and the
+rest of the read-only surface at a receiverless `__env_to_h` call, which
+`analyze_infer.c` types `TY_STR_STR_HASH`; the C backend emits `sp_env_to_h()`
+for it (src/codegen_call.c). The Crystal emitter had no arm, so every one of
+those calls fell into the synthesized-helper refusal before the Hash machinery
+could serve it. Crystal's own `ENV.to_h` IS that value — a
+`Hash(String, String)` copied at call time, so a later `ENV[k] = v` is not seen
+by an earlier snapshot, which is Ruby's rule too — so the arm is one line of
+emission. Mutators and the direct read/write arms never reach this helper (the
+desugar leaves them on the real environment), and `ENV.to_h` itself rides the
+analyzer's `to_h` hop onto the existing Hash `#to_h` identity arm.
+
+A fresh census of the 90 programs that mention ENV found **5 that refuse SOLELY
+on `__env_to_h`** (`env_assoc_argument`, `env_rassoc_argument`,
+`env_fetch_default_value`, `env_as_value`, `issue_3000` — the handoff's three
+were a grep heuristic and each carries a second seam). Two of the five go
+**REFUSED→PASS**, byte-identical to CRuby 4.0.9: `test/env_fetch_default_value`
+(every `ENV.fetch` default kind, the block form and the bare KeyError) and
+`test/issue_3000` (the non-String-key TypeErrors and the assoc/key/slice/
+values_at String surface). The other three move to their measured next seam,
+both distinct rungs: `env_assoc_argument`/`env_rassoc_argument` need the
+mutable-String shared-handle model (`ENV.assoc` keeps the ARGUMENT as the pair's
+key, a snapshot must not copy it, and `pair[i] << "!"` mutates it), and
+`env_as_value` needs ENV-as-a-value (the C backend's `env_value` flag,
+`sp_env_value()`), whose first Crystal error is a boxed `SpValue` index read.
+
+Manifest delta is exactly those five programs (2,552 → 2,557 emitted / 6,602
+refused of 9,159), and the whole 90-program ENV family re-ran with exactly
+those five transitions and no regression. The difference ledger gains
+`env_enumeration_is_a_snapshot` (AGREE, `agree=165 refuse=18 diverge=0`).
+Counts at HEAD: **2,417 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 /
+REFUSED 6,602**. Note `2026-12-01-env-to-h.md`.

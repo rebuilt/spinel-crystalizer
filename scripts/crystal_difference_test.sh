@@ -2286,6 +2286,23 @@ p :ok
 
 expect_refuse 'default entries' 'p $LOAD_PATH.size
 '
+
+# ENV's enumeration/query surface rides a String-Hash SNAPSHOT: the analyzer
+# retargets ENV.keys/each/select/count{}/fetch{}/to_h/assoc at a receiverless
+# `__env_to_h` call, exactly as the C backend emits sp_env_to_h(). Crystal's
+# `ENV.to_h` IS that value -- a Hash(String, String) copied at call time, so a
+# later ENV write is not seen by the snapshot (Ruby's rule too) -- and the Hash
+# machinery then serves every name the desugar produces.
+expect_agree "env_enumeration_is_a_snapshot" 'ENV["ZZ_SNAP"] = "1"
+h = ENV.to_h
+ENV["ZZ_SNAP"] = "2"
+p h["ZZ_SNAP"]
+p ENV.to_h["ZZ_SNAP"]
+ENV.delete("ZZ_SNAP")
+p ENV.to_h.key?("ZZ_SNAP")
+p ENV.keys.count { |k| k == "ZZ_SNAP" }
+p ENV.fetch("ZZ_MISS") { |k| "missing:#{k}" }
+' 'ENV.to_h'
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

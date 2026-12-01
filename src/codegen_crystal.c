@@ -50127,6 +50127,19 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         buf_puts(b, "\"");
         return;
       }
+      /* ENV's enumeration/query surface rides a StrStr-hash SNAPSHOT: the
+         analyzer's desugar_env_enum retargets `ENV.keys` / `ENV.each` /
+         `ENV.select` / `ENV.count { }` / `ENV.fetch { }` / `ENV.assoc` at a
+         receiverless `__env_to_h` call (src/analyze_desugar.c), exactly as the
+         C backend emits `sp_env_to_h()` for it (#2742). Crystal's own
+         `ENV.to_h` is that value: a `Hash(String, String)` copied at call
+         time, so a later mutation is not seen by the snapshot -- Ruby's
+         `ENV.to_h` rule too. Mutators and the direct read/write arms never
+         reach this helper (the desugar leaves them on the real environment). */
+      if (recv < 0 && argc == 0 && sp_streq(name, "__env_to_h")) {
+        buf_puts(b, "ENV.to_h");
+        return;
+      }
       /* The counting-iterator desugar splices `str.each_char.with_index(off)
          { blk }` into `__enumw_str_chars_with_index(str, off) { blk }` (see
          the string-iterator rewrite in analyze.c): it fires when the block
