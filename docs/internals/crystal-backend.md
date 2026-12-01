@@ -32517,3 +32517,51 @@ cannot be boxed in `SpValue` today — the parked boxed-container model), and th
 Counts: **2,353 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,676**
 expected at HEAD (the claim stays measured at `20261130-193614`, 2 emitter
 commits of drift). Note `2026-11-30-hash-new-default-value-position.md`.
+
+### n149 — a top-level `include <Mod>` mixes the module into Object
+
+Ruby's top-level `include M` installs M's instance methods on Object, so a bare
+call reaches them (Ruby's ancestor chain puts the module between Object and
+Kernel). The emitter refused the statement outright. Crystal's OWN top-level
+`include M` does the same thing (probed: bare calls resolve, and the LAST
+include wins), so the rung is a spelling: a DIRECT top-level `include` of a
+program module is emitted at its position as `include ::<emitted name>`, one
+Crystal statement per argument and the LAST argument first, so the FIRST
+argument ends up nearest Object as Ruby's order has it (`include A, B`). The
+bare calls are what needed the analysis: `cr_user_method_ok_own` accepts a bare
+call to a method of a module the top level includes, directly or through that
+module's own includes (the analyzer's `elab_class_mixins`).
+
+Four measured gates keep the claim exact. A reopened module keeps its refusal
+(Crystal resolves includes after every declaration, Ruby binds the include's
+own statement). A module with no method is the existing constants-only shape
+(Crystal's include imports no constants). A module method named like a Crystal
+Object/prelude method is not claimed: Crystal's own Object method WINS over an
+included module's (probed: a module `gets`/`clone` answers the prelude's, where
+Ruby's answers the module's), so `cr_inc_shadow_name` covers Object's public
+surface plus Kernel's private one. And a program that defines an instance method
+`n` and calls `Kernel.n` is not claimed, because it emits the call as the bare
+`n` (the pre-existing Kernel-receiver recursion seam), so this rung cannot turn
+that program into a runtime crash.
+
+Manifest delta is exactly EIGHT programs: **six REFUSED→PASS**
+(`test_toplevel_include_module_method`, `test_toplevel_include_two_modules`,
+`test_toplevel_include_module_function`, `test_module_included_class_and_toplevel`,
+`test_cls_fact_toplevel_include_bare_call`, `test_toplevel_include_yielding_method`,
+all byte-identical to CRuby 4.0.9) and two REFUSED→BUILDFAIL exposures at their
+next unrelated seam (`test_module_method_call_per_includer`: an unannotated
+module parameter monomorphizes per includer; `test_toplevel_include_copied_method_nil_arg`:
+the gated `sp_to_f_any` fallback raises `NoMethodError` without
+`uses_no_method_error`). 0 PASS regressions, 0 new DIFF, 0 inventory rows owed.
+The ledger gains `toplevel_include_mixes_module_into_object` (`expect_agree`).
+
+The eleven programs whose only refusal was this rung split 6 PASS / 2
+BUILDFAIL / 3 refused on purpose: the two shadow cases above and
+`test/toplevel_include_in_block` (`1.times { include H }` is not a direct
+top-level statement, so neither the include nor its bare calls are claimed).
+`test/const_toplevel_include_colliding_leaf` keeps its named refusal: its module
+holds constants only, which Crystal's include does not import.
+
+Counts: **2,359 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 96 / REFUSED 6,668**
+expected at HEAD (the claim stays measured at `20261130-193614`, 4 emitter
+commits of drift). Note `2026-11-30-toplevel-include.md`.

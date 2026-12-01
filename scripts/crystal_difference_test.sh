@@ -913,6 +913,41 @@ p b["miss"]
 r = mk_r
 p r["z"]' 'sp_hash_dflt'
 
+# A top-level `include <Mod>` mixes a program module into Object (Ruby's
+# ancestors: Object, the module, Kernel), so a bare call reaches its methods;
+# Crystal's own top-level include reproduces that, and the LAST include wins.
+# A bare call may also reach a method the module took from a module it includes.
+expect_agree "toplevel_include_mixes_module_into_object" 'module A
+  def m = "A"
+  def only_a = "only A"
+end
+module B
+  def m = "B"
+  def only_b = "only B"
+end
+include A, B
+p m
+p only_a
+p only_b
+
+module IM
+  def f(h) = (h || 0).to_i
+end
+module M
+  include IM
+  def self.g = "g"
+end
+include M
+p f(3)
+p M.g
+
+module Fmt
+  module_function
+  def hello(n) = "hi " + n
+end
+include Fmt
+p hello("x")' 'include ::A'
+
 # ---- REFUSE: no Crystal counterpart, so refuse cleanly and name it ----------
 
 # A `proc { }`/`Proc.new { }`/`->(..) { }`/`lambda { }` LITERAL bound to a

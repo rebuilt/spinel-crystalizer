@@ -969,6 +969,11 @@ typedef struct {
                                appended. */
   int includes_math;    /* a top-level `include Math`: bare Math functions and
                            PI/E resolve to Crystal's Math module. */
+  int ntop_includes;    /* program modules a DIRECT top-level `include` names
+                           (the claim cr_toplevel_include_claim answers); their
+                           methods are Object's in Ruby, and Crystal's own
+                           top-level include reproduces that. */
+  int top_includes[64];
   int uses_arr_slice2;  /* Array#[start, len] in a nil-tolerant read; the
                            negative-count-aware helper is appended. */
   int uses_fmt_bin;     /* a literal format with %b/%B was emitted; the Ruby
@@ -1759,6 +1764,11 @@ static int cr_ivar_gets_nilable_param(CrGen *g, ClassInfo *ci, const char *name)
 static const char *cr_single_ivar_body(CrGen *g, Scope *sc);
 static int cr_user_method_ok(CrGen *g, const char *name, TyKind rt, int bare);
 static int cr_any_method_named(CrGen *g, const char *n);
+
+/* A module a DIRECT top-level `include` names, reachable from one (through the
+   module's own includes), so a BARE call of one of its methods resolves through
+   Object's include in Crystal exactly as Ruby's does. */
+static int cr_top_includes_reach(CrGen *g, int class_id);
 static int cr_recv_nil_assert(CrGen *g, int recv);
 static int cr_copy_nil_receiver(CrGen *g, const char *name);
 /* A bare constant read of a name nothing can define: Ruby's NameError (see the
@@ -18640,6 +18650,11 @@ static int cr_user_method_ok_own(CrGen *g, const char *name, TyKind rt, int bare
     Scope *sc = &g->c->scopes[s];
     if (!sc->name || !sp_streq(sc->name, name)) continue;
     if (bare && (sc->class_id == -1 || cr_class_in_chain(g, sc->class_id, g->cur_class) ||
+                 /* A module a DIRECT top-level `include` names (or one it
+                    includes): Ruby mixes its methods into Object, and the
+                    emitter writes Crystal's own top-level include, so a bare
+                    call resolves exactly. */
+                 (sc->class_id >= 0 && cr_top_includes_reach(g, sc->class_id)) ||
                  /* Inside an instance_eval/instance_exec block Ruby's self is the
                     receiver, so a bare call reaches that class's methods. */
                  (g->self_subst && g->self_subst_class >= 0 &&
@@ -53842,6 +53857,195 @@ static int cr_include_decl(CrGen *g, ClassInfo *ci, int id, Buf *b) {
   return 1;
 }
 
+/* ---- a top-level `include <program module>` mixes the module into Object ----
+   Ruby's `include M` at the top level installs M's instance methods on Object,
+   so a bare call reaches them. Crystal's OWN top-level `include M` does the same
+   (probed), so the statement is emitted as written and the bare calls resolve
+   with no runtime helper.
+
+   Four measured gates keep the claim exact:
+
+   - the argument must name a PROGRAM module (a class, a builtin module or a
+     constant that does not resolve keeps the named refusal);
+   - a reopened module (see cr_name_reopened) keeps it, because Crystal resolves
+     includes after all declarations while Ruby's include binds the state at its
+     own statement;
+   - a module that defines NO method is the existing
+     cr_toplevel_include_consts_only shape (Crystal's include imports no
+     constants, so a module of constants only must not be included here; the
+     consts-only arm runs first and consumes the shapes it can);
+   - no method of the module (or of a module it includes) may be named like a
+     Crystal Object/prelude method: Crystal's own Object method wins over an
+     included module's, where Ruby's include sits BETWEEN the class and Kernel
+     (probed: `gets` and `clone` answer the prelude's, not the module's). */
+static int cr_inc_shadow_name(const char *name) {
+  if (!name) return 0;
+  for (int i = 0; cr_objpub_rows[i]; i++)
+    if (sp_streq(cr_objpub_rows[i], name)) return 1;
+  /* Kernel's PRIVATE surface (absent from the public-methods table) plus the
+     handful of Crystal Object methods Ruby does not have. */
+  static const char *const k[] = {
+    "puts", "print", "p", "pp", "gets", "warn", "raise", "fail", "require",
+    "sleep", "exit", "abort", "at_exit", "format", "sprintf", "printf",
+    "select", "rand", "srand", "catch", "throw", "loop", "proc", "lambda",
+    "block_given?", "caller", "system", "spawn", "open", "Integer", "Float",
+    "String", "Array", "Hash", "Rational", "Complex", "binding",
+    "local_variables", "global_variables", "same?", "in?", "not_nil!", "as",
+    "unsafe_as", "should_send", NULL };
+  for (int i = 0; k[i]; i++)
+    if (sp_streq(k[i], name)) return 1;
+  return 0;
+}
+
+/* Does module `mod` (or a module it includes) define a method whose name
+   Crystal's Object would shadow? See the block comment above. */
+static int cr_inc_module_shadowed(CrGen *g, int mod, int depth) {
+  if (mod < 0 || mod >= g->c->nclasses || depth > 8) return 0;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->class_id != mod || !sc->name) continue;
+    if (cr_inc_shadow_name(sc->name)) return 1;
+  }
+  int nmx = 0;
+  const LrMixin *mx = elab_class_mixins(g->c, mod, &nmx);
+  for (int i = 0; i < nmx; i++) {
+    int m = elab_mixin_module(g->c, &mx[i]);
+    if (m >= 0 && cr_inc_module_shadowed(g, m, depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* Does module `mod` define at least one method (instance or class level)? A
+   module with only constants is the consts-only shape; see above. */
+static int cr_inc_module_has_method(CrGen *g, int mod) {
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->class_id == mod && sc->def_node >= 0 && sc->name) return 1;
+  }
+  return 0;
+}
+
+/* A program that defines an instance method `n` and calls `Kernel.n` emits the
+   call as the bare `n`, i.e. it calls itself (pre-existing: see
+   test/kernel_recv_beside_own_method). Claiming a top-level include in such a
+   program would only turn its refusal into a runtime crash, so it is not
+   claimed. */
+static int cr_inc_kernel_self_call(CrGen *g) {
+  static const char *const kn[] = {
+    "puts", "print", "p", "warn", "format", "sprintf", "printf", "abort",
+    "raise", "gets", "sleep", NULL };
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0) continue;
+    const char *kern = NULL;
+    if (nt_kind(g->nt, recv) == NK_ConstantReadNode)
+      kern = nt_str(g->nt, recv, "name");
+    else if (nt_kind(g->nt, recv) == NK_ConstantPathNode &&
+             nt_ref(g->nt, recv, "parent") < 0)
+      kern = nt_str(g->nt, recv, "name");
+    if (!kern || !sp_streq(kern, "Kernel")) continue;
+    const char *cn = nt_str(g->nt, id, "name");
+    if (!cn) continue;
+    int hit = 0;
+    for (int i = 0; kn[i] && !hit; i++)
+      if (sp_streq(kn[i], cn)) hit = 1;
+    if (hit && cr_any_instance_method_named(g, cn)) return 1;
+  }
+  return 0;
+}
+
+/* Resolve one `include` argument to a program module. Fills `path` with the
+   written text (for comp_class_index). -1 when it is not a program module. */
+static int cr_inc_arg_module(CrGen *g, int arg, char *path, size_t cap) {
+  NodeKind k = nt_kind(g->nt, arg);
+  if (k == NK_ConstantReadNode) {
+    const char *n = nt_str(g->nt, arg, "name");
+    if (!n || !*n) return -1;
+    snprintf(path, cap, "%s", n);
+  } else if (k == NK_ConstantPathNode) {
+    Buf t; memset(&t, 0, sizeof t);
+    if (!cr_emit_const_path_text(g, arg, &t) || !t.p) { free(t.p); return -1; }
+    snprintf(path, cap, "%s", t.p);
+    free(t.p);
+  } else {
+    return -1;
+  }
+  int mod = comp_class_index(g->c, path);
+  if (mod < 0 && path[0] == ':' && path[1] == ':')
+    mod = comp_class_index(g->c, path + 2);
+  /* A NESTED module is registered under its LEAF (cr_include_decl resolves it
+     that way too, and the analyzer's alias rewrite names it by the leaf), so
+     `include Outer::Inner` finds `Inner`. The path spelling is still used for
+     the EMITTED include (cr_emitted_class_name), which keeps it unambiguous. */
+  if (mod < 0) {
+    const char *leaf = nt_str(g->nt, arg, "name");
+    if (leaf && *leaf) mod = comp_class_index(g->c, leaf);
+  }
+  if (mod < 0) return -1;
+  if (!comp_class_is_module(g->c, &g->c->classes[mod])) return -1;
+  return mod;
+}
+
+/* Is this statement a DIRECT top-level `include` of a program module this rung
+   claims? Fills ids[] in ARGUMENT order (A first, nearest Object) and answers 1.
+   The same predicate decides emission and bare-call acceptance, so the two can
+   never disagree. */
+static int cr_toplevel_include_claim(CrGen *g, int id, int *ids, int max,
+                                     int *outn) {
+  if (outn) *outn = 0;
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "include")) return 0;
+  if (nt_ref(g->nt, id, "receiver") >= 0 || nt_ref(g->nt, id, "block") >= 0)
+    return 0;
+  int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+  if (argc < 1 || !argv || argc > max) return 0;
+  if (cr_inc_kernel_self_call(g)) return 0;
+  int k = 0;
+  for (int i = 0; i < argc; i++) {
+    char path[CR_CLASSNAME_CAP];
+    int mod = cr_inc_arg_module(g, argv[i], path, sizeof path);
+    if (mod < 0 || mod >= g->c->nclasses) return 0;
+    ClassInfo *ci = &g->c->classes[mod];
+    if (!ci->name || cr_name_reopened(g, ci->name)) return 0;
+    if (!cr_inc_module_has_method(g, mod)) return 0;
+    if (cr_inc_module_shadowed(g, mod, 0)) return 0;
+    ids[k++] = mod;
+  }
+  if (outn) *outn = k;
+  return 1;
+}
+
+/* Is `class_id` a module a claimed top-level include names, directly or through
+   that module's own includes? The analyzer records both (elab_class_mixins). */
+static int cr_top_includes_reach(CrGen *g, int class_id) {
+  if (class_id < 0) return 0;
+  for (int i = 0; i < g->ntop_includes; i++) {
+    if (g->top_includes[i] == class_id) return 1;
+    /* Walk the included module's own mixins (bounded; an include cycle cannot
+       contribute a name Crystal would resolve, so depth 8 is plenty). */
+    int frontier[64], nf = 1, seen[64], ns = 0;
+    frontier[0] = g->top_includes[i];
+    while (nf > 0) {
+      int cur = frontier[--nf];
+      int dup = 0;
+      for (int q = 0; q < ns; q++)
+        if (seen[q] == cur) { dup = 1; break; }
+      if (dup || ns >= 64) continue;
+      seen[ns++] = cur;
+      if (cur == class_id) return 1;
+      int nmx = 0;
+      const LrMixin *mx = elab_class_mixins(g->c, cur, &nmx);
+      for (int j = 0; j < nmx; j++) {
+        int m = elab_mixin_module(g->c, &mx[j]);
+        if (m >= 0 && nf < 64) frontier[nf++] = m;
+      }
+    }
+  }
+  return 0;
+}
+
 /* True when module `ci` has a `module_function` method whose body reads or
    writes an instance variable, and the module is included by some class. CRuby
    runs such a method on the INCLUDER's instance, so `@x` is the instance's ivar
@@ -57714,6 +57918,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  end\n"
       "end\n\n");
 
+  /* Record the program modules a DIRECT top-level `include` names, BEFORE Pass 1
+     emits any method body: a bare call of one of their (or their own includes')
+     methods resolves through Object's include in Crystal, exactly as Ruby's
+     top-level include does, so cr_user_method_ok_own accepts it. */
+  if (tstmts) {
+    for (int k = 0; k < tn; k++) {
+      int ids[64], nids = 0;
+      if (!cr_toplevel_include_claim(&g, tstmts[k], ids, 64, &nids)) continue;
+      for (int i = 0; i < nids; i++) {
+        int dup = 0;
+        for (int q = 0; q < g.ntop_includes; q++)
+          if (g.top_includes[q] == ids[i]) { dup = 1; break; }
+        if (!dup && g.ntop_includes < 64)
+          g.top_includes[g.ntop_includes++] = ids[i];
+      }
+    }
+  }
+
   /* Pass 1: declarations (classes, modules and top-level defs), so they are
      available to the executable statements that follow -- matching Ruby, where a
      def/class/module is visible throughout regardless of its position. */
@@ -57947,6 +58169,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
          analyzer; Crystal has no top-level mixin, so consume the statement. */
       if (kk == NK_CallNode && cr_toplevel_include_consts_only(&g, tstmts[k]))
         continue;
+      /* A DIRECT top-level `include <program module>` with methods: Crystal's
+         own top-level include mixes the module into Object, exactly as Ruby's
+         does, so the statement is emitted. `include A, B` is one Crystal
+         statement per module, LAST argument first, so the FIRST argument ends
+         up nearest Object (Ruby's order, probed). */
+      if (kk == NK_CallNode) {
+        int ids[64], nids = 0;
+        if (cr_toplevel_include_claim(&g, tstmts[k], ids, 64, &nids) && nids > 0) {
+          for (int q = nids - 1; q >= 0; q--) {
+            char cb[CR_CLASSNAME_CAP];
+            cb[0] = '\0';
+            cr_emitted_class_name(g.c, ids[q], cb, sizeof cb);
+            if (cb[0]) buf_printf(&b, "include ::%s\n", cb);
+          }
+          continue;
+        }
+      }
       if (cr_struct_def_ci(c, tstmts[k]) >= 0) continue;   /* emitted as a class in Pass 1 */
       cr_emit_stmt(&g, tstmts[k], &b, 0);
       if (g.uses_const_defined && kk == NK_ConstantWriteNode) {
