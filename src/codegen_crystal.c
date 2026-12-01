@@ -25778,6 +25778,56 @@ static int cr_rat_static_ok(CrGen *g, int a0, int a1) {
   return 1;
 }
 
+/* True when the expression the emitter spells for `id` is a Crystal Int32.
+
+   Crystal's integer operators do NOT promote: the result takes the RECEIVER's
+   width and the argument is converted with an overflow check, so
+   `Int32#+(Int64)` answers Int32 and raises `Arithmetic overflow` for a value
+   that does not fit. Ruby answers the exact Integer. Spinel maps every Ruby
+   Integer to Int64 (literals are emitted `_i64`, every slot is Int64), so the
+   builtin readers Crystal answers as Int32 -- `size`/`length`/`bytesize`/
+   `count` on a String, a mutable String, an Array or a Hash -- are the one
+   shape whose emitted width can differ. Only a call the emitter spells
+   NATIVELY is claimed: a concrete receiver kind, no block, and no
+   program-defined method of the name. `Range#size` (spelled `sp_range_size`)
+   and a poly/union receiver (`sp_len_any`) are excluded by the kind test. */
+static int cr_expr_emits_i32_d(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 8) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode) {
+    int body = nt_ref(g->nt, id, "body");
+    if (body >= 0 && nt_kind(g->nt, body) == NK_StatementsNode) {
+      int n = 0; const int *a = nt_arr(g->nt, body, "body", &n);
+      return n == 1 ? cr_expr_emits_i32_d(g, a[0], depth + 1) : 0;
+    }
+    return cr_expr_emits_i32_d(g, body, depth + 1);
+  }
+  /* A local whose only write is an Int32 reader carries that width into every
+     read (Crystal infers the local's type from the assignment). */
+  if (k == NK_LocalVariableReadNode) {
+    int w = cr_local_single_write_value(g, id);
+    return w >= 0 && w != id ? cr_expr_emits_i32_d(g, w, depth + 1) : 0;
+  }
+  if (k != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (!nm || recv < 0) return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (sp_streq(nm, "to_i32")) return argc == 0;
+  if (!(sp_streq(nm, "size") || sp_streq(nm, "length") ||
+        sp_streq(nm, "bytesize") || sp_streq(nm, "count")))
+    return 0;
+  if (argc != 0 && !sp_streq(nm, "count")) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (cr_user_method_ok(g, nm, rt, 0)) return 0;
+  return rt == TY_STRING || rt == TY_STRBUF || ty_is_array(rt) || ty_is_hash(rt);
+}
+static int cr_expr_emits_i32(CrGen *g, int id) {
+  return cr_expr_emits_i32_d(g, id, 0);
+}
+
 static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
   int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
@@ -26763,6 +26813,13 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
     } else {
       cr_emit_operand_nn_recv(g, recv, b);
     }
+    /* Crystal's integer operators take the RECEIVER's width: an Int32 reader
+       beside an Int64 value (a big literal, an Int64 slot) is narrowed with an
+       overflow check where Ruby answers the exact Integer. Widen the receiver
+       so the operation runs in Int64. Only the arithmetic operators can
+       overflow; Crystal's comparisons against an Int64 are exact already. */
+    if (!recv_box && cr_is_arith_op(name) && cr_expr_emits_i32(g, recv))
+      buf_puts(b, ".to_i64");
     g->nil_ok = savb;
     buf_printf(b, " %s ", op);
     if (arg_box) {

@@ -33561,3 +33561,38 @@ to CRuby 4.0.9, manifest delta exactly that one program (2,561 emitted / 6,598
 refused of 9,159), zero regressions. The ledger gains
 `bare_hash_new_local_reader`. Counts at HEAD: **2,421 PASS / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 104 / REFUSED 6,598** (the next adoption confirms).
+
+## Phase n174 — mixed-width integer arithmetic: the Int32 receiver promotes (2026-12-01)
+
+Crystal's integer operators do NOT promote: the RESULT takes the RECEIVER's
+width and the argument is converted with an overflow check, so `Int32#+(Int64)`
+answers Int32 and raises `Arithmetic overflow` for a value that does not fit
+(`1 + Int64::MIN` raises; `Int64::MIN + 1` is fine). Ruby answers the exact
+Integer. Spinel maps every Ruby Integer to Int64 — literals are emitted `_i64`,
+every slot is `Int64` — but the builtin readers Crystal answers as `Int32`
+(`size`/`length`/`bytesize`/`count` on a String, a mutable String, an Array or
+a Hash) reach the operator as an Int32 RECEIVER, so `k.size + m` was narrowed
+where Ruby answered the sum. This is the seam n173 measured (it blocked the
+read-only `Hash.new(default)` local).
+
+`cr_expr_emits_i32` claims only a call the emitter spells NATIVELY (a concrete
+String/Strbuf/Array/Hash receiver kind, no block, no program-defined same name;
+`Range#size` and poly/union receivers are excluded because they spell
+`sp_range_size`/`sp_len_any`), through parentheses and a local whose ONLY write
+is one of those; `cr_emit_binop_call`'s infix tail appends `.to_i64` to such a
+receiver for the arithmetic operators (`+ - * / % ** & | ^`), so the operation
+runs in Int64. Comparisons are untouched — Crystal compares Int32 against an
+Int64 exactly already.
+
+Manifest delta is exactly **42 programs** (2,561 emitted / 6,598 refused of
+9,159) and all 42 re-ran on one clean build: 35 baselined PASS held, 5
+BUILDFAIL and 1 DIFF (`test_tail_iter_receiver_more`, the parked nil-extension
+row) held, and the one REFUSED (`test_env_fetch_default_value`) is n171's
+post-adoption gain. **Zero regressions, zero new DIFF, zero exposures**; no PASS
+gain of its own (it is a latent-divergence fix). The ledger gains
+`integer_width_receiver_promotes`. The residual is measured: a COMPOUND
+assignment on a local bound to an Int32 reader still overflows (`n = s.size; n
++= big`), because Crystal infers the local's declared width and the write — not
+the operand — has to carry the conversion; that is a separate, wider rung.
+Counts at HEAD: **2,421 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 104 / REFUSED
+6,598** (unchanged by this phase; the next adoption confirms).

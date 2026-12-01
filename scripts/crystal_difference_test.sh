@@ -2337,6 +2337,20 @@ p h.size
 p h
 ' 'Hash(SpValue, SpValue).new|.size()'
 
+# Crystal's integer operators do NOT promote: the result takes the RECEIVER's
+# width and the argument is converted with an overflow check, so an Int32
+# reader (size/length/bytesize/count) beside a big Int64 value raises
+# Arithmetic overflow where Ruby answers the exact Integer. The arithmetic
+# operand emission widens the Int32 receiver to Int64.
+expect_agree "integer_width_receiver_promotes" 'big = -9223372036854775807 - 1
+h = { "a" => 1 }
+p h.fetch("z") { |k| k.size + big }
+s = "hello"
+n = s.size
+p n + big
+p s.size + big
+' '.to_i64'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi
