@@ -2248,6 +2248,26 @@ Coord = Data.define(:lat, :lng)
 p Coord.new(lat: 1, lng: 2).summary
 ' 'def as_json|def summary'
 
+# Ruby's Enumerable quantifiers are the desugared `__enum_all?`/`__enum_any?`/
+# `__enum_one?` helper calls; Crystal's own quantifiers answer the same for an
+# Array or a Range receiver in all three forms (block, pattern argument and
+# no-block truthiness), so the passthrough allowlist claims them.
+expect_agree "enum_quantifier_passthrough" 'p [1, 2, 3].all? { |x| x > 0 }
+p [1, 2, 3].any? { |x| x > 2 }
+p [1, 2, 3].any? { |x| x > 3 }
+p [1, 2, 3].one? { |x| x == 2 }
+p [1, 1].one? { |x| x == 1 }
+p (1..5).all?
+p (1..5).any?
+p (1..5).one?
+p (1..5).none?
+p (1..5).all?(Integer)
+p (1..5).any?(String)
+p (1..1).one?
+p [nil, false].any?
+p [nil, 1].all?
+' 'any?|all?|one?'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

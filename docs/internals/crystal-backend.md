@@ -33367,3 +33367,47 @@ transitions. The difference ledger gains
 `struct_data_reopen_method_inherited` (`agree=162 refuse=17 diverge=0`).
 Counts at HEAD: **2,409 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 98 /
 REFUSED 6,616**. Note `2026-12-01-reopen-core-struct-data.md`.
+
+### Phase n169 — the Enumerable quantifiers reach the passthrough (iteration 26, 2026-12-01)
+
+The frontier census was re-run before picking (`JOBS=24
+scripts/crystal_obstacle_survey.sh` over all 9,159 programs: 6,623 refused,
+2,294 sole-obstacle). Its biggest buckets are the parked value models
+(`method 'X' is not in the Crystal subset` 477, exception-catch 198,
+poly/unknown ivar 164, pattern matching 80, lambda/proc 79, 64-bit overflow 64,
+immutable-String `<<` 61, keyword-argument hash 55, class-body statement 43,
+keyword/rest 38, poly-receiver yield 37, multi-assign non-local 34, class value
+34, `Crystal's Object has no such method` 32). The first bucket with a pure
+spelling gap in it is the compiler-synthesized helper family: `__enum_any?__0`
+(5 programs), `__enum_all?__0`/`__1` (5) and `__enum_one?__*`. Those are the
+analyzer's desugaring of `recv.any? { }` and friends into
+`__enum_<m>__<id>(recv) { }`, which `cr_enum_passthrough` reconstructs as
+Crystal's own method — but the allowlist lacked `any?`, `all?` and `one?`, so
+every call refused with `a compiler-synthesized helper call`.
+
+Crystal's own quantifiers answer Ruby's on an Array or a Range in all three
+forms: the block predicate is the same, the pattern argument compares with
+`===` in both, and the no-block form is the same truthiness rule (probed on
+CRuby 4.0.9: `(1..5).all?`/`any?`/`none?`/`one?`, `all?(Integer)`,
+`any?(String)`, `[nil, false].any?`, `[nil, 1].all?` — every row identical).
+A Hash receiver stays out on purpose (Crystal yields its `[k, v]` Tuple where
+Ruby yields a pair Array, so a two-parameter block binds differently) and a
+widened receiver could be one, so the new arm keeps the same Array/Range gate
+`each_with_index` uses.
+
+3 REFUSED→PASS, 0 regressions, 0 new DIFF:
+`test/is_a_string_narrow_to_primitive`,
+`test/raise_only_method_value_overridden` and
+`test/range_blockless_predicates`, all byte-identical to CRuby 4.0.9 (the last
+one exercises the block, pattern and no-block forms of all four quantifiers).
+Three REFUSED→BUILDFAIL exposures at their next seam:
+`test/issue_3046` (`Process::PRIO_PROCESS`), `test/predicates_on_boxed_array`
+(a `(Array(...) | Int64 | Nil)` receiver's `map`) and
+`test/while_hoist_skips_block` (a block call inside a `while` condition, which
+the emitter spells `do ... end`). Manifest delta is exactly those six programs
+(2,549 emitted / 6,610 refused of 9,159) and the whole 205-program family that
+mentions the helpers (every one REFUSED at baseline) re-ran with exactly those
+transitions. The difference ledger gains `enum_quantifier_passthrough`
+(`agree=163 refuse=17 diverge=0`). Counts at HEAD: **2,412 PASS / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 101 / REFUSED 6,610**. Note
+`2026-12-01-enum-quantifier-passthrough.md`.

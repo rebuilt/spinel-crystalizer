@@ -24812,6 +24812,18 @@ static const char *cr_enum_passthrough(const char *name, TyKind recv_ty, char *r
     if (!ty_is_array(recv_ty) && recv_ty != TY_RANGE) return NULL;
     return "each_with_index";
   }
+  if (CR_ENUM_IS("any?") || CR_ENUM_IS("all?") || CR_ENUM_IS("one?")) {
+    /* Ruby's quantifiers have Crystal's own answers on an Array or a Range:
+       the block form is the same predicate, the pattern form compares with
+       `===` in both, and the no-block form is the same truthiness rule. A
+       Hash receiver is deliberately absent (Crystal yields its [k, v] Tuple
+       where Ruby yields a pair Array, so a two-parameter block binds
+       differently) and a widened receiver could be one. */
+    if (!ty_is_array(recv_ty) && recv_ty != TY_RANGE) return NULL;
+    if (CR_ENUM_IS("any?")) return "any?";
+    if (CR_ENUM_IS("all?")) return "all?";
+    return "one?";
+  }
 #undef CR_ENUM_IS
   return NULL;
 }
