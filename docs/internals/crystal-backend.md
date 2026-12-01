@@ -32473,3 +32473,47 @@ diverge=0`).
 Counts: **2,352 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 93 / REFUSED 6,678**
 expected at HEAD (the claim stays measured at `20261130-193614`, 1 emitter
 commit of drift). Note `2026-11-30-retry-lowering.md`.
+
+### Phase n148 — `Hash.new(default)` in value position: a method TAIL (iteration 5, 2026-11-30) (+1 PASS)
+
+`cr_hash_dflt_claim` could name a default-valued hash only when the analyzer
+had resolved the CALL node to a concrete `Hash(K, V)` — true for a
+first-binding local (the decl wedge asks the LOCAL's back-propagated type) but
+not for a method tail, where the call node stays `TY_UNKNOWN` even though the
+def's inferred return names the variant. The census's bucket ("Hash.new(default)
+in value position") splits by the TyKind the claim is asked with: method tails
+cite `TY_UNKNOWN`, the boxed-key family `TY_POLY_POLY_HASH`, and the
+boxed-union locals `TY_POLY`.
+
+This phase claims the tail: `cr_hash_dflt_ctx_ty` substitutes the enclosing
+def's `Scope.ret` when the call's own type is unknown AND the call is its
+method's TAIL (directly, or as the sole operand of a tail `return`). Any other
+position keeps the refusal, because the def's return says nothing about that
+expression.
+
+The measured second piece: a local bound to such a call (`b = mk_int`) carried
+Ruby's default, but a nil-tolerant read emitted Crystal's `[]?`, which BYPASSES
+the default and answers nil (`puts b["miss"]` printed a blank line where CRuby
+prints 0). `cr_call_returns_dflt_hash` follows a local's single write to a
+zero-argument call whose resolved callee's body TAIL is `Hash.new(default/value
+or block)`, and `cr_local_default_hash` now answers true for it, so the
+nil-tolerant read stays the raising `[]` that consults the default. (A `.size`
+or other non-nil-tolerant use already took `[]` and was never affected.)
+
+Manifest delta is exactly two programs: `test_empty_hash_method_return`
+REFUSED→**PASS** (byte-identical to CRuby 4.0.9) and
+`test_hash_local_widened_past_initializer` REFUSED→BUILDFAIL (its next seam is
+the union index store `Hash(Symbol, String)#[]=` with a `String | Symbol` key,
+a separate rung). A 102-program `Hash.new(` subset reports exactly those two
+transitions (0 regressions). The ledger gains
+`hash_new_default_method_tail` (`expect_agree`).
+
+Residuals sized this turn: the `TY_POLY_POLY_HASH` arm needs the boxed-key
+carrier to store/read with boxed operands from an unpinned local (an Array key
+cannot be boxed in `SpValue` today — the parked boxed-container model), and the
+`TY_POLY` locals need the same value model plus a default-proc face.
+`test_hash_new_default_proc` additionally needs `default_proc`.
+
+Counts: **2,353 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 94 / REFUSED 6,676**
+expected at HEAD (the claim stays measured at `20261130-193614`, 2 emitter
+commits of drift). Note `2026-11-30-hash-new-default-value-position.md`.

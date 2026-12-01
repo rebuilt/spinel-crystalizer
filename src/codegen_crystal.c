@@ -2480,6 +2480,28 @@ static int cr_hash_dflt_claim(CrGen *g, int call_id, TyKind t, Buf *hs,
   return 1;
 }
 
+/* The type to NAME a value-position `Hash.new(default)` by. The CALL node's own
+   analyzer type when it is concrete; otherwise, for a call that is its
+   method's TAIL (directly or as the sole `return` operand), the def's inferred
+   return type. The analyzer back-propagates the callers' stores onto the
+   def's return (`def mk_str; Hash.new(""); end` is `Hash[String, String]`)
+   while leaving the body's CALL node TY_UNKNOWN, so the body could not name
+   the variant at all. Only the tail is claimed: at any other position the
+   def's return says nothing about THIS expression. */
+static TyKind cr_hash_dflt_ctx_ty(CrGen *g, int call_id) {
+  TyKind t = comp_ntype(g->c, call_id);
+  if (t != TY_UNKNOWN) return t;
+  Scope *sc = comp_scope_of(g->c, call_id);
+  if (!sc || sc->body < 0 || sc->ret == TY_UNKNOWN) return t;
+  int tail = cr_tail_stmt(g, sc->body);
+  if (tail < 0) return t;
+  if (nt_kind(g->nt, tail) == NK_ReturnNode) {
+    int an = 0; const int *av = call_args(g->nt, tail, &an);
+    return (an == 1 && av && av[0] == call_id) ? sc->ret : t;
+  }
+  return tail == call_id ? sc->ret : t;
+}
+
 static int cr_map_type(CrGen *g, TyKind t, Buf *b) {
   switch (t) {
     case TY_INT:        buf_puts(b, "Int64"); return 1;
@@ -4308,12 +4330,51 @@ static int cr_local_dflt_box_hash(CrGen *g, int recv) {
   return n && nameset_has(&g->dflt_box_hashes, n);
 }
 
+/* True when this call answers a Hash built with a default -- a value
+   (`Hash.new(0)`) or a block (`Hash.new { }`) -- at the resolved callee's body
+   TAIL. A local bound to such a call carries Ruby's default, so its
+   nil-tolerant index read must stay the raising `[]` (which consults the
+   default) rather than `[]?` (which bypasses it and answers nil). This is the
+   call-answer twin of the first-binding LOCAL wedge, and the reason a method
+   tail is claimed at all (cr_hash_dflt_ctx_ty). */
+static int cr_local_single_write_value(CrGen *g, int read);
+static Scope *cr_callee_scope_of_node(CrGen *g, const char *name, int call);
+static int cr_call_returns_dflt_hash(CrGen *g, int call) {
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  int argc = 0;
+  call_args(g->nt, call, &argc);
+  if (argc != 0 || nt_ref(g->nt, call, "block") >= 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  Scope *cs = nm ? cr_callee_scope_of_node(g, nm, call) : NULL;
+  if (!cs || cs->body < 0) return 0;
+  int tail = cr_tail_stmt(g, cs->body);
+  if (tail < 0) return 0;
+  if (nt_kind(g->nt, tail) == NK_ReturnNode) {
+    int an = 0; const int *rav = call_args(g->nt, tail, &an);
+    if (an != 1 || !rav) return 0;
+    tail = rav[0];
+  }
+  if (tail < 0 || nt_kind(g->nt, tail) != NK_CallNode) return 0;
+  const char *tn = nt_str(g->nt, tail, "name");
+  if (!tn || !sp_streq(tn, "new")) return 0;
+  int tn_n = 0;
+  call_args(g->nt, tail, &tn_n);
+  if (tn_n != 1 && nt_ref(g->nt, tail, "block") < 0) return 0;
+  int trecv = nt_ref(g->nt, tail, "receiver");
+  return trecv >= 0 && nt_kind(g->nt, trecv) == NK_ConstantReadNode &&
+         sp_streq(nt_str(g->nt, trecv, "name"), "Hash");
+}
+
 /* True when the read is a local created by `Hash.new { ... }`: a missing key
    runs the block, so the index read must use `[]`, not `[]?`. */
 static int cr_local_default_hash(CrGen *g, int recv) {
   if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
   const char *n = nt_str(g->nt, recv, "name");
-  return n && nameset_has(&g->default_hashes, n);
+  if (n && nameset_has(&g->default_hashes, n)) return 1;
+  /* A local whose single write is a call returning a defaulted Hash (a method
+     tail `Hash.new(d)`): the value carries the default across the call. */
+  int w = cr_local_single_write_value(g, recv);
+  return w >= 0 && cr_call_returns_dflt_hash(g, w);
 }
 
 /* True when the first push to local `varname` is an SpStr value. */
@@ -43455,8 +43516,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     Buf hs; memset(&hs, 0, sizeof hs);
     int dboxed = 0;
     int na1 = 0; const int *av1 = call_args(g->nt, id, &na1);
+    TyKind dty = cr_hash_dflt_ctx_ty(g, id);
     if (na1 == 1 && av1 &&
-        cr_hash_dflt_claim(g, id, comp_ntype(g->c, id), &hs, &dboxed)) {
+        cr_hash_dflt_claim(g, id, dty, &hs, &dboxed)) {
       g->uses_hash_dflt = 1;
       buf_puts(b, "sp_hash_dflt(");
       buf_puts(b, hs.p);

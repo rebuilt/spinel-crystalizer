@@ -4031,6 +4031,14 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       sole-obstacle `->` programs give 0 PASS — each claimable one hides a
       second, unrelated defect — and the gains come from the wider lambda
       surface (measured in `experiments/2026-11-18-lambda-literal-slice2.md`).
+      Phases n141–n148 (the 2026-11-27 → 2026-11-30 runs) then close the
+      Rational surface (`to_r`/`rationalize`), the block forward and the
+      regexp dialect/backref work, Ruby's `retry` (a synthetic begin loop),
+      and (n148) a method-tail `Hash.new(default)` whose callers read the
+      default: HEAD reads **PASS 2,353 / DIFF 34 / BUILDFAIL 94 / REFUSED
+      6,676** (9,159 programs, 2,483 emitted), the baseline still measured at
+      run `20261130-193614` plus four emitter commits awaiting the driver's
+      next run.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

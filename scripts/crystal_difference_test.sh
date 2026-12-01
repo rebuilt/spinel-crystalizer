@@ -894,6 +894,25 @@ end
 p pd
 p pd(1)' 'SpRetry'
 
+# Ruby's Hash.new(default) in VALUE position -- a method TAIL -- carries its
+# default across the call: the def's inferred return type names the variant
+# while the body's CALL node is untyped, and a nil-tolerant missing-key read
+# must stay the raising `[]` (which consults the default) rather than `[]?`.
+expect_agree "hash_new_default_method_tail" 'def mk_s; Hash.new(""); end
+def mk_i; Hash.new(0); end
+def mk_r; return Hash.new("r"); end
+a = mk_s
+a["k"] = "v"
+p a["k"]
+p a["miss"]
+p a["miss"].size
+b = mk_i
+b["n"] = 1
+p b["n"]
+p b["miss"]
+r = mk_r
+p r["z"]' 'sp_hash_dflt'
+
 # ---- REFUSE: no Crystal counterpart, so refuse cleanly and name it ----------
 
 # A `proc { }`/`Proc.new { }`/`->(..) { }`/`lambda { }` LITERAL bound to a
