@@ -34208,3 +34208,30 @@ emitted).
 Counts at HEAD: **2,461 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 115 / REFUSED
 6,547** expected (the claim line still points at run `20261202-110533` until the
 driver's next run adopts these transitions).
+
+## Phase n191 — lambda literal in argument position: measured out (2026-12-02)
+
+The assigned item was to claim a `->(x) { … }` handed as a CALL ARGUMENT when
+the analyzer types the callee's parameter `TY_PROC` and every read of that
+parameter is a `.call` at the literal's arity. The pin was implemented (a
+parameter twin of the local-uses check, plus argument-position parameter typing
+from the callee's `.call` sites, because the analyzer leaves the literal's own
+parameter POLY in this shape) and the two probes were byte-identical to CRuby.
+The whole-corpus emission manifest then moved exactly one program and it went
+REFUSED → BUILDFAIL: `test_string_yield_captured_param`, whose claimed node is
+the analyzer-synthesized block lambda (`->(__cap_5_q : String) { …
+__cap_5_q.<<("!") … }`), the parked mutable-String capture model. **0 PASS
+gained**, so the change was reverted and the slice is parked in `BLOCKERS.md`
+with `experiments/2026-12-02-lambda-argument-position.md`.
+
+The fallback bucket was sized the same turn: of the 171 corpus programs with a
+`class <<` form, 18 are sole-obstacle, and only 2 are conditional-def shapes,
+which need the method-VERSION model (the C backend emits one `_condN` body per
+branch plus a load-point dispatcher) — parked in `BLOCKERS.md` with
+`experiments/2026-12-02-singleton-class-bucket-sizing.md`. The largest coherent
+remaining sub-rung there is the 9-program module singleton accessor, which is
+the next item.
+
+Counts at HEAD unchanged: **2,461 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 115 /
+REFUSED 6,547** (2,612 emitted of 9,159); no regressions (and no emission
+change).
