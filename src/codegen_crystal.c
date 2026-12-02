@@ -21285,6 +21285,61 @@ static int cr_tap_lowered_receiver(CrGen *g, int paren, int inner) {
   return peel;
 }
 
+/* True when the callee's parameter list ACCEPTS keyword arguments: an explicit
+   `k:` / `k: default`, a `**kwrest`, or a `...` forward. Such a callee takes a
+   trailing bare keyword hash AS keywords, so it is never one more positional
+   Hash. A scope with no AST parameters (a synthesized constructor) cannot be
+   proven, so it answers 1 and keeps the named refusal. */
+static int cr_scope_takes_keywords(CrGen *g, Scope *sc) {
+  if (!sc || sc->def_node < 0) return 1;
+  if (sc->kwrest_idx >= 0) return 1;
+  int pn = nt_ref(g->nt, sc->def_node, "parameters");
+  if (pn < 0) return 0;
+  int nk = 0;
+  nt_arr(g->nt, pn, "keywords", &nk);
+  if (nk > 0) return 1;
+  if (nt_ref(g->nt, pn, "keyword_rest") >= 0) return 1;
+  return 0;
+}
+
+/* Ruby passes a trailing bare keyword hash as ONE MORE POSITIONAL argument when
+   the callee declares no keyword parameters (`f(a: 1)` is `f({a: 1})`). The
+   hash is emitted as the Hash literal only when that is provable here: some
+   program scope of the call's name exists, EVERY such scope takes positional
+   arguments only (no `k:`, no `**kwrest`, no `...` forward), and the receiver
+   is not a definite builtin whose own method of the name may really take
+   keywords (`1.5.round(half: :even)`). A program-defined `round` beside a
+   builtin receiver, and a name no program scope claims, keep the refusal. */
+static int cr_kw_callee_positional_hash(CrGen *g, int call, const char *name,
+                                        int recv) {
+  if (call < 0 || !name) return 0;
+  TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+  if (recv >= 0 && rt != TY_POLY && rt != TY_UNKNOWN && rt != TY_CLASS &&
+      !ty_is_object(rt))
+    return 0;
+  int found = 0;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (!sc->name || !sp_streq(sc->name, name)) continue;
+    found = 1;
+    if (cr_scope_takes_keywords(g, sc)) return 0;
+  }
+  return found;
+}
+
+/* The class whose body this node sits in, when the owning scope is a class
+   METHOD of a generated Data class: a receiverless `new(<keywords>)` inside it
+   is Ruby's `self.new`, i.e. the Data constructor's keyword form. */
+static int cr_own_data_class(CrGen *g, int node) {
+  Scope *sc = comp_scope_of(g->c, node);
+  if (!sc || !sc->is_cmethod || sc->class_id < 0 ||
+      sc->class_id >= g->c->nclasses)
+    return -1;
+  ClassInfo *ci = &g->c->classes[sc->class_id];
+  if (!ci->is_struct || !ci->is_data) return -1;
+  return sc->class_id;
+}
+
 /* Every emission of the receiver node a frozen check was claimed for carries
    `SpFrz.check(...)`: the call's own arm chooses the receiver's spelling, and
    the check must be inside it wherever that spelling lands (a helper argument,
@@ -22179,6 +22234,8 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         if (kcn && ty_is_hash(krt) &&
             (sp_streq(kcn, "merge") || sp_streq(kcn, "update") ||
              sp_streq(kcn, "merge!")))
+          kok = 1;
+        else if (kcn && cr_kw_callee_positional_hash(g, kp, kcn, kr))
           kok = 1;
       }
       free(kpar);
@@ -38514,6 +38571,33 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ")");
     return 1;
   }
+  /* The analyzer lowers `h.transform_values! { }` (and transform_keys!) into
+     `h.replace(h.transform_values { })` so aliases observe the in-place
+     mutation. A receiver the inference leaves POLY -- a generic Hash parameter,
+     which Crystal monomorphizes per call site -- cannot satisfy the K/V
+     equality check above, yet at each instantiation the transform's answer
+     type IS the receiver's, so the same helper is exact there. Claimed only
+     when the argument is that transform of the SAME receiver node; a value
+     type the block actually changes still fails the helper's signature, as an
+     honest build error. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "replace") &&
+      (comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN) &&
+      nt_kind(g->nt, argv[0]) == NK_CallNode &&
+      nt_ref(g->nt, argv[0], "receiver") == recv) {
+    const char *inm = nt_str(g->nt, argv[0], "name");
+    if (inm && (sp_streq(inm, "transform_values") ||
+                sp_streq(inm, "transform_keys")) &&
+        !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 1)) {
+      g->uses_hash_replace = 1;
+      buf_puts(b, "sp_hash_replace(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's top-level `self` is main, an object like any other as far as its
      frozen bit goes; the SpMain reopen above holds the bit, so the call is the
      method on the receiver the class now defines. Crystal answers neither name
@@ -42524,6 +42608,54 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
           buf_puts(b, "nil");
           return 1;
         }
+      }
+    }
+  }
+
+  /* A receiverless `new(<keywords>)` inside a generated Data class's own class
+     method is Ruby's `self.new`, and the synthesized constructor takes its
+     members by KEYWORD (`def initialize(*, @ram : Int64)`), so the call is
+     emitted as Crystal's keyword form. Only a literal symbol-keyed list naming
+     EVERY member exactly once is claimed -- any other shape is a Ruby
+     ArgumentError the parked raise arm handles at a named receiver. */
+  if (recv < 0 && block < 0 && argc == 1 && sp_streq(name, "new") &&
+      nt_kind(g->nt, argv[0]) == NK_KeywordHashNode) {
+    int dci = cr_own_data_class(g, id);
+    if (dci >= 0) {
+      ClassInfo *dci_ci = &g->c->classes[dci];
+      int kn = 0; const int *ke = nt_arr(g->nt, argv[0], "elements", &kn);
+      int ok = kn > 0 && kn == dci_ci->nivars;
+      for (int e = 0; e < kn && ok; e++) {
+        int key = nt_ref(g->nt, ke[e], "key");
+        if (nt_kind(g->nt, ke[e]) != NK_AssocNode || key < 0 ||
+            nt_kind(g->nt, key) != NK_SymbolNode) { ok = 0; break; }
+        const char *knm = nt_str(g->nt, key, "value");
+        int hits = 0;
+        for (int m = 0; knm && m < dci_ci->nivars; m++)
+          if (dci_ci->ivars[m] && sp_streq(dci_ci->ivars[m] + 1, knm)) hits++;
+        if (hits != 1) { ok = 0; break; }
+      }
+      if (ok) {
+        buf_puts(b, "new(");
+        for (int e = 0; e < kn; e++) {
+          int key = nt_ref(g->nt, ke[e], "key");
+          int val = nt_ref(g->nt, ke[e], "value");
+          const char *knm = nt_str(g->nt, key, "value");
+          int mpoly = 0;
+          for (int m = 0; knm && m < dci_ci->nivars; m++)
+            if (dci_ci->ivars[m] && sp_streq(dci_ci->ivars[m] + 1, knm) &&
+                cr_is_poly(dci_ci->ivar_types[m]))
+              mpoly = 1;
+          if (e) buf_puts(b, ", ");
+          buf_printf(b, "%s: ", knm ? knm : "");
+          if (mpoly && val >= 0 && !cr_node_is_spvalue(g, val)) {
+            buf_puts(b, "sp_box(");
+            cr_emit_expr(g, val, b);
+            buf_puts(b, ")");
+          } else if (val >= 0) cr_emit_expr(g, val, b);
+        }
+        buf_puts(b, ")");
+        return 1;
       }
     }
   }
@@ -57353,9 +57485,18 @@ static int cr_member_arg_may_nil(CrGen *g, ClassInfo *ci, int m) {
     const char *nm = nt_str(g->nt, id, "name");
     if (!nm || !sp_streq(nm, "new")) continue;
     int r = nt_ref(g->nt, id, "receiver");
-    if (r < 0 || nt_kind(g->nt, r) != NK_ConstantReadNode) continue;
-    const char *rn = nt_str(g->nt, r, "name");
-    if (!rn || comp_class_index(g->c, rn) != cid) continue;
+    int this_ctor = 0;
+    if (r >= 0 && nt_kind(g->nt, r) == NK_ConstantReadNode) {
+      const char *rn = nt_str(g->nt, r, "name");
+      if (rn && comp_class_index(g->c, rn) == cid) this_ctor = 1;
+    } else if (r < 0) {
+      /* A receiverless `new` inside this class's own class method is Ruby's
+         `self.new` -- the Data keyword constructor arm emits exactly that --
+         so it is a constructor site for this class too. */
+      Scope *cs = comp_scope_of(g->c, id);
+      if (cs && cs->is_cmethod && cs->class_id == cid) this_ctor = 1;
+    }
+    if (!this_ctor) continue;
     int ac = 0; const int *av = call_args(g->nt, id, &ac);
     if (!av) continue;
     int pos = 0;

@@ -33954,3 +33954,56 @@ transition and no other move. 0 regressions, 0 new DIFF, no inventory rows owed.
 Counts at HEAD: **2,444 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 108 / REFUSED
 6,571** (2,588 emitted; the adopted run is `20261201-132011` at 2,430 PASS). The
 next adoption confirms.
+
+## Phase n184 — a bare keyword hash in a POSITIONAL position, decided from the callee (2026-12-01)
+
+Ruby passes a trailing bare keyword hash as ONE MORE POSITIONAL argument when
+the callee declares no keyword parameters (`f(a: 1)` is `f({a: 1})`). The
+emitter refused the generic `a keyword-argument hash in a positional position`
+except for a Hash receiver's `merge`/`update`/`merge!`. Three corpus programs
+refused solely on that reason.
+
+`cr_kw_callee_positional_hash` now claims the trailing hash as a Hash literal
+only when the callee provably takes no keywords: some program scope of the
+call's name exists, EVERY such scope declares no keyword parameter, no
+`**kwrest` and no `...` forward (`cr_scope_takes_keywords`; a scope with no AST
+parameters answers "takes keywords" and keeps the refusal), and the receiver is
+not a definite builtin kind — so `round(half:)` and `warn(category:)` keep
+their refusals, whose receiver is a definite builtin (or has no program scope
+of that name at all).
+
+Measured fallout, all reproduced byte-identically to CRuby 4.0.9:
+
+- `test/data_reopen_beside_colliding_const` also needed the Data constructor's
+  KEYWORD form at a RECEIVERLESS `new`: inside the Data class's own class
+  method, `new(ram:)` is Ruby's `self.new`, and the synthesized constructor is
+  `def initialize(*, @ram : Int64)`. A literal symbol-keyed list naming every
+  member exactly once is emitted as `new(ram: <value>)`; every other shape
+  stays refused.
+- `test/poly_hash_merge_beside_user_method` then failed to build at the
+  analyzer's `h.replace(h.transform_values { })` lowering of `transform_values!`:
+  `sp_hash_replace` demanded `ty_is_hash(receiver)`, but the generic Hash
+  parameter is POLY and Crystal monomorphizes it per call site, where the
+  transform's answer type is the receiver's. A narrow arm claims `replace` when
+  the argument is that transform of the SAME receiver node.
+- `cr_member_arg_may_nil` now counts a receiverless `new` in the class's own
+  class method as a constructor SITE, so the member-nil model sees the same
+  calls the new arm emits (`test_kwarg_value_hoist_ordered` declares its member
+  `Int64?`, which is Ruby's answer; its output is unchanged).
+
+Manifest delta is exactly **10 programs** (2,588 → 2,598 emitted / 6,571 →
+6,561 refused of 9,159), every one REFUSED at the baseline: **8 PASS**
+(`test_poly_hash_merge_beside_user_method`,
+`test/each_pair_boxed_receiver_key`,
+`test/data_reopen_beside_colliding_const`, `test/data_bare_new_in_factory`,
+`test_poly_merge_arm`, `test_struct_block_singleton_class`,
+`test_struct_member_from_poly_send`, `test_kwarg_value_hoist_ordered`) and 2
+honest REFUSED→BUILDFAIL exposures at their own next seam
+(`test_cmethod_self_call_nullable_boxed`, the parked boxed-nil member read;
+`test_param_nil_default_narrowed`, the parked nilable member with a `.class`
+read). 0 regressions, 0 new DIFF, no inventory rows owed. The difference ledger
+gains `keyword_hash_as_positional_argument`.
+
+Counts at HEAD: **2,452 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,561** (2,598 emitted; the adopted run is `20261201-132011` at 2,430 PASS).
+The next adoption confirms.

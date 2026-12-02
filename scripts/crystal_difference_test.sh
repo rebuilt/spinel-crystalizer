@@ -2456,6 +2456,37 @@ p pid > 0
 puts "redirected"
 '
 
+# Ruby passes a trailing bare keyword hash as ONE MORE POSITIONAL argument when
+# the callee declares no keyword parameters (`f(a: 1)` is `f({a: 1})`), and a
+# receiverless `new(<keywords>)` inside a Data class's own class method is the
+# Data constructor's keyword form (its synthesized initialize is `*, @m : T`).
+expect_agree "keyword_hash_as_positional_argument" 'def opts_of(o)
+  o
+end
+p opts_of(a: 1, b: 2)
+p opts_of({a: 1})
+class Store
+  def initialize
+    @h = {}
+  end
+  def update(other)
+    other.each { |k, v| @h[k] = v }
+    self
+  end
+  attr_reader :h
+end
+s = Store.new
+s.update(z: nil)
+p s.h
+module M
+  P = Data.define(:name)
+  class P
+    def self.of(name) = new(name: name)
+  end
+end
+p M::P.of("x").name
+'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi
