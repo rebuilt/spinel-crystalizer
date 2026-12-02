@@ -34094,3 +34094,32 @@ The difference ledger gains `data_self_new_keyword_ctor_and_nil_member`.
 Counts at HEAD: **2,457 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 113 / REFUSED
 6,553** (2,606 emitted; the adopted run is `20261201-132011` at 2,430 PASS).
 The next adoption confirms.
+
+## Phase n187 — a statically resolvable `**` splat into a Data constructor (2026-12-02)
+
+Crystal's `**` takes a NamedTuple, never a Hash, so Ruby's
+`Point.new(**h)` had no spelling at all and both sites in
+`test/data_new_kwsplat` were refused as "a keyword-argument hash in a positional
+position". When the splat source is a symbol-keyed hash LITERAL — written
+inline, or reached through a local whose only write is one —
+`cr_kw_splat_static_pairs` resolves the call to the same keyword form the n184 /
+n186 arms emit (`Point.new(x: sp_box(1_i64), y: sp_box(2_i64))`).
+
+The rung is deliberately narrow, because Ruby evaluates the source hash where it
+was written while an inlined literal is re-evaluated at the call: every value
+must be a side-effect-free literal (`cr_kw_splat_value_static`), and a local
+source must pass `cr_local_container_mutated` and `cr_local_never_escapes` (no
+`h[...] =`/mutator and no hand-off to a call that could mutate it). The
+resolved list must name every member exactly once; a partial, computed-key,
+runtime, mutated or escaped source keeps the named refusal. Probes for each
+shape are in `experiments/2026-12-02-kw-splat-data-ctor.md`.
+
+Manifest delta is exactly **1 program**, `NEW-EMIT test_data_new_kwsplat`
+(2,606 → 2,607 emitted / 6,553 → 6,552 refused of 9,159); it goes
+REFUSED→**PASS** byte-identical to CRuby 4.0.9. A 57-program
+Data/Struct/`kw_splat` subset through the corpus harness moves no other status
+(its five sibling PASSes are the already-landed drift since the adopted run).
+
+Counts at HEAD: **2,458 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 113 / REFUSED
+6,552** (2,607 emitted; the adopted run is `20261201-132011` at 2,430 PASS).
+The next adoption confirms.

@@ -37736,6 +37736,104 @@ static int cr_sg_birth_class(CrGen *g, TyKind ty) {
   return ci;
 }
 
+/* A value expression a `**` splat may inline without observing a later state:
+   a literal whose evaluation reads nothing and calls nothing, of an IMMUTABLE
+   Ruby kind. A local READ is not enough: Ruby's `**h` reads the hash as it
+   stands at the CALL, while the literal's expression would be re-evaluated
+   there (a write between the two points shows through). A String literal is
+   excluded too: Ruby's hash holds that one mutable object, so a later
+   `h[:k] << "!"` -- or a mutation through the constructed member -- is seen in
+   both places, which the emitted immutable spelling would not reproduce. */
+static int cr_kw_splat_value_static(CrGen *g, int v) {
+  if (v < 0) return 0;
+  switch (nt_kind(g->nt, v)) {
+    case NK_IntegerNode: case NK_FloatNode:
+    case NK_SymbolNode: case NK_NilNode: case NK_TrueNode: case NK_FalseNode:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+/* Append the pairs of a statically-known symbol-keyed HASH LITERAL to the
+   member/value list, resolving each key to its member index. Answer 0 for a
+   computed or non-Symbol key and for a value cr_kw_splat_value_static refuses. */
+static int cr_kw_splat_hash_pairs(CrGen *g, int h, ClassInfo *ci,
+                                  int *mem, int *val, int cap, int *n) {
+  if (h < 0 || nt_kind(g->nt, h) != NK_HashNode) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, h, "elements", &en);
+  for (int e = 0; e < en; e++) {
+    if (nt_kind(g->nt, els[e]) != NK_AssocNode) return 0;
+    int key = nt_ref(g->nt, els[e], "key");
+    int v = nt_ref(g->nt, els[e], "value");
+    if (key < 0 || nt_kind(g->nt, key) != NK_SymbolNode || v < 0) return 0;
+    if (!cr_kw_splat_value_static(g, v)) return 0;
+    const char *kn = nt_str(g->nt, key, "value");
+    int mi = -1;
+    for (int m = 0; kn && m < ci->nivars; m++)
+      if (ci->ivars[m] && sp_streq(ci->ivars[m] + 1, kn)) { mi = m; break; }
+    if (mi < 0 || *n >= cap) return 0;
+    mem[*n] = mi; val[*n] = v; (*n)++;
+  }
+  return 1;
+}
+
+/* The member/value pairs a keyword-argument hash statically determines for a
+   Data/Struct constructor whose member list is known. Crystal's `**` needs a
+   NamedTuple, so a statically known hash splat can only reach the keyword
+   constructor by resolving to its keywords here. A plain assoc names its member
+   by a literal Symbol; an `**` splat splices a hash LITERAL in place, either
+   written inline or through a local whose only write is one that is never
+   mutated or handed to a call (Ruby reads the hash at the call, and the literal
+   values are re-evaluated there, so both must be the same values). Answer 1
+   only when the resolved list names every member exactly once -- any other
+   shape keeps the caller's named refusal (Ruby's ArgumentError). */
+static int cr_kw_splat_static_pairs(CrGen *g, int kwh, ClassInfo *ci,
+                                    int *mem, int *val, int cap, int *n_out) {
+  if (kwh < 0 || nt_kind(g->nt, kwh) != NK_KeywordHashNode) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, kwh, "elements", &en);
+  int n = 0, saw_splat = 0;
+  for (int e = 0; e < en; e++) {
+    NodeKind k = nt_kind(g->nt, els[e]);
+    if (k == NK_AssocNode) {
+      int key = nt_ref(g->nt, els[e], "key");
+      int v = nt_ref(g->nt, els[e], "value");
+      if (key < 0 || nt_kind(g->nt, key) != NK_SymbolNode || v < 0) return 0;
+      if (!cr_kw_splat_value_static(g, v)) return 0;
+      const char *kn = nt_str(g->nt, key, "value");
+      int mi = -1;
+      for (int m = 0; kn && m < ci->nivars; m++)
+        if (ci->ivars[m] && sp_streq(ci->ivars[m] + 1, kn)) { mi = m; break; }
+      if (mi < 0 || n >= cap) return 0;
+      mem[n] = mi; val[n] = v; n++;
+    } else if (k == NK_AssocSplatNode) {
+      int src = nt_ref(g->nt, els[e], "value");
+      if (src >= 0 && nt_kind(g->nt, src) == NK_LocalVariableReadNode) {
+        const char *sn = nt_str(g->nt, src, "name");
+        if (!sn || cr_local_container_mutated(g, sn) ||
+            !cr_local_never_escapes(g, src))
+          return 0;
+        src = cr_local_single_write_value(g, src);
+      }
+      if (!cr_kw_splat_hash_pairs(g, src, ci, mem, val, cap, &n)) return 0;
+      saw_splat = 1;
+    } else {
+      return 0;
+    }
+  }
+  /* A keyword list with no splat is the existing arm's business. */
+  if (!saw_splat) return 0;
+  if (n != ci->nivars || n <= 0) return 0;
+  unsigned long long seen = 0;
+  for (int i = 0; i < n; i++) {
+    if (mem[i] < 0 || mem[i] >= 63) return 0;
+    if (seen & (1ULL << mem[i])) return 0;
+    seen |= 1ULL << mem[i];
+  }
+  *n_out = n;
+  return 1;
+}
+
 /* Ruby's `Data.define` constructor is `(*args, **kwargs)`: positional
    arguments fill the members left to right, keywords name them, and every
    shape that does not cover the member list is an ArgumentError the program
@@ -42742,7 +42840,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
             nt_kind(g->nt, argv[i]) == NK_BlockArgumentNode)
           plain = 0;
       int kwh7 = (argc == 1 && nt_kind(g->nt, argv[0]) == NK_KeywordHashNode) ? argv[0] : -1;
-      /* A `**h` member list has no static key, so it keeps the plain path. */
+      int kwn7 = kwh7;            /* the node, kept when kwh7 turns negative */
+      int ksp_mem[64], ksp_val[64], ksp_n = 0;
+      /* A `**h` member list has no static key, so it keeps the plain path --
+         unless its splat source is a hash LITERAL naming every member once
+         (cr_kw_splat_static_pairs), the only spelling Crystal's keyword
+         constructor can take (its `**` needs a NamedTuple). */
       if (kwh7 >= 0) {
         int kn7 = 0; const int *ke7 = nt_arr(g->nt, kwh7, "elements", &kn7);
         for (int e = 0; e < kn7; e++) {
@@ -42751,16 +42854,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
               nt_kind(g->nt, key) != NK_SymbolNode)
             kwh7 = -2;
         }
+        if (kwh7 == -2 &&
+            cr_kw_splat_static_pairs(g, kwn7, ci7, ksp_mem, ksp_val, 64,
+                                     &ksp_n))
+          kwh7 = -3;                 /* resolved: emit the keyword form */
       }
       /* Ruby's `P.new(x: 1, y: 2)` names the members; Crystal's keyword
          overload takes the same spelling, so a literal symbol-keyed keyword hash
          is emitted as keywords. */
-      if ((any_poly || kwh7 >= 1) && plain && argc > 0) {
+      if ((any_poly || kwh7 >= 1 || kwh7 == -3) && plain && argc > 0) {
         /* A member argument Ruby answers nil for (an out-of-range literal read)
            cannot be stored in a concrete member slot, and the emitted read
            raises instead -- refused rather than answered wrongly. */
         int amiss = 0;
-        if (kwh7 >= 1) {
+        if (kwh7 == -3) {
+          for (int e = 0; e < ksp_n && !amiss; e++)
+            amiss = cr_arg_static_index_miss(g, ksp_val[e]);
+        } else if (kwh7 >= 1) {
           int kn = 0; const int *ke = nt_arr(g->nt, kwh7, "elements", &kn);
           for (int e = 0; e < kn && !amiss; e++)
             amiss = cr_arg_static_index_miss(g, nt_ref(g->nt, ke[e], "value"));
@@ -42777,7 +42887,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         }
         cr_emit_recv(g, recv, b);
         buf_puts(b, ".new(");
-        if (kwh7 >= 1) {
+        if (kwh7 == -3) {
+          for (int e = 0; e < ksp_n; e++) {
+            int val = ksp_val[e];
+            int mpoly = cr_is_poly(ci7->ivar_types[ksp_mem[e]]);
+            if (e) buf_puts(b, ", ");
+            buf_printf(b, "%s: ", ci7->ivars[ksp_mem[e]] + 1);
+            if (mpoly && val >= 0 && !cr_node_is_spvalue(g, val)) {
+              buf_puts(b, "sp_box(");
+              cr_emit_expr(g, val, b);
+              buf_puts(b, ")");
+            } else if (val >= 0) cr_emit_expr(g, val, b);
+          }
+        } else if (kwh7 >= 1) {
           int kn = 0; const int *ke = nt_arr(g->nt, kwh7, "elements", &kn);
           for (int e = 0; e < kn; e++) {
             if (e) buf_puts(b, ", ");

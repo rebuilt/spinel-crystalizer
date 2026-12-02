@@ -2512,6 +2512,11 @@ p Box.explicit
 Pair = Struct.new(:left, :right)
 [Pair.new(1, nil)].each { |q| p q.left, q.right }
 '
+expect_agree "data_kwsplat_static_source" 'P = Data.define(:x, :y)
+h = { x: 1, y: 2 }
+p P.new(**h)
+p P.new(**{ x: 3, y: 4 })
+'
 
 if [ "$COLLECT" = 1 ]; then
   parallel_run
