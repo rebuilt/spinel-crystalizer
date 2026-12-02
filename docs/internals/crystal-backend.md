@@ -34330,3 +34330,34 @@ class-alias model).
 Counts at HEAD: **2,472 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 117 / REFUSED
 6,533** expected (2,626 emitted of 9,159); the next corpus run confirms and the
 claim line still points at run `20261202-110533` until it does.
+
+## Phase n194 — the boxed `min`/`max` answer and Ruby's sort operand order (+1 PASS)
+
+`a.min`/`a.max` (blockless, no argument) on an ARRAY receiver lowers to
+`sp_arr_min`/`sp_arr_max`, whose generic overload answers the element BOXED.
+`cr_node_is_spvalue` now recognises that call through the new
+`cr_call_is_boxed_minmax` (the two native spellings are excluded: a local bound
+to a non-empty literal emits `.min?.not_nil!`, and an `Array(SpStr)` receiver
+picks the runtime `SpStr` overload), so a chained reader goes through the
+boxed-dispatch seam's `sp_send_any` arm and the per-class `sp_box_send` table
+(`sp_arr_min(bag).cents`). Two seams the target then exposed are closed in the
+same rung: a block over the `.to_a` of a blockless `minmax` is registered
+nilable (`cr_recv_minmax_array`) because Crystal's `minmax?` yields `T | Nil`,
+so a receiver use raises Ruby's NoMethodError on the empty answer's nil elements
+(`sp_nil_recv`) while `p empty.minmax` still prints `[nil, nil]`; and the
+poly-array `sp_cmp_any` sort arm now asks the comparator in Ruby's operand order
+and negates (`-sp_cmp_any(__spcy, __spcx)`), because Crystal's sort hands the
+block its operands reversed (measured: `[1, 2]` compares `2 1` where CRuby
+compares `1 2`) and the ArgumentError for an incomparable pair named the
+receiver the wrong way round.
+
+The manifest delta is exactly 15 programs; all were rebuilt and re-run, with
+**14 PASS / 1 BUILDFAIL** (`test_const_alias_class_is_a`, unchanged) and **0
+PASS regressions / 0 new DIFF**. `test_comparable_no_block_cmp` is
+BUILDFAIL→**PASS**, byte-identical to live CRuby. Note that its committed
+`.expected` still carries the pre-4.0.9 qsort order on one sort-error line; the
+corpus oracle is live CRuby, which the emitted program matches.
+
+Counts at HEAD: **2,473 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,533** expected (2,626 emitted of 9,159); the claim line still points at run
+`20261202-110533` until the next run confirms.

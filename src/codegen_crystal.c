@@ -1865,6 +1865,8 @@ static int cr_call_body_literal_array(CrGen *g, int call);
 static int cr_call_widen_boxed(CrGen *g, int call);
 static int cr_in_block_of_widen_boxed(CrGen *g, int id);
 static int cr_node_is_spvalue(CrGen *g, int id);
+static int cr_call_is_boxed_minmax(CrGen *g, int id);
+static int cr_local_binds_nonempty_array(CrGen *g, int id);
 static int cr_int_bit_range_ok(CrGen *g, int id);
 static int cr_recv_boxed_global(CrGen *g, int id);
 static int cr_getter_answers_boxed_ivar(CrGen *g, int recv);
@@ -3817,6 +3819,11 @@ static int cr_or_needs_truthy(CrGen *g, int id) {
 static int cr_node_is_spvalue(CrGen *g, int id) {
   if (id < 0) return 0;
   if (cr_recv_boxed(g, id)) return 1;
+  /* A blockless, argumentless `min`/`max` on an ARRAY receiver is emitted as
+     `sp_arr_min`/`sp_arr_max`, whose generic overload answers the element
+     BOXED (nil on empty). A reader chained onto it (`bag.min.cents`) is
+     therefore the boxed-dispatch seam, not a Crystal method on SpValue. */
+  if (cr_call_is_boxed_minmax(g, id)) return 1;
   /* A module singleton accessor read answers the boxed SpValue its slot holds
      (cr_scan_module_accessors): arithmetic, truthiness and comparison go
      through the boxed operators exactly as a boxed global's read does. */
@@ -4620,6 +4627,32 @@ static int cr_value_mut_container(CrGen *g, int id) {
       return 1;
   }
   return 0;
+}
+
+/* True when `id` is a blockless, argumentless `min`/`max` on an ARRAY
+   receiver, which `cr_emit_call_special` lowers to `sp_arr_min`/`sp_arr_max`.
+   That helper's generic overload answers the element BOXED (nil on empty), so a
+   reader chained onto it (`bag.min.cents`) must go through the boxed-dispatch
+   seam. Two native spellings are excluded: a local bound to a statically
+   non-empty literal emits `.min?.not_nil!` (the element itself), and an
+   Array(SpStr) receiver picks the runtime's `SpStr` overload. */
+static int cr_call_is_boxed_minmax(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *name = nt_str(g->nt, id, "name");
+  if (!name || !(sp_streq(name, "min") || sp_streq(name, "max"))) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (argc != 0) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!ty_is_array(rt)) return 0;
+  if (cr_user_method_ok(g, name, rt, 0)) return 0;
+  if (cr_local_binds_nonempty_array(g, recv) && cr_recv_pin_kind(g, recv) != 1)
+    return 0;
+  if (cr_value_mut_container(g, recv) == 1) return 0;   /* Array(SpStr) -> SpStr */
+  return 1;
 }
 
 /* True when `id` READS a String element out of a container the mutable-String
@@ -14774,6 +14807,24 @@ static int cr_chain_over_window(CrGen *g, int id, int depth) {
   if (cr_node_blockless_window(g, id)) return 1;
   if (!cr_node_window_link(g, id)) return 0;
   return cr_chain_over_window(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+}
+
+/* Does this chain answer the `[min, max]` Array Ruby's blockless `minmax`
+   produces? The emitter lowers the call to `.minmax?.to_a` (Ruby's nil-padded
+   two-element answer), so Crystal's element type is `T?` even though a
+   non-empty receiver's elements are the values themselves. A block over that
+   chain must therefore tolerate a nil element: Ruby's empty answer is
+   [nil, nil]. */
+static int cr_recv_minmax_array(CrGen *g, int id, int depth) {
+  if (depth > 4 || id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  /* The map's receiver is the `minmax` NODE the emitter rewrites; a `.to_a`
+     the analyzer inserted on top is looked through. */
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  if (sp_streq(nm, "minmax")) return 1;
+  if (sp_streq(nm, "to_a") || sp_streq(nm, "minmax?"))
+    return cr_recv_minmax_array(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+  return 0;
 }
 
 /* A Ruby Enumerator VALUE whose EMITTED spelling is Crystal's lazy Iterator: a
@@ -25285,6 +25336,14 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     LocalVar *lv = rn ? scope_local(comp_scope_of(g->c, block), rn) : NULL;
     TyKind pt = lv ? lv->type : TY_UNKNOWN;
     cr_indent(b, indent + 1);
+    /* A block over the `to_a` of a blockless `minmax`: Crystal's `minmax?` is
+       `T?`-typed, so the yielded element is `T | Nil` even though Ruby's
+       non-empty answer holds the values. The parameter is bound as that union
+       (its analyzer kind is POLY), so a receiver use must be Ruby's
+       NoMethodError on the nil instead of Crystal's undefined-method build
+       error. */
+    if (cr_recv_minmax_array(g, recv, 0) && pt == TY_POLY && rn)
+      cr_pin_add_scope(g, &g->nilable_locals, comp_scope_of(g->c, body), rn);
     if (yt[0] == TY_POLY || recv_pinned) {
       /* An unresolved (TY_POLY) block param over a pinned container holds the
          SpValue itself: bind its reads to the dispatch seam. It registers in
@@ -44848,7 +44907,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     g->uses_cmp_any = 1;
     cr_emit_recv(g, recv, b);
     buf_puts(b, sp_streq(name, "sort!") ? ".sort!" : ".sort");
-    buf_puts(b, " { |__spcx, __spcy| sp_cmp_any(__spcx, __spcy) }");
+    /* Crystal's sort hands the comparator its operands in the OPPOSITE order
+       from CRuby's (measured: `[1, 2].sort { |x, y| p [x, y]; x <=> y }` prints
+       2 1). The sign is identical either way for a total order, but the
+       ArgumentError an incomparable pair raises names the receiver, so the
+       message came out reversed (`comparison of Weight with String failed` for
+       a pair CRuby reports the other way). Ask sp_cmp_any in Ruby's order and
+       negate: the ordering is unchanged and the text names Ruby's receiver. */
+    buf_puts(b, " { |__spcx, __spcy| -sp_cmp_any(__spcy, __spcx) }");
     /* A DISCARDED min/max only has to raise like Ruby when two elements cannot
        be compared, so the sorted end with the nilable empty answer is enough;
        a USED min/max keeps its old emission, because Ruby's nil-for-empty
