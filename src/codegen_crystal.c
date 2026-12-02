@@ -28131,6 +28131,60 @@ static int cr_proc_arg_hands_handle(CrGen *g, int id, NameSet *ls) {
   return 0;
 }
 
+/* Does `root`'s subtree contain node `want`? */
+static int cr_contains_id(const NodeTable *nt, int root, int want, int depth) {
+  if (root < 0 || depth > 64) return 0;
+  if (root == want) return 1;
+  int nr = nt_num_refs(nt, root);
+  for (int i = 0; i < nr; i++)
+    if (cr_contains_id(nt, nt_ref_at(nt, root, i), want, depth + 1)) return 1;
+  int na = nt_num_arrs(nt, root);
+  for (int i = 0; i < na; i++) {
+    int an = 0;
+    const int *av = nt_arr_at(nt, root, i, &an);
+    for (int j = 0; j < an; j++)
+      if (cr_contains_id(nt, av[j], want, depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* The call whose block the analyzer built when it lowered `&pr` around `read`:
+   the innermost block that contains the read (synthesized nodes are appended,
+   so the largest id is the innermost), and the call that owns it. -1 when the
+   read is not inside a block. */
+static int cr_proc_lowered_call(CrGen *g, int read) {
+  const NodeTable *nt = g->nt;
+  int blk = -1;
+  for (int k = 0; k < nt->count; k++)
+    if (nt_kind(nt, k) == NK_BlockNode && cr_contains_id(nt, k, read, 0)) blk = k;
+  if (blk < 0) return -1;
+  for (int k = 0; k < nt->count; k++)
+    if (nt_kind(nt, k) == NK_CallNode && nt_ref(nt, k, "block") == blk) return k;
+  return -1;
+}
+
+/* Can Crystal call `call` through the block the analyzer built for a `&pr`?
+   The two shapes measured to fail are named here, so the program keeps its
+   refusal instead of turning into a build error:
+     - `gsub`/`sub` with a replacement ARGUMENT: Ruby ignores the block, but
+       Crystal's two-argument form takes no block at all ("wrong number of
+       arguments for 'String#gsub'");
+     - `each_index`: Crystal yields Int32 where Ruby's index is an Integer, so
+       a proc parameter typed Int64 cannot take the argument. */
+static int cr_proc_lowered_call_ok(CrGen *g, int call) {
+  if (call < 0) return 1;   /* a plain `.call`, not inside any block */
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return 0;
+  if (sp_streq(nm, "each_index")) return 0;
+  if (sp_streq(nm, "gsub") || sp_streq(nm, "sub") ||
+      sp_streq(nm, "gsub!") || sp_streq(nm, "sub!")) {
+    int ac = 0;
+    call_args(g->nt, call, &ac);
+    if (ac >= 2) return 0;
+  }
+  return 1;
+}
+
 static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
                                  int nparams, int blk) {
   const NodeTable *nt = g->nt;
@@ -28151,6 +28205,22 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
     if (xsc != sc && scope_local(xsc, name)) continue;   /* another local */
     if (cr_proc_inside(g, x, blk)) return 0;             /* recursion: refuse */
     int p = g->parent ? g->parent[x] : -1;
+    /* A read the analyzer left behind when it lowered `&pr`: it rewrites the
+       call's block into a real block whose body calls the proc, so the old
+       BlockArgumentNode and the read inside it are ORPHANS of the pre-lowering
+       tree. They are dead nodes (the emitter walks from the program root, so it
+       never emits them), and a live call may still be the only claim: counting
+       an orphan as a use refused every `&pr` site. Ignore them; a block
+       argument a call DOES own is still refused, because Crystal's `&` on a
+       proc is not the general shape this rung spells. */
+    if (p >= 0 && nt_kind(nt, p) == NK_BlockArgumentNode &&
+        nt_ref(nt, p, "expression") == x) {
+      int owned = 0;
+      for (int k = 0; k < nt->count && !owned; k++)
+        if (nt_kind(nt, k) == NK_CallNode && nt_ref(nt, k, "block") == p) owned = 1;
+      if (owned) return 0;
+      continue;
+    }
     if (p < 0 || nt_kind(nt, p) != NK_CallNode) return 0;
     const char *pn2 = nt_str(nt, p, "name");
     if (!pn2 || !sp_streq(pn2, "call") || nt_ref(nt, p, "receiver") != x ||
@@ -28159,6 +28229,10 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
     int ac = 0;
     const int *av = call_args(nt, p, &ac);
     if (ac != nparams) return 0;
+    /* When the analyzer built this `.call` from a `&pr`, the call that owns the
+       built block decides whether Crystal can spell it (see
+       cr_proc_lowered_call_ok). */
+    if (!cr_proc_lowered_call_ok(g, cr_proc_lowered_call(g, x))) return 0;
     /* A mutable String argument rides the parameter as its SpStr HANDLE, and the
        body's mutators then need the shared-handle model (the parked rung), so
        such a site keeps the refusal. The set `cr_value_is_spstr` reads is only

@@ -34141,3 +34141,35 @@ REFUSED→BUILDFAIL exposures, each measured and recorded at its own phase.
 `crystal_diff_inventory.sh` rc 0, manifest unchanged (2,607 emitted / 6,552
 refused of 9,159). Counts at HEAD: **2,458 PASS / DIFF 34 / EXITDIFF 2 /
 BUILDFAIL 113 / REFUSED 6,552**. Emitter drift is reset to zero.
+
+## Phase n189 — the `&pr` orphan read in the proc-literal gate (2026-12-02)
+
+A `proc { }` / `lambda { }` literal is claimed only when every read of the local
+that holds it is the receiver of a `.call` at the literal's own arity
+(`cr_proc_local_uses_ok`). A `&pr` use refused the literal, which is why 41
+sole-obstacle programs stopped at `method 'proc' is not in the Crystal subset`.
+
+The analyzer already lowers `&pr` itself: the call's `block` becomes a real
+`BlockNode` whose body is `pr.call(<yielded>)`, exactly the shape Crystal can
+spell. The pre-lowering `BlockArgumentNode` and the read inside it stay in the
+node table as ORPHANS, and the emitter never walks them — but the gate iterated
+the whole table, saw the orphan read first, and refused the literal before the
+live `.call` in the built block was examined.
+
+The gate now ignores a block-argument read no call owns (a dead node), and keeps
+refusing a block argument a call DOES own. Two shapes the lowering produces
+cannot be spelled and stay refused by name (`cr_proc_lowered_call_ok`):
+`each_index` (Crystal yields Int32 where Ruby's index is an Integer, so the
+`Int64` parameter cannot take it) and `gsub`/`sub` with a replacement ARGUMENT
+(Ruby ignores the block, Crystal's two-argument form takes no block).
+
+Manifest delta is exactly **2 programs**: `test_lifted_block_class_method_self_cls`
+and `test_array_new_block_argument`, both REFUSED→**PASS** byte-identical to
+CRuby 4.0.9 (2,607 → 2,609 emitted). A 797-program `proc`-mentioning subset
+through the corpus harness moves no other status (57 PASS held, 734 REFUSED, 2
+EXITDIFF). The rest of the bucket is measured and parked in
+`experiments/2026-12-02-proc-block-arg-orphan.md` (non-lambda control flow,
+escaping Proc values, keyword/rest parameters and the shared-handle rung).
+
+Counts at HEAD: **2,460 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 113 / REFUSED
+6,550** (2,609 emitted of 9,159). The next adoption confirms.
