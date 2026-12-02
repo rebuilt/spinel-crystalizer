@@ -80,7 +80,7 @@ REFUSED     test_append_through_delegating_reader
 PASS        test_append_through_reader_reached_twice
 PASS        test_arg_assigned_in_sequence
 REFUSED     test_argf_class_no_args
-REFUSED     test_argf_gets_chomp
+PASS        test_argf_gets_chomp
 PASS        test_argf_line_with_nul
 REFUSED     test_arg_forwarding_fixed_callee
 REFUSED     test_arg_forwarding_limits
@@ -812,7 +812,7 @@ REFUSED     test_boxed_handle_face_args
 REFUSED     test_boxed_hash_each_rest_param
 REFUSED     test_boxed_hash_face
 REFUSED     test_boxed_hash_foreign_key_default
-REFUSED     test_boxed_hash_local_walk_params
+BUILDFAIL   test_boxed_hash_local_walk_params
 REFUSED     test_boxed_hash_methods
 REFUSED     test_boxed_hash_replace_default
 REFUSED     test_boxed_index_argument_handle
@@ -902,7 +902,7 @@ REFUSED     test_boxed_scan_capture_params
 REFUSED     test_boxed_self_rooted
 REFUSED     test_boxed_set_join
 REFUSED     test_boxed_setter_nilable_number
-REFUSED     test_boxed_setter_scalar_kinds
+PASS        test_boxed_setter_scalar_kinds
 REFUSED     test_boxed_slice_receiver_checked
 REFUSED     test_boxed_splat_builtin_entry
 REFUSED     test_boxed_split_map_block_shares_element
@@ -1194,7 +1194,7 @@ REFUSED     test_byref_param_beside_block_forward
 REFUSED     test_byref_param_captured_by_lifted_block
 PASS        test_byref_param_handed_on_before_fresh_rebind
 PASS        test_byref_param_name_group
-REFUSED     test_byref_param_rebound_fresh_handed_on
+PASS        test_byref_param_rebound_fresh_handed_on
 REFUSED     test_byref_param_rebound_fresh
 PASS        test_byref_poly_receiver_takes_handle
 REFUSED     test_byref_string_arg_in_rescue_method
@@ -1586,7 +1586,7 @@ REFUSED     test_class_value_method_call
 REFUSED     test_class_value_mixed_singleton_accessor
 REFUSED     test_class_value_new_arity_error
 REFUSED     test_class_value_new_block_param_class
-REFUSED     test_class_value_new_block_param_literal
+BUILDFAIL   test_class_value_new_block_param_literal
 REFUSED     test_class_value_new_block_params_optional
 REFUSED     test_class_value_new_block_params
 REFUSED     test_class_value_new_builtin_part
@@ -1658,7 +1658,7 @@ REFUSED     test_closure_captures_pointer_locals
 REFUSED     test_cls_fact_any_recv_reader_push
 REFUSED     test_cls_fact_builtin_only_alias
 REFUSED     test_cls_fact_call_or_write
-REFUSED     test_cls_fact_data_bare_new_members
+PASS        test_cls_fact_data_bare_new_members
 BUILDFAIL   test_cls_fact_hash_new_default
 REFUSED     test_cls_fact_instance_exec_block_ivar
 REFUSED     test_cls_fact_merge_into_receiver
@@ -1683,7 +1683,7 @@ REFUSED     test_cmethod_ivar_op_assign_expr
 REFUSED     test_cmethod_lambda_self_subclass
 REFUSED     test_cmethod_override_without_super_leaves_ancestor_out
 REFUSED     test_cmethod_self_and_default
-REFUSED     test_cmethod_self_call_nullable_boxed
+BUILDFAIL   test_cmethod_self_call_nullable_boxed
 PASS        test_cmethod_self_receiver
 REFUSED     test_cmethod_send_subclass_class_ivar
 REFUSED     test_cmethod_setter_assign_value_over_subclasses
@@ -1905,7 +1905,7 @@ REFUSED     test_const_path_parent_or_write
 REFUSED     test_const_path_parent_undefined_leaf
 REFUSED     test_const_path_parent_unset
 REFUSED     test_const_path_scope_no_toplevel_fallback
-REFUSED     test_const_path_struct_class_value
+PASS        test_const_path_struct_class_value
 REFUSED     test_const_path_unresolved_require
 REFUSED     test_const_path_write_beside_toplevel
 REFUSED     test_const_path_write_struct_data_holder
@@ -2001,7 +2001,7 @@ REFUSED     test_cycle_boxed_receiver_endless
 PASS        test_cycle_boxed_receiver_reader_owner
 REFUSED     test_cycle_endless_enumerator
 PASS        test_cycle_slice_delete_at_join_recv_hold
-REFUSED     test_data_bare_new_in_factory
+PASS        test_data_bare_new_in_factory
 PASS        test_data_ctor_nil_member_call_arg
 REFUSED     test_data_define_duplicate_member
 REFUSED     test_data_define_inline_receiver
@@ -2013,13 +2013,13 @@ PASS        test_data_instance_frozen
 REFUSED     test_data_is_a_data
 BUILDFAIL   test_data_ivar_set_value_gc
 REFUSED     test_data_new_argument_count_errors
-REFUSED     test_data_new_kwsplat
+PASS        test_data_new_kwsplat
 REFUSED     test_data_new_positional_keyword_init
-REFUSED     test_data_new_validation
+PASS        test_data_new_validation
 REFUSED     test_data_no_member_writers
 REFUSED     test_data_no_struct_iterators
 PASS        test_data_not_diggable
-REFUSED     test_data_reopen_beside_colliding_const
+PASS        test_data_reopen_beside_colliding_const
 PASS        test_data_reopen_method
 PASS        test_data_reopen_reader
 PASS        test_data_respond_to
@@ -2247,7 +2247,7 @@ REFUSED     test_each_index_forwarded_proc
 REFUSED     test_each_line_nil_separator_and_paragraph_chomp
 PASS        test_each_line_param_shared_handle
 REFUSED     test_each_line_separator_with_chomp
-REFUSED     test_each_pair_boxed_receiver_key
+PASS        test_each_pair_boxed_receiver_key
 DIFF        test_each_params_literal_empty_row
 PASS        test_each_return_value
 PASS        test_each_row_boxed_params
@@ -2352,7 +2352,7 @@ REFUSED     test_ensure_after_rescue_raise
 REFUSED     test_ensure_dropped_exception_no_cause
 PASS        test_ensure_inline_return_oint
 REFUSED     test_ensure_in_proc_body_keeps_loop_ensure
-REFUSED     test_ensure_keeps_string_raise_cause
+PASS        test_ensure_keeps_string_raise_cause
 PASS        test_ensure_keeps_string_raise_message
 REFUSED     test_ensure_reraises_into_enclosing_rescue
 REFUSED     test_ensure_retval_nil_slot
@@ -2568,7 +2568,7 @@ PASS        test_exception_cause
 PASS        test_exception_cause_safe_nav_message_override
 PASS        test_exception_cause_safe_nav_message
 REFUSED     test_exception_cause_user_reader
-REFUSED     test_exception_circular_cause
+PASS        test_exception_circular_cause
 PASS        test_exception_class_array_inspect
 REFUSED     test_exception_class_constants
 REFUSED     test_exception_class_name_kept
@@ -2799,7 +2799,7 @@ REFUSED     test_file_io_predicates_and_inspect
 PASS        test_file_join_poly_component
 REFUSED     test_file_join_splat_unknown_length
 REFUSED     test_file_mtime
-REFUSED     test_file_null_constant
+PASS        test_file_null_constant
 REFUSED     test_file_open_block_next
 REFUSED     test_file_open_flag_constants
 REFUSED     test_file_open_param_captured_by_proc
@@ -2810,9 +2810,9 @@ PASS        test_file_pipe_io_operand
 REFUSED     test_file_read_binary_encoding
 PASS        test_file_read_count
 REFUSED     test_file_read_length_at_run_time
-REFUSED     test_file_readlines_long_line
+PASS        test_file_readlines_long_line
 REFUSED     test_file_readlines_missing_raises
-REFUSED     test_file_readlines
+PASS        test_file_readlines
 PASS        test_file_read_negative_length
 PASS        test_file_read_nil_length
 REFUSED     test_file_read_offset
@@ -4007,7 +4007,7 @@ REFUSED     test_io_select_user_to_io
 REFUSED     test_io_set_encoding
 REFUSED     test_io_set_encoding_unknown_name_reopen_mode
 REFUSED     test_io_stat_from_fd
-REFUSED     test_io_stdin_lines_chomp_paragraph
+PASS        test_io_stdin_lines_chomp_paragraph
 PASS        test_io_stdout_tty_chain
 PASS        test_io_sync_assign_value
 REFUSED     test_io_sysopen_flags
@@ -4170,7 +4170,7 @@ REFUSED     test_issue_2985
 REFUSED     test_issue_2986
 PASS        test_issue_2988
 PASS        test_issue_2989
-REFUSED     test_issue_2990
+PASS        test_issue_2990
 REFUSED     test_issue_2991
 REFUSED     test_issue_2992
 REFUSED     test_issue_2993
@@ -4658,7 +4658,7 @@ REFUSED     test_kwargs_param
 REFUSED     test_kwargs_param_widen
 REFUSED     test_kwargs
 REFUSED     test_kwargs_splat_unknown_keyword
-REFUSED     test_kwarg_value_hoist_ordered
+PASS        test_kwarg_value_hoist_ordered
 REFUSED     test_kwarg_with_omitted_leading_optional
 REFUSED     test_kwdefault_poly_ivar_not_narrowed
 REFUSED     test_kw_literal_beside_dsplat_binds
@@ -5633,7 +5633,7 @@ REFUSED     test_param_include_body_widen
 PASS        test_param_inference_if_predicate
 REFUSED     test_param_lengthlike_body_widen
 PASS        test_param_narrow_from_body_call
-REFUSED     test_param_nil_default_narrowed
+BUILDFAIL   test_param_nil_default_narrowed
 PASS        test_param_ptr_from_callee_slot
 REFUSED     test_param_types_from_layout
 PASS        test_param_widens_when_body_assigns_string
@@ -5979,7 +5979,7 @@ BUILDFAIL   test_poly_hash_index_dispatch
 REFUSED     test_poly_hash_inspect
 REFUSED     test_poly_hash_is_int_with_user_hash
 REFUSED     test_poly_hash_key_p_kinds
-REFUSED     test_poly_hash_merge_beside_user_method
+PASS        test_poly_hash_merge_beside_user_method
 REFUSED     test_poly_hash_merge_long_keywords
 REFUSED     test_poly_hash_slice_recv_from_dispatch
 REFUSED     test_poly_hash_slice_splat_keys
@@ -6052,7 +6052,7 @@ PASS        test_poly_map_receiver_rooted
 PASS        test_poly_match_interp_pattern_user_claimed
 REFUSED     test_poly_match_p_with_strscan_loaded
 REFUSED     test_poly_match_string_pattern
-REFUSED     test_poly_merge_arm
+PASS        test_poly_merge_arm
 REFUSED     test_poly_merge_block_beside_user_merge
 PASS        test_poly_method_args
 REFUSED     test_poly_method_call_return_kinds
@@ -6151,7 +6151,7 @@ BUILDFAIL   test_poly_recv_aset_poly_key
 REFUSED     test_poly_recv_block_dispatch_blk_param
 REFUSED     test_poly_recv_block_dispatch_no_candidate
 REFUSED     test_poly_recv_builtin_name_class_method
-REFUSED     test_poly_recv_bytes_boxed_local
+PASS        test_poly_recv_bytes_boxed_local
 PASS        test_poly_recv_class_method_string_face
 PASS        test_poly_recv_class_value_array_face_meet
 PASS        test_poly_recv_class_value_array_join
@@ -6596,10 +6596,10 @@ REFUSED     test_queue_push_old_queue_threads
 REFUSED     test_queue_timeout_negative
 REFUSED     test_queue_timeout
 REFUSED     test_raise_block_initialize
-REFUSED     test_raise_boxed_cause
+BUILDFAIL   test_raise_boxed_cause
 REFUSED     test_raise_branch_does_not_widen
-REFUSED     test_raise_cause_nil_through_ensure
-REFUSED     test_raise_cause_nullable_float
+PASS        test_raise_cause_nil_through_ensure
+PASS        test_raise_cause_nullable_float
 REFUSED     test_raise_class_alias
 REFUSED     test_raise_class_message_binding
 REFUSED     test_raise_class_value
@@ -8084,7 +8084,7 @@ REFUSED     test_string_nested_masgn_alias
 REFUSED     test_string_nested_masgn_deep
 PASS        test_string_nested_masgn_target
 REFUSED     test_string_new_accumulator_thread
-REFUSED     test_string_new_capacity
+PASS        test_string_new_capacity
 REFUSED     test_string_new_poly_arg
 REFUSED     test_string_new_splat
 REFUSED     test_string_nil_arg_typeerror
@@ -8296,7 +8296,7 @@ REFUSED     test_strsub_plus_chain_missing_method
 REFUSED     test_strsub_to_s_as_string
 REFUSED     test_str_to_i_overflow
 REFUSED     test_str_tr_negation
-REFUSED     test_struct_attr_accessor_dynamic_new
+BUILDFAIL   test_struct_attr_accessor_dynamic_new
 REFUSED     test_struct_attr_not_member
 REFUSED     test_struct_bare_super_initialize
 REFUSED     test_struct_block_ancestors
@@ -8316,7 +8316,7 @@ REFUSED     test_struct_block_mixin
 REFUSED     test_struct_block_nested_in_class
 REFUSED     test_struct_block_overrides_bracket
 REFUSED     test_struct_block_self_is_class
-REFUSED     test_struct_block_singleton_class
+PASS        test_struct_block_singleton_class
 BUILDFAIL   test_struct_class_aref_arity_guard_scope
 REFUSED     test_struct_conformance_wave
 REFUSED     test_struct_ctor_unresolved_arg
@@ -8358,7 +8358,7 @@ PASS        test_struct_member_arg_rooted
 REFUSED     test_struct_member_array_literal_element
 PASS        test_struct_member_block_param_store
 PASS        test_struct_member_dynamic_key
-REFUSED     test_struct_member_from_poly_send
+PASS        test_struct_member_from_poly_send
 REFUSED     test_struct_member_hash_mixed_keys
 PASS        test_struct_member_in_block
 PASS        test_struct_member_iterator_names
@@ -8430,7 +8430,7 @@ REFUSED     test_super_anon_block_bare
 REFUSED     test_super_anon_block_bare_variants
 REFUSED     test_super_anon_block_splice
 REFUSED     test_super_anon_block_splice_variants
-REFUSED     test_super_arg_handle_pull
+BUILDFAIL   test_super_arg_handle_pull
 PASS        test_super_attr_mid_redeclare
 REFUSED     test_super_block_arg_explicit
 REFUSED     test_super_block_prepend_proc
@@ -8461,7 +8461,7 @@ REFUSED     test_super_in_selfnew_is_class_new
 REFUSED     test_super_into_attr
 REFUSED     test_super_into_boxed_reopen
 REFUSED     test_super_into_core_callbacks
-REFUSED     test_super_into_included_module
+PASS        test_super_into_included_module
 REFUSED     test_super_in_toplevel_def_volatile_string
 PASS        test_super_into_returning_yield
 REFUSED     test_super_into_yielding_parent
@@ -8884,7 +8884,7 @@ REFUSED     test_unresolved_call_evaluates_receiver
 REFUSED     test_unresolved_call_raises
 REFUSED     test_unresolved_into_typed_hash_slot
 REFUSED     test_unresolved_recv_compare
-REFUSED     test_unresolved_super_value
+PASS        test_unresolved_super_value
 REFUSED     test_unresolved_tail_call_value
 REFUSED     test_unresolved_value_typed_slot
 PASS        test_unset_ivar_param_boxes_nil

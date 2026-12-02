@@ -34123,3 +34123,21 @@ Data/Struct/`kw_splat` subset through the corpus harness moves no other status
 Counts at HEAD: **2,458 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 113 / REFUSED
 6,552** (2,607 emitted; the adopted run is `20261201-132011` at 2,430 PASS).
 The next adoption confirms.
+
+## Phase n188 — adoption of run `20261202-110533` (2026-12-02)
+
+The driver's delta run `20261202-110533` (taken at the n187 HEAD `f2ace6901`,
+dirty=0, 41 programs run and 34 PASS reused from cache) is adopted:
+`test/crystal_corpus_baseline.txt` is re-baselined in place from its
+`results.txt` (9,159 rows, same keys, same order), the 34 DIFF programs match
+the clean inventory (28 structural, 6 environmental), and the claim line now
+points at the run.
+
+Its 35 transitions are exactly the forward steps of the phases that landed after
+the previous adoption (`20261201-132011`, 2,430 PASS): 28 REFUSED→PASS and 7
+REFUSED→BUILDFAIL exposures, each measured and recorded at its own phase.
+
+`crystal_corpus_gate.sh` PASS (2,458 PASS baselined, 0 regressions),
+`crystal_diff_inventory.sh` rc 0, manifest unchanged (2,607 emitted / 6,552
+refused of 9,159). Counts at HEAD: **2,458 PASS / DIFF 34 / EXITDIFF 2 /
+BUILDFAIL 113 / REFUSED 6,552**. Emitter drift is reset to zero.
