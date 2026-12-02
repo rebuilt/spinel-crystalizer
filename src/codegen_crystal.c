@@ -156,6 +156,11 @@ typedef struct { char **names; int *reads; int *safe; int n, cap;
                  NilUseRec *recs; int nrec, rcap; } NilUseTally;
 
 struct CrLswEnt;   /* a local single-write entry (cr_lsw_build) */
+/* A `module M; class << self; attr_accessor :x; end; end` accessor: Ruby keeps
+   it in the module object's own ivar, Crystal has no metaclass instance
+   storage, so the emitter models it as a class variable holding the boxed
+   SpValue plus a `def self.x` / `def self.x=` pair. */
+#define CR_MODACC_MAX 32
 typedef struct {
   Compiler *c;
   const NodeTable *nt;
@@ -831,6 +836,11 @@ typedef struct {
                            sp_casecmp (Ruby folds ASCII only and answers -1/0/1;
                            Crystal's `downcase` folds full Unicode, whose answer
                            differs, and its String has no `casecmp` at all). */
+  int nmodacc;          /* module singleton accessors registered by
+                           cr_scan_module_accessors (below). */
+  int modacc_cid[CR_MODACC_MAX];
+  char modacc_name[CR_MODACC_MAX][48];
+  unsigned char modacc_done[CR_MODACC_MAX];
   int uses_class_new;   /* `.new(msg)` on a class VALUE: SpClassName gains a
                            constructor-by-name (the union arms dispatch). */
   int uses_set_backtrace; /* `set_backtrace` on an exception: the Exception
@@ -2015,6 +2025,79 @@ static int cr_is_ancestor(CrGen *g, int anc, int node) {
   for (int guard = 0; guard < 512 && p >= 0; guard++) {
     if (p == anc) return 1;
     p = par[p];
+  }
+  return 0;
+}
+
+/* ---- module singleton accessors -------------------------------------------
+   `module M; class << self; attr_accessor :x; end; end` keeps `x` in the module
+   object's own ivar in Ruby. Crystal has no metaclass instance storage, and a
+   class variable would be shared with every subclass (so the model is exact for
+   MODULES only, which cannot be subclassed), so each accessor is a module class
+   variable holding the boxed SpValue plus a `def self.x` / `def self.x=`
+   pair. The pairs are registered by cr_scan_module_accessors before any body is
+   emitted; a read whose USE the boxed value cannot answer keeps the program's
+   named `class << obj` refusal (cr_modacc_read_shape_ok). */
+
+/* The accessor's entry, or -1. */
+static int cr_modacc_index(CrGen *g, int cid, const char *name) {
+  if (!g || cid < 0 || !name) return -1;
+  for (int i = 0; i < g->nmodacc; i++)
+    if (g->modacc_cid[i] == cid && sp_streq(g->modacc_name[i], name)) return i;
+  return -1;
+}
+
+/* True when `id` is the READ of a registered module singleton accessor:
+   `<Mod>.x` or, inside the module's own class method, `self.x`. */
+static int cr_recv_is_modacc(CrGen *g, int id) {
+  if (!g || id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "arguments") >= 0 || nt_ref(g->nt, id, "block") >= 0)
+    return 0;
+  const char *n = nt_str(g->nt, id, "name");
+  int r = nt_ref(g->nt, id, "receiver");
+  if (!n || r < 0) return 0;
+  NodeKind rk = nt_kind(g->nt, r);
+  if (rk == NK_ConstantReadNode || rk == NK_ConstantPathNode) {
+    const char *cn = nt_str(g->nt, r, "name");
+    int cid = cn ? comp_class_index(g->c, cn) : -1;
+    return cr_modacc_index(g, cid, n) >= 0;
+  }
+  if (rk == NK_SelfNode) {
+    int def = cr_def_owner_of(g, id);
+    Scope *sc = def >= 0 ? cr_scope_for_def(g->c, def) : NULL;
+    return sc && sc->is_cmethod && cr_modacc_index(g, sc->class_id, n) >= 0;
+  }
+  return 0;
+}
+
+/* True when the accessor READ `read` sits in a position the boxed slot answers:
+   an argument (print/`p` and every other call take an Object), a stand-alone
+   statement, or the receiver of a call whose poly spelling is exact (`nil?`
+   goes through sp_nil?). Everything else -- the read as a call receiver
+   (`M.x.answer`), a local binding, an index base, a conditional, a default
+   argument -- keeps the old `class << obj` refusal, because the emitted boxed
+   value has no answer there. */
+static int cr_modacc_read_shape_ok(CrGen *g, int read) {
+  const int *par = g->parent;
+  if (!par) return 0;
+  int p = par[read];
+  for (int guard = 0; guard < 32 && p >= 0; guard++) {
+    NodeKind pk = nt_kind(g->nt, p);
+    if (pk == NK_ParenthesesNode) { p = par[p]; continue; }
+    if (pk == NK_StatementsNode || pk == NK_ArgumentsNode) return 1;
+    if (pk != NK_CallNode) return 0;
+    /* The read must be the RECEIVER of a query the boxed value answers. */
+    if (nt_ref(g->nt, p, "receiver") != read) return 0;
+    const char *nm = nt_str(g->nt, p, "name");
+    if (!nm) return 0;
+    static const char *const ok[] = {
+      "nil?", "to_s", "inspect", "class", "hash", "object_id", "equal?",
+      "eql?", "is_a?", "kind_of?", "instance_of?", "to_i", "to_f",
+      "+", "-", "*", "/", NULL
+    };
+    for (int i = 0; ok[i]; i++)
+      if (sp_streq(nm, ok[i])) return 1;
+    return 0;
   }
   return 0;
 }
@@ -3732,6 +3815,10 @@ static int cr_or_needs_truthy(CrGen *g, int id) {
 static int cr_node_is_spvalue(CrGen *g, int id) {
   if (id < 0) return 0;
   if (cr_recv_boxed(g, id)) return 1;
+  /* A module singleton accessor read answers the boxed SpValue its slot holds
+     (cr_scan_module_accessors): arithmetic, truthiness and comparison go
+     through the boxed operators exactly as a boxed global's read does. */
+  if (cr_recv_is_modacc(g, id)) return 1;
   if (CR_POLY_IVARS && nt_kind(g->nt, id) == NK_InstanceVariableReadNode) {
     const char *n = nt_str(g->nt, id, "name");
     return n && cr_is_poly(cr_ivar_type(g, n));
@@ -29444,9 +29531,11 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ")");
     return 1;
   }
-  if ((CR_POLY_DISPATCH || boxed_recv) && recv >= 0 && argc == 0 &&
+  if ((CR_POLY_DISPATCH || boxed_recv || cr_recv_is_modacc(g, recv)) &&
+      recv >= 0 && argc == 0 &&
       sp_streq(name, "nil?") &&
-      (cr_is_poly(comp_ntype(g->c, recv)) || cr_recv_boxed_global(g, recv))) {
+      (cr_is_poly(comp_ntype(g->c, recv)) || cr_recv_boxed_global(g, recv) ||
+       cr_recv_is_modacc(g, recv))) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".sp_nil?");
     return 1;
@@ -53484,7 +53573,7 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   if (block < 0 && argc == 0 && recv >= 0 && sp_streq(name, "nil?") &&
       !nt_safe_nav(g->nt, id) &&
       !cr_node_is_spvalue(g, recv) && !cr_recv_boxed(g, recv) &&
-      !cr_recv_boxed_global(g, recv)) {
+      !cr_recv_boxed_global(g, recv) && !cr_recv_is_modacc(g, recv)) {
     int npc[64];
     if (cr_nil_pred_classes(g, npc, 64) > 0) {
       g->uses_nil_pred = 1;
@@ -58540,9 +58629,51 @@ static int cr_cls_core_reopen_name(const char *n) {
    `def m`s. Ruby defines each on the class itself -- the very scope `def self.m`
    in that position gets, and the analyzer agrees (`is_cmethod` with this class
    id) -- so the emitter writes each def and drops the singleton node, which has
-   no separate Crystal meaning to carry. Anything the gate does not accept
-   (`class << obj`, `class << Const`, an `attr_*` macro, a visibility call, a
-   constant, a conditional def) falls through to today's named refusal. */
+   no separate Crystal meaning to carry. A MODULE body may also hold
+   `attr_accessor`/`attr_reader`/`attr_writer` with literal names: those become
+   the module class variable and the reader/writer pair cr_scan_module_accessors
+   registered. Anything the gate does not accept (`class << obj`, `class <<
+   Const`, an `attr_*` with a computed name, an unregistered accessor, a
+   visibility call, a constant, a conditional def) falls through to today's
+   named refusal. */
+/* The literal accessor names of an `attr_accessor`/`attr_reader`/`attr_writer`
+   statement (no receiver, no block), or 0. */
+static int cr_attr_stmt_names(CrGen *g, int st, const char **names, int max,
+                              int *nreader, int *nwriter) {
+  if (nt_kind(g->nt, st) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, st, "name");
+  int reader, writer;
+  if (nm && sp_streq(nm, "attr_accessor")) reader = writer = 1;
+  else if (nm && sp_streq(nm, "attr_reader")) { reader = 1; writer = 0; }
+  else if (nm && sp_streq(nm, "attr_writer")) { reader = 0; writer = 1; }
+  else return 0;
+  if (nt_ref(g->nt, st, "receiver") >= 0 || nt_ref(g->nt, st, "block") >= 0)
+    return 0;
+  int an = 0; const int *av = call_args(g->nt, st, &an);
+  if (an <= 0 || an > max) return 0;
+  for (int i = 0; i < an; i++) {
+    NodeKind ak = nt_kind(g->nt, av[i]);
+    const char *t = ak == NK_SymbolNode ? nt_str(g->nt, av[i], "value")
+                   : ak == NK_StringNode ? nt_str(g->nt, av[i], "content") : NULL;
+    if (!t || !t[0]) return 0;
+    names[i] = t;
+  }
+  *nreader = reader;
+  *nwriter = writer;
+  return an;
+}
+
+/* A name the emitted `def self.<name>` / `<name>=` can spell. */
+static int cr_modacc_name_ok(const char *n) {
+  if (!n || !n[0] || strlen(n) >= 48) return 0;
+  if (!((n[0] >= 'a' && n[0] <= 'z') || (n[0] >= 'A' && n[0] <= 'Z') ||
+        n[0] == '_')) return 0;
+  for (const char *p = n; *p; p++)
+    if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+          (*p >= '0' && *p <= '9') || *p == '_')) return 0;
+  return 1;
+}
+
 static int cr_sclass_self_defs(CrGen *g, int node, int cid) {
   int rx = cr_def_recv_peel(g->nt, nt_ref(g->nt, node, "expression"));
   if (rx < 0 || nt_kind(g->nt, rx) != NK_SelfNode) return 0;
@@ -58551,8 +58682,19 @@ static int cr_sclass_self_defs(CrGen *g, int node, int cid) {
   int n = 0;
   const int *arr = nt_arr(g->nt, body, "body", &n);
   if (n <= 0) return 0;
+  int is_mod = cid >= 0 && cid < g->c->nclasses &&
+               comp_class_is_module(g->c, &g->c->classes[cid]);
   for (int i = 0; i < n; i++) {
-    if (nt_kind(g->nt, arr[i]) != NK_DefNode) return 0;
+    if (nt_kind(g->nt, arr[i]) != NK_DefNode) {
+      const char *names[16]; int nreader = 0, nwriter = 0;
+      int an = cr_attr_stmt_names(g, arr[i], names, 16, &nreader, &nwriter);
+      if (!is_mod || an <= 0) return 0;
+      /* Every name must have been registered by cr_scan_module_accessors --
+         which also means every READ of it is a shape the boxed slot answers. */
+      for (int j = 0; j < an; j++)
+        if (cr_modacc_index(g, cid, names[j]) < 0) return 0;
+      continue;
+    }
     /* `def self.m` or `def obj.m` inside the singleton body means a DIFFERENT
        scope (the singleton class's own), which this arm does not model. */
     if (nt_ref(g->nt, arr[i], "receiver") >= 0) return 0;
@@ -58560,6 +58702,94 @@ static int cr_sclass_self_defs(CrGen *g, int node, int cid) {
     if (!s || !s->is_cmethod || s->class_id != cid) return 0;
   }
   return 1;
+}
+
+/* The class variable and the reader/writer pair of one `attr_*` statement in a
+   module's `class << self` body (cr_scan_module_accessors registered it). */
+static int cr_emit_modacc(CrGen *g, int cid, int st, Buf *b) {
+  const char *names[16]; int nreader = 0, nwriter = 0;
+  int an = cr_attr_stmt_names(g, st, names, 16, &nreader, &nwriter);
+  if (an <= 0) return 0;
+  for (int k = 0; k < an; k++) {
+    int mi = cr_modacc_index(g, cid, names[k]);
+    if (mi < 0) return 0;
+    if (!g->modacc_done[mi]) {
+      g->modacc_done[mi] = 1;
+      /* Ruby's unset accessor answers nil: the slot holds the boxed nil, which
+         is what the read paths (`sp_nil?`, a print) see. */
+      buf_printf(b, "@@%s : SpValue = sp_box(nil)\n", names[k]);
+    }
+    if (nreader)
+      buf_printf(b, "def self.%s\n  @@%s\nend\n", names[k], names[k]);
+    if (nwriter)
+      buf_printf(b, "def self.%s=(v)\n  @@%s = sp_box(v)\nend\n",
+                 names[k], names[k]);
+  }
+  return 1;
+}
+
+/* Register every `module M; class << self; attr_*; end; end` accessor of the
+   program, after verifying that every READ of one is a shape the boxed slot
+   answers (cr_modacc_read_shape_ok). A program whose read is used another way
+   registers nothing, so its `class << self` node keeps today's named refusal.
+   Runs before any body is emitted, so a read in an earlier def and the module's
+   own declaration agree on the emission. */
+static void cr_scan_module_accessors(CrGen *g) {
+  int bad = 0;
+  g->nmodacc = 0;
+  NT_FOREACH_KIND(g->nt, NK_ModuleNode, id) {
+    if (bad) break;
+    int cp = nt_ref(g->nt, id, "constant_path");
+    const char *nm = cp >= 0 ? nt_str(g->nt, cp, "name") : NULL;
+    int cid = nm ? comp_class_index(g->c, nm) : -1;
+    if (cid < 0 || cid >= g->c->nclasses) continue;
+    if (!comp_class_is_module(g->c, &g->c->classes[cid])) continue;
+    int body = nt_ref(g->nt, id, "body");
+    if (body < 0 || !sp_streq(nt_type(g->nt, body), "StatementsNode")) continue;
+    int bn = 0; const int *bb = nt_arr(g->nt, body, "body", &bn);
+    for (int i = 0; i < bn && !bad; i++) {
+      if (nt_kind(g->nt, bb[i]) != NK_SingletonClassNode) continue;
+      int ex = cr_def_recv_peel(g->nt, nt_ref(g->nt, bb[i], "expression"));
+      if (ex < 0 || nt_kind(g->nt, ex) != NK_SelfNode) continue;
+      int sbody = nt_ref(g->nt, bb[i], "body");
+      if (sbody < 0 || !sp_streq(nt_type(g->nt, sbody), "StatementsNode"))
+        continue;
+      int sn = 0; const int *sa = nt_arr(g->nt, sbody, "body", &sn);
+      for (int j = 0; j < sn && !bad; j++) {
+        const char *names[16]; int nreader = 0, nwriter = 0;
+        int an = cr_attr_stmt_names(g, sa[j], names, 16, &nreader, &nwriter);
+        if (an <= 0) continue;
+        for (int k = 0; k < an && !bad; k++) {
+          if (!cr_modacc_name_ok(names[k]) ||
+              cr_modacc_index(g, cid, names[k]) >= 0) {
+            bad = !cr_modacc_name_ok(names[k]);
+            continue;
+          }
+          if (g->nmodacc >= CR_MODACC_MAX) { bad = 1; break; }
+          /* A program class method of the same name would be a second
+             `def self.x`; the rung does not model that. */
+          for (int si = 1; si < g->c->nscopes && !bad; si++) {
+            Scope *sc = &g->c->scopes[si];
+            if (sc->class_id == cid && sc->is_cmethod && sc->name &&
+                sp_streq(sc->name, names[k]))
+              bad = 1;
+          }
+          if (bad) break;
+          g->modacc_cid[g->nmodacc] = cid;
+          snprintf(g->modacc_name[g->nmodacc], sizeof g->modacc_name[0], "%s",
+                   names[k]);
+          g->modacc_done[g->nmodacc] = 0;
+          g->nmodacc++;
+        }
+      }
+    }
+  }
+  if (bad) { g->nmodacc = 0; return; }
+  /* Every read must be a shape the boxed slot answers. */
+  NT_FOREACH_KIND(g->nt, NK_CallNode, rid) {
+    if (!cr_recv_is_modacc(g, rid)) continue;
+    if (!cr_modacc_read_shape_ok(g, rid)) { g->nmodacc = 0; return; }
+  }
 }
 
 /* `class << obj; def m; ...; end; end` written as a STATEMENT is the BLOCK
@@ -59762,6 +59992,10 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         int sn = 0;
         const int *sarr = nt_arr(g->nt, sbody, "body", &sn);
         for (int j = 0; j < sn; j++) {
+          if (nt_kind(g->nt, sarr[j]) != NK_DefNode) {
+            cr_emit_modacc(g, self_ci, sarr[j], b);
+            continue;
+          }
           Scope *s = cr_scope_for_def(g->c, sarr[j]);
           if (s) cr_emit_method(g, s, b);
         }
@@ -61057,6 +61291,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
      call site whose argument is a bare empty literal pins that callee's
      parameter, and the def's pushes onto the parameter box in response. */
   g.parent = an_parent_map(nt);
+  /* Module singleton accessors (`module M; class << self; attr_accessor :x;
+     end; end`) become a module class variable holding the boxed value plus a
+     reader/writer pair. Registered before any body is emitted (and after the
+     parent map, which the read-shape gate walks), so a read in an earlier def
+     and the module's own declaration agree. */
+  cr_scan_module_accessors(&g);
   cr_scan_yield_ivar_types(&g);
   /* A parameter the `Array(SpStr)` scan marks keeps that annotation, so the pin
      flow must see the mark before it pins the caller's empty literal boxed. The

@@ -34235,3 +34235,56 @@ the next item.
 Counts at HEAD unchanged: **2,461 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 115 /
 REFUSED 6,547** (2,612 emitted of 9,159); no regressions (and no emission
 change).
+
+## Phase n192 — module singleton accessor: a boxed slot per module (2026-12-02)
+
+`module M; class << self; attr_accessor :x; end; end` was a `class << obj`
+refusal: the analyzer keeps the singleton body as written (`desugar_singleton_attr`
+only rewrites the `Foo.singleton_class.attr_accessor` spelling), no scope exists
+for the accessor, and Crystal has no metaclass instance storage. The emitter now
+models each literal-named `attr_accessor`/`attr_reader`/`attr_writer` of a
+MODULE body as a class variable holding the boxed value —
+
+    module Cfg
+    @@adapter : SpValue = sp_box(nil)
+    def self.adapter
+      @@adapter
+    end
+    def self.adapter=(v)
+      @@adapter = sp_box(v)
+    end
+    end
+
+— so `<Mod>.x` / `<Mod>.x = v` (already emitted as plain calls, the analyzer
+types them `poly`) keep working for `puts`/`p`, `nil?` (through `sp_nil?`),
+comparison and arithmetic (the read is an `SpValue`, so `cr_node_is_spvalue` and
+the boxed operators answer), and `respond_to?` (which already folds the
+accessor names). A module cannot be subclassed, so the shared-slot rule is
+exact; a CLASS with the same shape keeps today's refusal (its class variable
+would be shared with every subclass).
+
+The rung is gated whole-program: `cr_scan_module_accessors` (a pre-pass after
+the parent map) refuses it when an accessor name is not a plain identifier, when
+the module already has a class method of that name, or when ANY read of the
+accessor is not a shape the boxed slot answers (`cr_modacc_read_shape_ok`: an
+argument, a stand-alone statement, or the receiver of `nil?`/`to_s`/`inspect`/
+`class`/`hash`/`object_id`/`equal?`/`eql?`/`is_a?`/`kind_of?`/`instance_of?`/
+`to_i`/`to_f`/`+`/`-`/`*`/`/`). That gate is deliberate: the five programs that
+call a method on the stored module value (`ActiveRecord.adapter.answer`,
+`M.adapter.delete`, `Backend.db.fetch(…)`, `Disp.adapter.update(…)`,
+`ActiveRecord.adapter.name`) need the class-VALUE model, and without the gate
+they would turn REFUSED→BUILDFAIL with no gain.
+
+Measurement: the corpus emission manifest delta is exactly four programs —
+`test_module_accessor_nil_check`, `test_respond_to_module_singleton_accessor`,
+`test_module_singleton_attr_accessor`, `test_module_singleton_self_accessor` —
+and all four run byte-identical to CRuby. `scripts/crystal_corpus.sh` over all
+154 programs whose source contains `class << self` reports 4 PASS / 150 REFUSED
+before and 8 PASS / 146 REFUSED after: four REFUSED→PASS, **0 regressions, 0
+other moves**. The gate is green (difference ledger agree=177 refuse=18
+diverge=0; the DIFF inventory stays 34 rows, none new).
+
+Counts at HEAD: **2,465 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 115 / REFUSED
+6,543** expected (the next full run confirms; the claim line still points at run
+`20261202-110533` until it does). The rung's remaining five programs are parked
+in `BLOCKERS.md` with the class-VALUE call unblock.
