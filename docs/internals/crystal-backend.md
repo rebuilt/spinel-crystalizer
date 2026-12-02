@@ -34394,3 +34394,42 @@ regressions, 0 new DIFF** (34 DIFF rows, no row owed: the target is a PASS).
 Counts at HEAD: **2,475 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 117 / REFUSED
 6,531** expected (2,628 emitted of 9,159); the claim line still points at run
 `20261202-110533` until the next run confirms n190–n195.
+
+## Phase n196 — the constant-alias path read, and the nested-class boxed dispatch (+2 PASS)
+
+`test_const_alias_class_is_a` emitted `Shop::Money` for a written path whose
+leaf is a constant ALIAS: `Money = Support::Money` inside `module Shop` is
+flattened by the analyzer to `Shop__Money`, so the only constant the emitted
+program declares is `Shop::Shop__Money` — the constructor receiver
+(`Shop::Money.new`) and the `is_a?(Shop::Money)` operands named nothing and
+`crystal build` stopped at `undefined constant Shop::Money`. `cr_emit_const_path`
+now resolves that shape: when the written `<parent>::<leaf>` names no class at
+that path and `cr_const_owner_of` reports an owner for the flattened constant
+`<parent>__<leaf>`, the read spells `<owner>::<parent>__<leaf>`. Crystal accepts
+an alias constant as an `is_a?` type (probed), so the type tests keep Ruby's
+answer, and an `instance_of?` fold still names the real class.
+
+The target then reached a second gap: `[b, a].max.cents` runs through the boxed
+`sp_arr_max`/`sp_send_any` seam, and `cr_emit_sp_box_send_overload` only emitted
+a per-class arm for a TOP-LEVEL class (`enclosing_class != -1` returned early),
+so `SpBox(Shop::Support::Money)` had no arm and the dispatch raised at run time.
+The nested-class loop that already emits the `sp_box` overloads now also emits
+the `sp_box_send` arm, and the early return is gone.
+
+`test_const_alias_class_case_when` (BUILDFAIL on the alias path) then exposed a
+third: `when Shop::Money, Shop::Cash` — two aliases of one class — emit the same
+spelling twice, which Crystal rejects with `duplicate when X in case`. Ruby
+allows the repeat (it tests the same value), so a repeated CONSTANT label is
+dropped from the emitted when-list; the label has no side effect, so nothing is
+lost.
+
+Emission-manifest delta is exactly 57 programs (the alias-path and nested-class
+shapes); all 57 were rebuilt and re-run through `scripts/crystal_corpus.sh`:
+`test_const_alias_class_is_a` BUILDFAIL→**PASS** and
+`test_const_alias_class_case_when` BUILDFAIL→**PASS**, both byte-identical to
+live CRuby. **0 PASS regressions, 0 new DIFF** (34 rows, no row owed: both
+targets are PASSes), 3 programs held their BUILDFAIL at their next seam.
+
+Counts at HEAD: **2,477 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 115 / REFUSED
+6,531** expected (2,628 emitted of 9,159); the claim line still points at run
+`20261202-110533` until the next run confirms n190–n196.

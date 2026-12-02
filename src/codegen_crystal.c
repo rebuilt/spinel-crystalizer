@@ -20311,6 +20311,21 @@ static void cr_emit_const_path(CrGen *g, int id, Buf *b) {
         if (!under) { buf_puts(b, cb0); return; }
       }
     }
+    /* A path whose written leaf is a CONSTANT ALIAS names the flattened alias
+       constant, not `<parent>::<leaf>`: `Money = Support::Money` inside
+       `module Shop` is emitted as `Shop::Shop__Money`, so `Shop::Money.new` and
+       `is_a?(Shop::Money)` spelled a constant Crystal never declares. Resolve
+       only when the path names no class of its own and the flattened constant
+       really is declared; the alias holds the aliased class, so the type tests
+       keep their answer. */
+    if (!names_here && ln0 && pn0 && !strstr(ln0, "__") && !strstr(pn0, "__")) {
+      char flat2[512], ob2[512];
+      snprintf(flat2, sizeof flat2, "%s__%s", pn0, ln0);
+      if (cr_const_owner_of(g, flat2, ob2, sizeof ob2)) {
+        buf_printf(b, "%s::%s", ob2, flat2);
+        return;
+      }
+    }
   }
   /* A leaf qualify_colliding_classes flattened (`WebPush__Connections`) can
      only name its class at the TOP level of the emitted file; the declaration
@@ -24327,8 +24342,31 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
     int body = nt_ref(g->nt, whens[i], "statements");
     cr_indent(b, indent + 1);
     buf_puts(b, "when ");
-    for (int j = 0; j < cn; j++) { if (j) buf_puts(b, ", "); cr_emit_expr(g, conds[j], b); }
+    /* Ruby evaluates a when-list's labels in order and permits a repeat
+       (`when Money, Cash` where both names alias one class); Crystal rejects a
+       repeated label with `duplicate when X in case`. A CONSTANT label has no
+       side effect and cannot change while the case runs, so an identical second
+       spelling of the same class/constant is dropped. */
+    char *seen[16];
+    int nseen = 0, emitted = 0;
+    for (int j = 0; j < cn; j++) {
+      NodeKind ck = nt_kind(g->nt, conds[j]);
+      int isconst = ck == NK_ConstantReadNode || ck == NK_ConstantPathNode;
+      Buf one; memset(&one, 0, sizeof one);
+      if (isconst) cr_emit_expr(g, conds[j], &one);
+      char *txt = isconst && one.p ? strdup(one.p) : NULL;
+      int dup = 0;
+      for (int k = 0; txt && k < nseen; k++)
+        if (sp_streq(seen[k], txt)) { dup = 1; break; }
+      if (dup) { free(txt); free(one.p); continue; }
+      if (emitted++) buf_puts(b, ", ");
+      if (isconst) buf_puts(b, one.p ? one.p : "");
+      else cr_emit_expr(g, conds[j], b);
+      if (txt) { if (nseen < (int)(sizeof seen / sizeof seen[0])) seen[nseen++] = txt; else free(txt); }
+      free(one.p);
+    }
     buf_puts(b, "\n");
+    for (int k = 0; k < nseen; k++) free(seen[k]);
     cr_emit_stmts(g, body, b, indent + 2);
   }
   if (els >= 0 && nt_kind(g->nt, els) == NK_ElseNode) {
@@ -60608,7 +60646,7 @@ static void cr_emit_sp_box_overload(Compiler *c, int ci, Buf *b, int is_module) 
    compiled and then raised at RUN time, which cost P22l three PASS programs. */
 static void cr_emit_sp_box_send_overload(Compiler *c, ClassInfo *ci, Buf *b,
                                         int is_module) {
-  if (is_module || ci->enclosing_class != -1 || ci->is_native_class ||
+  if (is_module || ci->is_native_class ||
       is_builtin_reopen(ci->name)) return;
   int cidx = -1;
   for (int i = 0; i < c->nclasses; i++)
@@ -61960,6 +61998,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     if (cl2->enclosing_class < 0 || cl2->is_native_class || cl2->def_node < 0)
       continue;
     cr_emit_sp_box_overload(c, ci2, &b, 0);
+    cr_emit_sp_box_send_overload(c, cl2, &b, 0);
   }
 
   /* A synthesized singleton class (`def (obj).m` gives the analyzer a
