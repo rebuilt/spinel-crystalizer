@@ -34173,3 +34173,38 @@ escaping Proc values, keyword/rest parameters and the shared-handle rung).
 
 Counts at HEAD: **2,460 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 113 / REFUSED
 6,550** (2,609 emitted of 9,159). The next adoption confirms.
+
+## Phase n190 — `to_sym`/`intern` whose answer is a compile-time Symbol (2026-12-02)
+
+The assigned item was the `rescue NoMethodError` bucket (162 corpus programs
+whose first obstacle is the declared-class refusal). It was measured with the
+claim forced on and is **parked**: the blanket claim answers 12 PASS and 24
+DIFF over those 162 (10 PASS / 30 DIFF over the 144 TypeError/NameError/
+RangeError-first programs), and every DIFF is a body defect in an unrelated rung
+— the mixed-array `to_i` has no `Time` arm, the poly `size` no Struct arm, and
+the wrong answer is often the emitter's OWN planted `NoMethodError`, so the
+per-program "all raises are ours" proof cannot separate the two. The row is in
+`BLOCKERS.md` with the measurement in
+`experiments/2026-12-02-rescue-declared-class-claim.md`.
+
+What landed instead is the static half of `to_sym`/`intern`
+(`cr_emit_static_to_sym`): a Symbol receiver answers itself (Ruby's
+`Symbol#to_sym` is the identity) and a String LITERAL names the symbol it
+interns, spelled exactly as a `SymbolNode` is (`:name` when `cr_sym_is_bare` accepts it,
+`:"a b"` quoted and escaped through `cr_emit_escaped`). A run-time String keeps
+the old refusal —
+Crystal symbols are compile-time only — and so does a literal whose bytes hold a
+NUL, because the bare/quoted test reads the content as a C string.
+
+Probed byte-identical to CRuby 4.0.9 on the empty symbol, operator symbols,
+`+@`, `"1a"`, `"a b"`, a non-ASCII name and `:sym`/`:"q"` receivers. Corpus
+measurement over the 136-program `to_sym`/`intern` subset: **17 PASS, 2
+BUILDFAIL, 117 REFUSED, 0 DIFF**, with exactly two transitions against the
+baseline — `test_empty_symbol_literal` REFUSED→**PASS** and the two `object_id`
+programs REFUSED→BUILDFAIL at their next seam (`Symbol#object_id`). The
+emission manifest delta is exactly those three programs (2,609 → 2,612
+emitted).
+
+Counts at HEAD: **2,461 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 115 / REFUSED
+6,547** expected (the claim line still points at run `20261202-110533` until the
+driver's next run adopts these transitions).

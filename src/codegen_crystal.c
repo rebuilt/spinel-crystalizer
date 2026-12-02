@@ -18482,6 +18482,32 @@ static int cr_pack_fmt_ok(const char *fmt, int unpack) {
   return 1;
 }
 
+/* `to_sym`/`intern` whose answer is a COMPILE-TIME Symbol, which is the only
+   kind Crystal has: a Symbol receiver answers itself (Ruby's Symbol#to_sym is
+   the identity), and a String LITERAL names the symbol it interns, spelled the
+   same way a SymbolNode is (`:"a b"` quoted, `:name` bare). A run-time String
+   cannot be interned at all (Crystal symbols are compile-time), so every other
+   receiver keeps the refusal `cr_missing_method` gives it. A literal whose
+   bytes include a NUL is left to that refusal: `cr_sym_is_bare` reads the
+   content as a C string, so a NUL would truncate the name it tests. */
+static int cr_emit_static_to_sym(CrGen *g, int recv, Buf *b) {
+  if (recv < 0) return 0;
+  if (comp_ntype(g->c, recv) == TY_SYMBOL && !cr_node_is_spvalue(g, recv)) {
+    cr_emit_expr(g, recv, b);
+    return 1;
+  }
+  if (nt_kind(g->nt, recv) != NK_StringNode) return 0;
+  const char *s = nt_str(g->nt, recv, "content");
+  int len = nt_str_len(g->nt, recv, "content");
+  if (!s) return 0;
+  if (len < 0 || (size_t)len != strlen(s)) return 0;
+  if (cr_sym_is_bare(s)) { buf_printf(b, ":%s", s); return 1; }
+  buf_puts(b, ":\"");
+  cr_emit_escaped(b, s, len);
+  buf_puts(b, "\"");
+  return 1;
+}
+
 static const char *cr_missing_method(CrGen *g, int id, int recv, const char *name) {
   if (!name) return NULL;
   if (recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name)) return NULL;
@@ -53121,6 +53147,14 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         return;
       }
     }
+    /* `to_sym`/`intern` with a statically known answer: a Symbol receiver is
+       the identity and a String literal names a compile-time Symbol. Claimed
+       before `cr_missing_method`, whose run-time-String refusal is right for
+       every other receiver. A program-defined method of the name wins. */
+    if (recv >= 0 && argc == 0 && block < 0 && !user_meth && !obj_meth &&
+        (sp_streq(name, "to_sym") || sp_streq(name, "intern")) &&
+        cr_emit_static_to_sym(g, recv, b))
+      return;
     /* A method Crystal does not have on THIS receiver, whatever its name is in
        the allowlist. Checked after the user-method test, so a method the program
        defines always wins, and before the allowlist gate, which cannot see a
