@@ -1738,6 +1738,10 @@ static void cr_emit_chomp_bool(CrGen *g, int val, Buf *b);
    File.readlines selects a decode the backend does not perform; UTF-8 is the
    emitted String's own encoding and the corpus's source.) */
 static int cr_enc_utf8_literal(CrGen *g, int val);
+/* Is this trailing keyword hash exactly Ruby's `String.new` hints
+   (`capacity:` and/or `encoding: '<utf-8>'`), every value side-effect-free?
+   Shared by the String.new emission arm and the mutable-String scan. */
+static int cr_str_new_kw_hints(CrGen *g, int kw);
 static const char *cr_nilint_op_name(const char *n);
 static int cr_read_is_gap_elem(CrGen *g, int id);
 static int cr_nilint_operand_call(CrGen *g, const int *par, int read);
@@ -5856,6 +5860,9 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
         if (argc == 1 &&
             (comp_ntype(g->c, argv[0]) == TY_STRING ||
              comp_ntype(g->c, argv[0]) == TY_STRBUF)) return 1;
+        /* the `capacity:`/`encoding:` hint form is the same fresh handle */
+        if (argc == 1 && cr_str_new_kw_hints(g, argv[0])) return 1;
+        if (argc == 2 && cr_str_new_kw_hints(g, argv[1])) return 1;
       }
     }
     if (nm && recv < 0) {
@@ -30319,6 +30326,54 @@ static int cr_enc_utf8_literal(CrGen *g, int val) {
   return 0;
 }
 
+/* `String.new(str?, capacity: n, encoding: "<utf8>")`: Ruby evaluates every
+   argument, then ignores `capacity:` (a sizing hint) and takes `encoding:` as
+   the buffer's encoding -- which is the backend's own UTF-8. So both keywords
+   are the identity when their values are side-effect-free (a computed value
+   would have to be evaluated, so it keeps the named refusal) and `encoding:`
+   names UTF-8. Every element must be one of those two literal-Symbol keys, at
+   most once each: a `**opts`, a computed key or any other key answers 0. */
+static int cr_str_new_kw_hints(CrGen *g, int kw) {
+  if (kw < 0 || nt_kind(g->nt, kw) != NK_KeywordHashNode) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, kw, "elements", &n);
+  if (n < 1 || !els) return 0;
+  int cap = -1, enc = -1;
+  for (int i = 0; i < n; i++) {
+    if (els[i] < 0 || nt_kind(g->nt, els[i]) != NK_AssocNode) return 0;
+    int key = nt_ref(g->nt, els[i], "key");
+    int val = nt_ref(g->nt, els[i], "value");
+    if (key < 0 || val < 0 || nt_kind(g->nt, key) != NK_SymbolNode) return 0;
+    const char *ks = nt_str(g->nt, key, "value");
+    if (!ks) return 0;
+    if (sp_streq(ks, "capacity")) {
+      if (cap >= 0) return 0;
+      cap = val;
+    } else if (sp_streq(ks, "encoding")) {
+      if (enc >= 0) return 0;
+      enc = val;
+    } else {
+      return 0;
+    }
+  }
+  if (cap < 0 && enc < 0) return 0;
+  /* Ruby converts `capacity:` with to_int (an Integer or a truncating Float;
+     a String, Symbol, Bool or nil raises TypeError), and `encoding:` with
+     to_str (a Symbol raises too). A value of any other static kind, or one
+     that may have side effects, keeps the named refusal. */
+  if (cap >= 0) {
+    TyKind ct = comp_ntype(g->c, cap);
+    if (!cr_node_is_pure_read(g, cap)) return 0;
+    if (ct != TY_INT && ct != TY_BIGINT && ct != TY_FLOAT) return 0;
+  }
+  if (enc >= 0) {
+    int ek = cr_peek(g, enc);
+    if (ek < 0 || nt_kind(g->nt, ek) != NK_StringNode) return 0;
+    if (!cr_enc_utf8_literal(g, ek)) return 0;
+  }
+  return 1;
+}
+
 /* The `cause:` entry of a `raise`'s trailing keyword hash -- Ruby's only
    keyword there. Returns 1 with *cause set when the hash is EXACTLY one
    `cause:` association, 0 for any other shape (a double-splat, a second key,
@@ -44280,6 +44335,59 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       (srt == TY_INT || srt == TY_BIGINT) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     cr_emit_expr(g, recv, b);
+    return 1;
+  }
+
+  /* Ruby's String.new(content, capacity:, encoding:) answers a fresh MUTABLE
+     copy of the content; both keywords are hints (capacity is unobservable,
+     encoding: names the backend's own UTF-8), so the positional content is
+     emitted exactly as the keyword-less form and the hints are dropped. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "",
+               "String") &&
+      comp_class_index(g->c, "String") < 0) {
+    int sc = -1, skw = -1, sok = 1;
+    if (argc == 1 && nt_kind(g->nt, argv[0]) == NK_KeywordHashNode)
+      skw = argv[0];
+    else if (argc == 1)
+      sc = argv[0];
+    else if (argc == 2 && nt_kind(g->nt, argv[1]) == NK_KeywordHashNode) {
+      sc = argv[0];
+      skw = argv[1];
+    } else
+      sok = 0;
+    if (sok && sc >= 0 && comp_ntype(g->c, sc) != TY_STRING &&
+        comp_ntype(g->c, sc) != TY_STRBUF)
+      sok = 0;
+    if (sok && skw >= 0 && cr_str_new_kw_hints(g, skw)) {
+      if (sc >= 0) {
+        buf_puts(b, "SpStr.new(");
+        cr_emit_expr(g, sc, b);
+        buf_puts(b, ")");
+      } else {
+        buf_puts(b, "SpStr.new(\"\")");
+      }
+      return 1;
+    }
+  }
+
+  /* Ruby's String.new has no Integer form: `String.new(4)` raises TypeError.
+     Crystal's `String.new(capacity : Int)` would answer "" instead, so a
+     definite Integer positional content emits the raise Ruby runs (a value
+     with a side effect keeps the old spelling, since the raise would drop it;
+     every other non-String kind already fails to build in Crystal). */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "",
+               "String") &&
+      comp_class_index(g->c, "String") < 0 &&
+      (comp_ntype(g->c, argv[0]) == TY_INT ||
+       comp_ntype(g->c, argv[0]) == TY_BIGINT) &&
+      cr_node_is_pure_read(g, argv[0])) {
+    g->uses_class_render_type_error = 1;
+    buf_puts(b, "(raise TypeError.new(\"no implicit conversion of Integer "
+                "into String\"))");
     return 1;
   }
 

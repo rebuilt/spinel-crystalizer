@@ -34007,3 +34007,46 @@ gains `keyword_hash_as_positional_argument`.
 Counts at HEAD: **2,452 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
 6,561** (2,598 emitted; the adopted run is `20261201-132011` at 2,430 PASS).
 The next adoption confirms.
+
+## Phase n185 — `String.new(content?, capacity:, encoding:)`: the two hints Ruby accepts and ignores (2026-12-01)
+
+`test/string_new_capacity.rb` refused only on its keyword hash (`a
+keyword-argument hash in a positional position`, lines 5, 9, 19 and 27). Ruby's
+`String.new` takes an optional content positional plus `capacity:` (a sizing
+hint that is never observable) and `encoding:` (the fresh buffer's encoding),
+and answers a MUTABLE String; the emitter had arms for argc 0 and for argc 1
+with a definite String, so a trailing keyword hash made the call fall through
+to the generic path, where the hash itself was the refusal.
+
+`cr_str_new_kw_hints` proves the trailing hash is exactly those hints: every
+element an `AssocNode` with a literal Symbol key named `capacity` or `encoding`,
+at most once each (a `**opts`, a computed key, a duplicate or any other key
+answers 0), the `capacity:` value side-effect-free and statically numeric, and
+`encoding:` a literal naming UTF-8 (`cr_enc_utf8_literal`, the n181 rule). The
+static types are the measured Ruby protocol: `capacity:` goes through `to_int`
+(probed: an Integer and a truncating Float are accepted; a String, Symbol, Bool
+or nil raise TypeError), and `encoding:` goes through `to_str` (a Symbol raises
+too). The emission is the keyword-less spelling — `SpStr.new(<content>)`, or
+`SpStr.new("")` with no content — so the mutable handle and everything the
+mutable-String model does with it are unchanged. `cr_scan_is_spstr_d`'s
+`String.new` arm answers the same two shapes, so `s = String.new("ab",
+capacity: 8)` is a mutable handle at the following `<<`.
+
+The same arm closes a latent divergence it sits next to: Ruby has no Integer
+form of `String.new`, and Crystal's `String.new(capacity : Int)` would print ""
+where Ruby raises `TypeError: no implicit conversion of Integer into String`,
+so a definite Integer positional content now emits that raise (a value with a
+side effect keeps the old spelling, since the raise would drop it). No corpus
+program emits that shape.
+
+Manifest delta is exactly **1 program** (2,598 → 2,599 emitted / 6,561 → 6,560
+refused of 9,159): `test/string_new_capacity` REFUSED→**PASS**, byte-identical
+to CRuby 4.0.9 (all six lines), 0 regressions over the 97-program `String.new`
+subset and 0 new DIFF. The difference ledger gains
+`string_new_capacity_and_encoding_hints`. Kept refused by name: any other
+keyword, a computed keyword value, an `encoding:` that is not a literal UTF-8
+String, and a content that is neither a String nor a mutable String.
+
+Counts at HEAD: **2,453 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
+6,560** (2,599 emitted; the adopted run is `20261201-132011` at 2,430 PASS).
+The next adoption confirms.

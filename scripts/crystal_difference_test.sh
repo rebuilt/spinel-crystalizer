@@ -2487,6 +2487,17 @@ end
 p M::P.of("x").name
 '
 
+expect_agree "string_new_capacity_and_encoding_hints" 'p String.new("x", capacity: 100)
+p String.new(capacity: 50)
+p String.new("a", encoding: "UTF-8")
+p String.new("b", capacity: 4, encoding: "utf-8")
+s = String.new("ab", capacity: 8)
+s << "c"
+p s
+def seed_of(v) = String.new(v, capacity: 32)
+p seed_of("hello")
+'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi
