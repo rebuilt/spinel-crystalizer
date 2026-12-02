@@ -338,6 +338,18 @@ handoff() {  # $1 = iteration number; the driver-owned part of the prompt
   head="$(git log --oneline -1 2>/dev/null || echo none)"
   next_block="$(next_item)"
   [ -n "$next_block" ] || next_block="MISSING -- add a '## NEXT' block to STATE.md (one item, a few lines)"
+  # The prompt is passed as ONE argv entry, and Linux caps a single entry at
+  # MAX_ARG_STRLEN (32 pages = 128 KiB). A `## NEXT` block that accumulates its
+  # superseded paragraphs in place passed that cap and killed three turns with
+  # "Argument list too long" before the model was ever reached. The live part is
+  # the block's TOP, so cap the inline copy and name the real fix: an oversized
+  # block is a bookkeeping bug, not a reason to stop the loop.
+  if [ "$(printf '%s' "$next_block" | wc -c | tr -d ' ')" -gt 65536 ]; then
+    next_block="$(printf '%s\n' "$next_block" | head -c 65536 | sed '$d')
+[TRUNCATED at 64 KiB by the driver: STATE.md's '## NEXT' block is oversized. The
+live part is above; move the superseded Status/NEXT-ITEM paragraphs to
+.agent-loop/state-archive.md (see the block's own note) before the next turn.]"
+  fi
 
   printf 'HANDOFF (driver, iteration %s)\n' "$i"
   if [ -z "$st" ]; then
@@ -389,7 +401,7 @@ if [ "$DRY_RUN" = 1 ]; then
   else
     say "tree is clean"
   fi
-  say "handoff block for iteration 1:"
+  say "handoff block for iteration 1 ($(handoff 1 | wc -c | tr -d ' ') bytes; argv entry cap 131072):"
   handoff 1 | sed 's/^/  /'
   exit 0
 fi
@@ -482,7 +494,7 @@ ${note}"
   args=(run --session "$session" --auto --agent "$AGENT" --title "crystalizer i$i $tag")
   [ -n "$MODEL" ] && args+=(--model "$MODEL")
 
-  say "iteration $i ($tag, session $session) -> $log"
+  say "iteration $i ($tag, session $session, prompt $(printf '%s' "$prompt" | wc -c | tr -d ' ') bytes) -> $log"
   if command -v timeout >/dev/null 2>&1; then
     timeout "$RUN_TIMEOUT" opencode "${args[@]}" "$prompt" 2>&1 | tee -a "$log"
     rc=${PIPESTATUS[0]}
