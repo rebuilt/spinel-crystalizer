@@ -916,6 +916,8 @@ typedef struct {
   int uses_mut_aset;    /* a mutable-String index store was emitted; the
                            sp_mut_aset helper (Ruby's out-of-string IndexError
                            and its value answer) is appended only then. */
+  int uses_clamp_int_range; /* an Integer#clamp(Range) was emitted; the
+                               helper names Ruby's exclusive-range text. */
   int uses_clamp_str_range; /* a String#clamp(Range) was emitted; the
                            sp_clamp_str_range helper (Ruby's exclusive-range
                            message) is appended only then. */
@@ -47013,6 +47015,23 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     g->uses_clamp_str_range = 1;
     return 1;
   }
+  /* The same exclusive-range message for an INTEGER receiver: Crystal's own
+     Comparable#clamp raises "Can't clamp an exclusive range" there, while Ruby
+     says "cannot clamp with an exclusive range". The helper names Ruby's text
+     and otherwise delegates to Crystal's clamp, which agrees on inclusive,
+     beginless and endless ranges. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "clamp") &&
+      comp_ntype(g->c, recv) == TY_INT &&
+      comp_ntype(g->c, argv[0]) == TY_RANGE &&
+      !cr_user_method_ok(g, name, TY_INT, 0)) {
+    buf_puts(b, "sp_clamp_int_range(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    g->uses_clamp_int_range = 1;
+    return 1;
+  }
 
   /* Ruby's String#to_i auto-detects a base prefix for base 0, treats a leading
      zero as octal only there, accepts `_` digit separators, honours a prefix
@@ -57105,6 +57124,80 @@ static int cr_emit_const_path_text(CrGen *g, int id, Buf *b) {
   return 1;
 }
 
+/* A class that `include Comparable` but whose `<=>` can answer nil cannot use
+   Crystal's generic Comparable: its `<=>` must answer Int32. Ruby's Comparable
+   answers each ordered operator from `<=>` through rb_cmpint (a nil answer
+   raises `ArgumentError: comparison of X with Y failed`; a Float answer is its
+   sign) and `==` as `<=> == 0`, false when nil, never raising. Emit that surface
+   from the class's own `<=>`: sp_cmp_int IS rb_cmpint, so the message and the
+   Float sign agree. A name the class chain defines itself is not emitted -- the
+   program's own operator wins, as in Ruby. */
+static int cr_emit_cmp_surface(CrGen *g, int cid, Buf *b) {
+  static const char *const OPS[4] = { "<", "<=", ">", ">=" };
+  for (int oi = 0; oi < 4; oi++) {
+    if (cr_method_scope_in_chain(g, OPS[oi], cid)) continue;
+    cr_indent(b, 1);
+    buf_printf(b, "def %s(other)\n", OPS[oi]);
+    cr_indent(b, 2);
+    buf_printf(b, "sp_cmp_int(self <=> other, self, other) %s 0\n", OPS[oi]);
+    cr_indent(b, 1);
+    buf_puts(b, "end\n");
+  }
+  if (!cr_method_scope_in_chain(g, "==", cid)) {
+    cr_indent(b, 1);
+    buf_puts(b, "def ==(other)\n");
+    /* Ruby's Comparable#== answers true immediately for the same object
+       (compar.c's cmp_equal short-circuit), before it ever asks `<=>` -- which
+       is why `bad == bad` is true even for a `<=>` that always answers nil. */
+    cr_indent(b, 2);
+    buf_puts(b, "return true if other.is_a?(Reference) && same?(other)\n");
+    cr_indent(b, 2);
+    buf_puts(b, "r = self <=> other\n");
+    cr_indent(b, 2);
+    buf_puts(b, "return false if r.nil?\n");
+    cr_indent(b, 2);
+    buf_puts(b, "r == 0_i64\n");
+    cr_indent(b, 1);
+    buf_puts(b, "end\n");
+  }
+  /* Ruby's Comparable#clamp(range) checks the exclusive end, then clamps
+     against the two endpoints (a nil endpoint means "no bound"). */
+  if (!cr_method_scope_in_chain(g, "clamp", cid)) {
+    cr_indent(b, 1);
+    buf_puts(b, "def clamp(r : Range)\n");
+    cr_indent(b, 2);
+    buf_puts(b, "if r.excludes_end? && !r.end.nil?\n");
+    cr_indent(b, 3);
+    buf_puts(b, "raise ArgumentError.new(\"cannot clamp with an exclusive range\")\n");
+    cr_indent(b, 2);
+    buf_puts(b, "end\n");
+    cr_indent(b, 2);
+    buf_puts(b, "sp_clamp_any(self, r.begin, r.end)\n");
+    cr_indent(b, 1);
+    buf_puts(b, "end\n");
+    g->uses_clamp_any = 1;
+    g->uses_cmp_any = 1;
+  }
+  g->uses_rel_any = 1;
+  return 1;
+}
+
+/* The `<=>` a class chain answers with has the shape the Comparable surface can
+   call: one plain parameter whose type is untyped or a user class on this chain
+   (a concrete scalar parameter would reject the operand Ruby passes through). */
+static int cr_cmp_scope_callable(CrGen *g, int cid, Scope *cmp) {
+  if (!cmp || cmp->nparams != 1 || cmp->rest_idx >= 0 || cmp->npost_rest > 0 ||
+      cmp->kwrest_idx >= 0 || cmp->blk_param)
+    return 0;
+  LocalVar *lv = cmp->pnames && cmp->pnames[0] ? scope_local(cmp, cmp->pnames[0])
+                                               : NULL;
+  TyKind pt = lv ? lv->type : TY_UNKNOWN;
+  if (pt == TY_POLY || pt == TY_UNKNOWN) return 1;
+  if (!ty_is_object(pt)) return 0;
+  int dc = ty_object_class(pt);
+  return dc == cid || cr_class_ancestor(g, cid, dc);
+}
+
 static int cr_include_decl(CrGen *g, ClassInfo *ci, int id, Buf *b) {
   const char *nm = nt_str(g->nt, id, "name");
   if (!nm || !sp_streq(nm, "include")) return 0;
@@ -57141,17 +57234,24 @@ static int cr_include_decl(CrGen *g, ClassInfo *ci, int id, Buf *b) {
            marker is left refused rather than half-emulated. */
         if (cinfo->name && sp_streq(cinfo->name, "Object")) return 0;
         Scope *cmp = cr_method_scope_in_chain(g, "<=>", cid);
-        /* A `<=>` that can answer nil has no Ruby answer for a comparison
-           (ArgumentError at the use site); including Comparable would build a
-           program whose comparisons silently diverge, so leave it refused. */
-        if (cmp && (cmp->ret == TY_NIL || cmp->ret == TY_UNKNOWN ||
-                    cmp->ret == TY_POLY || cmp->ret_obj_may_nil))
-          return 0;
+        /* A `<=>` that can answer nil cannot feed Crystal's generic Comparable
+           (which demands an Int32 answer): emit Ruby's own Comparable surface
+           over `<=>` instead, which raises its ArgumentError at each comparison
+           and answers false for `==` exactly as Ruby does. */
+        int cmp_may_nil = 0;
         if (cmp) {
+          if (cmp->ret == TY_NIL || cmp->ret == TY_UNKNOWN ||
+              cmp->ret == TY_POLY || cmp->ret_obj_may_nil)
+            cmp_may_nil = 1;
           int tail = (cmp->body >= 0 &&
                       nt_kind(g->nt, cmp->body) == NK_StatementsNode)
                          ? cr_tail_stmt(g, cmp->body) : cmp->body;
-          if (cr_subtree_has_kind(g, tail, NK_NilNode)) return 0;
+          if (cr_subtree_has_kind(g, tail, NK_NilNode)) cmp_may_nil = 1;
+        }
+        if (cmp && cmp_may_nil) {
+          if (!cr_cmp_scope_callable(g, cid, cmp)) return 0;
+          if (emitted) buf_puts(b, "\n");
+          return cr_emit_cmp_surface(g, cid, b);
         }
         char cb[CR_CLASSNAME_CAP];
         cr_emitted_class_name(g->c, cid, cb, sizeof cb);
@@ -68811,7 +68911,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
       if (cl->name[0] == '_') continue;
       Scope *cmp = cr_method_scope_in_chain(&g, "<=>", ci);
       if (!cmp || cmp->class_id != ci) continue;
-      if (cmp->ret != TY_INT && cmp->ret != TY_BIGINT) continue;
+      /* Ruby's Comparable accepts an Integer, nil, or anything comparable with
+         0 as the `<=>` answer; a Float is its SIGN. Include it so between?/
+         clamp over such a class compare through this overload instead of the
+         generic raising one. */
+      if (cmp->ret != TY_INT && cmp->ret != TY_BIGINT && cmp->ret != TY_FLOAT)
+        continue;
       char cb[CR_CLASSNAME_CAP];
       /* A reopen of Ruby's `Integer` is emitted as `struct Int` (the class
          declaration says so), so its `<=>` overload takes Crystal's native Int
@@ -68824,6 +68929,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
         "  raise ArgumentError.new(\"comparison of %%s with %%s failed\" %% {sp_ruby_class_name(x), sp_ruby_class_name(y)}) if r.nil?\n"
         "  r.to_i32\n"
         "end\n", cb, cb);
+      /* A `<=>` with an UNTYPED operand accepts any value Ruby passes it
+         (`Money#<=>` handles an Integer), and Ruby's Comparable calls it
+         directly -- so the runtime comparator must not stop at the generic
+         raising arm for a foreign operand. sp_cmp_int IS rb_cmpint: the sign of
+         a Float answer and Ruby's message for a nil one. */
+      if (cr_cmp_scope_callable(&g, ci, cmp)) {
+        buf_printf(&b,
+          "def sp_cmp_user(x : %s, y) : Int32\n"
+          "  sp_cmp_int(x <=> y, x, y)\n"
+          "end\n", cb);
+        g.uses_rel_any = 1;
+      }
     }
     buf_puts(&b, "\n");
   }
@@ -72547,6 +72664,16 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    yield b\n"
     "  end\n"
     "  r\n"
+    "end\n\n");
+
+  /* An Integer#clamp(Range) names Ruby's exclusive-range error (see
+     cr_emit_call_special). Appended only when used. */
+  if (g.uses_clamp_int_range) buf_puts(&b,
+    "def sp_clamp_int_range(x : Int, r : Range)\n"
+    "  if r.exclusive? && !r.end.nil?\n"
+    "    raise ArgumentError.new(\"cannot clamp with an exclusive range\")\n"
+    "  end\n"
+    "  x.clamp(r)\n"
     "end\n\n");
 
   /* A String#clamp(Range) names Ruby's exclusive-range error (see

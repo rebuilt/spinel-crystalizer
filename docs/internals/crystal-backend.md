@@ -34288,3 +34288,45 @@ Counts at HEAD: **2,465 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 115 / REFUSED
 6,543** expected (the next full run confirms; the claim line still points at run
 `20261202-110533` until it does). The rung's remaining five programs are parked
 in `BLOCKERS.md` with the class-VALUE call unblock.
+
+## Phase n193 — the nil-answering `include Comparable` surface (+7 PASS)
+
+A class body's `include Comparable` was refused whenever the class's `<=>` could
+answer nil (a nil literal in the tail, or an unknown/poly/nilable return), because
+Crystal's generic `Comparable(T)` demands an `Int32`-answering `<=>`. Ruby's
+Comparable is only a surface over `<=>`, so `cr_include_decl` now emits that
+surface instead: `cr_emit_cmp_surface` writes `def <`, `<=`, `>` and `>=` as
+`sp_cmp_int(self <=> other, self, other)` (rb_cmpint — a Float answer is its
+sign, a nil answer raises Ruby's `comparison of X with Y failed`), `def ==` with
+compar.c's same-object short-circuit followed by `<=> == 0` and false on nil, and
+`def clamp(r : Range)` (the exclusive-end error, then `sp_clamp_any`). A name the
+class chain already defines is not emitted, so the program's own operator wins.
+
+Three seams the measurement exposed were fixed in the same rung:
+
+- the per-class `sp_cmp_user` overload now also covers a Float `<=>` (Ruby's
+  Comparable compares by sign), which `between?`/`clamp` reach through
+  `sp_cmp_any`;
+- a class whose `<=>` has an UNTYPED parameter gets a `sp_cmp_user(x : C, y)`
+  wildcard that calls `sp_cmp_int(x <=> y, x, y)`, so Ruby's Comparable calling
+  `<=>` with a foreign operand works (`Money#<=>` with an Integer inside clamp)
+  instead of the generic raising arm;
+- an Integer `clamp(Range)` goes through the gated `sp_clamp_int_range`, which
+  names Ruby's `cannot clamp with an invalid/exclusive` text (Crystal says
+  `Can't clamp an exclusive range`).
+
+The corpus emission manifest delta is exactly 20 programs: the 10 REFUSED
+programs that now emit, plus 10 `sp_cmp_user`/clamp-helper users that re-emitted;
+all 20 were re-run. Over the 11-program target set there are **7
+REFUSED→PASS**, one REFUSED→DIFF and two REFUSED→BUILDFAIL exposures, and over
+all 74 corpus programs whose source includes `Comparable` there are **0 PASS
+regressions and no other moves**. The DIFF (`test_poly_eq_nil_user_eq`) is the
+pre-existing boxed `== nil` model (`sp_box(poly) == nil` never consults a user
+class's own `==`); its inventory row is owed at the next adoption. The two
+BUILDFAILs are `sp_arr_min(...).cents` (the boxed-dispatch seam does not
+recognise the helper's answer) and the `Shop::Money` constant alias (the
+class-alias model).
+
+Counts at HEAD: **2,472 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 117 / REFUSED
+6,533** expected (2,626 emitted of 9,159); the next corpus run confirms and the
+claim line still points at run `20261202-110533` until it does.
