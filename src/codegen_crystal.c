@@ -27543,6 +27543,19 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
        concrete, so the receiver is boxed instead -- it must be the SpValue for the
        overload to exist at all. */
     if (arg_box && !recv_box) recv_box = 1;
+    /* `x == nil` asks x's OWN `==` -- Object#== identity for a plain object,
+       the class's own method (whose answer may be any value, not just Bool)
+       otherwise -- and Crystal's RAW comparison does exactly that per union
+       member: a nil member is true, a scalar false, and `def ==(o) = true`
+       runs with nil. Boxing instead compared the BOX through Reference#==, so
+       that class answered false. Only the nil-literal shape is unboxed; two
+       non-nil union operands still need the SpValue operator to resolve. */
+    if ((sp_streq(name, "==") || sp_streq(name, "!=")) &&
+        ((recv >= 0 && nt_kind(g->nt, recv) == NK_NilNode) ||
+         (argv[0] >= 0 && nt_kind(g->nt, argv[0]) == NK_NilNode))) {
+      recv_box = 0;
+      arg_box = 0;
+    }
     /* A boxed comparison answers Bool, so the box stays inside this expression:
        nothing about the enclosing code changes type. */
     /* `x == nil` / `nil == x` (and `<=> nil`) is the nil TEST itself: neither
@@ -48750,6 +48763,12 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       }
     }
     int render = g->cur_ctx.class_render;
+    /* A `.class` inside a printed Array/Hash literal (`p [x.class, y]`) is
+       rendered by the print, not used as a class VALUE, so Ruby prints the
+       class NAME -- where Crystal's raw `.class` writes `Int64`/`Array(Int64)`
+       for Integer/Array. The print context reaches through the literal, which
+       cr_emit_expr_raw otherwise drops for its children. */
+    if (!render && recv >= 0 && cr_in_print_context(g, id)) render = 1;
     /* The parser spells `&:class` as `{ |_spx| _spx.class }`; its body is the
        block's value, and the block is emitted after the p/puts argument
        context is restored, so class_render is off there. Recognise the exact

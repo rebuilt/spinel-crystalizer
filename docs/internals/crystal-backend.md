@@ -34361,3 +34361,36 @@ corpus oracle is live CRuby, which the emitted program matches.
 Counts at HEAD: **2,473 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,533** expected (2,626 emitted of 9,159); the claim line still points at run
 `20261202-110533` until the next run confirms.
+
+## Phase n195 — Ruby's own `==` for `x == nil` on a union, and `.class` in a printed literal (+2 PASS)
+
+`def eq(r) = r == nil` over a poly parameter emitted `sp_box(r) == nil`: the
+operator fallback boxes a union parameter so the `SpValue` operator can resolve,
+but the comparison then ran `SpBox`'s `Reference#==`, so a user class's own
+`==(nil)` was never asked (`Always#==` answered true, `Never#==` nil, `OwnNe#==`
+true). Ruby's `==` is the receiver's own method, and Crystal's RAW union
+comparison resolves exactly that per member: a nil member is true, a scalar is
+false, a user class's own method runs where its parameter accepts nil
+(Object#== identity otherwise), and the answer may be any value rather than
+Bool. The box is therefore skipped for a `== nil` / `!= nil` comparison; two
+non-nil union operands still take the `SpValue` operator.
+
+The target also carried `p [v.class, ...]`. The `.class` arm rendered Ruby's
+class name only when `g->cur_ctx.class_render` was set, which
+`cr_emit_expr_raw` drops for a printed literal's children, so the element
+emitted Crystal's raw `.class` (`Nil`, `Int64`, `Array(Int64)`). The arm now
+also accepts `cr_in_print_context(g, id)`, the helper that walks array/hash
+literal parents to a `p`/`puts`/`print`/`pp` argument — the existing
+`sp_class_of_exc` name shim then answers `NilClass`/`Integer`/`Array`.
+
+The emission-manifest delta is exactly 4 programs; all four were rebuilt and
+re-run through `scripts/crystal_corpus.sh`: `test_poly_eq_nil_user_eq`
+REFUSED→**PASS** and `test_raise_class_alias` REFUSED→**PASS**, both
+byte-identical to live CRuby, `test_poly_set_backtrace` held PASS, and
+`test_random_empty_float_range` REFUSED→BUILDFAIL (its old refusal was the
+`.class` marker; it now stops at `Random#rand(Float range)`). **0 PASS
+regressions, 0 new DIFF** (34 DIFF rows, no row owed: the target is a PASS).
+
+Counts at HEAD: **2,475 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 117 / REFUSED
+6,531** expected (2,628 emitted of 9,159); the claim line still points at run
+`20261202-110533` until the next run confirms n190–n195.
