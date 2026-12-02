@@ -2498,6 +2498,21 @@ def seed_of(v) = String.new(v, capacity: 32)
 p seed_of("hello")
 '
 
+# The explicit `self.new(<keywords>)` in a Data class method is the same
+# constructor as the receiverless `new(...)` (Ruby's `self` there is the class),
+# and a Struct member whose only value is nil is the boxed slot.
+expect_agree "data_self_new_keyword_ctor_and_nil_member" 'Size = Data.define(:w, :h)
+Box = Data.define(:name, :size) do
+  def self.default = new(name: "box", size: Size.new(w: 3, h: 4))
+  def self.explicit = self.new(name: "self", size: Size.new(w: 5, h: 6))
+end
+p Box.default.size.w
+p Box.explicit.size.w
+p Box.explicit
+Pair = Struct.new(:left, :right)
+[Pair.new(1, nil)].each { |q| p q.left, q.right }
+'
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

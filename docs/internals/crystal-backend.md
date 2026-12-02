@@ -34050,3 +34050,47 @@ String, and a content that is neither a String nor a mutable String.
 Counts at HEAD: **2,453 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 110 / REFUSED
 6,560** (2,599 emitted; the adopted run is `20261201-132011` at 2,430 PASS).
 The next adoption confirms.
+
+## Phase n186 — `self.new(<keywords>)` in a Data class method, and a nil-only Struct member (2026-12-01)
+
+`test/cls_fact_data_bare_new_members.rb` carried TWO independent seams. The
+first was the one the item named: its `def self.explicit = self.new(name: "self",
+size: Size.new(w: 5, h: 6))` is a `SelfNode` receiver, and the Data
+keyword-constructor arm (`cr_own_data_class`) required `recv < 0`, so the
+explicit spelling fell through to the generic path and the keyword hash was
+refused. Ruby's `self` in a class method IS the class, so the call is the same
+constructor the receiverless `new(...)` arm already emits; the arm now accepts
+`NK_SelfNode` and keeps the BARE `new(...)` emission (inside the emitted
+`def self.explicit()` a bare `new` resolves to the metaclass constructor). The
+member list must still be a literal symbol-keyed list naming every member
+exactly once — any other shape stays a named refusal.
+
+The second seam only appears with the program's mixed-literal `each` loops: a
+Struct member whose only value is `nil` (`Pair = Struct.new(:left, :right)` with
+`new(Size.new(...), nil)`) is typed POLY by the analyzer, and the ivar
+declaration branch answered `SpValue` only when the program-wide
+`cr_ivar_reads_safe` guard held. That guard refuses when ANY poly local read in
+the program is the receiver of a call the emitter knows concretely
+(`[Pair.build.left].each { |o| p o.w }` — `o.w`), even though `@right` has no
+reads at all; it exists to keep a user class's honest ivar refusal at the real
+cause. A Struct/Data member is declared from its own construction sites (its
+ivar list IS the member list) and its synthesized constructor already boxes
+(`def initialize(@left : Size, right); @right = sp_box(right); end`), and the
+read/write paths key on "poly" alone (they never consult the guard), so the
+declaration now takes the boxed slot for `ci->is_struct`.
+
+Manifest delta is exactly **7 programs**, all `NEW-EMIT` (no `CHANGED` row):
+2,599 → 2,606 emitted / 6,560 → 6,553 refused of 9,159. Four go REFUSED→**PASS**
+byte-identical to CRuby 4.0.9 (`test/cls_fact_data_bare_new_members`,
+`test/const_path_struct_class_value`, `test/boxed_setter_scalar_kinds`,
+`test/poly_recv_bytes_boxed_local`); three are REFUSED→BUILDFAIL exposures at
+their own unrelated seam (`test/boxed_hash_local_walk_params` = `transform_keys`
+on a boxed hash, `test/class_value_new_block_param_literal` = `[]` on a class
+value, `test/struct_attr_accessor_dynamic_new` = a Struct `new` given one
+argument where the class takes two). The whole 294-program `*data*`/`*struct*`
+family re-ran: 79 PASS and no status change beyond the steps already at HEAD.
+The difference ledger gains `data_self_new_keyword_ctor_and_nil_member`.
+
+Counts at HEAD: **2,457 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 113 / REFUSED
+6,553** (2,606 emitted; the adopted run is `20261201-132011` at 2,430 PASS).
+The next adoption confirms.

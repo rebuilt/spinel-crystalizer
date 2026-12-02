@@ -42670,10 +42670,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   /* A receiverless `new(<keywords>)` inside a generated Data class's own class
      method is Ruby's `self.new`, and the synthesized constructor takes its
      members by KEYWORD (`def initialize(*, @ram : Int64)`), so the call is
-     emitted as Crystal's keyword form. Only a literal symbol-keyed list naming
-     EVERY member exactly once is claimed -- any other shape is a Ruby
-     ArgumentError the parked raise arm handles at a named receiver. */
-  if (recv < 0 && block < 0 && argc == 1 && sp_streq(name, "new") &&
+     emitted as Crystal's keyword form. The explicit `self.new(...)` spelling is
+     the SAME call (Ruby's `self` in a class method IS the class) and is emitted
+     the same way -- a bare `new` inside the emitted class method resolves to the
+     metaclass constructor. Only a literal symbol-keyed list naming EVERY member
+     exactly once is claimed -- any other shape is a Ruby ArgumentError the
+     parked raise arm handles at a named receiver. */
+  if ((recv < 0 || nt_kind(g->nt, recv) == NK_SelfNode) && block < 0 &&
+      argc == 1 && sp_streq(name, "new") &&
       nt_kind(g->nt, argv[0]) == NK_KeywordHashNode) {
     int dci = cr_own_data_class(g, id);
     if (dci >= 0) {
@@ -58685,7 +58689,7 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         buf_printf(b, "  %s : %s%s\n", ci->ivars[i], tmp.p, nilable ? "?" : "");
         free(tmp.p);
       } else if (CR_POLY_IVARS && cr_is_poly(ci->ivar_types[i]) &&
-                 cr_ivar_reads_safe(g, ci, ci->ivars[i])) {
+                 (cr_ivar_reads_safe(g, ci, ci->ivars[i]) || ci->is_struct)) {
         /* A widened ivar is the boxed runtime value; every write boxes through
            `sp_box` (see the ivar-write path) and a concrete read unboxes back
            (the ivar-read path). The value flows boxed everywhere it is only
@@ -58694,7 +58698,12 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
            only repeats the line, and when the owner's declaration is nilable
            (cr_subclass_init_skips_ivar) the repeat CONTRADICTS it -- Crystal's
            "already declared as (SpValue | Nil) ... trying to re-declare it in
-           <sub> as SpValue". */
+           <sub> as SpValue". A Struct/Data MEMBER is always declared from its
+           own construction sites (its ivar list IS the member list), so the
+           program-wide poly-receiver guard does not apply: it exists to keep the
+           refusal at the real cause for a user class's own ivar, while a member
+           whose only value is nil (`S = Struct.new(:a, :b); S.new(1, nil)`) is
+           exactly the boxed slot here. */
         if (inherited) continue;
         buf_printf(b, "  %s : SpValue%s\n", ci->ivars[i], nilable ? "?" : "");
         free(tmp.p);
