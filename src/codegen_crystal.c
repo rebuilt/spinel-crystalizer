@@ -1508,6 +1508,9 @@ typedef struct {
                            Ruby's coercion TypeError is appended only then. */
   int uses_sum_boxed_any; /* `sum` on a boxed catch value: the SpValue overload
                              of the fold is appended only then. */
+  int uses_filter_map;  /* Enumerable#filter_map was emitted: Ruby drops nil AND
+                           false, Crystal has no filter_map, so the gated helpers
+                           are appended only then. */
   int uses_hash_sum;    /* a Hash#sum was emitted; Ruby's seed rule and
                            TypeError are appended only then. */
   int uses_puts_array;  /* Kernel#puts on an Array was emitted; the flattening
@@ -25696,7 +25699,8 @@ static int cr_is_blockless_wi(CrGen *g, int id) {
    ruby[0..ruby_sz) (the block emitter's yield oracle `ty_block_yield` is keyed
    on Ruby names -- `drop_while`, not `skip_while`), or NULL to keep the
    refusal. Only names whose Crystal answer is verified identical are listed:
-   filter_map (Crystal compact_map drops only nil, Ruby drops false too),
+   filter_map (Crystal compact_map drops only nil, Ruby drops false too; it has
+   its own gated arm before this table),
    grep/grep_v and each_with_index (Crystal answers nil, Ruby the receiver) are
    deliberately absent. */
 static const char *cr_enum_passthrough(const char *name, TyKind recv_ty, char *ruby, size_t ruby_sz) {
@@ -53018,6 +53022,29 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
           buf_printf(b, ".try { |%s| [%s[0], %s[1]] }", tz, tz, tz);
         return;
       }
+      /* Ruby's filter_map drops nil AND false; Crystal offers only compact_map
+         (nil alone) and has no filter_map at all, so the call goes through the
+         gated sp_filter_map helpers. Claimed only for the receiver shape the
+         helper was measured on: a POLY-element array LITERAL, whose emitted
+         container is Crystal's own element union (Ruby's nil stays nil) and
+         whose block the analyzer types element-wise. Every other shape's
+         corpus program reaches an unrelated unsupported construct downstream
+         (a concrete-element literal a String slice, a chained receiver an
+         auto-splat nil fill, a local receiver an index pad store), so the
+         refusal stays until those are closed. A Hash receiver yields pair
+         Tuples in Crystal where Ruby yields pair Arrays, and a blockless
+         filter_map answers an Enumerator in Ruby, so both keep the refusal. */
+      if (recv < 0 && block >= 0 && argc == 1 &&
+          strncmp(name, "__enum_filter_map__", 19) == 0 &&
+          nt_kind(g->nt, argv[0]) == NK_ArrayNode &&
+          comp_ntype(g->c, argv[0]) == TY_POLY_ARRAY) {
+        g->uses_filter_map = 1;
+        buf_puts(b, "sp_filter_map(");
+        cr_emit_recv(g, argv[0], b);
+        buf_puts(b, ")");
+        cr_emit_block(b, g, block, 0, argv[0], "filter_map");
+        return;
+      }
       const char *real = cr_enum_passthrough(name, erty, ruby, sizeof ruby);
       /* A `count` on a blockless pair Enumerator answers through the runtime
          wrapper's gated count arms (it has no count of its own). Ruby's
@@ -73353,6 +73380,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else\n"
     "    raise TypeError.new(\"#{sp_coerce_name(v)} can't be coerced into Integer\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* Enumerable#filter_map: Ruby keeps every block value that is neither nil
+     nor false; Crystal has no filter_map and its compact_map drops only nil.
+     The boxed carrier keeps Ruby's nil as an SpValue WRAPPER, so its arm tests
+     the unboxed raw. Appended only when used. */
+  if (g.uses_filter_map) buf_puts(&b,
+    "def sp_filter_map(a : Array(T), &block : T -> U) forall T, U\n"
+    "  r = [] of U\n"
+    "  a.each do |x|\n"
+    "    v = yield x\n"
+    "    r << v unless v.nil? || (v.is_a?(Bool) && v == false)\n"
+    "  end\n"
+    "  r\n"
+    "end\n"
+    "def sp_filter_map(a : Array(SpValue), &block : SpValue -> SpValue)\n"
+    "  r = [] of SpValue\n"
+    "  a.each do |x|\n"
+    "    v = yield x\n"
+    "    raw = v.raw\n"
+    "    r << v unless raw.nil? || (raw.is_a?(Bool) && raw == false)\n"
+    "  end\n"
+    "  r\n"
     "end\n\n");
 
   /* Hash#sum: Ruby folds [key, value] pairs from an Integer 0, so only an empty

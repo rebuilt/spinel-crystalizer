@@ -34712,3 +34712,31 @@ fixable, difference ledger agree=177 refuse=18 diverge=0).
 
 Counts at HEAD: **2,498 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,509** (2,650 emitted of 9,159).
+
+## Phase n204 — the `filter_map` helper (2026-12-02)
+
+Crystal has no `Enumerable#filter_map` (only `compact_map`, which drops nil
+alone) and Ruby's `filter_map` drops nil AND false, so the analyzer's
+`__enum_filter_map__<id>` helper call keeps a named refusal until now. A gated
+`sp_filter_map` pair is emitted behind `uses_filter_map`: a generic
+`Array(T) -> Array(U)` overload that keeps `v unless v.nil? || (v.is_a?(Bool)
+&& v == false)`, and an `Array(SpValue)` overload for the boxed carrier, where
+Ruby's nil is a wrapper and the unboxed `raw` is tested.
+
+Claimed only for a POLY-element array LITERAL receiver — the one shape measured
+byte-identical end to end. A measurement of all five sole-obstacle candidates
+found every other receiver shape reaching an unrelated downstream seam, so the
+refusal stays until those close (`experiments/2026-12-02-filter-map-helper.md`):
+a concrete-element literal (`"x"[5, 1]` needs Ruby's nil for an out-of-range
+slice), a chained chunk receiver (a stored blockless `chunk_while` then
+`.map(&:sum)`), and a local receiver (`a[3] = 1`, the nil-extension pad store).
+The `TY_POLY` receiver and the blockless (Enumerator) form keep the refusal.
+
+The emission-manifest delta is exactly ONE program,
+`test_and_short_circuit_nil` REFUSED->**PASS** and byte-identical to CRuby, with
+0 PASS regressions, 0 new DIFF and 0 BUILDFAIL exposures; gate green (build,
+refusal, manifest, inventory 34 rows with 0 fixable, difference ledger
+agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,499 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,508** (2,651 emitted of 9,159).
