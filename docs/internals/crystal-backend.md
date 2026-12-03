@@ -34872,3 +34872,34 @@ refuse=18 diverge=0).
 
 Counts at HEAD: **2,504 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,503** (2,656 emitted of 9,159).
+
+## Phase n209 — `Proc#===` calls the proc (+1 PASS)
+
+`test/proc_case_eq.rb` refused at line 1 (`a lambda/proc`). Ruby's `Proc#===`
+IS `call` — probed: `even === 4` answers the proc's value, and a
+`case 5 when even` label invokes it — while Crystal's `Proc` has only `==`
+(identity), so both the explicit site and the case label need the call. Neither
+proc-literal scan counted a `===` use, so the literal was never pinned.
+
+`cr_emit_call_special` emits a one-argument blockless `(recv).call(arg)` for a
+`===` on a pinned proc value. `cr_proc_local_uses_ok` accepts a `===` site (one
+argument, one parameter) and a subject-case `when` label as call uses, and
+`cr_proc_param_spell` reads a `===` operand as the parameter's type the way a
+`.call` argument does (before this, the parameter kept its Integer default).
+`cr_emit_case` lowers a case with any proc label to an if/elsif chain over a
+single-evaluation subject temp (`__spcqN`): a proc label is
+`(<label>).call(<temp>)`, every other label keeps `(<label>) === <temp>`, and a
+Regexp label in a backref-reading program still records through
+`SpLM.case_eq`. A proc of another arity as a label or `===` receiver keeps the
+named refusal (a strict lambda raises in Ruby; a lenient proc would need nil
+padding), and an inline lambda label stays refused because it is never pinned.
+
+The emission-manifest delta is exactly one program, `test_proc_case_eq`
+REFUSED→**PASS** byte-identically to CRuby (`true`/`false`/`odd`); all 487
+corpus programs named `*proc*`/`*lambda*`/`*closur*`/`*case*` re-ran through the
+corpus harness with 0 regressions (the only status moves are that gain and the
+two unmeasured post-run gains already at HEAD). Gate green (inventory 34 rows
+with 0 fixable; difference ledger agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,505 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,502** (2,657 emitted of 9,159).

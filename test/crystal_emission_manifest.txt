@@ -6418,7 +6418,7 @@ b02fb1e441b8fb58379c08e28c959985f72a9f5387e367c5199e9b0750a5b01f	test_proc_body_
 -	test_proc_capture_inline_block_param
 -	test_proc_capture_inlined_local_same_name
 -	test_proc_capture_nested_frame
--	test_proc_case_eq
+2856418c101288ef98ed6b363444490191c1884849eb1280e19b2b67fb848d76	test_proc_case_eq
 -	test_proc_case_eq_bare_return
 -	test_proc_case_eq_param_type
 -	test_proc_case_eq_value

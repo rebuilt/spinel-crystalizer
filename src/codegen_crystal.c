@@ -24248,6 +24248,76 @@ static void cr_emit_case(CrGen *g, int id, Buf *b, int indent) {
       }
     }
   }
+  /* A `case ... when <proc>` calls Proc#=== on the label, which is the proc's
+     `call` (Ruby invokes it), while Crystal's Proc has only `==` (identity).
+     Crystal's native `case ... when` cannot express that, so the case is
+     lowered to an if/elsif chain over a single-evaluation subject temp: a
+     label that names a pinned proc becomes `(<label>).call(<temp>)`, any other
+     label keeps `<label> === <temp>`, and a Regexp label in a program that
+     reads a backref still records it through SpLM. */
+  int any_proc = 0;
+  for (int i = 0; i < wn && !any_proc; i++) {
+    int spbuf[CR_WHEN_SPLICE_MAX]; const int *conds; int cn;
+    cr_when_conds(g, whens[i], spbuf, &conds, &cn);
+    for (int j = 0; j < cn; j++)
+      if (cr_proc_call_target(g, conds[j]) >= 0) { any_proc = 1; break; }
+  }
+  if (any_proc) {
+    int t = g->tmp_seq++;
+    int lm = any_re && g->uses_last_match;
+    if (lm) g->uses_case_eq = 1;
+    cr_indent(b, indent);
+    buf_puts(b, "begin\n");
+    if (lm) {
+      cr_indent(b, indent + 1);
+      buf_printf(b, "SpLM.at(%d)\n", cr_sp_sid(g, id));
+    }
+    cr_indent(b, indent + 1);
+    buf_printf(b, "__spcq%d = ", t);
+    cr_emit_expr(g, subj, b);
+    buf_puts(b, "\n");
+    for (int i = 0; i < wn; i++) {
+      int spbuf[CR_WHEN_SPLICE_MAX]; const int *conds; int cn;
+      cr_when_conds(g, whens[i], spbuf, &conds, &cn);
+      int body = nt_ref(g->nt, whens[i], "statements");
+      cr_indent(b, indent + 1);
+      buf_puts(b, i == 0 ? "if (" : "elsif (");
+      for (int j = 0; j < cn; j++) {
+        if (j) buf_puts(b, " || ");
+        int c = conds[j];
+        if (cr_proc_call_target(g, c) >= 0) {
+          buf_puts(b, "(");
+          cr_emit_expr(g, c, b);
+          buf_printf(b, ").call(__spcq%d)", t);
+        } else if (lm &&
+                   (comp_ntype(g->c, c) == TY_REGEX ||
+                    nt_kind(g->nt, c) == NK_RegularExpressionNode ||
+                    nt_kind(g->nt, c) == NK_InterpolatedRegularExpressionNode)) {
+          buf_puts(b, "SpLM.case_eq(");
+          cr_emit_expr(g, c, b);
+          buf_printf(b, ", __spcq%d)", t);
+        } else {
+          buf_puts(b, "(");
+          cr_emit_expr(g, c, b);
+          buf_printf(b, ") === __spcq%d", t);
+        }
+      }
+      buf_puts(b, ")\n");
+      cr_emit_stmts(g, body, b, indent + 2);
+    }
+    if (els >= 0 && nt_kind(g->nt, els) == NK_ElseNode) {
+      int ebody = nt_ref(g->nt, els, "statements");
+      cr_indent(b, indent + 1);
+      buf_puts(b, "else\n");
+      cr_emit_stmts(g, ebody, b, indent + 2);
+    }
+    cr_indent(b, indent + 1);
+    buf_puts(b, "end\n");
+    cr_indent(b, indent);
+    buf_puts(b, "end\n");
+    return;
+  }
+
   if (any_re && g->uses_last_match) {
     int t = g->tmp_seq++;
     g->uses_case_eq = 1;
@@ -28234,9 +28304,15 @@ static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
     int p = g->parent[x];
     if (p < 0 || nt_kind(nt, p) != NK_CallNode) continue;
     const char *pn = nt_str(nt, p, "name");
-    if (!pn || !sp_streq(pn, "call") || nt_ref(nt, p, "receiver") != x) continue;
+    int eqq_site = pn && sp_streq(pn, "===");
+    if (!pn || (!sp_streq(pn, "call") && !eqq_site) ||
+        nt_ref(nt, p, "receiver") != x)
+      continue;
     int ac = 0;
     const int *av = call_args(nt, p, &ac);
+    /* Proc#=== binds its one operand to the proc's first parameter, exactly
+       as `call` does. */
+    if (eqq_site && ac != 1) continue;
     if (ac <= pi) continue;
     Buf a; memset(&a, 0, sizeof a);
     if (!cr_map_type(g, comp_ntype(g->c, av[pi]), &a)) { free(a.p); bad = 1; break; }
@@ -28561,13 +28637,37 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
         if (iac == 0) continue;
       }
     }
+    /* `case x when pr`: Ruby's `when` applies Proc#=== to the label, i.e. the
+       proc with the case subject as its one argument, so it is a call use.
+       Only a one-parameter proc is spelled: another arity would raise in Ruby
+       (a lambda) or need nil padding (a proc), which keeps the refusal. */
+    if (p >= 0 && nt_kind(nt, p) == NK_WhenNode && nparams == 1) {
+      int gp = g->parent ? g->parent[p] : -1;
+      int cn2 = 0;
+      const int *conds2 = nt_arr(nt, p, "conditions", &cn2);
+      int found = 0;
+      for (int k = 0; k < cn2; k++)
+        if (conds2[k] == self_node) found = 1;
+      if (found && gp >= 0 && nt_kind(nt, gp) == NK_CaseNode &&
+          nt_ref(nt, gp, "predicate") >= 0)
+        continue;
+      return 0;
+    }
     if (p < 0 || nt_kind(nt, p) != NK_CallNode) return 0;
     const char *pn2 = nt_str(nt, p, "name");
-    if (!pn2 || !sp_streq(pn2, "call") || nt_ref(nt, p, "receiver") != self_node ||
+    if (!pn2) return 0;
+    int eqq_site = sp_streq(pn2, "===");
+    if (!sp_streq(pn2, "call") && !eqq_site) return 0;
+    if (nt_ref(nt, p, "receiver") != self_node ||
         nt_ref(nt, p, "block") >= 0 || nt_safe_nav(nt, p))
       return 0;
     int ac = 0;
     const int *av = call_args(nt, p, &ac);
+    if (eqq_site && (ac != 1 || nparams != 1)) return 0;
+    /* A splat at the `===` site would spread an unknown number of arguments,
+       which Crystal's fixed-arity Proc cannot take. */
+    if (eqq_site && av && av[0] >= 0 && nt_kind(nt, av[0]) == NK_SplatNode)
+      return 0;
     /* A lambda's arity is strict; a proc's is lenient (see the call-site arm).
        A lenient site may pass fewer or more arguments, but a splat or a keyword
        hash there would change what the argument list means, so those keep the
@@ -39001,6 +39101,21 @@ static int cr_arg_is_float_range(CrGen *g, int arg) {
 
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* Ruby's `Proc#===` IS `call` (#3818: the proc is invoked with the operand),
+     and Crystal's Proc has only `==` (identity), so an explicit
+     `<proc-value> === x` emits the call. The pin proves the receiver is a
+     proc literal whose one parameter `===`'s single argument binds. */
+  if (recv >= 0 && block < 0 && name && sp_streq(name, "===") && argc == 1 &&
+      !nt_safe_nav(g->nt, id) && cr_proc_call_target(g, recv) >= 0) {
+    int sav_nok = g->nil_ok;
+    g->nil_ok = 0;
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".call(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    g->nil_ok = sav_nok;
+    return 1;
+  }
   /* A `.call` on a pinned `proc { }` literal with Ruby's LENIENT arity (a
      missing argument binds nil, a surplus one is evaluated and dropped; a
      `lambda`/`->` is strict and never reaches here). Crystal's Proc has a fixed
