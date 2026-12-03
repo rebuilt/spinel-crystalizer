@@ -4070,6 +4070,12 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       REFUSED→**PASS**, a one-program manifest delta, 0 regressions. HEAD reads
       **PASS 2,504 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED 6,503**
       (2,656 emitted of 9,159).
+      Phase n209 then made `Proc#===` call the proc (explicit site and case
+      label) and phase n210 pinned a `when` label that IS a proc literal and
+      typed a label-only proc's parameter from the case subject
+      (`test_case_when_proc_param_type` REFUSED→**PASS**, a one-program manifest
+      delta, 0 regressions), so HEAD reads **PASS 2,506 / DIFF 34 / EXITDIFF 2 /
+      BUILDFAIL 116 / REFUSED 6,501** (2,659 emitted of 9,159).
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

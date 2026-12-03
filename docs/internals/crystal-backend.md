@@ -34903,3 +34903,29 @@ with 0 fixable; difference ledger agree=177 refuse=18 diverge=0).
 
 Counts at HEAD: **2,505 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,502** (2,657 emitted of 9,159).
+
+**Phase n210 (2026-12-02, iteration 24) — a `when` label that IS a proc
+literal.** n209 lowered every proc-labelled `case` to an if/elsif chain over a
+subject temp, but only a label bound to a local was ever pinned: the
+no-binding scan in `cr_scan_proc_literals` required the literal's parent to be a
+`.call`, so `case 7 when ->(n) { n.even? }` stayed a named refusal, and a local
+used ONLY through labels kept no parameter type (the `cr_proc_param_spell`
+call-site walk read `.call`/`===` parents only). Two helpers close both
+openings: `cr_proc_when_subject` answers the enclosing subject case's predicate
+for a `when` condition, and `cr_proc_spell_subject` spells that subject's
+analyzer type as the label's parameter (refusing a class subject — a `.class`
+read outside a print argument is refused by the method allowlist anyway — and a
+mutable-String subject, whose emitted `SpStr` handle is not the plain `String`
+the parameter would be). `cr_proc_param_spell` uses it in the inline branch and
+in the bound-local read walk, and the inline scan pins a label literal with
+exactly one parameter (Ruby's `Proc#===` supplies one argument). The emission
+manifest moves exactly one program, `test_case_when_proc_param_type`
+REFUSED→**PASS** byte-identically to CRuby (the inline labels emit
+`(->(n : Int64) { n.even?() }).call(__spcq4)`); all 511 corpus programs named
+`*proc*`/`*lambda*`/`*block_param*`/`*case*` re-ran with 0 PASS regressions and
+no REFUSED→BUILDFAIL exposure. `test/case_when_lambda_predicate` keeps its
+refusal on its two class-valued labels. Gate green (inventory 34 rows, 0
+fixable; difference ledger agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,506 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,501** (2,659 emitted of 9,159).

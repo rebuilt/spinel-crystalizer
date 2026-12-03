@@ -28246,6 +28246,44 @@ static TyKind cr_proc_param_ty(CrGen *g, int blk, int par) {
   return lv ? lv->type : comp_ntype(g->c, par);
 }
 
+/* `use` is a `when` condition of a SUBJECT case: Ruby's `case v when pr` is
+   `pr === v`, so the label is CALLED with the subject and its parameter takes
+   the subject's type. Answers the case's predicate node, or -1 when `use` is
+   not such a label (a subjectless `case` never reaches a `===` operand this
+   emitter could type). */
+static int cr_proc_when_subject(CrGen *g, int use) {
+  if (!g->parent || use < 0) return -1;
+  int p = g->parent[use];
+  if (p < 0 || nt_kind(g->nt, p) != NK_WhenNode) return -1;
+  int cn = 0;
+  const int *conds = nt_arr(g->nt, p, "conditions", &cn);
+  int found = 0;
+  for (int k = 0; k < cn; k++)
+    if (conds[k] == use) found = 1;
+  if (!found) return -1;
+  int gp = g->parent[p];
+  if (gp < 0 || nt_kind(g->nt, gp) != NK_CaseNode) return -1;
+  return nt_ref(g->nt, gp, "predicate");
+}
+
+/* Spell a case subject's type as the parameter of a `when` label proc. Any
+   subject the analyzer typed concretely is spelled with that type -- Ruby's
+   `===` passes the subject itself, so that is what the parameter is bound to.
+   A mutable-String subject is NOT spellable (its emitted value is an SpStr
+   handle while the parameter would be a plain String), and neither is a
+   class value (a `.class` subject is refused by the method allowlist, so no
+   such label is ever pinned): both keep the label's refusal. */
+static int cr_proc_spell_subject(CrGen *g, int subj, Buf *b) {
+  if (subj < 0) return 0;
+  if (comp_ntype(g->c, subj) == TY_CLASS) return 0;
+  if (cr_value_is_spstr(g, subj)) return 0;
+  Buf a; memset(&a, 0, sizeof a);
+  if (!cr_map_type(g, comp_ntype(g->c, subj), &a)) { free(a.p); return 0; }
+  if (b) buf_puts(b, a.p);
+  free(a.p);
+  return 1;
+}
+
 /* Spell proc-literal parameter `pi` into `b`. The analyzer's own type comes
    first; when it left the parameter POLY -- what happens whenever the literal's
    call sites do not agree on one kind, which is exactly the shape a Proc value
@@ -28277,6 +28315,9 @@ static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
        from (cr_scan_proc_literals claims such a literal only for that shape),
        so the one argument's type is the whole answer. */
     int lit = g->parent[blk];
+    /* `case v when ->(x) { ... }`: the label is called with the case subject. */
+    int subj = cr_proc_when_subject(g, lit);
+    if (subj >= 0) return cr_proc_spell_subject(g, subj, b);
     int cp = lit >= 0 ? g->parent[lit] : -1;
     if (cp < 0 || nt_kind(nt, cp) != NK_CallNode) return 0;
     const char *cn = nt_str(nt, cp, "name");
@@ -28302,6 +28343,20 @@ static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
     Scope *xsc = comp_scope_of(g->c, x);
     if (xsc != sc && scope_local(xsc, name)) continue;   /* another local */
     int p = g->parent[x];
+    /* `case v when pr`: the label read IS a call use -- Proc#=== with the case
+       subject -- so the parameter takes the subject's type. */
+    if (p >= 0 && nt_kind(nt, p) == NK_WhenNode) {
+      int subj = cr_proc_when_subject(g, x);
+      Buf a; memset(&a, 0, sizeof a);
+      if (subj < 0 || !cr_proc_spell_subject(g, subj, &a)) { bad = 1; break; }
+      int dup = 0;
+      for (int i = 0; i < n; i++)
+        if (sp_streq(alts[i], a.p)) dup = 1;
+      if (dup) free(a.p);
+      else if (n < CR_PROC_ALTS) alts[n++] = a.p;
+      else { free(a.p); bad = 1; }
+      continue;
+    }
     if (p < 0 || nt_kind(nt, p) != NK_CallNode) continue;
     const char *pn = nt_str(nt, p, "name");
     int eqq_site = pn && sp_streq(pn, "===");
@@ -28936,6 +28991,25 @@ static void cr_scan_proc_literals(CrGen *g) {
     if (cp >= 0 && cr_proc_to_proc_hop(g, cp) == id) {
       self_node = cp;
       cp = g->parent ? g->parent[cp] : -1;
+    }
+    /* `case v when ->(x) { ... }`: the label is CALLED with the case subject
+       (Proc#===), and that call is the only site Ruby ever binds it from. One
+       parameter is exactly the arity `===` supplies. */
+    int wsubj = cr_proc_when_subject(g, self_node);
+    if (wsubj >= 0) {
+      Scope *wsc = comp_scope_of(g->c, id);
+      if (!wsc) continue;
+      const int *wreqs = NULL;
+      int wpn = cr_proc_params(g, blk, &wreqs, -1);
+      if (wpn != 1) continue;
+      if (!cr_proc_spell_subject(g, wsubj, NULL)) continue;
+      if (cr_proc_body_mutates_outer(g, nt_ref(nt, blk, "body"), blk, wreqs, wpn,
+                                     wsc))
+        continue;
+      char k[24];
+      snprintf(k, sizeof k, "n%d", id);
+      nameset_add_copy(&g->proc_lits, k);
+      continue;
     }
     if (cp < 0 || nt_kind(nt, cp) != NK_CallNode || cr_proc_inside(g, cp, blk))
       continue;
