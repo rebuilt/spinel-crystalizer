@@ -15103,15 +15103,78 @@ static int cr_lazy_stage_needs_block(const char *n) {
          sp_streq(n, "find_all") || sp_streq(n, "reject");
 }
 
-/* The source a lazy chain may sit on: 2 for an array or hash LITERAL, 1 for a
-   local whose ONE write is such a literal, 0 for anything else. A chain whose
-   source this pass left lazy (a blockless window, a Range) has no Array to hand
-   to the stages, so it keeps its own path. */
+static int cr_float_inf_sign(CrGen *g, int id);
+
+/* A range an eager walk terminates on: both ends present and neither an
+   infinite endpoint. Ruby's endless spellings -- `1..`, `1..Float::INFINITY`,
+   `-Float::INFINITY..5` -- must stay lazy, because materializing one would
+   hang where Ruby's terminal answers a prefix. */
+static int cr_lazy_finite_range(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_RangeNode) return 0;
+  int l = nt_ref(g->nt, id, "left"), r = nt_ref(g->nt, id, "right");
+  if (l < 0 || r < 0) return 0;
+  if (cr_float_inf_sign(g, l) != 0 || cr_float_inf_sign(g, r) != 0) return 0;
+  return 1;
+}
+
+/* A zero-argument top-level method whose WHOLE body is one finite Range. Ruby
+   builds a fresh Range per call, and the eager spelling of the chain walks
+   that same value, so `src.lazy.map { }.first(3)` may emit as
+   `src.map { }.first(3)`. A method with parameters, a second statement or a
+   non-Range tail is someone else's shape and keeps the refusal. */
+static int cr_lazy_call_range_tail(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  if (nt_safe_nav(g->nt, recv) || nt_ref(g->nt, recv, "block") >= 0) return 0;
+  int r = nt_ref(g->nt, recv, "receiver");
+  if (r >= 0 && nt_kind(g->nt, r) != NK_SelfNode) return 0;
+  int rac = 0;
+  call_args(g->nt, recv, &rac);
+  if (rac != 0) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm) return 0;
+  int def = -1, ndefs = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_DefNode) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, nm)) continue;
+    if (nt_ref(g->nt, x, "receiver") >= 0) return 0;   /* a singleton method */
+    ndefs++;
+    def = x;
+  }
+  if (ndefs != 1 || def < 0) return 0;
+  if (nt_ref(g->nt, def, "parameters") >= 0) return 0;
+  for (int p = g->parent ? g->parent[def] : -1, n = 0; p >= 0 && n < 512;
+       p = g->parent[p], n++) {
+    NodeKind pk = nt_kind(g->nt, p);
+    if (pk == NK_ClassNode || pk == NK_ModuleNode || pk == NK_SingletonClassNode)
+      return 0;
+  }
+  int body = nt_ref(g->nt, def, "body");
+  if (body < 0 || nt_kind(g->nt, body) != NK_StatementsNode) return 0;
+  int n = 0;
+  const int *bs = nt_arr(g->nt, body, "body", &n);
+  if (n != 1 || !bs) return 0;
+  return cr_lazy_finite_range(g, cr_peek(g, bs[0]));
+}
+
+/* The source a lazy chain may sit on: 2 for an array or hash LITERAL or a
+   finite Range, 1 for a local whose ONE write is such a literal, 0 for
+   anything else. A Range is immutable, so its own `to_a` answers the fresh
+   Array Ruby's Lazy builds (the `fresh` distinction the Array literal needs
+   for aliasing does not apply). A chain whose source this pass left lazy (a
+   blockless window, an ENDLESS Range) has no Array to hand to the stages, so
+   it keeps its own path. */
 static int cr_lazy_source(CrGen *g, int recv, int depth) {
   if (recv < 0 || depth > 3) return 0;
   NodeKind k = nt_kind(g->nt, recv);
   if (k == NK_LocalVariableReadNode)
     return cr_lazy_source(g, cr_local_single_write_value(g, recv), depth + 1);
+  if (k == NK_ParenthesesNode) {
+    int inner = cr_single_expr(g->nt, nt_ref(g->nt, recv, "body"));
+    if (inner >= 0) return cr_lazy_source(g, inner, depth);
+  }
+  if (cr_lazy_finite_range(g, recv)) return 2;
+  if (k == NK_CallNode) return cr_lazy_call_range_tail(g, recv) ? 2 : 0;
   if (k != NK_ArrayNode && k != NK_HashNode) return 0;
   TyKind rt = comp_ntype(g->c, recv);
   if (!ty_is_array(rt) && !ty_is_hash(rt)) return 0;

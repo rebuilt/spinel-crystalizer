@@ -35364,3 +35364,40 @@ BUILDFAIL) with no PASS regression and no new DIFF. See
 
 Counts at HEAD: **2,548 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
 6,453** (2,706 emitted of 9,159).
+
+## Phase n224 — a finite Range as an eager `.lazy` source (2026-12-03)
+
+`Enumerator::Lazy` has no Crystal spelling, but the emitter already claims a
+`lazy` chain whose every consumer materializes: it emits the receiver and lets
+the verified eager Array forms answer Ruby's value. That arm only accepted an
+Array/Hash literal (or a single-write local bound to one) as the source, so a
+Range source kept the refusal — 19 sole-obstacle programs in the refreshed
+survey. A finite range's eager walk terminates, and every stage the arm accepts
+answers an Array on a Range too, so:
+
+- `cr_lazy_finite_range` accepts a Range whose ends are both present and are
+  not a literal `Float::INFINITY` (through its negation); a beginless/endless
+  range stays refused because materializing it would hang where Ruby's terminal
+  answers a prefix.
+- `cr_lazy_call_range_tail` accepts a zero-argument top-level method whose WHOLE
+  body is one finite Range (unique definition, no enclosing class/module, the
+  same guards the proc-tail resolver uses).
+- A Range is immutable, so the eager `to_a` it spells is always a fresh Array;
+  the arm answers the "fresh" source value the Array literal needs for aliasing
+  reasons.
+- Parentheses around either source are looked through.
+
+`test_lazy_range_local`, `test_lazy_range_method` and `test_lazy_nested_chain`
+REFUSED→**PASS** over a 65-program `.lazy` subset (5 baselined PASSes held, 0
+PASS regressions, 0 new DIFF). `test_int_min_range_iteration` is a recorded
+REFUSED→BUILDFAIL exposure: its lazy line is finite, but the program also has
+`(m..).each.first`, which the analyzer lowers to `take(1)[0]` and Crystal's
+`Range::ItemIterator` has no `take` — a pre-existing gap, sized as the next
+item. A measured variant that also accepted `drop_while`/`each_slice` as lazy
+stages gained nothing and exposed one more program (the direct `drop_while` call
+is not renamed to Crystal's `skip_while`), and was reverted. Manifest delta is
+exactly the four programs. See
+`experiments/2026-12-03-lazy-finite-range.md`.
+
+Counts at HEAD: **2,551 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 122 / REFUSED
+6,449** (2,710 emitted of 9,159).
