@@ -35547,3 +35547,41 @@ chain with a pair-destructuring stage is one why in
 
 Counts at HEAD: **2,567 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
 6,434** (2,723 emitted of 9,159).
+
+## Phase n228: a compile-time `Enumerator::Lazy#size`
+
+Ruby's `Lazy#size` is a static fold over the chain: the source's own length
+preserved by `map`/`collect`, bounded by `take(n)`/`drop(n)`, `Infinity` for an
+endless Range source, and `nil` as soon as a stage makes it unknowable
+(`select`/`reject`/`take_while`/`drop_while`). The eager splice cannot answer it
+— a CHAINED Lazy answers `nil` where the eager Array answers its length — so
+`size` stays out of `cr_lazy_consumer` and a dedicated arm folds the chain
+instead:
+
+- **`cr_lazy_size_fold`** walks down from the `.size` receiver to the `lazy`
+  call (through parentheses, a local's single write, the blockless-`each`
+  wrapper and the analyzer's `__enum_<ruby>_<n>(recv, …)` hop), computes the
+  source length (`cr_lazy_size_src`: an Array/Hash literal's element count, a
+  literal-integer Range's count, `2` for an endless Range; a splat in a literal
+  is refused), then applies each stage's rule from the lazy call outward.
+  `take`/`drop` need a literal non-negative Integer argument, so the fold never
+  has to evaluate one.
+- The answer is emitted with the SOURCE still evaluated once — `(src; answer)` —
+  which is Ruby's own order: `p (puts :endless; (1..)).lazy.size` prints
+  `endless` then `Infinity`. `length` is deliberately not claimed: Ruby's Lazy
+  has no `length` at all, so that name keeps its refusal.
+
+**2 REFUSED→PASS, 0 PASS regressions, 0 new DIFF** over the 65-program `.lazy`
+subset (20 → 24 PASS, every other transition older than this commit):
+`test_lazy_size` and `test_parentheses_lazy_size`, both byte-identical to CRuby.
+Manifest delta is exactly those two programs (2,723 → 2,725 emitted). Gate green
+(`agree=177 refuse=18 diverge=0`).
+
+Parked: `uniq`/`compact`/`zip`/`each_slice`/`each_cons` stages keep their
+refusal (Ruby computes their sizes differently, so a `nil` answer would be
+wrong); a Hash-source lazy chain with a pair-destructuring stage still needs
+`test_array_lazy_each_block`'s block type; `test_lazy_to_a_beside_user_to_a`'s
+`force` and nested-stored chain stay parked.
+
+Counts at HEAD: **2,569 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
+6,432** (2,725 emitted of 9,159).

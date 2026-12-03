@@ -15406,6 +15406,153 @@ static int cr_recv_endless_lazy(CrGen *g, int id, int depth) {
   return cr_recv_endless_lazy(g, nt_ref(g->nt, id, "receiver"), depth + 1);
 }
 
+/* The value a parenthesised body denotes: its single expression, or the LAST
+   statement of a multi-statement body (`(puts :x; (1..))`, whose whole body
+   still has to be EVALUATED for the answer below). -1 when neither. */
+static int cr_lazy_paren_value(CrGen *g, int paren) {
+  int body = nt_ref(g->nt, paren, "body");
+  if (body < 0) return -1;
+  int one = cr_single_expr(g->nt, body);
+  if (one >= 0) return one;
+  int n = 0;
+  const int *bs = nt_arr(g->nt, body, "body", &n);
+  if (!bs || n < 1) return -1;
+  return bs[n - 1];
+}
+
+/* The static length of a lazy chain's SOURCE: 1 = a known Integer in *n,
+   2 = Infinity, 0 = not statically known. Only a literal (or a local whose one
+   write is one, or a blockless enumerator wrapper) is claimed: a live Array
+   would need its own temp for the source, and every shape here is redundant. */
+static int cr_lazy_size_src(CrGen *g, int recv, long long *n, int depth) {
+  if (recv < 0 || depth > 3) return 0;
+  NodeKind k = nt_kind(g->nt, recv);
+  if (k == NK_ParenthesesNode) {
+    int in = cr_lazy_paren_value(g, recv);
+    return in >= 0 ? cr_lazy_size_src(g, in, n, depth) : 0;
+  }
+  if (k == NK_LocalVariableReadNode) {
+    int w = cr_local_single_write_value(g, recv);
+    return w >= 0 ? cr_lazy_size_src(g, w, n, depth + 1) : 0;
+  }
+  if (k == NK_CallNode && cr_recv_lazy_enum_value(g, recv) &&
+      nt_ref(g->nt, recv, "receiver") >= 0)
+    return cr_lazy_size_src(g, nt_ref(g->nt, recv, "receiver"), n, depth);
+  if (k == NK_RangeNode) {
+    if (cr_lazy_endless_range(g, recv)) return 2;
+    int l = nt_ref(g->nt, recv, "left"), r = nt_ref(g->nt, recv, "right");
+    if (l < 0 || r < 0) return 0;
+    if (nt_kind(g->nt, l) != NK_IntegerNode ||
+        nt_kind(g->nt, r) != NK_IntegerNode)
+      return 0;
+    long long lv = nt_int(g->nt, l, "value", 0), rv = nt_int(g->nt, r, "value", 0);
+    *n = rv >= lv ? rv - lv + 1 : 0;
+    return 1;
+  }
+  if (k != NK_ArrayNode && k != NK_HashNode) return 0;
+  int cnt = 0;
+  const int *els = nt_arr(g->nt, recv, "elements", &cnt);
+  for (int i = 0; i < cnt; i++) {
+    if (!els) return 0;
+    NodeKind ek = nt_kind(g->nt, els[i]);
+    if (ek == NK_SplatNode || ek == NK_AssocSplatNode ||
+        ek == NK_ForwardingArgumentsNode)
+      return 0;
+  }
+  *n = cnt;
+  return 1;
+}
+
+/* Ruby's `Enumerator::Lazy#size` as a STATIC fold over the chain starting at
+   `top` (the receiver of `.size`): the source's own length, preserved by
+   `map`/`collect`, bounded by `take(n)`/`drop(n)`, and nil as soon as a stage
+   hides it (`select`, `reject`, `take_while`, `drop_while`, ...). Every other
+   stage keeps its own path: Ruby computes some of them differently (uniq,
+   compact, zip, each_slice) and refuses others. 0 = not claimed, 1 = a known
+   Integer in *val, 2 = Infinity, 3 = nil. *lazy_out names the `lazy` call the
+   chain starts at, whose receiver is the expression that still has to run. */
+static int cr_lazy_size_fold(CrGen *g, int top, long long *val, int *lazy_out) {
+  int ids[18], n = 0, lazy_id = -1, cur = top;
+  for (int h = 0; h < 16 && cur >= 0; h++) {
+    NodeKind k = nt_kind(g->nt, cur);
+    if (k == NK_ParenthesesNode) {
+      int in = cr_lazy_paren_value(g, cur);
+      if (in < 0) return 0;
+      cur = in;
+      continue;
+    }
+    if (k != NK_CallNode || nt_safe_nav(g->nt, cur) || n >= 18) return 0;
+    const char *nm = nt_str(g->nt, cur, "name");
+    if (!nm) return 0;
+    int recv = nt_ref(g->nt, cur, "receiver");
+    int blk = nt_ref(g->nt, cur, "block");
+    ids[n++] = cur;
+    if (blk < 0 && sp_streq(nm, "lazy")) {
+      lazy_id = cur;
+      break;
+    }
+    if (recv >= 0) {
+      cur = recv;
+      continue;
+    }
+    /* The analyzer's `__enum_<ruby>_<n>(recv, ...)` hop hands the value as
+       ARGUMENT 0, so the chain continues through that argument. */
+    int ac = 0;
+    const int *av = call_args(g->nt, cur, &ac);
+    char ruby[64];
+    if (av && ac >= 1 && cr_enum_desugar_name(nm, ruby, sizeof ruby)) {
+      cur = av[0];
+      continue;
+    }
+    return 0;
+  }
+  if (lazy_id < 0) return 0;
+  long long base = 0;
+  int sk = cr_lazy_size_src(g, nt_ref(g->nt, lazy_id, "receiver"), &base, 0);
+  if (!sk) return 0;
+  for (int i = n - 2; i >= 0; i--) {
+    const char *nm = nt_str(g->nt, ids[i], "name");
+    char ruby[64];
+    if (!nm) return 0;
+    const char *sn = nm;
+    if (cr_enum_desugar_name(nm, ruby, sizeof ruby)) sn = ruby;
+    int blk = nt_ref(g->nt, ids[i], "block");
+    if (sp_streq(sn, "map") || sp_streq(sn, "collect")) {
+      if (blk < 0) return 0;
+      continue;
+    }
+    if (sp_streq(sn, "select") || sp_streq(sn, "filter") ||
+        sp_streq(sn, "find_all") || sp_streq(sn, "reject") ||
+        sp_streq(sn, "take_while") || sp_streq(sn, "drop_while")) {
+      if (blk < 0) return 0;
+      sk = 3;
+      continue;
+    }
+    if (sp_streq(sn, "take") || sp_streq(sn, "drop")) {
+      int ac = 0;
+      const int *av = call_args(g->nt, ids[i], &ac);
+      if (blk >= 0 || ac != 1 || !av ||
+          nt_kind(g->nt, av[0]) != NK_IntegerNode)
+        return 0;
+      long long a = nt_int(g->nt, av[0], "value", 0);
+      if (a < 0) return 0;
+      if (sk == 3) continue;
+      if (sp_streq(sn, "take")) {
+        if (sk == 2 || a < base) { sk = 1; base = a; }
+      } else if (sk != 2) {
+        base = base > a ? base - a : 0;
+      }
+      continue;
+    }
+    return 0;
+  }
+  *lazy_out = lazy_id;
+  if (sk == 3) { *val = 0; return 3; }
+  if (sk == 2) { *val = 0; return 2; }
+  *val = base;
+  return 1;
+}
+
 /* Does every consumer of this `lazy` call materialize the chain? The walk is
    the chain itself: each link must be a call that takes the lazy value as its
    RECEIVER (not an argument, not a statement, not an assignment -- those let
@@ -56995,6 +57142,29 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
        an ArgumentError for a name that is not a member. */
     if (sp_streq(name, "with") &&
         cr_emit_data_with(g, recv, argv, argc, block, b)) return;
+    /* Ruby's `Enumerator::Lazy#size` is a STATIC fold over the chain
+       (cr_lazy_size_fold): the source's length, preserved by map/collect,
+       bounded by take/drop, and nil once a stage hides it. The eager splice
+       cannot answer it -- a CHAINED Lazy answers nil where the eager Array
+       answers its length -- so the fold's answer is emitted with the SOURCE
+       still evaluated once (`(src; answer)`), Ruby's own order. `length` is
+       deliberately not here: Ruby's Lazy has no `length` at all. */
+    if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "size") &&
+        !nt_safe_nav(g->nt, id) && !user_meth && !obj_meth) {
+      long long sz = 0;
+      int lazyid = -1;
+      int f = cr_lazy_size_fold(g, recv, &sz, &lazyid);
+      if (f) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, cr_lazy_source_node(g, nt_ref(g->nt, lazyid, "receiver")), b);
+        buf_puts(b, "; ");
+        if (f == 2) buf_puts(b, "Float64::INFINITY");
+        else if (f == 3) buf_puts(b, "nil");
+        else buf_printf(b, "%lld_i64", sz);
+        buf_puts(b, ")");
+        return;
+      }
+    }
     /* Ruby's `coll.lazy` (an Enumerator::Lazy) has no Crystal counterpart at
        all; when the whole chain it starts materializes, the eager spelling IS
        Ruby's answer (cr_lazy_claim_kind), so `lazy` is its receiver. A
