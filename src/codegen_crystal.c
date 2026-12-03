@@ -877,6 +877,8 @@ typedef struct {
   NameSet ivar_set_names; /* ivar names (with @) set by instance_variable_set. */
   int uses_object_new;  /* `Object.new` was emitted as SpObject.new (Crystal's
                            Object is abstract and cannot be instantiated). */
+  int uses_basicobject_new; /* `BasicObject.new` was emitted as
+                           SpRbBasicObject.new (Crystal has no BasicObject). */
   int uses_main_object; /* the program's top-level `self` exists: the main
                            object (SpMain/SP_MAIN) is emitted for it. */
   int tl_ivars_ok;      /* Ruby's top-level instance variables are emitted as
@@ -19782,6 +19784,25 @@ static int cr_program_object_method(CrGen *g, const char *name) {
   return 0;
 }
 
+/* Does the program define an instance method `name` that EVERY object gets in
+   the emitted program? A reopened core Object counts, and so does a reopened
+   `module Kernel` (both are emitted into Crystal's Object). Used by the
+   SpRbObject surface, which must never shadow a program's own method. */
+static int cr_object_surface_named(CrGen *g, const char *name) {
+  if (!name) return 0;
+  int oci = comp_core_class(g->c, CORE_OBJECT);
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->is_cmethod || !sc->name || !sp_streq(sc->name, name)) continue;
+    if (sc->class_id >= 0 && sc->class_id == oci) return 1;
+    if (sc->class_id >= 0 && sc->class_id < g->c->nclasses) {
+      const char *cn = g->c->classes[sc->class_id].name;
+      if (cn && sp_streq(cn, "Kernel")) return 1;
+    }
+  }
+  return 0;
+}
+
 /* True when the program reopens the core Object with `name` as a PRIVATE
    instance method (`class Object; private :helper; def helper; end; end`,
    which is also what a `module Kernel` + `module_function` desugars to).
@@ -26987,6 +27008,21 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
     g->nil_ok = savn;
+    return 1;
+  }
+  /* Ruby's Hash inherits Object#<=> (Hash defines no `<=>`): 0 when the two
+     hashes are equal, nil otherwise, and nil against any other kind. Crystal's
+     Hash has no `<=>` at all, so the call did not build. The class's own `==`
+     decides, which for a Hash is Ruby's element-wise equality. Appended before
+     the scalar matrix so the pair's answer is static. */
+  if (recv >= 0 && argc == 1 && sp_streq(name, "<=>") &&
+      ty_is_hash(comp_ntype(g->c, recv)) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    buf_puts(b, "((");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ") == (");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ") ? 0 : nil)");
     return 1;
   }
   /* Ruby's `<=>` answers nil -- it never raises -- when the two operands are not
@@ -43426,15 +43462,22 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      that. Emitted only when the call exists. */
   if (rconst && sp_streq(rconst, "Object") && block < 0 && argc == 0 &&
       sp_streq(name, "new")) {
-    /* Only a program that REOPENS Object needs an instance of it: the arm is
-       what makes the reopened instance methods callable on `Object.new`. A
-       plain `Object.new` is left to the previous refusal -- instantiating it
-       would answer Crystal's Reference#to_s/<=>/singleton rendering where Ruby
-       answers Object's, a divergence no PASS program carries today. */
-    int oci = comp_class_index(g->c, "Object");
-    if (oci >= 0 && oci < g->c->nclasses && g->c->classes[oci].def_node >= 0) {
-      g->uses_object_new = 1;
-      buf_puts(b, "SpRbObject.new()");
+    /* A plain `Object.new` needs its Ruby surface (the `#<Object:0x...>`
+       rendering and Object#<=>): the prelude gives SpRbObject both when the
+       program has not defined a method of the same name itself. */
+    g->uses_object_new = 1;
+    buf_puts(b, "SpRbObject.new()");
+    return 1;
+  }
+  /* `BasicObject.new` is the same blank instance Object.new builds, tagged with
+     its own Ruby class name. A program that REOPENS BasicObject has a program
+     class under that name, which the ordinary constant-new path resolves. */
+  if (rconst && sp_streq(rconst, "BasicObject") && block < 0 && argc == 0 &&
+      sp_streq(name, "new")) {
+    int bci = comp_class_index(g->c, "BasicObject");
+    if (!(bci >= 0 && bci < g->c->nclasses && g->c->classes[bci].def_node >= 0)) {
+      g->uses_basicobject_new = 1;
+      buf_puts(b, "SpRbBasicObject.new()");
       return 1;
     }
   }
@@ -66717,11 +66760,40 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* `Object.new`: Crystal's Object is abstract, so the program's Object
      instances are a Reference subclass (which IS an Object: it inherits the
      reopened Object methods and is_a?(Object) answers true). Appended only
-     when a call exists. */
-  if (g.uses_object_new) buf_puts(&b,
-    "class SpRbObject < Reference\n"
+     when a call exists. Ruby's Object#to_s/#inspect render `#<Object:0x...>`
+     and Object#<=> answers 0 for the same object, nil otherwise; each is
+     emitted only when the program defines no method of that name itself, so a
+     reopened Object's own to_s is never shadowed. */
+  if (g.uses_object_new) {
+    buf_puts(&b,
+      "class SpRbObject < Reference\n"
+      "  def self.name : String\n"
+      "    \"Object\"\n"
+      "  end\n");
+    if (!cr_object_surface_named(&g, "to_s"))
+      buf_puts(&b,
+        "  def to_s(io : IO) : Nil\n"
+        "    io << \"#<Object:0x\" << object_id.to_s(16) << \">\"\n"
+        "  end\n");
+    if (!cr_object_surface_named(&g, "inspect"))
+      buf_puts(&b,
+        "  def inspect(io : IO) : Nil\n"
+        "    to_s(io)\n"
+        "  end\n");
+    if (!cr_object_surface_named(&g, "<=>"))
+      buf_puts(&b,
+        "  def <=>(other : Object) : Int32?\n"
+        "    (other.is_a?(SpRbObject) && same?(other)) ? 0 : nil\n"
+        "  end\n");
+    buf_puts(&b, "end\n\n");
+  }
+  /* `BasicObject.new`: the same blank instance Object.new builds, tagged with
+     its own Ruby class name. Ruby's BasicObject has almost no methods; only
+     the class name is answered (nothing in the corpus renders one). */
+  if (g.uses_basicobject_new) buf_puts(&b,
+    "class SpRbBasicObject < Reference\n"
     "  def self.name : String\n"
-    "    \"Object\"\n"
+    "    \"BasicObject\"\n"
     "  end\n"
     "end\n\n");
 
@@ -71442,6 +71514,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    # NilClass#<=> answers 0 for the two-nil pair.\n"
     "    return 0\n"
     "  end\n");
+    /* Ruby's Object#<=> for two reference values (a Hash pair, an Object
+       instance, a user object whose class defines no `<=>`): 0 when `==` is
+       true, nil otherwise. Emitted only in a program that builds an
+       `Object.new`, so no other program's comparator moves. */
+    if (g.uses_object_new) buf_puts(&b,
+      "  if x.is_a?(Reference) && y.is_a?(Reference)\n"
+      "    return 0 if x == y\n"
+      "  end\n");
     /* Ruby's Rational compares EXACTLY: the pair decides by cross
        multiplication in Int128 (the value's own `<=>`, which answers nil for a
        kind it cannot compare), and the REVERSED numeric pair negates that
@@ -73343,6 +73423,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_box_spstr) buf_puts(&b,
     "def sp_box(v : SpStr) : SpValue\n"
     "  SpValue.new(v)\n"
+    "end\n\n");
+
+  /* An `Object.new` instance stored into a boxed carrier: SpRbObject is not an
+     SpValue::Raw member, so the wrapper carries it (the same shape the IO arm
+     uses). Appended only in a program that builds an Object instance. */
+  if (g.uses_object_new) buf_puts(&b,
+    "def sp_box(v : SpRbObject) : SpValue\n"
+    "  SpValue.new(SpBox.new(v))\n"
     "end\n\n");
 
   /* An open IO handle held in a poly container (a Hash of open files, an array

@@ -35106,3 +35106,40 @@ forwards it as `&f` to `transform_values`, which then calls it). Gate green
 
 Counts at HEAD: **2,518 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,489** (2,670 emitted of 9,159).
+
+## Phase n217 — `Object.new` / `BasicObject.new` and `Hash#<=>` (2026-12-03)
+
+`Object.new` was refused unless the program REOPENED `Object`, because the
+emitted Reference subclass did not answer Ruby's `#<Object:0x...>` rendering or
+`Object#<=>`. The prelude now gives `SpRbObject` a `to_s`/`inspect` (Ruby's
+address form) and `<=>` (`0` for the same object, `nil` otherwise), each
+emitted only when the program defines no such method for every object —
+`cr_object_surface_named` looks for it on a reopened core Object or on a
+reopened `Kernel` (both are emitted into Crystal's Object), so a program's own
+method is never shadowed. `BasicObject.new` emits `SpRbBasicObject` with its
+Ruby class name; a program that reopens BasicObject keeps its own class, which
+the ordinary constant-new path resolves.
+
+Ruby's `Hash#<=>` is `Object#<=>`, and Crystal's Hash has no `<=>` at all, so a
+hash receiver now emits `((h) == (other) ? 0 : nil)` (the class's own `==`
+decides) before the scalar matrix, and the poly `sp_cmp_any` gained a
+Reference arm (`return 0 if x == y`, gated on `uses_object_new`) for the two
+hashes and the two Object instances a mixed-literal read compares through the
+helper. A gated `sp_box(v : SpRbObject)` lets a boxed carrier hold one.
+
+Manifest delta is exactly 14 programs: the 10 sole-obstacle `Object.new`
+programs and the 4 already-PASS programs whose emission moved
+(`test_user_eq_hash_operand` stays BUILDFAIL, the other three re-ran PASS).
+**6 REFUSED→PASS** byte-identically (`test_basicobject_new`,
+`test_object_dup_copies`, `test_object_new_sentinel`,
+`test_poly_object_default_render`, `test_issue_3017`,
+`test_hash_spaceship_equal`), 3 REFUSED→BUILDFAIL exposures (each at its next
+unrelated seam: a `return` from a captured fetch block, safe-nav poly dispatch,
+a `match` on a poly union), and 1 REFUSED→DIFF, `test_ruby_engine_guarded_return`
+— it branches on `RUBY_ENGINE`, which the emitted program answers as `"spinel"`
+(as the C backend does) while the corpus oracle is CRuby; the row is owed at the
+next adoption in the existing `fs-engine` / `environmental` family. Gate green
+(inventory 34 rows, 0 fixable; difference ledger agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,524 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 119 / REFUSED
+6,479** (2,680 emitted of 9,159).
