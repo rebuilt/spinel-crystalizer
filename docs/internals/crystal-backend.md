@@ -35302,3 +35302,33 @@ re-emit unchanged in status), all re-run through the corpus harness. See
 
 Counts at HEAD: **2,544 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
 6,457** (2,701 emitted of 9,159).
+
+## Phase n222 — ordered comparisons with a mutable-String operand (2026-12-03)
+
+The `expected argument #1 to 'String#<' to be String, not SpStr` cluster is
+ONE program (`test_share_between_handle_bound`, the exposure n221 recorded);
+the whole `… not SpStr` slot family is 8 programs across 7 distinct seams, and
+only one of them is a comparison. The comparison rung is landed because it
+closes that exposure and a latent build-error class with a two-program
+manifest delta:
+
+- `cr_cmp_strish` (analyzer String/StrBuf, or an emitter-known `SpStr`) and
+  `cr_cmp_mut_side` (the mutable spelling, following a `dup`/`clone` of a
+  buffer — Crystal's `SpStr#dup` is a fresh buffer) gate a new arm for `<`,
+  `>`, `<=`, `>=`, `<=>`: both sides are emitted as `<expr>.to_s`, which is
+  exactly the bytes Ruby's String comparison reads. A non-String operand keeps
+  the existing ArgumentError/nil protocol arms.
+- `cr_emit_cmp_recv` also converts the receiver of the two arms that take a
+  String only (`sp_cmp_str_fail`, `sp_str_cmp_other`), closing `s < 1` and
+  `s <=> 1` for a mutable receiver (previously
+  `expected argument #1 to 'sp_cmp_str_fail' to be String, not SpStr`).
+
+`test_share_between_handle_bound` BUILDFAIL→**PASS** (CRuby's `true/true/-1`
+for the buffer pair) and `test_issue_3227_container` holds PASS; probes are
+byte-identical for six ordered/`<=>` shapes, both `String`-vs-`SpStr`
+directions, a `dup` operand and the non-String protocols. 0 PASS regressions,
+0 new DIFF; manifest delta exactly the two programs, both re-run. See
+`experiments/2026-12-03-spstr-ordered-comparison.md`.
+
+Counts at HEAD: **2,545 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED
+6,457** (2,702 emitted of 9,159).

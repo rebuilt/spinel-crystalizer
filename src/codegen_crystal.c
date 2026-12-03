@@ -5524,6 +5524,56 @@ static void cr_emit_str_text_arg(CrGen *g, int a, Buf *b) {
   if (mut) buf_puts(b, ".to_s");
 }
 
+/* The pieces of an ordered String comparison whose comparand is spelled as the
+   mutable buffer (`cr_cmp_strish`, `cr_cmp_mut_side`, `cr_emit_cmp_recv`). */
+static int cr_cmp_strish(CrGen *g, int id);
+static int cr_cmp_mut_side(CrGen *g, int id);
+static void cr_emit_cmp_recv(CrGen *g, int recv, Buf *b);
+
+/* A comparand Ruby's ordered String comparison accepts: a value the analyzer
+   reads as a String, or one the emitter spells as the mutable-String buffer
+   (`String | SpStr`). Both sides must be one of these before the arm spells
+   `recv.to_s < arg.to_s` -- a non-String operand keeps its own
+   ArgumentError/nil protocol. */
+static int cr_cmp_strish(CrGen *g, int id) {
+  if (id < 0) return 0;
+  TyKind t = comp_ntype(g->c, id);
+  if (t == TY_STRING || t == TY_STRBUF) return 1;
+  return cr_value_is_spstr(g, id) || cr_read_is_spstr(g, id);
+}
+
+/* Emit a comparison receiver as the String its bytes are: a mutable buffer (or
+   a copy of one) is spelled `<expr>.to_s`, every other receiver unchanged. Ruby
+   compares a String by bytes, and every comparison helper Crystal takes here
+   (`String#<`, `sp_cmp_str_fail`, `sp_str_cmp_other`) accepts a String only. */
+static void cr_emit_cmp_recv(CrGen *g, int recv, Buf *b) {
+  if (recv >= 0 && cr_cmp_mut_side(g, recv)) {
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ").to_s");
+    return;
+  }
+  cr_emit_recv(g, recv, b);
+}
+
+/* Is this comparand SPELLED as the mutable buffer even though the value comes
+   through a copy (`s.dup`/`s.clone` of a buffer is a fresh buffer in Crystal)? */
+static int cr_cmp_mut_side(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (cr_value_is_spstr(g, id) || cr_read_is_spstr(g, id)) return 1;
+  if (comp_ntype(g->c, id) == TY_STRBUF) return 1;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode) return cr_cmp_mut_side(g, nt_ref(g->nt, id, "body"));
+  if (k == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    if (nm && (sp_streq(nm, "dup") || sp_streq(nm, "clone"))) {
+      int r = nt_ref(g->nt, id, "receiver");
+      if (r >= 0) return cr_cmp_mut_side(g, r);
+    }
+  }
+  return 0;
+}
+
 /* The argument of a `yield` that names a FRESH String Ruby builds for the block:
    `<string> + <string>`, whose result the block may mutate through its own
    parameter (`yield "a" + ""; ... { |v| v << "x" }` appends to the value the
@@ -27049,6 +27099,30 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
       return 1;
     }
   }
+  /* An ORDERED String comparison (`<`/`>`/`<=`/`>=`/`<=>`) with a side the
+     emitter spells as the mutable-String buffer: Crystal's String takes only a
+     String and SpStr answers no `<` at all, while Ruby compares the BYTES of
+     the two values. Both sides are emitted as their `to_s` (a no-op for a plain
+     String), which is exactly the text Ruby's String comparison reads. Both
+     sides must be String-ish: a non-String operand keeps the arms below (their
+     ArgumentError/nil protocol is Ruby's). */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "<") || sp_streq(name, ">") || sp_streq(name, "<=") ||
+       sp_streq(name, ">=") || sp_streq(name, "<=>")) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      cr_cmp_strish(g, recv) && cr_cmp_strish(g, argv[0]) &&
+      (cr_cmp_mut_side(g, recv) || cr_cmp_mut_side(g, argv[0]))) {
+    cr_emit_cmp_recv(g, recv, b);
+    buf_printf(b, " %s ", name);
+    if (cr_cmp_mut_side(g, argv[0])) {
+      buf_puts(b, "(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_s");
+    } else {
+      cr_emit_expr(g, argv[0], b);
+    }
+    return 1;
+  }
   /* An ORDERED comparison of a String with a definite non-String operand: Ruby
      asks `<=>`, which answers nil, and raises ArgumentError
      ("comparison of String with <operand> failed"). Crystal's String#< takes
@@ -27064,7 +27138,7 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
     if (!strish) {
       g->uses_cmp_str_fail = 1;
       buf_puts(b, "sp_cmp_str_fail(");
-      cr_emit_recv(g, recv, b);
+      cr_emit_cmp_recv(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")");
@@ -27098,7 +27172,7 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
     if (!known) {
       g->uses_str_cmp_other = 1;
       buf_puts(b, "sp_str_cmp_other(");
-      cr_emit_recv(g, recv, b);
+      cr_emit_cmp_recv(g, recv, b);
       buf_puts(b, ", ");
       cr_emit_expr(g, argv[0], b);
       buf_puts(b, ")");
