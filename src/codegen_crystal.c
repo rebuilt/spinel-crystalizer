@@ -15212,6 +15212,12 @@ static int cr_lazy_src_array(CrGen *g, int recv) {
   return (ty_is_array(t) && t != TY_POLY_ARRAY) || ty_is_obj_array(t);
 }
 
+/* An eager (materialized) lazy chain held in a local (`s = src.lazy.select
+   { }` whose every read forces it): the emitted value is the Array the eager
+   stages built, although the analyzer still types the local as the Enumerator
+   Ruby's Lazy is. */
+static int cr_recv_lazy_stored_eager(CrGen *g, int recv, int depth);
+
 /* The source a lazy chain may sit on: 2 for an array or hash LITERAL or a
    finite Range, 1 for a local whose ONE write is such a literal, 0 for
    anything else. A Range is immutable, so its own `to_a` answers the fresh
@@ -15237,6 +15243,13 @@ static int cr_lazy_source(CrGen *g, int recv, int depth) {
   if (k == NK_CallNode && cr_recv_lazy_enum_value(g, recv) &&
       nt_ref(g->nt, recv, "receiver") >= 0)
     return cr_lazy_source(g, nt_ref(g->nt, recv, "receiver"), depth);
+  /* A blockless window over a FINITE lazy chain held in a local re-lazifies
+     the materialized Array (`s2.each_cons(2).lazy.first(2)`, #3324): the
+     window arm below spells the eager Enumerator, so the middle `lazy` is
+     that call's receiver. */
+  if (k == NK_CallNode && cr_node_blockless_window(g, recv) &&
+      cr_recv_lazy_stored_eager(g, nt_ref(g->nt, recv, "receiver"), depth))
+    return 1;
   if (cr_lazy_finite_range(g, recv)) return 2;
   if (k == NK_CallNode && cr_lazy_call_range_tail(g, recv)) return 2;
   if (k != NK_ArrayNode && k != NK_HashNode) {
@@ -15477,6 +15490,24 @@ static int cr_chain_bottom_lazy(CrGen *g, int id) {
     id = nt_ref(g->nt, id, "receiver");
   }
   return -1;
+}
+
+/* Is this local an EAGER lazy chain -- `s = src.lazy.select { }` whose every
+   read forces it? The emitter spells such a local as the Array its eager
+   stages built (cr_lazy_stored_ok), while the analyzer types it as the
+   Enumerator Ruby's Lazy is; the blockless window arm needs the Array. An
+   ENDLESS source keeps the Iterator spelling (SpLazyWindow) instead, so it is
+   not one of these. */
+static int cr_recv_lazy_stored_eager(CrGen *g, int recv, int depth) {
+  if (depth > 3) return 0;
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  int a = lazy_alias_chain(g->c, recv);
+  if (a < 0) return 0;
+  int lid = cr_chain_bottom_lazy(g, a);
+  if (lid < 0) return 0;
+  int src = nt_ref(g->nt, lid, "receiver");
+  if (src < 0 || cr_lazy_endless_range(g, src)) return 0;
+  return cr_lazy_source(g, src, depth + 1) != 0;
 }
 
 /* The value a parenthesised body denotes: its single expression, or the LAST
@@ -32989,19 +33020,27 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
      Build the wrapper around the eager window array. */
   if (recv >= 0 && block < 0 && argc == 1 &&
       (sp_streq(name, "each_slice") || sp_streq(name, "each_cons")) &&
-      (ty_is_array(comp_ntype(g->c, recv)) || cr_recv_lazy_enum_value(g, recv)) &&
+      (ty_is_array(comp_ntype(g->c, recv)) || cr_recv_lazy_enum_value(g, recv) ||
+       cr_recv_lazy_stored_eager(g, recv, 0)) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     int lz = cr_recv_lazy_enum_value(g, recv);
+    int stored = cr_recv_lazy_stored_eager(g, recv, 0);
     buf_printf(b, "sp_%s_enum(",
                sp_streq(name, "each_slice") ? "each_slice" : "each_cons");
     /* A receiver ending in a block (`xs.sort_by { ... }.each_slice(2)`) must
        be parenthesized before the following comma. */
     buf_puts(b, "(");
+    /* A stored eager lazy chain's local holds the materialized Array, never
+       nil, so the receiver read keeps the plain spelling instead of a nil
+       assert naming the window method. */
+    int savsn = g->nil_ok;
+    if (stored) g->nil_ok = 1;
     cr_emit_recv(g, recv, b);
+    g->nil_ok = savsn;
     /* `<iter>.each_slice(n)`: Ruby's Enumerator is eager, so the window is over
        the whole collection; Crystal's Iterator is not the Array this helper
        takes. */
-    if (lz) buf_puts(b, ".to_a");
+    if (lz || stored) buf_puts(b, ".to_a");
     buf_puts(b, "), ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");

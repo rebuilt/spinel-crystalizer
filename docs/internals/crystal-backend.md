@@ -35627,3 +35627,39 @@ stays REFUSED (see above).
 
 Counts at HEAD: **2,572 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
 6,429** (2,728 emitted of 9,159).
+
+## Phase n230 — a middle `.lazy` over a FINITE stored lazy chain (2026-12-03)
+
+`test/issue_3324_lazy_var_each_cons_relazy.rb` line 4 binds a FINITE lazy chain
+to a local (`s2 = (2..30).lazy.select { }`) and then re-lazifies a window over
+it (`s2.each_cons(2).lazy.first(2)`). The emitted local is the EAGER Array the
+stages built (every read forces it, `cr_lazy_stored_ok`), but the analyzer types
+it `Enumerator`, so neither the blockless-window arm nor the middle `.lazy`
+recognised the shape. Two pieces, landed together:
+
+- `cr_recv_lazy_stored_eager(g, recv, depth)` answers for a local whose
+  `lazy_alias_chain` names a chain whose bottom `lazy` has a NON-endless source.
+  The depth argument bounds the mutual recursion a self-referential write could
+  create.
+- `cr_lazy_source` treats a blockless `each_cons`/`each_slice` over such a local
+  as a fresh source, so the middle `.lazy` claims kind 1 and splices to its
+  receiver (the window call), which the materialized-window arm now recognises:
+  it emits `sp_each_cons_enum`/`sp_each_slice_enum` over `(<local>).to_a` (the
+  identity on an Array, materializing for a Range source and for the runtime
+  `Enumerator`) and skips the receiver's nil assert, which named the window
+  method rather than the local (never nil).
+
+Measured: the earlier reverted attempt (claiming only the `.lazy`) emitted
+`sp_nil_recv(s2, "each_cons")` over the Array and answered the Array's
+`first(2)`; with both pieces the `.first(n)` terminal reaches `sp_arr_head`,
+whose `responds_to?(:first)` fallback answers the runtime
+`Enumerator#first(n)`.
+
+**1 REFUSED→PASS, 0 PASS regressions, 0 new DIFF**
+(`test_issue_3324_lazy_var_each_cons_relazy`, byte-identical to CRuby) over the
+65-program `.lazy` subset (27 → 28 PASS). The emission manifest names EXACTLY
+that one program (2,728 → 2,729 emitted). Gate green
+(`agree=177 refuse=18 diverge=0`).
+
+Counts at HEAD: **2,573 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
+6,428** (2,729 emitted of 9,159).
