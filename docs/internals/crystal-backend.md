@@ -35226,3 +35226,45 @@ whose `…dup.frozen?` reads now answer the static false, verified PASS).
 
 Counts at HEAD: **2,537 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED
 6,465** (2,694 emitted of 9,159).
+
+## Phase n220 — the class-object / `Method` bucket sized, the Method slice landed (2026-12-03)
+
+The refreshed sole-obstacle survey over the corpus list puts the `Method`
+bucket at **4** programs and the class-object bucket at **10** (the old 27/24
+counts predate n199–n208). The class half splits into six real class-object
+programs (`self.class.new`/`self.class.<cmeth>`, which need the parked
+class-VALUE model) and four render shapes that each need one further seam:
+`Dir#seek`/`Dir#fileno` (Crystal's `Dir` has neither), the top-level
+`self.label = …` setter (Crystal parses a bare `label=(…)` as a local
+assignment) together with the analyzer's `.itself()` lowering of
+`instance_eval`, `Class#name` on a class value held by a variable, and a class
+value returned through a lambda. A probe that widened the `.class` render
+positions made those four emit but produced three REFUSED→BUILDFAIL/DIFF steps
+and no PASS, so it was reverted; the seams are recorded in
+`experiments/2026-12-03-class-object-method-bucket.md`.
+
+The landed slice closes the bind-rewrite gaps:
+
+- `cr_bound_method_bind` accepts `public_method` (Object#method's
+  visibility-checking twin), and a String LITERAL receiver counts as stable
+  (the backend's String is immutable, so re-evaluation is the same value).
+- `cr_bound_method_bind_val` resolves `[<bind>][0]` — a fresh one-element
+  array literal's constant-index read is the bind itself.
+- `cr_bound_method_bind_of_read` follows a pass-through method whose whole body
+  is one read of one of its parameters (`def id(x); x; end`), binding the
+  argument at that index. This is an AST check on purpose:
+  `scope_ret_param` only answers for String-returning methods, and a Method is
+  not a String.
+
+That is **3 REFUSED→PASS** (`test_public_method`, `test_method_name_symbol`,
+`test_typed_array_adapter_method_ret`) over the 218-program
+`.method`/`public_method` family, with 0 PASS regressions and 0 new DIFF;
+`test_transform_values_block_argument` also reads PASS (its baseline row
+predates HEAD's emitter; this slice does not change its emission).
+`test_bound_method_gc` stays refused: the Method is returned through two
+methods, so re-evaluating the bind would re-create the receiver; it needs a
+Method VALUE. Manifest delta is exactly the three gain programs (2,694 → 2,697
+emitted).
+
+Counts at HEAD: **2,540 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED
+6,462** (2,697 emitted of 9,159).

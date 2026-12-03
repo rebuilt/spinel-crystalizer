@@ -29582,7 +29582,8 @@ static int cr_bound_method_bind(CrGen *g, int id, const char **name,
                                 int *recv) {
   if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
   const char *nm = nt_str(g->nt, id, "name");
-  if (!nm || !sp_streq(nm, "method")) return 0;
+  if (!nm || !(sp_streq(nm, "method") || sp_streq(nm, "public_method")))
+    return 0;
   if (nt_ref(g->nt, id, "block") >= 0 || nt_safe_nav(g->nt, id)) return 0;
   if (cr_any_method_named(g, "method") ||
       cr_any_method_named(g, "method_missing")) return 0;
@@ -29594,6 +29595,27 @@ static int cr_bound_method_bind(CrGen *g, int id, const char **name,
   *name = lit;
   *recv = nt_ref(g->nt, id, "receiver");
   return 1;
+}
+
+/* The bind expression an expression IS: the bind itself, or a constant-index
+   read of a fresh one-element array literal holding one (`[recv.method(:m)][0]`
+   is the Method itself). */
+static int cr_bound_method_bind_val(CrGen *g, int val, const char **name,
+                                    int *recv) {
+  if (cr_bound_method_bind(g, val, name, recv)) return 1;
+  if (val < 0 || nt_kind(g->nt, val) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, val, "name");
+  if (!nm || !sp_streq(nm, "[]") || nt_ref(g->nt, val, "block") >= 0) return 0;
+  int argc = 0;
+  const int *av = call_args(g->nt, val, &argc);
+  int r = nt_ref(g->nt, val, "receiver");
+  if (argc != 1 || !av || r < 0 || nt_kind(g->nt, r) != NK_ArrayNode) return 0;
+  if (nt_kind(g->nt, av[0]) != NK_IntegerNode) return 0;
+  if (nt_int(g->nt, av[0], "value", -1) != 0) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, r, "elements", &n);
+  if (n != 1 || !els) return 0;
+  return cr_bound_method_bind(g, els[0], name, recv);
 }
 
 /* The Ruby name a bound method answers for `#name`: a `__bam_N` builtin
@@ -29669,10 +29691,14 @@ static int cr_bound_method_local_ok(CrGen *g, int wr, int val) {
   int par = g->parent ? g->parent[wr] : -1;
   if (par < 0 || nt_kind(g->nt, par) != NK_StatementsNode) return 0;
   const char *bn = NULL; int br = -1;
-  if (!cr_bound_method_bind(g, val, &bn, &br)) return 0;
+  if (!cr_bound_method_bind_val(g, val, &bn, &br)) return 0;
   if (br >= 0) {
     NodeKind rk = nt_kind(g->nt, br);
     if (rk == NK_ConstantReadNode || rk == NK_SelfNode) { /* stable */ }
+    /* A String literal is the same immutable value at every evaluation (the
+       backend's String is immutable), so a bind over one re-evaluates exactly
+       the receiver Ruby captured. */
+    else if (rk == NK_StringNode) { /* stable */ }
     else if (rk == NK_LocalVariableReadNode) {
       if (cr_local_single_write_value(g, br) < 0) return 0;
     } else return 0;
@@ -29726,6 +29752,46 @@ static int cr_bound_method_local_certified(CrGen *g, int val) {
   char k[24];
   snprintf(k, sizeof k, "n%d", val);
   return nameset_has(&g->bm_binds, k);
+}
+
+/* Resolve the bind a `.call`/`.name`/`.arity`/`.class` READ names. Besides the
+   immediate bind and a local's certified bind, a bind passed to a method the
+   analyzer proves answers that parameter unchanged (`id(c.method(:add))`) is
+   the same Method: Ruby's pass-through hands the captured object back, so the
+   read answers the bind's. */
+static int cr_bound_method_bind_of_read(CrGen *g, int recv, const char **bn,
+                                        int *br) {
+  if (recv < 0) return 0;
+  int bnode = -1;
+  if (nt_kind(g->nt, recv) == NK_CallNode) bnode = recv;
+  else if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    int wv = cr_local_single_write_value(g, recv);
+    if (wv >= 0 && cr_bound_method_local_certified(g, wv)) bnode = wv;
+  }
+  if (bnode < 0) return 0;
+  if (cr_bound_method_bind_val(g, bnode, bn, br)) return 1;
+  if (nt_kind(g->nt, bnode) != NK_CallNode) return 0;
+  const char *cn = nt_str(g->nt, bnode, "name");
+  if (!cn || nt_ref(g->nt, bnode, "block") >= 0) return 0;
+  int cbr = nt_ref(g->nt, bnode, "receiver");
+  Scope *cs = cr_callee_scope(g, cn, cbr >= 0 ? comp_ntype(g->c, cbr) : TY_UNKNOWN,
+                              cbr < 0);
+  if (!cs || cs->body < 0 || !cs->pnames) return 0;
+  /* The callee's whole body is one read of one of its parameters: it hands
+     that argument back (`def id(x); x; end`). The String fresh walk's
+     scope_ret_param only answers for String-returning methods, and a
+     pass-through here may carry any kind, so the AST decides. */
+  int tail = cr_tail_stmt(g, cs->body);
+  if (tail < 0 || nt_kind(g->nt, tail) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, tail, "name");
+  if (!rn) return 0;
+  int rp = -1;
+  for (int k = 0; k < cs->nparams; k++)
+    if (cs->pnames[k] && sp_streq(rn, cs->pnames[k])) { rp = k; break; }
+  int ac = 0;
+  const int *av = call_args(g->nt, bnode, &ac);
+  if (rp < 0 || !av || rp >= ac || av[rp] < 0) return 0;
+  return cr_bound_method_bind_val(g, av[rp], bn, br);
 }
 
 static void cr_scan_proc_literals(CrGen *g) {
@@ -54527,14 +54593,8 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   if (recv >= 0 && block < 0 && name &&
       !nt_safe_nav(g->nt, id) &&
       (sp_streq(name, "call") || sp_streq(name, "[]"))) {
-    int bnode = -1;
-    if (nt_kind(g->nt, recv) == NK_CallNode) bnode = recv;
-    else if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
-      int wv = cr_local_single_write_value(g, recv);
-      if (wv >= 0 && cr_bound_method_local_certified(g, wv)) bnode = wv;
-    }
     const char *bn = NULL; int br = -1;
-    if (bnode >= 0 && cr_bound_method_bind(g, bnode, &bn, &br)) {
+    if (cr_bound_method_bind_of_read(g, recv, &bn, &br)) {
       name = bn;
       recv = br;
     }
@@ -54549,14 +54609,8 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
      bind before the read could answer. */
   if (recv >= 0 && block < 0 && name && argc == 0 && !nt_safe_nav(g->nt, id) &&
       (sp_streq(name, "name") || sp_streq(name, "arity") || sp_streq(name, "class"))) {
-    int bnode = -1;
-    if (nt_kind(g->nt, recv) == NK_CallNode) bnode = recv;
-    else if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
-      int wv = cr_local_single_write_value(g, recv);
-      if (wv >= 0 && cr_bound_method_local_certified(g, wv)) bnode = wv;
-    }
     const char *bn = NULL; int br = -1;
-    if (bnode >= 0 && cr_bound_method_bind(g, bnode, &bn, &br) &&
+    if (cr_bound_method_bind_of_read(g, recv, &bn, &br) &&
         cr_bind_target_exists(g, bn, br)) {
       if (sp_streq(name, "class")) {
         buf_puts(b, "SpClassName.new(\"Method\")");
