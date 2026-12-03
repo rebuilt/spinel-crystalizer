@@ -34740,3 +34740,36 @@ agree=177 refuse=18 diverge=0).
 
 Counts at HEAD: **2,499 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,508** (2,651 emitted of 9,159).
+
+## Phase n205 — Ruby's LENIENT `proc` arity at the `.call` site (2026-12-02)
+
+Crystal's `Proc` is the LAMBDA flavour: its arity is fixed, while Ruby's
+`proc`/`Proc.new` binds `nil` for a missing argument and evaluates-and-drops a
+surplus one (`lambda`/`->` is strict, and keeps the old exact-arity gate). The
+proc-literal pin (`cr_scan_proc_literals`) had required every `.call` site to
+pass exactly the literal's parameter count, so a lenient call kept the named
+refusal. It now claims a proc literal when every argument is a plain value (no
+splat, no keyword hash at a mismatched site) and every parameter any site OMITS
+is nil-tolerant in the body (`cr_proc_param_nil_safe`: truthiness, a nil/class
+test, a comparison operand, or a `w = param` binding all of whose reads are).
+Alias locals (`m = pr`, every read a `.call`) are followed, an omitted parameter
+is declared `(T)?`, and the call site is spelled with the padding `nil`s or the
+evaluated-then-dropped surplus arguments (the receiver is a plain read, so the
+evaluation order is unobservable).
+
+Measured over all 751 corpus programs that mention a proc/lambda: exactly one
+transition, `test_scalar_class_test_reads_nil` REFUSED->**PASS** and
+byte-identical to CRuby; 0 PASS regressions, 0 new DIFF, 0 BUILDFAIL exposures.
+The other two candidates the same gate admits are parked behind UNRELATED
+pre-existing seams, and their pin is withheld: `test_int_unbox_nil_ops` needs a
+binary AND unary operator on an analyzer-`nullable_int` local to reach the nil
+respelling, and `test_int_unbox_nil_sentinel` needs the boxed catch-nil unbox
+sentinel (it prints 0 where CRuby answers nil). `experiments/2026-12-02-proc-lenient-arity.md`
+records the frontier and the probe.
+
+The emission-manifest delta is exactly ONE program; gate green (build, refusal,
+manifest, inventory 34 rows with 0 fixable, difference ledger agree=177
+refuse=18 diverge=0).
+
+Counts at HEAD: **2,500 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,507** (2,652 emitted of 9,159).

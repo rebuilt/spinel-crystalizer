@@ -1866,6 +1866,11 @@ static int cr_expr_is_dyn_ivar_get_read(CrGen *g, int id, int depth);
 static void cr_scan_ivar_get_shovel(CrGen *g);
 static void cr_scan_boxed_elem_shovel(CrGen *g);
 static void cr_scan_proc_literals(CrGen *g);
+static int cr_proc_lit_block(CrGen *g, int id);
+static int cr_proc_lit_is_lambda(CrGen *g, int id);
+static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi);
+static int cr_proc_param_nil_safe(CrGen *g, Scope *bsc, const char *nm, int depth);
+static int cr_proc_call_target(CrGen *g, int recv);
 static int cr_ty_is_struct_class(CrGen *g, TyKind t);
 static int cr_empty_literal_kind(CrGen *g, int id);
 static int cr_bare_empty_value(CrGen *g, int id);
@@ -28169,8 +28174,9 @@ static TyKind cr_proc_param_ty(CrGen *g, int blk, int par) {
    handed to a method or a `&`-pass arrives in -- the parameter takes the UNION
    of the argument types at the literal's `.call` sites. That set is not a
    guess: cr_proc_local_uses_ok admits a literal only when EVERY read of its
-   local is the receiver of a `.call` with the literal's own arity, so the sites
-   the emitter can see are everything Ruby can bind. A site whose argument has
+   local is the receiver of a `.call` (a lambda at exactly the literal's arity,
+   a proc at a lenient one -- see the call-site arm), so the sites the emitter
+   can see are everything Ruby can bind. A site whose argument has
    no Crystal type of its own keeps the refusal. A literal with no binding is
    spelled from the one `.call` written on it, which is the only site Ruby ever
    binds it from (cr_scan_proc_literals claims the literal only for that shape).
@@ -28458,9 +28464,10 @@ static int cr_proc_lowered_call_ok(CrGen *g, int call) {
 }
 
 static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
-                                 int nparams, int blk) {
+                                 int nparams, int blk, int strict, int depth) {
   const NodeTable *nt = g->nt;
   NameSet sargs; memset(&sargs, 0, sizeof sargs);
+  if (depth > 3) return 0;
   int writes = 0;
   for (int x = 0; x < nt->count; x++) {
     if (nt_kind(nt, x) != NK_LocalVariableWriteNode) continue;
@@ -28493,6 +28500,17 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
       if (owned) return 0;
       continue;
     }
+    /* `m = pr` is the same Proc VALUE under another name; its own reads must
+       be `.call` sites too. */
+    if (p >= 0 && nt_kind(nt, p) == NK_LocalVariableWriteNode &&
+        nt_ref(nt, p, "value") == x) {
+      const char *mn = nt_str(nt, p, "name");
+      if (!mn) return 0;
+      if (cr_proc_local_uses_ok(g, sc, mn, p, nparams, blk, strict,
+                                depth + 1))
+        continue;
+      return 0;
+    }
     if (p < 0 || nt_kind(nt, p) != NK_CallNode) return 0;
     const char *pn2 = nt_str(nt, p, "name");
     if (!pn2 || !sp_streq(pn2, "call") || nt_ref(nt, p, "receiver") != x ||
@@ -28500,7 +28518,17 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
       return 0;
     int ac = 0;
     const int *av = call_args(nt, p, &ac);
-    if (ac != nparams) return 0;
+    /* A lambda's arity is strict; a proc's is lenient (see the call-site arm).
+       A lenient site may pass fewer or more arguments, but a splat or a keyword
+       hash there would change what the argument list means, so those keep the
+       refusal. */
+    if (strict) {
+      if (ac != nparams) return 0;
+    } else if (ac != nparams) {
+      if (ac > 16 || nt_argv_kwh(nt, av, ac) >= 0) return 0;
+      for (int i = 0; i < ac; i++)
+        if (av && av[i] >= 0 && nt_kind(nt, av[i]) == NK_SplatNode) return 0;
+    }
     /* When the analyzer built this `.call` from a `&pr`, the call that owns the
        built block decides whether Crystal can spell it (see
        cr_proc_lowered_call_ok). */
@@ -28719,7 +28747,21 @@ static void cr_scan_proc_literals(CrGen *g) {
     if (pn < 0) continue;
     if (cr_proc_body_mutates_outer(g, nt_ref(nt, blk, "body"), blk, reqs, pn, sc))
       continue;
-    if (!cr_proc_local_uses_ok(g, sc, name, id, pn, blk)) continue;
+    int strict = cr_proc_lit_is_lambda(g, val);
+    if (!cr_proc_local_uses_ok(g, sc, name, id, pn, blk, strict, 0)) continue;
+    /* A proc's omitted parameter is Ruby's nil at the short call, so the
+       emitted signature admits nil; the body must tolerate it there. */
+    if (!strict) {
+      Scope *bsc = comp_scope_of(g->c, nt_ref(nt, blk, "body"));
+      int ok = 1;
+      for (int i = 0; i < pn && ok; i++) {
+        if (!cr_proc_param_maybe_missing(g, val, i)) continue;
+        const char *rnm = nt_str(nt, reqs[i], "name");
+        if (rnm && sp_streq(rnm, "_")) continue;   /* discard: never read */
+        if (!cr_proc_param_nil_safe(g, bsc, rnm, 0)) ok = 0;
+      }
+      if (!ok) continue;
+    }
     char k[24];
     snprintf(k, sizeof k, "n%d", val);
     nameset_add_copy(&g->proc_lits, k);
@@ -28751,7 +28793,16 @@ static void cr_scan_proc_literals(CrGen *g) {
     if (pn < 0) continue;
     int ac = 0;
     const int *av = call_args(nt, cp, &ac);
-    if (ac != pn) continue;
+    int strict = cr_proc_lit_is_lambda(g, id);
+    if (strict) {
+      if (ac != pn) continue;
+    } else if (ac != pn) {
+      if (ac > 16 || nt_argv_kwh(nt, av, ac) >= 0) continue;
+      int bad = 0;
+      for (int i = 0; i < ac; i++)
+        if (av && av[i] >= 0 && nt_kind(nt, av[i]) == NK_SplatNode) bad = 1;
+      if (bad) continue;
+    }
     NameSet sargs; memset(&sargs, 0, sizeof sargs);
     int hands = 0;
     for (int i = 0; i < ac; i++)
@@ -28759,6 +28810,17 @@ static void cr_scan_proc_literals(CrGen *g) {
     if (hands) continue;
     if (cr_proc_body_mutates_outer(g, nt_ref(nt, blk, "body"), blk, reqs, pn, sc))
       continue;
+    if (!strict) {
+      Scope *bsc = comp_scope_of(g->c, nt_ref(nt, blk, "body"));
+      int ok = 1;
+      for (int i = 0; i < pn && ok; i++) {
+        if (!cr_proc_param_maybe_missing(g, id, i)) continue;
+        const char *rnm = nt_str(nt, reqs[i], "name");
+        if (rnm && sp_streq(rnm, "_")) continue;
+        if (!cr_proc_param_nil_safe(g, bsc, rnm, 0)) ok = 0;
+      }
+      if (!ok) continue;
+    }
     char k[24];
     snprintf(k, sizeof k, "n%d", id);
     nameset_add_copy(&g->proc_lits, k);
@@ -28770,6 +28832,123 @@ static int cr_proc_lit(CrGen *g, int id) {
   char k[24];
   snprintf(k, sizeof k, "n%d", id);
   return nameset_has(&g->proc_lits, k);
+}
+
+/* Ruby's `lambda`/`->` is STRICT about its arity (a short or long call raises
+   ArgumentError); `proc`/`Proc.new` is LENIENT (a missing argument binds nil,
+   a surplus argument is evaluated and dropped). Crystal's `->(...) { }` is the
+   lambda flavour, so a lenient call site has to be spelled. */
+static int cr_proc_lit_is_lambda(CrGen *g, int id) {
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) == NK_LambdaNode) return 1;
+  if (nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  return nm && sp_streq(nm, "lambda");
+}
+
+/* The proc/lambda literal a `.call` receiver names: the literal itself (an
+   inline `proc { }.call`) or the value of its single write, through the alias
+   locals `m = pr` the pin also accepts. Answers the literal node id regardless
+   of whether it was pinned; -1 when it is not a literal. */
+static int cr_proc_receiver_literal(CrGen *g, int recv) {
+  int v = recv;
+  for (int guard = 0; guard < 8; guard++) {
+    if (v < 0) return -1;
+    if (cr_proc_lit_block(g, v) >= 0) return v;
+    if (nt_kind(g->nt, v) != NK_LocalVariableReadNode) return -1;
+    int w = cr_local_single_write_value(g, v);
+    if (w < 0) return -1;
+    v = w;
+  }
+  return -1;
+}
+
+/* The pinned literal a `.call` receiver names, or -1. */
+static int cr_proc_call_target(CrGen *g, int recv) {
+  int lit = cr_proc_receiver_literal(g, recv);
+  return (lit >= 0 && cr_proc_lit(g, lit)) ? lit : -1;
+}
+
+/* Some `.call` site of `lit` passes fewer arguments than parameter `pi`, so
+   Ruby binds nil there and the emitted signature has to admit nil. Reads the
+   sites through cr_proc_receiver_literal, so an alias local's calls count. */
+static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi) {
+  const NodeTable *nt = g->nt;
+  if (lit < 0) return 0;
+  for (int x = 0; x < nt->count; x++) {
+    if (nt_kind(nt, x) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, x, "name");
+    if (!nm || !sp_streq(nm, "call")) continue;
+    if (cr_proc_receiver_literal(g, nt_ref(nt, x, "receiver")) != lit) continue;
+    int ac = 0;
+    call_args(nt, x, &ac);
+    if (ac <= pi) return 1;
+  }
+  return 0;
+}
+
+/* Every read of `nm` in the proc body's scope tolerates a nil value. Only the
+   positions MEASURED end to end are claimed: a nil TEST / class test, a
+   comparison operand, a truthiness use, and a binding to another local all of
+   whose reads are (Ruby's `w = b` then `Integer === w`). A print of the nil is
+   rendered correctly too, but the two corpus shapes whose body does only that
+   then hit unrelated pre-existing seams, so the print form keeps the refusal
+   until those land (experiments/2026-12-02-proc-lenient-arity.md). A concrete
+   operation Ruby would raise NoMethodError for at the short call keeps the
+   refusal as well. */
+static int cr_proc_param_nil_safe(CrGen *g, Scope *bsc, const char *nm,
+                                  int depth) {
+  const NodeTable *nt = g->nt;
+  if (!bsc || !nm || depth > 4) return 0;
+  for (int x = 0; x < nt->count; x++) {
+    if (nt_kind(nt, x) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(nt, x, "name");
+    if (!rn || !sp_streq(rn, nm) || comp_scope_of(g->c, x) != bsc) continue;
+    if (!cr_node_live(g, g->parent, x)) continue;
+    int p = g->parent ? g->parent[x] : -1;
+    if (p < 0) return 0;
+    NodeKind pk = nt_kind(nt, p);
+    if ((pk == NK_IfNode || pk == NK_UnlessNode || pk == NK_WhileNode ||
+         pk == NK_UntilNode) && nt_ref(nt, p, "predicate") == x)
+      continue;
+    if (pk == NK_AndNode || pk == NK_OrNode) continue;
+    if (pk == NK_ReturnNode) continue;
+    /* `Integer === w` / `w.is_a?(K)` lower to `w.is_a?(…)`, whose receiver is
+       the union and answers false for nil: the argument side tolerates nil. */
+    if (pk == NK_ArgumentsNode) {
+      int gp = g->parent ? g->parent[p] : -1;
+      if (gp >= 0 && nt_kind(nt, gp) == NK_CallNode) {
+        const char *cn = nt_str(nt, gp, "name");
+        if (cn && (sp_streq(cn, "===") || sp_streq(cn, "is_a?") ||
+                   sp_streq(cn, "kind_of?") || sp_streq(cn, "instance_of?") ||
+                   sp_streq(cn, "==") || sp_streq(cn, "!=") ||
+                   sp_streq(cn, "eql?") || sp_streq(cn, "equal?")))
+          continue;
+      }
+      return 0;
+    }
+    if (pk == NK_CallNode && nt_ref(nt, p, "receiver") == x) {
+      const char *cn = nt_str(nt, p, "name");
+      /* NilClass answers these, so the union receiver is an ordinary value. */
+      if (cn && (sp_streq(cn, "nil?") || sp_streq(cn, "is_a?") ||
+                 sp_streq(cn, "kind_of?") || sp_streq(cn, "instance_of?") ||
+                 sp_streq(cn, "class") || sp_streq(cn, "inspect") ||
+                 sp_streq(cn, "to_s") || sp_streq(cn, "frozen?") ||
+                 sp_streq(cn, "hash") || sp_streq(cn, "eql?") ||
+                 sp_streq(cn, "equal?") || sp_streq(cn, "dup") ||
+                 sp_streq(cn, "clone") || sp_streq(cn, "itself") ||
+                 sp_streq(cn, "object_id") || sp_streq(cn, "display") ||
+                 sp_streq(cn, "!")))
+        continue;
+      return 0;
+    }
+    if (pk == NK_LocalVariableWriteNode && nt_ref(nt, p, "value") == x) {
+      const char *wn = nt_str(nt, p, "name");
+      if (wn && cr_proc_param_nil_safe(g, bsc, wn, depth + 1)) continue;
+    }
+    return 0;
+  }
+  return 1;
 }
 
 /* Emit a claimed proc literal as Crystal's `->(...) { }`. */
@@ -28789,13 +28968,18 @@ static void cr_emit_proc_literal(CrGen *g, int id, Buf *b) {
   }
   ScopeMark saved = cr_push_scope(g);
   buf_puts(b, "->(");
+  int lenient = !cr_proc_lit_is_lambda(g, id);
   for (int i = 0; i < pn; i++) {
     const char *rn = nt_str(g->nt, reqs[i], "name");
     Buf t; memset(&t, 0, sizeof t);
     cr_proc_param_spell(g, blk, reqs[i], i, wid, &t);
     if (i) buf_puts(b, ", ");
+    /* A proc's parameter some `.call` site omits is Ruby's nil there, so the
+       declared slot admits it (`T?`); the padding arm passes nil. */
+    int opt = lenient && cr_proc_param_maybe_missing(g, id, i);
     /* Crystal reads `_` as a discard and refuses to type one in a Proc. */
     if (rn && sp_streq(rn, "_")) buf_printf(b, "__spup%d : %s", i, t.p);
+    else if (opt) buf_printf(b, "%s : (%s)?", cr_local(rn), t.p);
     else buf_printf(b, "%s : %s", cr_local(rn), t.p);
     free(t.p);
     if (rn && !sp_streq(rn, "_")) nameset_add(&g->locals, rn);
@@ -38503,6 +38687,61 @@ static int cr_arg_is_float_range(CrGen *g, int arg) {
 
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  /* A `.call` on a pinned `proc { }` literal with Ruby's LENIENT arity (a
+     missing argument binds nil, a surplus one is evaluated and dropped; a
+     `lambda`/`->` is strict and never reaches here). Crystal's Proc has a fixed
+     arity, so the padding / dropped arguments are spelled explicitly. The pin
+     (cr_scan_proc_literals) already proved every site is a plain `.call` of a
+     local whose only write is the literal. */
+  if (recv >= 0 && block < 0 && name && sp_streq(name, "call")) {
+    int lit = cr_proc_call_target(g, recv);
+    if (lit >= 0 && !cr_proc_lit_is_lambda(g, lit)) {
+      int blk = lit;
+      if (nt_kind(g->nt, lit) == NK_CallNode) blk = nt_ref(g->nt, lit, "block");
+      const int *prq = NULL;
+      int wid = cr_proc_write_for(g, blk);
+      int pn = cr_proc_params(g, blk, &prq, wid);
+      if (pn >= 0 && argc != pn && argc <= 16) {
+        int saved_nil_ok = g->nil_ok;
+        if (argc > pn) {
+          /* Ruby evaluates EVERY argument (left to right) before the call, so a
+             surplus one still runs; only then does the proc see its own. The
+             receiver is a plain read (the pin guarantees it), so evaluating it
+             after the temporaries is unobservable. */
+          int t = g->tmp_seq++;
+          char ats[16][24];
+          buf_puts(b, "(begin; ");
+          for (int i = 0; i < argc; i++) {
+            snprintf(ats[i], sizeof ats[i], "__splc%da%d", t, i);
+            buf_printf(b, "%s = ", ats[i]);
+            g->nil_ok = 0;
+            cr_emit_expr(g, argv[i], b);
+            buf_puts(b, "; ");
+          }
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, ".call(");
+          for (int i = 0; i < pn; i++)
+            buf_printf(b, "%s%s", i ? ", " : "", ats[i]);
+          buf_puts(b, "); end)");
+        } else {
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, ".call(");
+          for (int i = 0; i < argc; i++) {
+            if (i) buf_puts(b, ", ");
+            g->nil_ok = 0;
+            cr_emit_expr(g, argv[i], b);
+          }
+          for (int i = argc; i < pn; i++) {
+            if (i) buf_puts(b, ", ");
+            buf_puts(b, "nil");
+          }
+          buf_puts(b, ")");
+        }
+        g->nil_ok = saved_nil_ok;
+        return 1;
+      }
+    }
+  }
   /* Ruby's IMMEDIATE classes have no allocator: `TrueClass.new`,
      `FalseClass.new` and `NilClass.new` all raise NoMethodError naming the
      CLASS (`undefined method 'new' for class TrueClass`, CRuby 4.0.9 probed;
