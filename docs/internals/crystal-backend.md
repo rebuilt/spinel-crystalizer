@@ -34799,3 +34799,39 @@ and 0 regressions. Gate green (build, refusal, manifest, inventory 34 rows with
 
 Counts at HEAD: **2,501 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,506** (2,653 emitted of 9,159).
+
+## Phase n207 — Symbol#to_proc as a value (+2 PASS)
+
+`test/issue_3097.rb` was refused at `method 'lambda' is not in the Crystal
+subset`. The analyzer already rewrites `:sym.to_proc` into its synthesized
+`lambda { |x, *r| x.send(sym, *r) }` (marked `stp_arity`), and
+`desugar_sym_to_proc_call_at` already lowers a direct `:sym.to_proc.call(a, …)`
+(including through a single-write literal-Symbol local) to `a.sym(…)` — a
+6-line slice of the file without its `arity` line is byte-identical to CRuby
+before this phase. What was missing is the VALUE face: an introspection read
+leaves the synthesized lambda where the emitter refuses the name `lambda`.
+
+`cr_sym_to_proc_target` follows the read's receiver to that `stp_arity` node
+(directly or through a single-write local alias), and `cr_emit_proc_intro_call`
+folds `arity` → `(-2_i64)` (Ruby's Symbol#to_proc is a lambda of arity −2
+whatever the underlying method takes; probed for `:upcase`, `:+`, `:pow`,
+`:sub` on CRuby 4.0.9) and `lambda?` → `true`. A bare `parameters` read keeps
+its refusal (Crystal's `[{:opt, :a}]` rendering is not Ruby's). The fold stands
+down when the program defines a method of the same name (`arity`/`lambda?`) or
+any `to_proc`: a reopened builtin's body is emitted as a plain Object method,
+so the class table shows only `Object` — the guard therefore asks the scope
+table by name. That also makes phase n206's `class Proc` guard, which read a
+class table the analyzer never fills for a builtin reopen, actually fire (a
+latent wrong answer, measured with `pr = proc { |a| a }; p pr.arity`).
+
+The emission-manifest delta is exactly TWO programs — `test_issue_3097` and the
+arity/lambda? sibling `test_issue_3053` — both REFUSED→**PASS** byte-identically
+to CRuby; a targeted run over all 82 programs that mention `to_proc` re-ran
+with no other transition and 0 regressions. The splat `.call` shape
+(`:sub.to_proc.call("hello", *["l", "L"])`) was measured as corpus-neutral —
+every corpus splatted `to_proc.call` is on a Method object — and keeps its
+refusal. Gate green (build, refusal, manifest, inventory 34 rows with 0
+fixable, difference ledger agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,503 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,504** (2,655 emitted of 9,159).

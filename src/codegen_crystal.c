@@ -29044,6 +29044,26 @@ static void cr_proc_intro_params_text(CrGen *g, int lit, Buf *b) {
   buf_puts(b, "]");
 }
 
+/* The `lambda` node the analyzer synthesizes for a `:sym.to_proc` /
+   `s.to_proc` value (`desugar_enum_chain_shapes` and the poly-symbol block
+   path), or -1. It is marked `stp_arity`, and Ruby's Symbol#to_proc is a
+   LAMBDA of arity -2 whatever the underlying method takes (probed on CRuby
+   4.0.9 for `:upcase`, `:+`, `:pow` and `:sub`). A local whose single write
+   is one names it too, as an alias chain. */
+static int cr_sym_to_proc_target(CrGen *g, int recv) {
+  int v = recv;
+  for (int guard = 0; guard < 8; guard++) {
+    if (v < 0) return -1;
+    if (nt_kind(g->nt, v) == NK_CallNode && nt_int(g->nt, v, "stp_arity", 0))
+      return v;
+    if (nt_kind(g->nt, v) != NK_LocalVariableReadNode) return -1;
+    int w = cr_local_single_write_value(g, v);
+    if (w < 0) return -1;
+    v = w;
+  }
+  return -1;
+}
+
 /* Emit a `p.arity` / `p.lambda?` / `p.parameters.inspect` read of a claimed
    introspection literal. Answers 1 when it emitted `id`. */
 static int cr_emit_proc_intro_call(CrGen *g, int id, Buf *b) {
@@ -29072,7 +29092,27 @@ static int cr_emit_proc_intro_call(CrGen *g, int id, Buf *b) {
     return 1;
   }
   int lit = cr_proc_intro_target(g, recv);
-  if (lit < 0) return 0;
+  if (lit < 0) {
+    /* A Symbol#to_proc value: its introspection answers are fixed. A bare
+       `parameters` read stays refused (Crystal's rendering is not Ruby's),
+       and a program that REOPENS Proc or defines its own `to_proc` decides
+       these names itself, so it keeps the refusal. */
+    if (cr_sym_to_proc_target(g, recv) < 0) return 0;
+    if (cr_any_method_named(g, "to_proc")) return 0;
+    /* A program's own `arity`/`lambda?` override decides the answer: a
+       reopened builtin body is emitted as an Object method (the class table
+       shows only `Object`), so ask the scope table by NAME. */
+    if (cr_any_method_named(g, nm)) return 0;
+    if (sp_streq(nm, "arity")) {
+      buf_puts(b, "(-2_i64)");   /* parenthesized: a receiver needs its sign */
+      return 1;
+    }
+    if (sp_streq(nm, "lambda?")) {
+      buf_puts(b, "true");
+      return 1;
+    }
+    return 0;
+  }
   if (sp_streq(nm, "arity")) {
     const int *reqs = NULL;
     int pn = cr_proc_req_params(g, cr_proc_lit_block(g, lit), &reqs);
@@ -29121,10 +29161,13 @@ static int cr_proc_intro_read_ok(CrGen *g, int x) {
    Ruby's behaviour for a value only its own introspection methods see. */
 static void cr_scan_proc_intro(CrGen *g) {
   const NodeTable *nt = g->nt;
-  /* A program that REOPENS Proc changes what `arity`/`lambda?` answer. */
-  for (int ci = 0; ci < g->c->nclasses; ci++)
-    if (g->c->classes[ci].name && sp_streq(g->c->classes[ci].name, "Proc"))
-      return;
+  /* A program that REOPENS Proc changes what `arity`/`lambda?`/`parameters`
+     answer. The reopened declaration is emitted as plain Object methods (the
+     analyzer rewrites its constant path), so the class table shows only
+     `Object`; the scope table is asked by NAME instead. */
+  if (cr_any_method_named(g, "arity") || cr_any_method_named(g, "lambda?") ||
+      cr_any_method_named(g, "parameters"))
+    return;
   for (int id = 0; id < nt->count; id++) {
     if (nt_kind(nt, id) != NK_LocalVariableWriteNode) continue;
     const char *name = nt_str(nt, id, "name");
