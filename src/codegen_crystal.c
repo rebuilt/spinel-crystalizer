@@ -31,6 +31,13 @@
    `Klass.ancestors` and `.name` render. */
 const char *class_ruby_name(Compiler *c, int ci);
 
+/* CRuby's accepted positional counts for a builtin method (codegen_call.c,
+   generated from src/builtin_arity.inc): `[]` answers 1..2 on an Array or a
+   String and exactly 1 on a Hash, which is the text Ruby's Method#arity
+   errors name. */
+int builtin_class_arity_spec(const char *cls, const char *m, int *min, int *max,
+                             const char **lo_exp, const char **hi_exp);
+
 /* Does ANY builtin class have an INSTANCE method `m` (codegen_call.c, generated
    from CRuby 4.0, the arity AND instance-count rows)? The Crystal backend asks
    it whether a name can be a builtin instance method at all. */
@@ -51836,8 +51843,9 @@ static Scope *cr_ctor_scope_of_new(CrGen *g, int recv) {
    its named refusal. The COUNT cannot be the signal: a one-element splat
    (`f(*[1])`, `h.except(*[:a])`) splices to exactly one argument, so the caller
    has to be told the list it is handed is a different list. */
-static int cr_call_args_spliced(CrGen *g, int id, const int *argv, int argc,
-                               int block, int *out, int cap, int *spliced) {
+static int cr_call_args_spliced(CrGen *g, int id, const char *cname,
+                               const int *argv, int argc, int block,
+                               int *out, int cap, int *spliced) {
   *spliced = 0;
   int has_splat = 0;
   for (int i = 0; i < argc; i++) {
@@ -51847,7 +51855,50 @@ static int cr_call_args_spliced(CrGen *g, int id, const int *argv, int argc,
   }
   if (!has_splat) return argc;
   int recv = nt_ref(g->nt, id, "receiver");
-  const char *cnm = nt_str(g->nt, id, "name");
+  const char *cnm = cname ? cname : nt_str(g->nt, id, "name");
+  /* A bound builtin Method's call packs every written argument into ONE
+     SplatNode whose expression is the array literal they came from
+     (`m.call(1, *[2])` -> `__bam_N(*[1, *[2]])`). Splicing that pack back
+     restores the list Ruby binds, which the call-site arm then spells as the
+     direct builtin call (or its static arity error). A nested splat must be a
+     statically-known array of pure elements, as any other splice requires. */
+  if (cnm && strncmp(cnm, "__bam_", 6) == 0) {
+    if (argc != 1 || nt_kind(g->nt, argv[0]) != NK_SplatNode) return argc;
+    int ex = nt_ref(g->nt, argv[0], "expression");
+    if (ex < 0) return argc;
+    int n = 0;
+    if (nt_kind(g->nt, ex) == NK_ArrayNode) {
+      int en = 0;
+      const int *els = nt_arr(g->nt, ex, "elements", &en);
+      if (!els && en > 0) return argc;
+      for (int i = 0; i < en; i++) {
+        if (nt_kind(g->nt, els[i]) != NK_SplatNode) {
+          if (n >= cap) return argc;
+          out[n++] = els[i];
+          continue;
+        }
+        const int *sub = NULL;
+        int sn = 0;
+        if (!cr_splat_static_elems(g, els[i], &sub, &sn, 1)) return argc;
+        for (int k = 0; k < sn; k++) {
+          if (n >= cap) return argc;
+          out[n++] = sub[k];
+        }
+      }
+    } else {
+      /* a splat of a statically-known local array (the analyzer keeps
+         `m.call(*a)` as one SplatNode over the read) */
+      const int *sub = NULL;
+      int sn = 0;
+      if (!cr_splat_static_elems(g, argv[0], &sub, &sn, 1)) return argc;
+      for (int k = 0; k < sn; k++) {
+        if (n >= cap) return argc;
+        out[n++] = sub[k];
+      }
+    }
+    *spliced = 1;
+    return n;
+  }
   Scope *cs = cr_callee_scope_of_node(g, cnm, id);
   /* A constructor: `new` is not a scope of its own, but the class's own (or
      inherited) `initialize` is, and Ruby binds the splat's elements to IT. */
@@ -51860,7 +51911,7 @@ static int cr_call_args_spliced(CrGen *g, int id, const int *argv, int argc,
         cs->npost_rest > 0 || cs->ps_nkw > 0 || cs->ps_fwd)
       return argc;
   } else {
-    if (!cr_splat_variadic_call(nt_str(g->nt, id, "name"),
+    if (!cr_splat_variadic_call(cnm,
                                 recv >= 0 ? comp_ntype(g->c, recv)
                                           : TY_UNKNOWN))
       return argc;
@@ -52073,18 +52124,96 @@ static int cr_emit_dyn_send(CrGen *g, int id, const char *name, int recv,
    receiver plus the name, so the wrapper is a plain forward and the call is
    emitted as the builtin call it makes.
 
-   Only the shape whose count the wrapper FIXES is claimed. A wrapper with a
-   rest parameter exists because its call sites disagree, and the analyzer put
-   Ruby's run-time arity dispatch in its BODY (splat_dispatch_on_length), which a
-   direct spelling cannot carry; a BOXED receiver (`bam_poly`) travels in a
-   one-element array; and an accessor wrapper's body is an ATTRIBUTE write.
-   Those three keep the named refusal. */
+   A wrapper with a REST parameter exists because its call sites disagree, and
+   the analyzer put Ruby's run-time arity dispatch in its BODY
+   (splat_dispatch_on_length). Emitting that def fails in Crystal: a rest
+   parameter is a Tuple instantiated per call site, so an arm that indexes a
+   higher slot is a compile error at every shorter instantiation (measured,
+   experiments/2026-12-02-variadic-bam-wrapper.md). The counts the dispatch
+   accepts are therefore read out of its own arm chain, and the call site is
+   spelled as the direct builtin call when its argument count is one of them --
+   the shape a written-out call already has. A BOXED receiver (`bam_poly`)
+   travels in a one-element array; and an accessor wrapper's body is an
+   ATTRIBUTE write. Those two keep the named refusal. */
 typedef struct {
   const char *call_name;   /* the body call's name (the slice->[] alias) */
   int binds_recv;          /* the first parameter is the bound receiver */
   int expected;            /* arguments the site must pass */
   int binop;               /* `__bam_r <op> __bam_a`: exactly one operand */
+  int variadic;            /* a rest parameter: the body dispatches on length */
+  int lo, hi;              /* the counts its dispatch arms accept (variadic) */
+  int poly_self;           /* `bam_poly`: the body reads `__bam_r[0]` */
 } CrBam;
+
+/* Read the accepted counts out of a variadic wrapper's synthesized body:
+
+     (__splrN = __bam_r
+      if __splrN.length == 2 then __splrN.[](__spls[0], __spls[1])
+      elsif __splrN.length == 1 then __splrN.[](__spls[0])
+      else raise ArgumentError, "wrong number of arguments ..."
+      end).itself
+
+   `__splrN` is the wrapper's own `__bam_r` read, so the parentheses hold the
+   arms' own calls; every arm must name the same call. Returns 1 and fills the
+   name and range when at least one arm was found. */
+static int cr_bam_variadic(CrGen *g, int wbody, const char **cname, int *lo, int *hi) {
+  const NodeTable *nt = g->nt;
+  int bn = 0;
+  const int *bv = nt_arr(nt, wbody, "body", &bn);
+  if (bn != 1 || !bv) return 0;
+  int top = bv[0];
+  const char *tn = nt_kind(nt, top) == NK_CallNode ? nt_str(nt, top, "name") : NULL;
+  if (!tn || !sp_streq(tn, "itself")) return 0;
+  int par = nt_ref(nt, top, "receiver");
+  if (par < 0 || nt_kind(nt, par) != NK_ParenthesesNode) return 0;
+  int pbody = nt_ref(nt, par, "body");
+  if (pbody < 0 || nt_kind(nt, pbody) != NK_StatementsNode) return 0;
+  int pn = 0;
+  const int *pv = nt_arr(nt, pbody, "body", &pn);
+  if (pn < 1 || !pv) return 0;
+  int node = pv[pn - 1];
+  int lo_ = -1, hi_ = -1, arms = 0;
+  const char *nm = NULL;
+  while (node >= 0 && nt_kind(nt, node) == NK_IfNode) {
+    int pred = nt_ref(nt, node, "predicate");
+    int st = nt_ref(nt, node, "statements");
+    const char *pn2 = pred >= 0 ? nt_str(nt, pred, "name") : NULL;
+    if (!pn2 || !sp_streq(pn2, "==")) return 0;
+    int pan = 0;
+    int parg = pred >= 0 ? nt_ref(nt, pred, "arguments") : -1;
+    const int *pav = parg >= 0 ? nt_arr(nt, parg, "arguments", &pan) : NULL;
+    int plen = nt_ref(nt, pred, "receiver");
+    const char *ln = plen >= 0 ? nt_str(nt, plen, "name") : NULL;
+    if (pan != 1 || !pav || !ln || !sp_streq(ln, "length")) return 0;
+    if (nt_kind(nt, pav[0]) != NK_IntegerNode) return 0;
+    int cnt = (int)nt_int(nt, pav[0], "value", -1);
+    if (cnt < 0) return 0;
+    int sn = 0;
+    const int *sv = st >= 0 ? nt_arr(nt, st, "body", &sn) : NULL;
+    if (sn != 1 || !sv || nt_kind(nt, sv[0]) != NK_CallNode) return 0;
+    const char *cn = nt_str(nt, sv[0], "name");
+    if (!cn || !*cn) return 0;
+    if (!nm) nm = cn;
+    else if (!sp_streq(nm, cn)) return 0;
+    if (lo_ < 0 || cnt < lo_) lo_ = cnt;
+    if (cnt > hi_) hi_ = cnt;
+    arms++;
+    /* the next arm is the else's single if; anything else (the raise, or a
+       kept splat call) ends the chain */
+    int sub = nt_ref(nt, node, "subsequent");
+    int es = sub >= 0 && nt_kind(nt, sub) == NK_ElseNode
+                 ? nt_ref(nt, sub, "statements") : -1;
+    int en = 0;
+    const int *ev = es >= 0 ? nt_arr(nt, es, "body", &en) : NULL;
+    node = (en == 1 && ev && nt_kind(nt, ev[0]) == NK_IfNode) ? ev[0] : -1;
+  }
+  if (!arms || !nm) return 0;
+  *cname = nm;
+  *lo = lo_;
+  *hi = hi_;
+  return 1;
+}
+
 static int cr_bam_wrapper(CrGen *g, const char *name, CrBam *out) {
   const NodeTable *nt = g->nt;
   if (!name || strncmp(name, "__bam_", 6) != 0) return 0;
@@ -52093,19 +52222,48 @@ static int cr_bam_wrapper(CrGen *g, const char *name, CrBam *out) {
   Scope *ws = &g->c->scopes[mi];
   int dn = ws->def_node;
   if (dn < 0 || !nt_str(nt, dn, "bam_sym")) return 0;
-  if (nt_int(nt, dn, "bam_poly", 0)) return 0;
-  if (ws->rest_idx >= 0 || ws->kwrest_idx >= 0 || ws->npost_rest > 0) return 0;
+  int poly_self = nt_int(nt, dn, "bam_poly", 0);
+  if (ws->kwrest_idx >= 0 || ws->npost_rest > 0) return 0;
   int wn = 0;
   const int *wv = ws->body >= 0 ? nt_arr(nt, ws->body, "body", &wn) : NULL;
   if (wn != 1 || !wv) return 0;
   int wcall = wv[0];
   if (wcall < 0 || nt_kind(nt, wcall) != NK_CallNode) return 0;
+  if (ws->rest_idx >= 0) {
+    const char *vname = NULL;
+    int vlo = 0, vhi = 0;
+    if (!cr_bam_variadic(g, ws->body, &vname, &vlo, &vhi)) return 0;
+    out->call_name = vname;
+    out->binds_recv = ws->nparams >= 1 && ws->pnames && ws->pnames[0] &&
+                      sp_streq(ws->pnames[0], "__bam_r");
+    out->expected = 0;
+    out->binop = 0;
+    out->variadic = 1;
+    out->lo = vlo;
+    out->hi = vhi;
+    out->poly_self = poly_self;
+    return 1;
+  }
+  /* A non-rest `bam_poly` body reads `__bam_r[0]`, the receiver boxed in a
+     one-element array. Crystal needs no box for a definite Float, so the call
+     site (which checks the receiver's type) spells the body's call directly;
+     the body's receiver shape is verified here so no other boxed self slips
+     through. */
   if (nt_attr_write(nt, wcall)) return 0;
   const char *cname = nt_str(nt, wcall, "name");
   if (!cname || !*cname) return 0;
   int wrecv = nt_ref(nt, wcall, "receiver");
   int binds = 0;
-  if (wrecv >= 0) {
+  if (poly_self) {
+    const char *en = wrecv >= 0 && nt_kind(nt, wrecv) == NK_CallNode
+                         ? nt_str(nt, wrecv, "name") : NULL;
+    int er = wrecv >= 0 ? nt_ref(nt, wrecv, "receiver") : -1;
+    const char *rn = er >= 0 && nt_kind(nt, er) == NK_LocalVariableReadNode
+                         ? nt_str(nt, er, "name") : NULL;
+    if (!en || !sp_streq(en, "[]") || !rn || !sp_streq(rn, "__bam_r"))
+      return 0;
+    binds = 1;
+  } else if (wrecv >= 0) {
     const char *rn = nt_kind(nt, wrecv) == NK_LocalVariableReadNode
                          ? nt_str(nt, wrecv, "name") : NULL;
     if (!rn || !sp_streq(rn, "__bam_r")) return 0;
@@ -52117,6 +52275,9 @@ static int cr_bam_wrapper(CrGen *g, const char *name, CrBam *out) {
   if (out->expected < 0) out->expected = 0;
   out->binop = binds && ws->nparams >= 2 && ws->pnames && ws->pnames[1] &&
                sp_streq(ws->pnames[1], "__bam_a");
+  out->variadic = 0;
+  out->lo = out->hi = 0;
+  out->poly_self = poly_self;
   return 1;
 }
 
@@ -52132,11 +52293,6 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
      makes; anything else keeps the SplatNode and its named refusal. */
   int spliced_args[64];
   int spliced = 0;
-  int spliced_n = cr_call_args_spliced(g, id, argv, argc, block, spliced_args,
-                                       (int)(sizeof spliced_args /
-                                             sizeof spliced_args[0]),
-                                       &spliced);
-  if (spliced) { argv = spliced_args; argc = spliced_n; }
   /* A BOUND METHOD called where it stands: `<recv>.method(:lit)` (immediate)
      or a local whose every use cr_scan_bound_method_locals certified a
      `call`/`[]` on it. Ruby's Method IS the receiver plus the name, so the
@@ -52144,7 +52300,7 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
      gates, the arity rules, the index/store spelling -- sees exactly the
      direct call. The immediate receiver is evaluated once, as Ruby's bind does;
      the local form is only certified with a stable receiver. */
-  if (!spliced && recv >= 0 && block < 0 && name &&
+  if (recv >= 0 && block < 0 && name &&
       !nt_safe_nav(g->nt, id) &&
       (sp_streq(name, "call") || sp_streq(name, "[]"))) {
     int bnode = -1;
@@ -52159,6 +52315,18 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       recv = br;
     }
   }
+  /* `f(*array)`: Ruby binds the array's ELEMENTS, one per parameter, while
+     Crystal splats only a Tuple. A statically-known array is therefore spliced
+     into the argument list, which every arm below then sees as the call Ruby
+     makes; anything else keeps the SplatNode and its named refusal. The bind
+     rewrite runs first so that a bound builtin Method's name (`__bam_N`) can
+     splice its packed argument list back into the elements it stands for. */
+  int spliced_n = cr_call_args_spliced(g, id, name, argv, argc, block,
+                                       spliced_args,
+                                       (int)(sizeof spliced_args /
+                                             sizeof spliced_args[0]),
+                                       &spliced);
+  if (spliced) { argv = spliced_args; argc = spliced_n; }
   /* A bound BUILTIN Method's wrapper ("__bam_N", see cr_bam_wrapper): the
      bind rewrite above already turned `<recv>.method(:sym).call(args)` into
      `<recv>.__bam_N(args)`, so the wrapper is a direct call and its body's
@@ -52166,15 +52334,67 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
      in Ruby, and the analyzer leaves that ArgumentError to codegen (the C
      backend raises it too), so an over- or under-supplied site emits Ruby's
      text instead of a call Crystal rejects. */
-  if (!spliced && block < 0 && name && strncmp(name, "__bam_", 6) == 0) {
+  if (block < 0 && name && strncmp(name, "__bam_", 6) == 0) {
     CrBam bw;
     if (cr_bam_wrapper(g, name, &bw) &&
         (bw.binds_recv ? recv >= 0 : recv < 0)) {
       int any_splat = 0;
       for (int i = 0; i < argc; i++)
         if (nt_kind(g->nt, argv[i]) == NK_SplatNode) any_splat = 1;
+      /* A `bam_poly` wrapper (`recv` boxed in a one-element array) is only
+         claimed for a definite Float receiver: Crystal's Float is a value, so
+         the direct call is exactly the builtin's. */
+      int poly_ok = !bw.poly_self ||
+                    (recv >= 0 && comp_ntype(g->c, recv) == TY_FLOAT);
+      /* A bound `[]` answers the BUILTIN's own operand count, whatever the
+         wrapper's parameter list says: Array and String take an index or a
+         start and a length, a Hash one key. Ruby's Method#arity error names
+         that range, so a wrong count emits it exactly (the C backend does the
+         same), and a right one is the direct index read below. */
+      int brack = 0, rlo = -1, rhi = -1;
+      const char *rlexp = NULL, *rhexp = NULL;
+      if (!any_splat && bw.binds_recv && bw.call_name &&
+          !bw.poly_self && sp_streq(bw.call_name, "[]")) {
+        TyKind brt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
+        const char *cls = ty_is_hash(brt) ? "Hash"
+                        : ty_is_array(brt) ? "Array"
+                        : brt == TY_STRING ? "String" : NULL;
+        if (cls &&
+            builtin_class_arity_spec(cls, "[]", &rlo, &rhi, &rlexp, &rhexp))
+          brack = 1;
+      }
       if (any_splat) {
         /* the spread belongs to the wrapper's body, which this spelling drops */
+      } else if (!poly_ok) {
+        /* a boxed self Crystal has no value for keeps the named refusal */
+      } else if (brack) {
+        if (argc < rlo || argc > rhi) {
+          const char *exp = argc < rlo ? rlexp : rhexp;
+          if (!exp) exp = "1..2";
+          buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
+                        "(given %d, expected %s)\")", argc, exp);
+          return;
+        }
+        name = bw.call_name;
+      } else if (bw.variadic) {
+        /* The wrapper's call sites disagree, so its body dispatches on the
+           argument count. Each accepted count IS a direct builtin call, which
+           every receiver gate and index spelling below already handles; a
+           count outside the arms gets Ruby's own arity text. A receiverless
+           rest wrapper (method(:puts)) keeps the refusal: its receiver is not
+           an argument to move. */
+        if (bw.binds_recv && poly_ok) {
+          if (argc < bw.lo || argc > bw.hi) {
+            if (bw.lo == bw.hi)
+              buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
+                            "(given %d, expected %d)\")", argc, bw.lo);
+            else
+              buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
+                            "(given %d, expected %d..%d)\")", argc, bw.lo, bw.hi);
+            return;
+          }
+          name = bw.call_name;
+        }
       } else if (!bw.binop) {
         /* the sites agree, so the count IS the wrapper's: a plain forward */
         name = bw.call_name;

@@ -34572,3 +34572,43 @@ next seam), and `test_method_object_poly_builtin_receiver` BUILDFAIL→REFUSED
 `crystal_diff_inventory.sh` rc 0. Counts at HEAD: **2,485 PASS / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 114 / REFUSED 6,524** (2,635 emitted of 9,159). Emitter
 drift is reset to zero.
+
+## Phase n201 — variadic bound-builtin wrappers (2026-12-02)
+
+A bound builtin Method whose call sites disagree gets a synthesized wrapper
+with a REST parameter whose body is the analyzer's run-time arity dispatch
+(`splat_dispatch_on_length`). n199 declined it by name, so
+`method_call_shared_string_index_arity` (`s.method(:[])` called with 1, 2 and 3
+arguments) refused at `__bam_12`.
+
+Emitting the wrapper DEF is not a Crystal spelling: a rest parameter is a Tuple
+instantiated per call site, and an arm that indexes a higher slot is a compile
+error at every shorter instantiation (measured: `index out of bounds for
+Tuple(Int32) (1 not in -1..0)`). The counts are read out of the dispatch's own
+arm chain instead (`cr_bam_variadic`), and the call site is spelled as the
+direct builtin call for an accepted count, or Ruby's own
+`wrong number of arguments (given N, expected lo..hi)` for one outside it.
+
+Two companion pieces were needed for the second measured program. The bound-call
+ABI PACKS the written arguments into one SplatNode over their array literal
+(`m.call(1, *[2])` -> `__bam_N(*[1, *[2]])`), so the emitter splices that pack
+back into the elements it stands for (the bind rewrite now runs before the
+splice so the wrapper name is visible). And a bound `[]` answers the BUILTIN's
+operand count from `builtin_class_arity_spec` (Array/String 1..2, Hash 1),
+whatever the wrapper's parameter list says, so a Hash's two-key call raises
+Ruby's `expected 1` instead of reaching Crystal's `Hash#[]` with two arguments.
+A `bam_poly` wrapper (the receiver boxed for the C pointer ABI) is claimed for a
+definite Float receiver, whose direct call is the builtin's in Crystal.
+
+The emission-manifest delta is exactly TWO programs:
+`method_call_shared_string_index_arity` and `bound_operator_method_arg_count`
+both REFUSED->**PASS**, byte-identical to CRuby. The other two measured
+candidates stay refused and are parked in BLOCKERS: a receiverless `method(:sym)`
+held as a VALUE and `Method#arity`/`#name` (the Method VALUE model), and a
+`bam_poly` TY_POLY receiver (the emitted-union member model).
+
+Counts at HEAD: **2,487 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 114 / REFUSED
+6,522** (2,637 emitted of 9,159). Gate green (build, refusal, manifest,
+inventory 34 rows with 0 fixable, difference ledger agree=177 refuse=18
+diverge=0), targeted 4-program subset 2 PASS / 2 REFUSED with 0 PASS
+regressions and 0 new DIFF. The next corpus run confirms the two gains.
