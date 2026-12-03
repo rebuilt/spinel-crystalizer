@@ -6385,7 +6385,7 @@ a8881d252fdda7e08ff18134012a75a49c725eb71c274aed5ee9ffbfd5099a60	test_printf_per
 -	test_private_visibility_top_missing_compat
 -	test_private_yielding_method_statement
 -	test_proc
--	test_proc_anon_dot_call
+7ef0cd0c108d03af4aa1c1e34eb2393a7130a7ebbb6ee362fce2f44e169cce95	test_proc_anon_dot_call
 -	test_proc_anonymous_rest
 -	test_proc_arg_channel_released
 -	test_proc_arg_container_widen

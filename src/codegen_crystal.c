@@ -1877,6 +1877,9 @@ static int cr_emit_proc_intro_call(CrGen *g, int id, Buf *b);
 static int cr_proc_lit_block(CrGen *g, int id);
 static int cr_proc_lit_is_lambda(CrGen *g, int id);
 static int cr_proc_params(CrGen *g, int blk, const int **preqs, int wid);
+static int cr_proc_inline_call(CrGen *g, int id, int *vals, int *n, int max,
+                               int check);
+static int cr_proc_recv_invokes(CrGen *g, int recv, int lit);
 static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi);
 static int cr_proc_param_nil_safe(CrGen *g, Scope *bsc, const char *nm, int depth);
 static int cr_proc_call_target(CrGen *g, int recv);
@@ -28262,16 +28265,22 @@ static int cr_cond_branch_tail(CrGen *g, int stmts) {
    included) would need a union or nilable Proc slot, so those keep the
    refusal. */
 static int cr_proc_cond_branch(CrGen *g, int v, int wid, int *vals, int *n,
-                               int max, int *flav, int *arity) {
+                               int max, int *flav, int *arity, int check) {
   int blk = cr_proc_lit_block(g, v);
   if (blk < 0) return 0;
-  const int *reqs = NULL;
-  int pn = cr_proc_params(g, blk, &reqs, wid);
-  if (pn < 0) return 0;
-  int f = cr_proc_lit_is_lambda(g, v) ? 1 : 0;
-  if (*flav < 0) { *flav = f; *arity = pn; }
-  else if (*flav != f || *arity != pn) return 0;
   if (*n >= max) return 0;
+  /* `check` asks the pin's questions -- the parameter list must be spellable
+     and every branch must share ONE flavour and ONE arity. A LIGHT walk (0)
+     only records the branch values: the parameter spelling itself calls back
+     here to find the shared `.call`, so validating would recurse. */
+  if (check) {
+    const int *reqs = NULL;
+    int pn = cr_proc_params(g, blk, &reqs, wid);
+    if (pn < 0) return 0;
+    int f = cr_proc_lit_is_lambda(g, v) ? 1 : 0;
+    if (*flav < 0) { *flav = f; *arity = pn; }
+    else if (*flav != f || *arity != pn) return 0;
+  }
   vals[(*n)++] = v;
   return 1;
 }
@@ -28281,21 +28290,21 @@ static int cr_proc_cond_branch(CrGen *g, int v, int wid, int *vals, int *n,
    its `else`), or a `rescue` modifier -- when EVERY branch is a proc literal
    the pin accepts (see cr_proc_cond_branch). Answers 1 and fills `vals`. */
 static int cr_proc_cond_collect(CrGen *g, int id, int wid, int *vals, int *n,
-                                int max, int *flav, int *arity) {
+                                int max, int *flav, int *arity, int check) {
   const NodeTable *nt = g->nt;
   if (id < 0) return 0;
   NodeKind k = nt_kind(nt, id);
   if (k == NK_IfNode) {
     if (!cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, id, "statements")),
-                             wid, vals, n, max, flav, arity))
+                             wid, vals, n, max, flav, arity, check))
       return 0;
     int sub = nt_ref(nt, id, "subsequent");
     if (sub < 0) return 0;                     /* the missing else is nil */
     if (nt_kind(nt, sub) == NK_ElseNode)
       return cr_proc_cond_branch(
           g, cr_cond_branch_tail(g, nt_ref(nt, sub, "statements")), wid, vals, n, max,
-          flav, arity);
-    return cr_proc_cond_collect(g, sub, wid, vals, n, max, flav, arity);
+          flav, arity, check);
+    return cr_proc_cond_collect(g, sub, wid, vals, n, max, flav, arity, check);
   }
   if (k == NK_CaseNode || k == NK_CaseMatchNode) {
     int cn = 0;
@@ -28303,12 +28312,12 @@ static int cr_proc_cond_collect(CrGen *g, int id, int wid, int *vals, int *n,
     if (cn <= 0 || !conds) return 0;
     for (int i = 0; i < cn; i++)
       if (!cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, conds[i], "statements")),
-                               wid, vals, n, max, flav, arity))
+                               wid, vals, n, max, flav, arity, check))
         return 0;
     int els = nt_ref(nt, id, "else_clause");
     if (els < 0) return 0;                     /* a when that misses is nil */
     return cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, els, "statements")),
-                               wid, vals, n, max, flav, arity);
+                               wid, vals, n, max, flav, arity, check);
   }
   if (k == NK_BeginNode) {
     /* With an `else` the body's value is discarded for the else's, so only the
@@ -28316,28 +28325,28 @@ static int cr_proc_cond_collect(CrGen *g, int id, int wid, int *vals, int *n,
     int els = nt_ref(nt, id, "else_clause");
     if (els >= 0) {
       if (!cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, els, "statements")),
-                               wid, vals, n, max, flav, arity))
+                               wid, vals, n, max, flav, arity, check))
         return 0;
     } else if (!cr_proc_cond_branch(g,
                                     cr_cond_branch_tail(g, nt_ref(nt, id, "statements")),
-                                    wid, vals, n, max, flav, arity)) {
+                                    wid, vals, n, max, flav, arity, check)) {
       return 0;
     }
     for (int rc = nt_ref(nt, id, "rescue_clause"); rc >= 0;
          rc = nt_ref(nt, rc, "subsequent")) {
       if (!cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, rc, "statements")),
-                               wid, vals, n, max, flav, arity))
+                               wid, vals, n, max, flav, arity, check))
         return 0;
     }
     return 1;
   }
   if (k == NK_RescueModifierNode) {
     if (!cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, id, "expression")),
-                             wid, vals, n, max, flav, arity))
+                             wid, vals, n, max, flav, arity, check))
       return 0;
     return cr_proc_cond_branch(g,
                                cr_cond_branch_tail(g, nt_ref(nt, id, "rescue_expression")),
-                               wid, vals, n, max, flav, arity);
+                               wid, vals, n, max, flav, arity, check);
   }
   return 0;
 }
@@ -28347,8 +28356,63 @@ static int cr_proc_cond_collect(CrGen *g, int id, int wid, int *vals, int *n,
 #define CR_PROC_COND_MAX 8
 static int cr_proc_cond_values(CrGen *g, int id, int wid, int *vals, int max) {
   int n = 0, flav = -1, arity = -1;
-  if (!cr_proc_cond_collect(g, id, wid, vals, &n, max, &flav, &arity)) return -1;
+  if (!cr_proc_cond_collect(g, id, wid, vals, &n, max, &flav, &arity, 1))
+    return -1;
   return n > 0 ? n : -1;
+}
+
+/* The `.call` node that invokes the proc literal `id` WHERE IT STANDS, looking
+   through a `to_proc` hop and through a conditional every branch of which is a
+   literal (`(cond ? proc {} : proc {}).call`). A literal called in place has no
+   local binding: Ruby builds the Proc -- in whichever branch runs -- and calls
+   it in one step, so this call is the only site its parameters are ever bound
+   from. The analyzer DROPS the parentheses around such a literal and the parent
+   map keeps the LAST ref, so the site is found by its RECEIVER
+   (cr_proc_recv_invokes) rather than by climbing from the literal; TWO matching
+   sites keep the refusal, because then another call site's arity would have to
+   agree too. Answers the call node, or -1. On success `vals` (when given)
+   receives every proc-literal VALUE the receiver can be: one for a bare or
+   `to_proc`-hopped literal, one per branch for a conditional. `check` is the
+   conditional walk's mode (see cr_proc_cond_branch): 1 validates the branches'
+   arity/flavour, 0 is the light walk the parameter spelling needs. */
+static int cr_proc_inline_call(CrGen *g, int id, int *vals, int *n, int max,
+                               int check) {
+  const NodeTable *nt = g->nt;
+  if (id < 0 || cr_proc_lit_block(g, id) < 0) return -1;
+  int site = -1;
+  for (int x = 0; x < nt->count; x++) {
+    if (nt_kind(nt, x) != NK_CallNode) continue;
+    const char *nm = nt_str(nt, x, "name");
+    if (!nm || !sp_streq(nm, "call")) continue;
+    if (nt_ref(nt, x, "block") >= 0 || nt_safe_nav(nt, x)) continue;
+    if (!cr_proc_recv_invokes(g, nt_ref(nt, x, "receiver"), id)) continue;
+    if (site >= 0) return -1;                  /* called at two sites */
+    site = x;
+  }
+  if (site < 0) return -1;
+  if (vals && n) {
+    int v = nt_ref(nt, site, "receiver");
+    for (int guard = 0; guard < 8 && v >= 0; guard++) {
+      if (nt_kind(nt, v) == NK_ParenthesesNode) {
+        v = cr_cond_branch_tail(g, nt_ref(nt, v, "body"));
+        continue;
+      }
+      break;
+    }
+    int cols[CR_PROC_COND_MAX];
+    int cn = 0, flav = -1, arity = -1;
+    if (v >= 0 && cr_proc_cond_collect(g, v, -1, cols, &cn, CR_PROC_COND_MAX,
+                                       &flav, &arity, check)) {
+      if (cn > max) return -1;
+      for (int i = 0; i < cn; i++) vals[i] = cols[i];
+      *n = cn;
+    } else {
+      if (max < 1) return -1;
+      vals[0] = id;
+      *n = 1;
+    }
+  }
+  return site;
 }
 
 /* The analyzer's type for a proc literal's parameter: the block BODY's scope
@@ -28425,17 +28489,17 @@ static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
   if (!g->parent) return 0;
   if (wid < 0) {
     /* A literal with no binding -- `->(x) { x * 2 }.call(21)`, called where it
-       stands. Its own `.call` is the only site Ruby ever binds the parameter
-       from (cr_scan_proc_literals claims such a literal only for that shape),
-       so the one argument's type is the whole answer. */
+       stands, possibly behind parentheses or a conditional whose every branch
+       is a literal (`(cond ? proc {} : proc {}).call`). Its own `.call` is the
+       only site Ruby ever binds the parameter from (cr_scan_proc_literals
+       claims such a literal only for that shape), so the one argument's type is
+       the whole answer. */
     int lit = g->parent[blk];
     /* `case v when ->(x) { ... }`: the label is called with the case subject. */
     int subj = cr_proc_when_subject(g, lit);
     if (subj >= 0) return cr_proc_spell_subject(g, subj, b);
-    int cp = lit >= 0 ? g->parent[lit] : -1;
-    if (cp < 0 || nt_kind(nt, cp) != NK_CallNode) return 0;
-    const char *cn = nt_str(nt, cp, "name");
-    if (!cn || !sp_streq(cn, "call") || nt_ref(nt, cp, "receiver") != lit) return 0;
+    int cp = cr_proc_inline_call(g, lit, NULL, NULL, 0, 0);
+    if (cp < 0) return 0;
     int cc = 0;
     const int *cav = call_args(nt, cp, &cc);
     if (cc <= pi) return 0;
@@ -29145,50 +29209,75 @@ static void cr_scan_proc_literals(CrGen *g) {
       nameset_add_copy(&g->proc_lits, k);
       continue;
     }
-    if (cp < 0 || nt_kind(nt, cp) != NK_CallNode || cr_proc_inside(g, cp, blk))
-      continue;
-    const char *cn = nt_str(nt, cp, "name");
-    if (!cn || !sp_streq(cn, "call") || nt_ref(nt, cp, "receiver") != self_node ||
-        nt_ref(nt, cp, "block") >= 0 || nt_safe_nav(nt, cp))
-      continue;
+    int branches[CR_PROC_COND_MAX];
+    int nbr = 0;
+    int colcp = -1;
+    if (cp >= 0 && nt_kind(nt, cp) == NK_CallNode &&
+        nt_ref(nt, cp, "receiver") == self_node && nt_ref(nt, cp, "block") < 0 &&
+        !nt_safe_nav(nt, cp) && nt_str(nt, cp, "name") &&
+        sp_streq(nt_str(nt, cp, "name"), "call")) {
+      branches[0] = id;
+      nbr = 1;
+      colcp = cp;
+    } else {
+      /* The literal called where it stands, behind parentheses or behind a
+         conditional whose every branch is such a literal (`(cond ? proc {} :
+         proc {}).call`). Every branch is called at that one site, so the
+         questions below are asked once per branch literal and all of them are
+         pinned together -- a partial pin would leave the other branch refused
+         only by accident of which node the walk reached first. */
+      colcp = cr_proc_inline_call(g, id, branches, &nbr, CR_PROC_COND_MAX, 1);
+      if (colcp < 0 || nbr <= 0) continue;
+    }
+    if (cr_proc_inside(g, colcp, blk)) continue;
     Scope *sc = comp_scope_of(g->c, id);
     if (!sc) continue;
-    const int *reqs = NULL;
-    int pn = cr_proc_params(g, blk, &reqs, -1);
-    if (pn < 0) continue;
     int ac = 0;
-    const int *av = call_args(nt, cp, &ac);
-    int strict = cr_proc_lit_is_lambda(g, id);
-    if (strict) {
-      if (ac != pn) continue;
-    } else if (ac != pn) {
-      if (ac > 16 || nt_argv_kwh(nt, av, ac) >= 0) continue;
-      int bad = 0;
-      for (int i = 0; i < ac; i++)
-        if (av && av[i] >= 0 && nt_kind(nt, av[i]) == NK_SplatNode) bad = 1;
-      if (bad) continue;
-    }
-    NameSet sargs; memset(&sargs, 0, sizeof sargs);
-    int hands = 0;
-    for (int i = 0; i < ac; i++)
-      if (cr_proc_arg_hands_handle(g, av[i], &sargs)) hands = 1;
-    if (hands) continue;
-    if (cr_proc_body_mutates_outer(g, nt_ref(nt, blk, "body"), blk, reqs, pn, sc))
-      continue;
-    if (!strict) {
-      Scope *bsc = comp_scope_of(g->c, nt_ref(nt, blk, "body"));
-      int ok = 1;
-      for (int i = 0; i < pn && ok; i++) {
-        if (!cr_proc_param_maybe_missing(g, id, i)) continue;
-        const char *rnm = nt_str(nt, reqs[i], "name");
-        if (rnm && sp_streq(rnm, "_")) continue;
-        if (!cr_proc_param_nil_safe(g, bsc, rnm, 0)) ok = 0;
+    const int *av = call_args(nt, colcp, &ac);
+    int ok = 1, pn0 = -1, strict0 = -1;
+    for (int bi = 0; bi < nbr && ok; bi++) {
+      int lit = branches[bi];
+      int lblk = cr_proc_lit_block(g, lit);
+      if (lblk < 0) { ok = 0; break; }
+      const int *reqs = NULL;
+      int pn = cr_proc_params(g, lblk, &reqs, -1);
+      if (pn < 0) { ok = 0; break; }
+      int strict = cr_proc_lit_is_lambda(g, lit);
+      if (bi == 0) { pn0 = pn; strict0 = strict; }
+      else if (pn != pn0 || strict != strict0) { ok = 0; break; }
+      if (strict) {
+        if (ac != pn) { ok = 0; break; }
+      } else if (ac != pn) {
+        if (ac > 16 || nt_argv_kwh(nt, av, ac) >= 0) { ok = 0; break; }
+        int bad = 0;
+        for (int i = 0; i < ac; i++)
+          if (av && av[i] >= 0 && nt_kind(nt, av[i]) == NK_SplatNode) bad = 1;
+        if (bad) { ok = 0; break; }
       }
-      if (!ok) continue;
+      NameSet sargs; memset(&sargs, 0, sizeof sargs);
+      int hands = 0;
+      for (int i = 0; i < ac; i++)
+        if (cr_proc_arg_hands_handle(g, av[i], &sargs)) hands = 1;
+      if (hands) { ok = 0; break; }
+      if (cr_proc_body_mutates_outer(g, nt_ref(nt, lblk, "body"), lblk, reqs, pn,
+                                     sc))
+        { ok = 0; break; }
+      if (!strict) {
+        Scope *bsc = comp_scope_of(g->c, nt_ref(nt, lblk, "body"));
+        for (int i = 0; i < pn && ok; i++) {
+          if (!cr_proc_param_maybe_missing(g, lit, i)) continue;
+          const char *rnm = nt_str(nt, reqs[i], "name");
+          if (rnm && sp_streq(rnm, "_")) continue;
+          if (!cr_proc_param_nil_safe(g, bsc, rnm, 0)) ok = 0;
+        }
+      }
     }
-    char k[24];
-    snprintf(k, sizeof k, "n%d", id);
-    nameset_add_copy(&g->proc_lits, k);
+    if (!ok) continue;
+    for (int bi = 0; bi < nbr; bi++) {
+      char k[24];
+      snprintf(k, sizeof k, "n%d", branches[bi]);
+      nameset_add_copy(&g->proc_lits, k);
+    }
   }
 }
 
@@ -29210,6 +29299,84 @@ static int cr_proc_lit_is_lambda(CrGen *g, int id) {
   return nm && sp_streq(nm, "lambda");
 }
 
+/* The proc literal a zero-argument USER METHOD's body answers, when `recv` is a
+   bare call of that method, the method is defined exactly once at the top
+   level, and every call of it is the receiver of a `.call`. Ruby builds a fresh
+   Proc per call, so `factory.call(x)` is the same build-and-call in one step as
+   an inline literal and its parameters bind at that `.call`. A method nested in
+   a class/module body (or called from one) is someone else's, and the Proc must
+   not escape, so those keep the refusal. Answers the literal, or -1. */
+static int cr_proc_method_tail_lit(CrGen *g, int recv) {
+  const NodeTable *nt = g->nt;
+  if (recv < 0 || nt_kind(nt, recv) != NK_CallNode) return -1;
+  const char *nm = nt_str(nt, recv, "name");
+  if (!nm) return -1;
+  int r = nt_ref(nt, recv, "receiver");
+  if (r >= 0 && nt_kind(nt, r) != NK_SelfNode) return -1;
+  if (nt_ref(nt, recv, "block") >= 0 || nt_safe_nav(nt, recv)) return -1;
+  int rac = 0;
+  call_args(nt, recv, &rac);
+  if (rac != 0) return -1;
+  int def = -1, ndefs = 0;
+  for (int x = 0; x < nt->count; x++) {
+    if (nt_kind(nt, x) != NK_DefNode) continue;
+    const char *xn = nt_str(nt, x, "name");
+    if (!xn || !sp_streq(xn, nm)) continue;
+    if (nt_ref(nt, x, "receiver") >= 0) return -1;   /* a singleton method */
+    ndefs++;
+    def = x;
+  }
+  if (ndefs != 1 || def < 0) return -1;
+  for (int guard = 0; guard < 2; guard++) {
+    int from = guard ? def : recv;
+    for (int p = g->parent ? g->parent[from] : -1, n = 0; p >= 0 && n < 512;
+         p = g->parent[p], n++) {
+      NodeKind pk = nt_kind(nt, p);
+      if (pk == NK_ClassNode || pk == NK_ModuleNode ||
+          pk == NK_SingletonClassNode)
+        return -1;
+    }
+  }
+  int params = nt_ref(nt, def, "parameters");
+  if (params >= 0) {
+    if (!nt_type(nt, params) || !sp_streq(nt_type(nt, params), "ParametersNode"))
+      return -1;
+    int n = 0;
+    nt_arr(nt, params, "requireds", &n);
+    if (n) return -1;
+    nt_arr(nt, params, "optionals", &n);
+    if (n) return -1;
+    nt_arr(nt, params, "keywords", &n);
+    if (n) return -1;
+    nt_arr(nt, params, "posts", &n);
+    if (n) return -1;
+    if (nt_ref(nt, params, "rest") >= 0 ||
+        nt_ref(nt, params, "keyword_rest") >= 0 ||
+        nt_ref(nt, params, "block") >= 0)
+      return -1;
+  }
+  int tail = cr_cond_branch_tail(g, nt_ref(nt, def, "body"));
+  if (cr_proc_lit_block(g, tail) < 0) return -1;
+  /* The Proc must not escape: every bare call of the method is a `.call`. */
+  for (int x = 0; x < nt->count; x++) {
+    if (nt_kind(nt, x) != NK_CallNode) continue;
+    const char *xn = nt_str(nt, x, "name");
+    if (!xn || !sp_streq(xn, nm)) continue;
+    int xr = nt_ref(nt, x, "receiver");
+    if (xr >= 0 && nt_kind(nt, xr) != NK_SelfNode) continue;
+    int xac = 0;
+    call_args(nt, x, &xac);
+    if (xac != 0 || nt_ref(nt, x, "block") >= 0 || nt_safe_nav(nt, x)) continue;
+    int p = g->parent ? g->parent[x] : -1;
+    if (p < 0 || nt_kind(nt, p) != NK_CallNode) return -1;
+    const char *pn = nt_str(nt, p, "name");
+    if (!pn || !sp_streq(pn, "call") || nt_ref(nt, p, "receiver") != x ||
+        nt_ref(nt, p, "block") >= 0 || nt_safe_nav(nt, p))
+      return -1;
+  }
+  return tail;
+}
+
 /* The proc/lambda literal a `.call` receiver names: the literal itself (an
    inline `proc { }.call`) or the value of its single write, through the alias
    locals `m = pr` the pin also accepts. Answers the literal node id regardless
@@ -29219,15 +29386,60 @@ static int cr_proc_receiver_literal(CrGen *g, int recv) {
   for (int guard = 0; guard < 8; guard++) {
     if (v < 0) return -1;
     if (cr_proc_lit_block(g, v) >= 0) return v;
+    /* Parentheses do not change what is called: `(->(x) { x }).call(1)`. */
+    if (nt_kind(g->nt, v) == NK_ParenthesesNode) {
+      v = cr_cond_branch_tail(g, nt_ref(g->nt, v, "body"));
+      continue;
+    }
+    /* `(cond ? proc {} : proc {}).call`: every branch is a literal when the pin
+       claimed them, so any of them answers what the call is. The walk is the
+       LIGHT one: the parameter spelling that runs while a branch is emitted
+       calls back here, so validating would recurse. A conditional the pin did
+       not claim answers an unclaimed literal, and cr_proc_call_target then
+       declines. */
+    {
+      int cols[CR_PROC_COND_MAX];
+      int cn = 0, flav = -1, arity = -1;
+      if (cr_proc_cond_collect(g, v, -1, cols, &cn, CR_PROC_COND_MAX, &flav,
+                               &arity, 0))
+        return cn > 0 ? cols[0] : -1;
+    }
     /* `<lit>.to_proc` is the literal itself (#3687). */
     int hop = cr_proc_to_proc_hop(g, v);
     if (hop >= 0) { v = hop; continue; }
+    /* A zero-argument user method whose body answers a proc literal builds a
+       fresh Proc; `<method>.call(x)` binds it exactly as an inline literal. */
+    {
+      int mt = cr_proc_method_tail_lit(g, v);
+      if (mt >= 0) return mt;
+    }
     if (nt_kind(g->nt, v) != NK_LocalVariableReadNode) return -1;
     int w = cr_local_single_write_value(g, v);
     if (w < 0) return -1;
     v = w;
   }
   return -1;
+}
+
+/* Does the receiver expression `recv` at a `.call` site invoke the proc literal
+   `lit`? A plain literal, an alias local, a parenthesised value and any branch
+   of a claimed conditional all name the same literal's call site. */
+static int cr_proc_recv_invokes(CrGen *g, int recv, int lit) {
+  if (lit < 0 || recv < 0) return 0;
+  if (cr_proc_receiver_literal(g, recv) == lit) return 1;
+  int v = recv;
+  for (int guard = 0; guard < 8 && v >= 0; guard++) {
+    if (nt_kind(g->nt, v) != NK_ParenthesesNode) break;
+    v = cr_cond_branch_tail(g, nt_ref(g->nt, v, "body"));
+  }
+  int cols[CR_PROC_COND_MAX];
+  int cn = 0, flav = -1, arity = -1;
+  if (v >= 0 &&
+      cr_proc_cond_collect(g, v, -1, cols, &cn, CR_PROC_COND_MAX, &flav,
+                           &arity, 0))
+    for (int i = 0; i < cn; i++)
+      if (cols[i] == lit) return 1;
+  return 0;
 }
 
 /* The pinned literal a `.call` receiver names, or -1. */
@@ -29238,7 +29450,8 @@ static int cr_proc_call_target(CrGen *g, int recv) {
 
 /* Some `.call` site of `lit` passes fewer arguments than parameter `pi`, so
    Ruby binds nil there and the emitted signature has to admit nil. Reads the
-   sites through cr_proc_receiver_literal, so an alias local's calls count. */
+   sites through cr_proc_recv_invokes, so an alias local's calls and a branch of
+   a conditional receiver count. */
 static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi) {
   const NodeTable *nt = g->nt;
   if (lit < 0) return 0;
@@ -29246,7 +29459,7 @@ static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi) {
     if (nt_kind(nt, x) != NK_CallNode) continue;
     const char *nm = nt_str(nt, x, "name");
     if (!nm || !sp_streq(nm, "call")) continue;
-    if (cr_proc_receiver_literal(g, nt_ref(nt, x, "receiver")) != lit) continue;
+    if (!cr_proc_recv_invokes(g, nt_ref(nt, x, "receiver"), lit)) continue;
     int ac = 0;
     call_args(nt, x, &ac);
     if (ac <= pi) return 1;

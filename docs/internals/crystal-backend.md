@@ -34973,3 +34973,38 @@ agree=177 refuse=18 diverge=0).
 
 Counts at HEAD: **2,510 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,497** (2,662 emitted of 9,159).
+
+## Phase n213 — a proc literal invoked where it stands, behind parentheses or a conditional (2026-12-02)
+
+The no-binding arm of `cr_scan_proc_literals` asked `g->parent[lit]` to be the
+`.call` node, so `(->(x) { x * 2 }).call(3)` and `(cond ? proc { } : proc { } ).call`
+were refused even though the bare `->(x) { }.call(3)` already translated. The
+analyzer DROPS the parentheses around such a receiver and `an_parent_map` keeps
+the LAST ref, so the literal's parent entry points at the detached statement:
+the site is now found by its RECEIVER. `cr_proc_inline_call` scans the `.call`
+nodes and asks `cr_proc_recv_invokes` whether the receiver is the literal, a
+`to_proc` hop of it, or a conditional whose branch values include it, and
+refuses when TWO sites match (another site's arity would have to agree too).
+`cr_proc_cond_collect` gained a `check` mode: the parameter spelling runs while
+a branch is emitted and calls back into the collector, so the light walk (0)
+records the branch values without asking their parameters, breaking the
+recursion.
+
+Two related shapes came with the same receiver scan. A parenthesised literal is
+the ordinary inline literal after the analyzer's paren drop, and a zero-argument
+user method whose whole body answers a proc literal (`def factory; proc { } end;
+factory.call`), defined exactly once at the top level with every call of it the
+receiver of a `.call`, builds a fresh Proc per call just as an inline literal
+does — `cr_proc_method_tail_lit` resolves it, and refuses a method nested in or
+called from a class/module body, a parameter list, or any call that is not a
+`.call` receiver.
+
+Manifest delta is exactly one program, `test_proc_anon_dot_call` REFUSED→PASS
+byte-identically (all 754 proc-mentioning programs re-ran through the corpus
+harness: 0 PASS regressions, no new DIFF, no BUILDFAIL exposure). The bucket's
+remaining groups are recorded in `experiments/2026-12-02-proc-inline-call.md`.
+Gate green (inventory 34 rows, 0 fixable; difference ledger agree=177 refuse=18
+diverge=0).
+
+Counts at HEAD: **2,511 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,496** (2,663 emitted of 9,159).
