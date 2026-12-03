@@ -26454,6 +26454,16 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
   int idx_conv = !splat && !widen_block && pn == 2 && meth &&
                  (sp_streq(meth, "each_with_index") || sp_streq(meth, "with_index"));
   char idx_tmp[48] = "";
+  /* `each_index` yields the index ALONE, and Crystal's yields it as an Int32
+     while the analyzer types the block parameter TY_INT (Int64). A literal
+     block printed the same digits, but a proc forwarded as the block spells
+     its parameter Int64, so `pr.call(<Int32>)` did not type-check and the
+     `&pr` shape was refused. Bind the one parameter through the same Int64
+     conversion the two-value form uses. */
+  int one_idx_conv = !splat && !widen_block && pn == 1 && recv >= 0 && meth &&
+                     sp_streq(meth, "each_index");
+  char one_idx_tmp[48] = "";
+  if (one_idx_conv) snprintf(one_idx_tmp, sizeof one_idx_tmp, "__spix%d", g->tmp_seq++);
   char array_new_idx[48] = "";
   if (!splat && !widen_block && pn >= 1 && recv >= 0 && meth &&
       sp_streq(meth, "new") && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
@@ -26506,6 +26516,7 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
       const char *rn = pnm[i];
       if (i) buf_puts(b, ", ");
       if (idx_conv && i == 1) buf_puts(b, idx_tmp);
+      else if (one_idx_conv && i == 0) buf_puts(b, one_idx_tmp);
       /* `Array.new(n) { |i| … }`: Crystal yields the index as Int32 while Ruby's
          is an Integer (our Int64), so `i + other_int` stayed Int32 and an
          `Array(Array(Int64))` slot rejected the result. Bind through a temp
@@ -26525,6 +26536,12 @@ static void cr_emit_block(Buf *b, CrGen *g, int block, int indent, int recv,
     cr_indent(b, indent + 1);
     buf_printf(b, "%s = %s.to_i64\n",
                cr_local(pnm[0]), array_new_idx);
+  }
+  if (one_idx_conv) {
+    /* The Int32 index bound above, as Ruby's Integer. */
+    cr_indent(b, indent + 1);
+    buf_printf(b, "%s = %s.to_i64\n",
+               cr_local(pnm[0]), one_idx_tmp);
   }
   if (splat) {
     /* The destructured parameters hold the yielded element's union: a later
@@ -30393,18 +30410,19 @@ static int cr_proc_lowered_call(CrGen *g, int read) {
 }
 
 /* Can Crystal call `call` through the block the analyzer built for a `&pr`?
-   The two shapes measured to fail are named here, so the program keeps its
-   refusal instead of turning into a build error:
+   The shape measured to fail is named here, so the program keeps its refusal
+   instead of turning into a build error:
      - `gsub`/`sub` with a replacement ARGUMENT: Ruby ignores the block, but
        Crystal's two-argument form takes no block at all ("wrong number of
-       arguments for 'String#gsub'");
-     - `each_index`: Crystal yields Int32 where Ruby's index is an Integer, so
-       a proc parameter typed Int64 cannot take the argument. */
+       arguments for 'String#gsub'").
+   `each_index` was refused for the same kind of reason -- Crystal yields an
+   Int32 index where the proc's parameter is Ruby's Integer -- until
+   cr_emit_block learned to bind that one parameter through `to_i64`; the
+   forwarded block now hands the proc an Int64, so the shape is claimed. */
 static int cr_proc_lowered_call_ok(CrGen *g, int call) {
   if (call < 0) return 1;   /* a plain `.call`, not inside any block */
   const char *nm = nt_str(g->nt, call, "name");
   if (!nm) return 0;
-  if (sp_streq(nm, "each_index")) return 0;
   if (sp_streq(nm, "gsub") || sp_streq(nm, "sub") ||
       sp_streq(nm, "gsub!") || sp_streq(nm, "sub!")) {
     int ac = 0;

@@ -35774,3 +35774,37 @@ no DIFF is added.
 **1 REFUSED→PASS, 0 PASS regressions, 0 new DIFF.** Gate green.
 Counts at HEAD: **2,574 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 /
 REFUSED 6,428** (2,731 emitted of 9,159).
+
+### n235 — the `each_index` index as Ruby's Integer (the `&pr` block argument)
+
+The `proc`-literal bucket was handed off as the largest first obstacle
+(`method 'proc' is not in the Crystal subset`, 111 programs over run
+`20261203-123245`), with the theory that the pin refuses every `&pr` use. The
+measurement disproved that: the analyzer's forwarded-callable desugar already
+rewrites `recv.m(&pr)` into a real block calling the proc at every method the
+block-yield rows know, so `map(&pr)`, `each(&pr)` and `select(&pr)` were
+already translating.
+
+The real blocker was the INDEX. Crystal's `each_index` yields an `Int32` while
+the analyzer types the block parameter — and the proc's forwarded parameter —
+as Ruby's Integer (`Int64`), so the desugared `pr.call(<Int32>)` did not
+type-check and `cr_proc_lowered_call_ok` refused the shape by name. A
+one-parameter `each_index` block now binds its index through the same
+`__spixN.to_i64` conversion the two-value `each_with_index`/`with_index` form
+already used, and the `each_index` refusal is gone (`gsub`/`sub` with a
+replacement argument keep theirs).
+
+`test/each_index_forwarded_proc` REFUSED → **PASS**, byte-identical to CRuby.
+The emission manifest delta is 5 programs — the target plus the four baselined
+PASSes that emit an `each_index` block, all re-run and held — and a 30-program
+`each_index` subset moves only the target (0 PASS regressions, 0 new DIFF).
+Re-emitting the whole 111-program bucket moves four programs out of the `proc`
+refusal and only the target changes status; the rest name that call for
+unrelated reasons (a stored Proc value, rest/post parameters, `return`/`break`
+in the body, a String handle), and `test/array_eq_cross_kind` is the
+rest/post-parameter shape, not a `&` use.
+
+**1 REFUSED→PASS, 0 PASS regressions, 0 new DIFF.** Gate green
+(`agree=177 refuse=18 diverge=0`).
+Counts at HEAD: **2,575 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 /
+REFUSED 6,427** (2,732 emitted of 9,159).
