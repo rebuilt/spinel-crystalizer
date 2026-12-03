@@ -35503,3 +35503,47 @@ have no Crystal Iterator form.
 
 Counts at HEAD: **2,563 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
 6,438** (2,721 emitted of 9,159).
+
+## Phase n227 — a method whose whole body is a Lazy value, and `Range#first` on a poly helper (2026-12-03)
+
+Iteration 41's next item. The measured residual after n226: `def lz; [1,2,3].lazy;
+end` refused at `method 'lazy' is not in the Crystal subset`, because
+`cr_lazy_chain_materializes` walks the CONSUMER chain upward and inside a def
+body that chain ends at the body's `StatementsNode`, not at a call.
+
+- **The method-tail claim.** `cr_lazy_def_of_top`/`cr_lazy_def_lazy` recognise a
+  zero-argument, receiverless, top-level def whose ONE body statement is a Lazy
+  chain (`cr_lazy_chain_lazy_call` walks down through the stages), and
+  `cr_lazy_method_tail_ok` claims its `lazy` call so the body emits the EAGER
+  chain. `cr_lazy_claim_kind` folds the arm's four existing cases plus this one
+  into one decision (1 = eager source, 2 = the endless `.each` Iterator).
+- **The site gate reads only the TREE.** The analyzer INLINES this shape at the
+  call sites and leaves the original CallNodes detached (`parent == -1`), so
+  `cr_lazy_sites_force` skips detached nodes; a caller still in the tree must be
+  a materializing chain (the method's answer stands for a fresh Array) or a
+  directly printed `.class`.
+- **`Enumerator::Lazy` for `.class`.** `cr_recv_is_lazy_value` answers the name
+  for a spliced chain and for a call to such a method; a chain ending at a
+  directly printed `.class` is accepted as a terminal (`allow_class`).
+- **`Range#first` on the poly helper.** A spliced lazy chain over a Range is
+  typed POLY, so `(1..3).lazy.first` reached `sp_first_any` and raised; the
+  helper gains `r.begin` for a Range (both the typed overloads and the generic
+  union case), which is Ruby's `Range#first`.
+
+**4 REFUSED→PASS, 0 PASS regressions, 0 new DIFF** on the exact 30-program
+manifest delta set: `test_lazy_crosses_variable_and_method` and
+`test_lazy_method_block_local` (the method-tail rung), `test_lazy_first_no_stage`
+and `test_issue_2994` (the Range arm). The 752-program
+`.first`/`.take(`/`.lazy`/`.drop_while` family adds no other transition and
+loses no PASS; the 65-program `.lazy` subset now reads 20 PASS. Manifest delta is
+exactly those 30 programs (2,721 → 2,723 emitted). Gate green
+(`agree=177 refuse=18 diverge=0`).
+
+Parked: `test_lazy_to_a_beside_user_to_a` still needs `force` and a stored chain
+written from another stored chain's read; `test_lazy_size`/
+`test_parentheses_lazy_size` need a compile-time `Lazy#size`; a Hash-source lazy
+chain with a pair-destructuring stage is one why in
+`test_array_lazy_each_block`.
+
+Counts at HEAD: **2,567 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
+6,434** (2,723 emitted of 9,159).

@@ -15410,8 +15410,12 @@ static int cr_recv_endless_lazy(CrGen *g, int id, int depth) {
    the chain itself: each link must be a call that takes the lazy value as its
    RECEIVER (not an argument, not a statement, not an assignment -- those let
    the value escape, where Ruby answers an Enumerator::Lazy and the eager value
-   would be an Array), through stages, until a terminal. */
-static int cr_lazy_chain_materializes(CrGen *g, int node, int fresh_src, int seq_src) {
+   would be an Array), through stages, until a terminal. `allow_class` also
+   ends the walk at a directly printed `.class`, whose name the class-render arm
+   answers without emitting the eager value. */
+static int cr_lazy_class_printed(CrGen *g, int cls);
+static int cr_lazy_chain_materializes(CrGen *g, int node, int fresh_src,
+                                      int seq_src, int allow_class) {
   int id = node;
   for (int hop = 0; hop < 16; hop++) {
     int p = g->parent ? g->parent[id] : -1;
@@ -15453,7 +15457,16 @@ static int cr_lazy_chain_materializes(CrGen *g, int node, int fresh_src, int seq
       id = p;
       continue;
     }
-    if (what != 1) return 0;
+    if (what != 1) {
+      /* A directly printed `.class` is answered by the class-render arm from
+         the chain itself, so the chain need not materialize for it. */
+      int cac = 0;
+      call_args(g->nt, p, &cac);
+      if (allow_class && nm && sp_streq(nm, "class") && cac == 0 &&
+          nt_ref(g->nt, p, "block") < 0 && cr_lazy_class_printed(g, p))
+        return 1;
+      return 0;
+    }
     /* `lazy` straight to `to_a`/`entries` is the eager receiver Array itself;
        Ruby answers a FRESH one, so only a source nothing else holds -- the
        literal this very expression builds -- may stand for it. A stage before
@@ -15497,6 +15510,215 @@ static int cr_lazy_chain_top(CrGen *g, int lazy_id) {
   return id;
 }
 
+/* Is this `.class` call printed DIRECTLY (`p x.class`)? Only that shape is
+   claimed, where the name the class-render arm writes is the whole output. */
+static int cr_lazy_class_printed(CrGen *g, int cls) {
+  int par = g->parent ? g->parent[cls] : -1;
+  if (par >= 0 && nt_kind(g->nt, par) == NK_ArgumentsNode) par = g->parent[par];
+  if (par < 0 || nt_kind(g->nt, par) != NK_CallNode) return 0;
+  const char *pn = nt_str(g->nt, par, "name");
+  if (!pn || nt_ref(g->nt, par, "receiver") >= 0 ||
+      nt_ref(g->nt, par, "block") >= 0)
+    return 0;
+  if (!sp_streq(pn, "p") && !sp_streq(pn, "puts") && !sp_streq(pn, "print"))
+    return 0;
+  int ac = 0;
+  call_args(g->nt, par, &ac);
+  return ac == 1;
+}
+
+/* The `lazy` call at the bottom of the chain whose top is `top`, when every
+   link between them is a lazy STAGE this pass spells. -1 when `top` is not a
+   Lazy value (a terminal already materializes, and then the value is a plain
+   one, not an Enumerator::Lazy). */
+static int cr_lazy_chain_lazy_call(CrGen *g, int top) {
+  int ids[18], nids = 0, id = top, lazy_id = -1;
+  for (int h = 0; h < 16 && id >= 0; h++) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_ParenthesesNode) {
+      int in = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+      if (in < 0) return -1;
+      id = in;
+      continue;
+    }
+    if (k != NK_CallNode) return -1;
+    const char *n = nt_str(g->nt, id, "name");
+    int recv = nt_ref(g->nt, id, "receiver");
+    int blk = nt_ref(g->nt, id, "block");
+    if (!n || recv < 0 || nids >= 18) return -1;
+    ids[nids++] = id;
+    if (blk < 0 && sp_streq(n, "lazy")) { lazy_id = id; break; }
+    if (cr_lazy_consumer(n) != 2) return -1;
+    id = recv;
+  }
+  if (lazy_id < 0) return -1;
+  /* A sequence-only stage needs a sequence source, which only the bottom of
+     the chain can answer. */
+  int seq = cr_lazy_source_seq(g, nt_ref(g->nt, lazy_id, "receiver"), 0);
+  for (int i = 0; i < nids; i++) {
+    const char *n = nt_str(g->nt, ids[i], "name");
+    if (!n) return -1;
+    if (sp_streq(n, "lazy")) continue;
+    if (nt_ref(g->nt, ids[i], "block") < 0 && cr_lazy_stage_needs_block(n))
+      return -1;
+    if (nt_ref(g->nt, ids[i], "block") >= 0 && cr_lazy_stage_needs_no_block(n))
+      return -1;
+    if (!seq && cr_lazy_stage_seq_only(n)) return -1;
+  }
+  return lazy_id;
+}
+
+/* The def whose WHOLE body is the single statement `top`: a zero-argument,
+   receiverless, top-level method, so a caller cannot shadow the value with a
+   receiver, a keyword or an argument. -1 otherwise. */
+static int cr_lazy_def_of_top(CrGen *g, int top) {
+  int st = g->parent ? g->parent[top] : -1;
+  if (st < 0 || nt_kind(g->nt, st) != NK_StatementsNode) return -1;
+  int def = g->parent ? g->parent[st] : -1;
+  if (def < 0 || nt_kind(g->nt, def) != NK_DefNode) return -1;
+  if (nt_ref(g->nt, def, "body") != st) return -1;
+  if (nt_ref(g->nt, def, "receiver") >= 0) return -1;
+  if (nt_ref(g->nt, def, "parameters") >= 0) return -1;
+  int n = 0;
+  const int *bs = nt_arr(g->nt, st, "body", &n);
+  if (n != 1 || !bs) return -1;
+  int bv = cr_peek(g, bs[0]);
+  if (bv != top && bv != cr_peek(g, top)) return -1;
+  return def;
+}
+
+/* The `lazy` call at the bottom of a def's body value, when the def is the
+   ONE def of its name and sits outside any class or module body. -1 when the
+   method's value is not a Lazy chain. */
+static int cr_lazy_def_lazy(CrGen *g, int def) {
+  if (def < 0 || nt_kind(g->nt, def) != NK_DefNode) return -1;
+  const char *nm = nt_str(g->nt, def, "name");
+  if (!nm) return -1;
+  for (int p = g->parent ? g->parent[def] : -1, h = 0; p >= 0 && h < 512;
+       p = g->parent[p], h++) {
+    NodeKind pk = nt_kind(g->nt, p);
+    if (pk == NK_ClassNode || pk == NK_ModuleNode ||
+        pk == NK_SingletonClassNode)
+      return -1;
+  }
+  int ndefs = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_DefNode) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (xn && sp_streq(xn, nm)) ndefs++;
+  }
+  if (ndefs != 1) return -1;
+  int body = nt_ref(g->nt, def, "body");
+  if (body < 0 || nt_kind(g->nt, body) != NK_StatementsNode) return -1;
+  int n = 0;
+  const int *bs = nt_arr(g->nt, body, "body", &n);
+  if (n != 1 || !bs) return -1;
+  int top = cr_peek(g, bs[0]);
+  if (top < 0) return -1;
+  return cr_lazy_chain_lazy_call(g, top);
+}
+
+/* Does EVERY caller left in the tree force the chain the method's body builds?
+   The analyzer inlines this shape at most sites, and an inlined call leaves the
+   original CallNode DETACHED (its parent is -1), so only a node still in the
+   tree is a real call: it must be the receiver of a chain this pass
+   materializes (the method's answer stands for a FRESH Array, since each call
+   builds it) or a directly printed `.class`, which the class-render arm answers
+   by name. */
+static int cr_lazy_sites_force(CrGen *g, const char *nm, int lazy_id) {
+  int seq = cr_lazy_source_seq(g, nt_ref(g->nt, lazy_id, "receiver"), 0);
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_CallNode) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, nm)) continue;
+    if (!g->parent || g->parent[x] < 0) continue;   /* inlined away */
+    int recv = nt_ref(g->nt, x, "receiver");
+    if (recv >= 0 && nt_kind(g->nt, recv) != NK_SelfNode) return 0;
+    if (nt_safe_nav(g->nt, x) || nt_ref(g->nt, x, "block") >= 0) return 0;
+    int ac = 0;
+    call_args(g->nt, x, &ac);
+    if (ac != 0) return 0;
+    if (cr_lazy_chain_materializes(g, x, 2, seq, 0)) continue;
+    int pc = g->parent[x];
+    if (nt_kind(g->nt, pc) == NK_CallNode &&
+        nt_ref(g->nt, pc, "receiver") == x && nt_ref(g->nt, pc, "block") < 0 &&
+        !nt_safe_nav(g->nt, pc)) {
+      const char *cn = nt_str(g->nt, pc, "name");
+      int cac = 0;
+      call_args(g->nt, pc, &cac);
+      if (cn && sp_streq(cn, "class") && cac == 0 && cr_lazy_class_printed(g, pc))
+        continue;
+    }
+    return 0;
+  }
+  return 1;
+}
+
+/* Does this call node name a method whose WHOLE body is a Lazy value that
+   every caller left in the tree forces? */
+static int cr_lazy_method_call(CrGen *g, int call) {
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  if (nt_safe_nav(g->nt, call) || nt_ref(g->nt, call, "block") >= 0) return 0;
+  int recv = nt_ref(g->nt, call, "receiver");
+  if (recv >= 0 && nt_kind(g->nt, recv) != NK_SelfNode) return 0;
+  int ac = 0;
+  call_args(g->nt, call, &ac);
+  if (ac != 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_DefNode) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, nm)) continue;
+    int lazy_id = cr_lazy_def_lazy(g, x);
+    if (lazy_id < 0) return 0;
+    return cr_lazy_sites_force(g, nm, lazy_id);
+  }
+  return 0;
+}
+
+/* Is this `lazy` call the bottom of a method's whole body, with every caller
+   left in the tree forcing the chain? Then the body emits the EAGER chain (a
+   Crystal method cannot answer the union of an Array and an Iterator) and each
+   inlined caller already holds that eager value. */
+static int cr_lazy_method_tail_ok(CrGen *g, int lazy_id) {
+  int top = cr_lazy_chain_top(g, lazy_id);
+  if (top < 0) return 0;
+  int def = cr_lazy_def_of_top(g, top);
+  if (def < 0) return 0;
+  if (cr_lazy_def_lazy(g, def) != lazy_id) return 0;
+  const char *nm = nt_str(g->nt, def, "name");
+  return nm && cr_lazy_sites_force(g, nm, lazy_id);
+}
+
+/* Does the `lazy` arm splice this call? 1 = the eager source, 2 = the eager
+   source as Crystal's lazy `.each` Iterator, 0 = not claimed. `allow_class` lets
+   a chain that ends at a directly printed `.class` count: the class-render arm
+   answers that name without ever emitting the value. */
+static int cr_lazy_stored_ok(CrGen *g, int lazy_id, int endless);
+static int cr_lazy_claim_kind(CrGen *g, int id, int recv, int allow_class) {
+  int fresh = cr_lazy_source(g, recv, 0);
+  int seq = cr_lazy_source_seq(g, recv, 0);
+  if (fresh && cr_lazy_chain_materializes(g, id, fresh, seq, allow_class))
+    return 1;
+  if (cr_lazy_endless_range(g, recv) && cr_lazy_endless_chain_ok(g, id))
+    return 2;
+  if (fresh && cr_lazy_stored_ok(g, id, 0)) return 1;
+  if (cr_lazy_endless_range(g, recv) && cr_lazy_stored_ok(g, id, 1)) return 2;
+  if (fresh && cr_lazy_method_tail_ok(g, id)) return 1;
+  return 0;
+}
+
+/* Is this receiver a Lazy VALUE whose emitted form is eager? Ruby's class is
+   Enumerator::Lazy for both shapes: a spliced chain, and a call to a method
+   whose whole body is one. */
+static int cr_recv_is_lazy_value(CrGen *g, int recv) {
+  int lid = cr_lazy_chain_lazy_call(g, recv);
+  if (lid >= 0 && cr_lazy_claim_kind(g, lid, nt_ref(g->nt, lid, "receiver"), 1))
+    return 1;
+  return cr_lazy_method_call(g, recv);
+}
+
 /* A lazy chain HELD IN A LOCAL: `z = src.lazy...`. Ruby's Lazy IS the chain,
    and a force on the variable walks it (the C backend fuses the same shape,
    #2932/#3012). The emitted value can be the chain's source because EVERY
@@ -15522,7 +15744,7 @@ static int cr_lazy_stored_ok(CrGen *g, int lazy_id, int endless) {
     reads++;
     if (lazy_alias_chain(g->c, r) != top) return 0;
     if (endless ? !cr_lazy_endless_chain_ok(g, r)
-                : !cr_lazy_chain_materializes(g, r, 0, seq))
+                : !cr_lazy_chain_materializes(g, r, 0, seq, 0))
       return 0;
   }
   return reads > 0;
@@ -51695,6 +51917,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         buf_puts(b, "SpClassName.new(\"Encoding\")");
         return 1;
       }
+      /* A method whose WHOLE body is a Lazy value answers Ruby's
+         Enumerator::Lazy from `.class`; the caller holds the eager source, so
+         the runtime name shim would answer the Crystal collection's name. */
+      if (cr_lazy_method_call(g, recv)) {
+        buf_puts(b, "SpClassName.new(\"Enumerator::Lazy\")");
+        return 1;
+      }
+      /* A Lazy value: Ruby's class is Enumerator::Lazy while the emitted value
+         is the eager chain, or the eager answer of a method whose whole body is
+         one. */
+      if (cr_recv_is_lazy_value(g, recv)) {
+        buf_puts(b, "SpClassName.new(\"Enumerator::Lazy\")");
+        return 1;
+      }
       /* A blockless `Range#sort_by` is Ruby's Enumerator; the value is the
          materialized sorted Array (see the sort_by arm), so name the Ruby
          class directly, as the module case above does. */
@@ -56761,37 +56997,14 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         cr_emit_data_with(g, recv, argv, argc, block, b)) return;
     /* Ruby's `coll.lazy` (an Enumerator::Lazy) has no Crystal counterpart at
        all; when the whole chain it starts materializes, the eager spelling IS
-       Ruby's answer (cr_lazy_chain_materializes), so `lazy` is its receiver.
-       A program-defined `lazy` of the same name keeps its dispatch. */
+       Ruby's answer (cr_lazy_claim_kind), so `lazy` is its receiver. A
+       program-defined `lazy` of the same name keeps its dispatch. */
     if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "lazy") &&
         !user_meth && !obj_meth) {
-      int fresh = cr_lazy_source(g, recv, 0);
-      if (fresh && cr_lazy_chain_materializes(g, id, fresh,
-                                              cr_lazy_source_seq(g, recv, 0))) {
+      int kind = cr_lazy_claim_kind(g, id, recv, 1);
+      if (kind) {
         cr_emit_recv(g, cr_lazy_source_node(g, recv), b);
-        return;
-      }
-      /* An ENDLESS source cannot be materialized, but Crystal's own Iterator
-         can walk it lazily: spliced to `<source>.each`, the stages below keep
-         Crystal's lazy forms and the terminals this walk accepts build the
-         Array. A body that comes back materialized (a `sort`/`sum` over an
-         endless chain would never finish in Ruby either) is not claimed. */
-      if (cr_lazy_endless_range(g, recv) && cr_lazy_endless_chain_ok(g, id)) {
-        cr_emit_recv(g, cr_lazy_source_node(g, recv), b);
-        buf_puts(b, ".each");
-        return;
-      }
-      /* The chain is held in a local whose every read forces it: emitting the
-         EAGER source is Ruby's value at each force, since the Lazy itself
-         never escapes (#2932/#3012). An endless source keeps the Iterator
-         spelling its forcing reads already accept. */
-      if (fresh && cr_lazy_stored_ok(g, id, 0)) {
-        cr_emit_recv(g, cr_lazy_source_node(g, recv), b);
-        return;
-      }
-      if (cr_lazy_endless_range(g, recv) && cr_lazy_stored_ok(g, id, 1)) {
-        cr_emit_recv(g, cr_lazy_source_node(g, recv), b);
-        buf_puts(b, ".each");
+        if (kind == 2) buf_puts(b, ".each");
         return;
       }
     }
@@ -67579,6 +67792,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  kv = h.first?\n"
     "  kv.nil? ? nil : [kv[0], kv[1]]\n"
     "end\n"
+    "def sp_first_any(r : Range)\n"
+    "  r.begin\n"
+    "end\n"
     "def sp_shift_any(a : Array)\n"
     "  a.shift?\n"
     "end\n"
@@ -67636,6 +67852,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  when Hash\n"
     "    kv = x.first?\n"
     "    kv.nil? ? nil : [kv[0], kv[1]]\n"
+    "  when Range then x.begin\n"
     "  else\n"
     "    raise SpNamedError.new(\"NoMethodError\", \"undefined method 'first' for #{sp_nmethod_recv_name(x)}\")\n"
     "  end\n"
