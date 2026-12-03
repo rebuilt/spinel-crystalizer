@@ -35663,3 +35663,31 @@ that one program (2,728 → 2,729 emitted). Gate green
 
 Counts at HEAD: **2,573 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
 6,428** (2,729 emitted of 9,159).
+
+## Phase n231 — a block call as an `&&`/`||` operand (2026-12-03)
+
+Crystal cannot parse a binary operator directly after a `do ... end` block's
+`end` inside the same parentheses. A user block is always spelled `do ... end`,
+so every Ruby `x.any? { } && y` or `x.bsearch { } || z` operand emitted
+`(f(x) do ... end) || y` and failed to build at the `||`.
+
+- `cr_operand_is_block_call` / `cr_emit_operand_p` parenthesize an operand of
+  `&&`/`||` when it is a `CallNode` carrying a block, so the block call becomes
+  a single primary expression (`(f(x) do ... end) || y`). The parentheses
+  cannot change a value.
+
+Measured over every corpus program whose source has `} ||` / `} &&`:
+`test_while_hoist_skips_block` BUILDFAIL → **PASS** (byte-identical to CRuby);
+the other eight are refused for independent reasons and unchanged. The
+emission manifest names exactly that one program (2,728 → 2,729 emitted).
+
+**1 BUILDFAIL→PASS, 0 PASS regressions, 0 new DIFF.** Gate green.
+
+Counts at HEAD: **2,574 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED
+6,428** (2,729 emitted of 9,159).
+
+The lazy parameter-source item that opened the turn was measured as
+unreachable — `test/lazy_boxed_source.rb` keeps six non-`lazy` obstacles, and
+each lazy neighbour probe stops at an unrelated rung — and is recorded in
+`experiments/2026-12-03-lazy-param-source-and-block-operand.md`; no source
+change was kept from it.

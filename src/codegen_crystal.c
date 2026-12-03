@@ -1766,6 +1766,25 @@ static int cr_cn_overflow;
 
 /* ---- forward declarations ---- */
 static void cr_emit_expr(CrGen *g, int id, Buf *b);
+
+/* A call with a block is emitted as `f(...) do ... end`, and Crystal cannot
+   parse a binary operator after that `end` inside the same parentheses
+   (`(f(x) do ... end) || y` is the valid spelling), so an operand of this
+   shape is parenthesized where an operator follows it. */
+static int cr_operand_is_block_call(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode) return 0;
+  return k == NK_CallNode && nt_ref(g->nt, id, "block") >= 0;
+}
+
+static void cr_emit_operand_p(CrGen *g, int id, Buf *b) {
+  if (!cr_operand_is_block_call(g, id)) { cr_emit_expr(g, id, b); return; }
+  buf_puts(b, "(");
+  cr_emit_expr(g, id, b);
+  buf_puts(b, ")");
+}
+
 static int cr_proc_lit(CrGen *g, int id);
 static void cr_emit_proc_literal(CrGen *g, int id, Buf *b);
 static int cr_param_is_spstr(CrGen *g, Scope *s, const char *name);
@@ -23752,12 +23771,12 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         buf_puts(b, " : nil)");
         return;
       }
-      buf_puts(b, "("); cr_emit_expr(g, l, b); buf_puts(b, " && ");
+      buf_puts(b, "("); cr_emit_operand_p(g, l, b); buf_puts(b, " && ");
       int wrap = cr_is_assign_expr(g, r); if (wrap) buf_puts(b, "(");
       /* Ruby's `&&` answers the right operand's VALUE, so a read there may be
          nil (an out-of-range index) and must not assert. */
       int savn = g->nil_ok; g->nil_ok = 1;
-      cr_emit_expr(g, r, b);
+      cr_emit_operand_p(g, r, b);
       g->nil_ok = savn;
       if (wrap) buf_puts(b, ")");
       buf_puts(b, ")");
@@ -23783,13 +23802,13 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       buf_puts(b, "(");
       /* `x || y` is exactly the shape that reads a possibly-missing value. */
       int sav = g->nil_ok; g->nil_ok = 1;
-      cr_emit_expr(g, l, b);
+      cr_emit_operand_p(g, l, b);
       g->nil_ok = sav;
       buf_puts(b, " || ");
       int wrap = cr_is_assign_expr(g, r); if (wrap) buf_puts(b, "(");
       /* The right operand is the answer's value: a read there may be nil. */
       int savr2 = g->nil_ok; g->nil_ok = 1;
-      cr_emit_expr(g, r, b);
+      cr_emit_operand_p(g, r, b);
       g->nil_ok = savr2;
       if (wrap) buf_puts(b, ")");
       buf_puts(b, ")");
