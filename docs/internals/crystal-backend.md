@@ -35844,3 +35844,43 @@ each program's next, unrelated seam (the DIFF rows are owed at the next
 adoption). Gate green (`agree=177 refuse=18 diverge=0`). Counts at HEAD:
 **2,596 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 128 / REFUSED 6,396** (2,763
 emitted of 9,159).
+
+## Phase n237 — a `**hash` call site into keyword parameters (2026-12-03)
+
+`rect(**c)` refused at n236's own guard ("a call into a method that declares
+keyword parameters with a `**hash` or computed key"). Ruby binds such a splat
+from the hash's KEYS at run time, so nothing about it is static: the source is
+bound ONCE into a temp, every required keyword is checked present in
+DECLARATION order (`missing keyword: :a` / `missing keywords: :a, :b`), then
+every key is checked declared in the HASH's own order (`unknown keyword: :z`,
+a non-Symbol key rendered by `#inspect` — `"q"`, `3`, `nil`), and the call passes
+one named argument per declared keyword read out of the temp. The callee must
+declare only REQUIRED keywords: Ruby omits an absent optional one and runs the
+def's own default, which no call site can spell. The rung is claimed only when
+the receiver and every positional argument are pure reads, because Ruby
+evaluates them before it binds.
+
+A LITERAL `**{k: v}` splat needs no temp — its keys are compile-time facts — so
+the argument arm emits the named arguments in place after the same static
+missing/unknown check.
+
+Two Crystal facts shaped the emission. `TypeError` is not a Crystal class, so
+the "not a Hash" answer goes through a gated `sp_kw_splat_hash` helper pair
+(`Hash(K,V)` → itself, anything else → NoReturn) and the raise lives in a
+method, because top-level code is type-checked before the appendix's
+`class TypeError` exists. And an operand whose emitted type is statically `Nil`
+left `if x.nil?; raise …; end; y = h(x)` "no type", so the check-and-call sits
+in the Hash arm of a ternary whose other arm is the missing-keyword raise.
+
+The emission delta is exactly three programs and the targeted run reports
+**3 REFUSED→PASS** (`test_issue_2885`, `test_kwargs_double_splat`,
+`test_sum_block_poly_elems_typed_param`), byte-identical to CRuby, 0 PASS
+regressions, 0 new DIFF. The obstacle survey at this HEAD shows the `**hash`
+reason gone from both histograms; the neighbouring buckets are unchanged
+(45 sole-obstacle "keyword/rest parameters", 44 "a keyword-argument hash in a
+positional position"). Measured in
+`experiments/2026-12-03-kwargs-double-splat.md`. Gate green
+(`agree=177 refuse=18 diverge=0`).
+
+Counts at HEAD: **2,599 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 128 /
+REFUSED 6,393** (2,766 emitted of 9,159).

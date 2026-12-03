@@ -569,6 +569,17 @@ typedef struct {
   char self_ret_hit[32];/* the emitted `hit` local for that block */
   int tmp_seq;          /* counter for synthetic emitter-local names, so two
                            desugarings in one method never collide */
+  int kw_splat_node;    /* the KeywordHashNode a `**hash` call-site rung bound
+                           into kw_splat_tmp: its argument arm reads the declared
+                           keywords out of that temp instead of the splat (-1
+                           outside the rung) */
+  int kw_splat_tmp;
+  int uses_kw_splat_hash; /* a `**hash` call site bound an UNPROVEN operand through
+                           sp_kw_splat_hash (Ruby's TypeError for a non-Hash); the
+                           helper pair is appended only then. */
+  int kw_splat_call;    /* the call node that rung is emitting, so its re-emission
+                           through the normal call path does not enter the rung
+                           again (-1 otherwise) */
   int uses_exc_cause;   /* set by a whole-program pre-pass when any `cause` call
                            appears: Ruby's cause chain (SpCause/sp_raise) is
                            emitted only then. */
@@ -2030,6 +2041,10 @@ static int cr_param_omitted_anywhere(CrGen *g, Scope *s, int pi);
 static void cr_emit_stmts(CrGen *g, int body_id, Buf *b, int indent);
 static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent);
 static void cr_emit_call(CrGen *g, int id, Buf *b);
+static void cr_emit_call_inner(CrGen *g, int id, Buf *b);
+/* The Crystal symbol literal for a keyword name, used by the keyword-argument
+   arms (`:a`, `:"a b"`). */
+static void cr_emit_sym_name(Buf *b, const char *s);
 /* Recursion guard for the `enum_self_result` wrapper: it re-emits the same call
    node once, and must not wrap again. */
 static int cr_selfres_active = -1;
@@ -23738,6 +23753,57 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         if (pty0 && sp_streq(pty0, "ArgumentsNode") && kpar[kp] >= 0)
           kp = kpar[kp];
       }
+      /* A `**hash` call site (cr_emit_kw_splat_call) left this node for the
+         argument arm. Two shapes reach here, both already checked by that
+         rung: its hash was bound ONCE in a temp, so the named arguments are
+         read out of it (`k: __kwv1[:k]` -- plain `[]`, since every required key
+         was checked present), or the splat is a LITERAL hash whose keys are all
+         static and bind, so its own values are the named arguments. */
+      if (kp >= 0 && nt_kind(g->nt, kp) == NK_CallNode) {
+        int en0 = 0;
+        const int *els0 = nt_arr(g->nt, id, "elements", &en0);
+        if (en0 == 1 && nt_kind(g->nt, els0[0]) == NK_AssocSplatNode) {
+          int sv = nt_ref(g->nt, els0[0], "value");
+          const char *kcn1 = nt_str(g->nt, kp, "name");
+          Scope *kcs1 = kcn1 ? cr_call_kw_callee(g, kp, kcn1) : NULL;
+          int kkn1 = 0;
+          const int *kws1 = cr_scope_keywords(g, kcs1, &kkn1);
+          int bound = (g->kw_splat_node == id && g->kw_splat_tmp >= 0);
+          int literal = sv >= 0 && nt_kind(g->nt, sv) == NK_HashNode;
+          if (kkn1 > 0 && bound) {
+            for (int i = 0; i < kkn1; i++) {
+              const char *pn = nt_str(g->nt, kws1[i], "name");
+              if (i) buf_puts(b, ", ");
+              buf_printf(b, "%s: __kwv%d[", cr_local(pn), g->kw_splat_tmp);
+              cr_emit_sym_name(b, pn);
+              buf_puts(b, "]");
+            }
+            free(kpar);
+            return;
+          }
+          if (kkn1 > 0 && literal) {
+            int ln = 0;
+            const int *lels = nt_arr(g->nt, sv, "elements", &ln);
+            int lok = 1;
+            for (int i = 0; i < ln && lok; i++) {
+              if (nt_kind(g->nt, lels[i]) != NK_AssocNode) { lok = 0; break; }
+              int k = nt_ref(g->nt, lels[i], "key");
+              if (k < 0 || nt_kind(g->nt, k) != NK_SymbolNode) lok = 0;
+            }
+            if (lok) {
+              for (int i = 0; i < ln; i++) {
+                int key = nt_ref(g->nt, lels[i], "key");
+                int v = nt_ref(g->nt, lels[i], "value");
+                if (i) buf_puts(b, ", ");
+                buf_printf(b, "%s: ", cr_local(nt_str(g->nt, key, "value")));
+                cr_emit_arg1(g, v, NULL, -1, -1, b);
+              }
+              free(kpar);
+              return;
+            }
+          }
+        }
+      }
       /* A call into a program method that DECLARES keyword parameters: Crystal's
          named arguments are the direct spelling, so `f(a, k: 1)` reads exactly
          that. Only literal Symbol keys the callee declares are claimed -- a key
@@ -27573,6 +27639,289 @@ static int cr_scope_req_keywords(CrGen *g, Scope *sc, const char **out, int cap)
   return n;
 }
 
+/* The Ruby symbol spelling of a keyword name, as plain TEXT (for an error
+   message): `:name` bare, `:"a b"` quoted. The name comes from an AST parameter
+   list, so a quote or backslash is escaped for the C text and the caller escapes
+   the whole message again for the Crystal string literal. */
+static void cr_kw_sym_text(char *out, size_t cap, const char *s) {
+  if (!s || !s[0]) { snprintf(out, cap, ":"); return; }
+  if (cr_sym_is_bare(s)) { snprintf(out, cap, ":%s", s); return; }
+  size_t k = 0;
+  if (cap < 6) { out[0] = 0; return; }
+  out[k++] = ':'; out[k++] = '"';
+  for (const char *p = s; *p && k + 3 < cap; p++) {
+    if (*p == '"' || *p == '\\') out[k++] = '\\';
+    out[k++] = *p;
+  }
+  out[k++] = '"'; out[k] = 0;
+}
+
+/* The Crystal symbol literal for a keyword name (`:a`, `:"a b"`). */
+static void cr_emit_sym_name(Buf *b, const char *s) {
+  if (!s) { buf_puts(b, ":nil"); return; }
+  if (cr_sym_is_bare(s)) { buf_printf(b, ":%s", s); return; }
+  buf_puts(b, ":\"");
+  cr_emit_escaped(b, s, strlen(s));
+  buf_puts(b, "\"");
+}
+
+/* Ruby's `missing keyword: :a` / `missing keywords: :a, :b` raise expression
+   alone (no purity policy): the names are in DECLARATION order, as CRuby
+   prints them. `present` (or NULL for "none of them") drops the names that are
+   bound. */
+static void cr_emit_kw_missing_raise(const char **req, const int *present,
+                                     int nreq, Buf *b) {
+  int nmiss = 0;
+  for (int i = 0; i < nreq; i++) nmiss += (present ? !present[i] : 1);
+  buf_printf(b, "raise ArgumentError.new(\"%s: ",
+             nmiss == 1 ? "missing keyword" : "missing keywords");
+  int first = 1;
+  for (int i = 0; i < nreq; i++) {
+    if (present && present[i]) continue;
+    char sym[512];
+    cr_kw_sym_text(sym, sizeof sym, req[i]);
+    buf_printf(b, "%s", first ? "" : ", ");
+    cr_emit_escaped(b, sym, strlen(sym));
+    first = 0;
+  }
+  buf_puts(b, "\")");
+}
+
+/* Ruby's `missing keyword: :a` / `missing keywords: :a, :b` raise, for a
+   `**hash` splat whose keys are known statically to lack every required name
+   (a non-Symbol-keyed Hash or a nil). Ruby evaluates the receiver and the
+   arguments before it binds, so the raise is claimed only when every operand is
+   a pure read. Answers 1 when it emitted, 0 when it refused by name. */
+static int cr_emit_kw_missing_all(CrGen *g, int id, const char **req, int nreq,
+                                  int pure, Buf *b) {
+  if (!pure) {
+    cr_mark_unsupported(g, id, "a `**hash` call that is missing a required "
+                               "keyword with a side-effecting argument");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  cr_emit_kw_missing_raise(req, NULL, nreq, b);
+  return 1;
+}
+
+/* A `**hash` call site into a method that declares keyword parameters. The keys
+   are a run-time fact, so Ruby's binding is spelled out: the hash is bound ONCE
+   into a temp (so it is evaluated once, at its own argument position), every
+   required keyword is checked present in DECLARATION order (`missing keyword:
+   :a` / `missing keywords: :a, :b`), then every key is checked declared in the
+   HASH's own order (`unknown keyword: :z`; a non-Symbol key is rendered by
+   #inspect, which is what CRuby prints -- measured: `unknown keyword: "q"`,
+   `unknown keyword: 3`, `unknown keyword: nil`), and the call passes one named
+   argument per declared keyword read out of the temp. The callee must declare
+   only REQUIRED keywords: Ruby OMITS an absent optional one and binds the def's
+   own default, which no call site can spell.
+
+   A LITERAL `**{k: v}` splat needs no temp at all -- its keys are static -- so
+   this answers 0 for that shape (the argument arm emits the named arguments in
+   place) after emitting Ruby's missing/unknown raise when the literal's keys
+   demand one. Answers 1 when it emitted the call or a refusal. */
+static int cr_emit_kw_splat_call(CrGen *g, int id, const char *name, int recv,
+                                 int kw, Scope *cs, int kn, int pure, Buf *b) {
+  (void)name;
+  int en = 0;
+  const int *els = nt_arr(g->nt, kw, "elements", &en);
+  int val = (en == 1) ? nt_ref(g->nt, els[0], "value") : -1;
+  const char *req[16];
+  int nreq = cr_scope_req_keywords(g, cs, req, 16);
+  int alln = 0;
+  const int *kws = cr_scope_keywords(g, cs, &alln);
+  /* A LITERAL hash splat: the keys are compile-time facts, so the same two
+     checks run here and the argument arm emits the named arguments directly.
+     An OPTIONAL keyword is free here: only the literal's own keys are emitted,
+     so an absent one is simply not passed and Crystal runs the def's default --
+     exactly Ruby's binding. */
+  if (val >= 0 && nt_kind(g->nt, val) == NK_HashNode) {
+    int en = 0;
+    const int *els = nt_arr(g->nt, val, "elements", &en);
+    int ok = 1, litpure = pure;
+    for (int i = 0; i < en && ok; i++) {
+      if (nt_kind(g->nt, els[i]) != NK_AssocNode) { ok = 0; break; }
+      int k = nt_ref(g->nt, els[i], "key");
+      int v = nt_ref(g->nt, els[i], "value");
+      if (k < 0 || nt_kind(g->nt, k) != NK_SymbolNode) ok = 0;
+      if (v < 0 || !cr_kw_arg_pure(g, v)) litpure = 0;
+    }
+    if (ok) {
+      int present[16];
+      for (int i = 0; i < nreq; i++) present[i] = 0;
+      const char *unk[16];
+      int nunk = 0, dup = 0;
+      for (int i = 0; i < en; i++) {
+        int k = nt_ref(g->nt, els[i], "key");
+        const char *ks = nt_str(g->nt, k, "value");
+        if (!ks) { dup = 1; continue; }
+        for (int j = 0; j < i; j++) {
+          int k2 = nt_ref(g->nt, els[j], "key");
+          const char *k2s = k2 >= 0 ? nt_str(g->nt, k2, "value") : NULL;
+          if (k2s && sp_streq(k2s, ks)) { dup = 1; break; }
+        }
+        int declared = 0;
+        for (int j = 0; j < nreq; j++)
+          if (req[j] && sp_streq(req[j], ks)) present[j] = 1;
+        for (int j = 0; j < alln; j++) {
+          const char *kn2 = nt_str(g->nt, kws[j], "name");
+          if (kn2 && sp_streq(kn2, ks)) declared = 1;
+        }
+        if (!declared && nunk < 16) unk[nunk] = ks;
+        if (!declared) nunk++;
+      }
+      int nmiss = 0;
+      for (int i = 0; i < nreq; i++) nmiss += !present[i];
+      if (dup || nunk > 16) {
+        cr_mark_unsupported(g, id, "a `**hash` literal with a repeated keyword");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      if (nmiss > 0) {
+        if (!litpure) {
+          cr_mark_unsupported(g, id, "a `**hash` literal missing a required "
+                                     "keyword with a side-effecting argument");
+          buf_puts(b, "nil");
+          return 1;
+        }
+        cr_emit_kw_missing_raise(req, present, nreq, b);
+        return 1;
+      }
+      if (nunk > 0) {
+        if (!litpure) {
+          cr_mark_unsupported(g, id, "an undeclared keyword from a `**hash` "
+                                     "literal with a side-effecting argument");
+          buf_puts(b, "nil");
+          return 1;
+        }
+        buf_printf(b, "raise ArgumentError.new(\"unknown keyword%s: ",
+                   nunk == 1 ? "" : "s");
+        for (int i = 0; i < nunk; i++) {
+          char sym[512];
+          cr_kw_sym_text(sym, sizeof sym, unk[i]);
+          buf_printf(b, "%s", i ? ", " : "");
+          cr_emit_escaped(b, sym, strlen(sym));
+        }
+        buf_puts(b, "\")");
+        return 1;
+      }
+      return 0;   /* every key binds: the argument arm emits the named ones */
+    }
+  }
+  /* A run-time hash needs every keyword REQUIRED: an absent OPTIONAL one has to
+     be omitted at the call so the def's own default runs, and whether it is
+     absent is a run-time fact no call site can spell. */
+  if (nreq != kn) {
+    cr_mark_unsupported(g, id, "a `**hash` call into a method that declares an "
+                               "optional keyword parameter");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (nreq == 0) {
+    cr_mark_unsupported(g, id, "a `**hash` call into a method whose keyword "
+                               "parameters are all optional");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  /* A run-time hash. The call is re-emitted through the normal call path with
+     the argument arm reading the temp, so every name rewrite and receiver rule
+     the ordinary spelling applies still applies. Ruby evaluates the receiver and
+     the arguments BEFORE the binding, so the bind is claimed only when every
+     other operand is a pure read (then the order is unobservable). */
+  if (recv >= 0) {
+    cr_mark_unsupported(g, id, "a `**hash` call with a receiver");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (!pure) {
+    cr_mark_unsupported(g, id, "a `**hash` call with a side-effecting "
+                               "positional argument");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  TyKind vt = comp_ntype(g->c, val);
+  if (ty_is_hash(vt)) {
+    TyKind kk = ty_hash_key(vt);
+    /* A String/Integer-keyed Hash provably holds no Symbol key, so every
+       required keyword is missing (Ruby's own check fails the same way). A
+       heterogeneous-keyed one cannot be proven either way: keep the refusal. */
+    if (kk == TY_STRING || kk == TY_INT)
+      return cr_emit_kw_missing_all(g, id, req, nreq, pure, b);
+    if (kk != TY_SYMBOL) {
+      cr_mark_unsupported(g, id, "a `**hash` whose keys are not Symbols");
+      buf_puts(b, "nil");
+      return 1;
+    }
+  } else if (vt == TY_NIL) {
+    return cr_emit_kw_missing_all(g, id, req, nreq, pure, b);
+  } else if (vt != TY_POLY && vt != TY_UNKNOWN) {
+    cr_mark_unsupported(g, id, "a `**hash` operand that is not a Hash");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  int t = g->tmp_seq++;
+  int maybe = (vt == TY_POLY || vt == TY_UNKNOWN);
+  if (maybe) {
+    /* An UNPROVEN operand may be nil or not a Hash. Ruby's `**nil` supplies no
+       keywords at all, so with every keyword required it always ends in the
+       missing-keyword raise; anything else is Ruby's `no implicit conversion of
+       <class> into Hash` TypeError. The whole check-and-call sits in the
+       ternary's Hash arm (an operand whose emitted type is statically Nil makes
+       the other arm the only reachable one, and a bare `if ... raise` there
+       leaves the block with no type). sp_kw_splat_hash rebinds the value under
+       a second name, so the reads below see a Hash, not the union. */
+    int t2 = g->tmp_seq++;
+    buf_printf(b, "(begin; __kwo%d = ", t);
+    cr_emit_operand(g, val, b);
+    buf_printf(b, "; __kwo%d.nil? ? ", t);
+    cr_emit_kw_missing_raise(req, NULL, nreq, b);
+    buf_printf(b, " : (begin; __kwv%d = sp_kw_splat_hash(__kwo%d)", t2, t);
+    t = t2;
+    g->uses_kw_splat_hash = 1;
+    g->uses_class_render_type_error = 1;   /* Ruby's TypeError has no Crystal class */
+  } else {
+    buf_printf(b, "(begin; __kwv%d = ", t);
+    cr_emit_operand(g, val, b);
+  }
+  buf_printf(b, "; __kwm%d = [] of String", t);
+  for (int i = 0; i < nreq; i++) {
+    char sym[512];
+    cr_kw_sym_text(sym, sizeof sym, req[i]);
+    buf_printf(b, "; __kwm%d << \"", t);
+    cr_emit_escaped(b, sym, strlen(sym));
+    buf_printf(b, "\" unless __kwv%d.has_key?(", t);
+    cr_emit_sym_name(b, req[i]);
+    buf_puts(b, ")");
+  }
+  buf_printf(b, "; raise ArgumentError.new(\"missing keyword#{__kwm%d.size == 1 "
+                "? \"\" : \"s\"}: #{__kwm%d.join(\", \")}\") unless __kwm%d.empty?",
+             t, t, t);
+  buf_printf(b, "; __kwu%d = [] of String", t);
+  buf_printf(b, "; __kwv%d.each_key { |__kwk| __kwu%d << __kwk.inspect unless ",
+             t, t);
+  for (int i = 0; i < nreq; i++) {
+    if (i) buf_puts(b, " || ");
+    buf_puts(b, "__kwk == ");
+    cr_emit_sym_name(b, req[i]);
+  }
+  buf_puts(b, " }");
+  buf_printf(b, "; raise ArgumentError.new(\"unknown keyword#{__kwu%d.size == 1 "
+                "? \"\" : \"s\"}: #{__kwu%d.join(\", \")}\") unless __kwu%d.empty?",
+             t, t, t);
+  buf_puts(b, "; ");
+  int saved_node = g->kw_splat_node, saved_tmp = g->kw_splat_tmp;
+  int saved_call = g->kw_splat_call;
+  g->kw_splat_node = kw;   /* the KeywordHashNode whose arm reads the temp */
+  g->kw_splat_tmp = t;
+  g->kw_splat_call = id;
+  cr_emit_call_inner(g, id, b);
+  g->kw_splat_node = saved_node;
+  g->kw_splat_tmp = saved_tmp;
+  g->kw_splat_call = saved_call;
+  buf_puts(b, maybe ? "; end); end)" : "; end)");
+  return 1;
+}
+
 /* Ruby's argument binding at a call into a program method that DECLARES
    keyword parameters. Crystal binds named arguments statically, so the shapes
    Ruby answers with an ArgumentError would not build there: a surplus
@@ -27592,6 +27941,9 @@ static int cr_scope_req_keywords(CrGen *g, Scope *sc, const char **out, int cap)
 static int cr_emit_kw_call_guard(CrGen *g, int id, const char *name, int recv,
                                  int argc, const int *argv, Buf *b) {
   if (id < 0 || !name) return 0;
+  /* The `**hash` rung below re-emits its call through the normal call path with
+     the hash bound in a temp; that re-emission must not enter the rung again. */
+  if (g->kw_splat_call == id) return 0;
   Scope *cs = cr_call_kw_callee(g, id, name);
   int kn = 0;
   cr_scope_keywords(g, cs, &kn);
@@ -27669,7 +28021,13 @@ static int cr_emit_kw_call_guard(CrGen *g, int id, const char *name, int recv,
   int nmiss = 0;
   for (int j = 0; j < nreq; j++) nmiss += !req_hit[j];
   if (!literal_keys) {
-    /* A `**hash` or a computed key: the keys are a run-time fact. */
+    if (en == 1 && nt_kind(g->nt, els[0]) == NK_AssocSplatNode) {
+      int r = cr_emit_kw_splat_call(g, id, name, recv, kw, cs, kn, pure, b);
+      if (r) return 1;
+      return 0;   /* a literal `**{...}` splat: the argument arm emits it */
+    }
+    /* A computed key beside a splat, or an element that is neither: the keys
+       are a run-time fact this rung does not spell. */
     cr_mark_unsupported(g, id, "a call into a method that declares keyword "
                                "parameters with a `**hash` or computed key");
     buf_puts(b, "nil");
@@ -65552,6 +65910,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
   g.first_unsup = -1;
   g.self_ret_block = -1;
   g.frz_check_recv = -1;
+  g.kw_splat_node = -1;
+  g.kw_splat_tmp = -1;
+  g.kw_splat_call = -1;
   g.ctx.value = 1;
   g.cur_class = -1;
   /* Pre-pass over the whole program for `$!`: its slot and the save/restore
@@ -75437,6 +75798,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  r = Hash(K, V).new\n"
     "  h.each { |hk, hv| r[hk] = hv unless keys.any? { |k| sp_eql(hk, k) } }\n"
     "  r\n"
+    "end\n\n");
+  if (g.uses_kw_splat_hash) buf_puts(&b,
+    "def sp_kw_splat_hash(v : Hash(K, V)) : Hash(K, V) forall K, V\n"
+    "  v\n"
+    "end\n"
+    "def sp_kw_splat_hash(v) : NoReturn\n"
+    "  raise TypeError.new(\"no implicit conversion of #{sp_ruby_class_name(v)} into Hash\")\n"
     "end\n\n");
   if (g.uses_missing_kw) buf_puts(&b,
     "def sp_missing_kwarg(name : String) : NoReturn\n"
