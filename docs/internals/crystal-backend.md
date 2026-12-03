@@ -35691,3 +35691,22 @@ unreachable — `test/lazy_boxed_source.rb` keeps six non-`lazy` obstacles, and
 each lazy neighbour probe stops at an unrelated rung — and is recorded in
 `experiments/2026-12-03-lazy-param-source-and-block-operand.md`; no source
 change was kept from it.
+
+## Phase n232 — adoption of run `20261203-123245` (2026-12-03)
+
+The driver's delta run `20261203-123245` (taken at the n231 HEAD `33b0e6981`,
+dirty=0) is adopted: `test/crystal_corpus_baseline.txt` is re-baselined in
+place from its `results.txt` (9,159 rows, same keys, same order), the 35 DIFF
+programs match the clean inventory (28 structural, 7 environmental), and the
+claim line now points at the run.
+
+Its 29 changed rows since the n221 adoption (2,544 PASS) are the forward steps
+recorded at phases n222–n231: 27 REFUSED→PASS, one BUILDFAIL→PASS
+(`test_share_between_handle_bound`, n222) and one REFUSED→BUILDFAIL exposure at
+its next seam (`test_integer_conversion_of_nilable`, n223). No new DIFF, no
+inventory row owed.
+
+`crystal_corpus_gate.sh` PASS (2,572 PASS baselined, 0 regressions),
+`crystal_diff_inventory.sh` rc 0. Counts at HEAD: **2,572 PASS / DIFF 35 /
+EXITDIFF 2 / BUILDFAIL 120 / REFUSED 6,430** (2,729 emitted of 9,159). Emitter
+drift is reset to zero.
