@@ -34929,3 +34929,23 @@ fixable; difference ledger agree=177 refuse=18 diverge=0).
 
 Counts at HEAD: **2,506 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,501** (2,659 emitted of 9,159).
+
+## Phase n211 — adoption of run `20261202-220956` (2026-12-02)
+
+The driver's delta run `20261202-220956` (taken at the n210 HEAD `84d10cdf1`,
+dirty=0) is adopted: `test/crystal_corpus_baseline.txt` is re-baselined in place
+from its `results.txt` (9,159 rows, same keys, same order), the 34 DIFF programs
+match the clean inventory (28 structural, 6 environmental), and the claim line
+now points at the run.
+
+Its 23 transitions since the n200 adoption (2,485 PASS) are exactly the forward
+steps recorded at phases n201–n210: 21 REFUSED→PASS gains and two
+REFUSED→BUILDFAIL exposures at each program's next seam
+(`test_combination_blockless_boxed_enumerator`,
+`test_method_query_leaves_target_unreached`). No new DIFF, no inventory row
+owed.
+
+`crystal_corpus_gate.sh` PASS (2,506 PASS baselined, 0 regressions),
+`crystal_diff_inventory.sh` rc 0. Counts at HEAD: **2,506 PASS / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 116 / REFUSED 6,501** (2,659 emitted of 9,159). Emitter
+drift is reset to zero.

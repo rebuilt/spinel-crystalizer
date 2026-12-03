@@ -51,7 +51,7 @@ PASS        test_and_arm_returns_nil
 REFUSED     test_and_kept_left_time_boxed
 PASS        test_and_nullable_container_poly
 PASS        test_and_or_empty_literal
-REFUSED     test_and_short_circuit_nil
+PASS        test_and_short_circuit_nil
 REFUSED     test_and_write_value_nil_into_number
 REFUSED     test_anon_block_capture_cells
 REFUSED     test_anon_block_capture_cells_variants
@@ -692,7 +692,7 @@ REFUSED     test_block_param_reassigned_other_class
 REFUSED     test_block_param_rebound_string_mutation
 REFUSED     test_block_param_safe_call_without_block
 REFUSED     test_block_param_shadow_destructured
-REFUSED     test_block_param_shadow
+PASS        test_block_param_shadow
 PASS        test_block_param_sibling_collision
 REFUSED     test_block_param_table_rows
 REFUSED     test_block_param_trailing_comma
@@ -742,7 +742,7 @@ REFUSED     test_bound_method_rest_args
 PASS        test_bound_method_single_eval
 REFUSED     test_bound_method_thunk_call
 REFUSED     test_bound_method_value_recv
-REFUSED     test_bound_operator_method_arg_count
+PASS        test_bound_operator_method_arg_count
 REFUSED     test_boxed_arg_int_parameter
 REFUSED     test_boxed_array_block_mutator_live
 REFUSED     test_boxed_array_fetch_index
@@ -1337,7 +1337,7 @@ DIFF        test_case_when_matcher_any_subject
 PASS        test_case_when_nullable_string_class
 PASS        test_case_when_object_value_eq
 PASS        test_case_when_poly_scrutinee_bound_to_local
-REFUSED     test_case_when_proc_param_type
+PASS        test_case_when_proc_param_type
 PASS        test_case_when_qualified_class
 PASS        test_case_when_qualified_exception
 PASS        test_case_when_regex_non_string
@@ -1711,7 +1711,7 @@ REFUSED     test_coerce_non_numeric_argument
 REFUSED     test_coerce_operator_param
 REFUSED     test_coerce_poly_operand
 REFUSED     test_coerce_result_reader_local
-REFUSED     test_combination_blockless_boxed_enumerator
+BUILDFAIL   test_combination_blockless_boxed_enumerator
 REFUSED     test_combination_boxed_count
 REFUSED     test_combination_chain_in_destructured_block
 BUILDFAIL   test_combination_each_spread_value
@@ -1733,7 +1733,7 @@ PASS        test_comparable_clamp_object_range
 PASS        test_comparable_clamp_parity
 PASS        test_comparable_cmp_result_validation
 REFUSED     test_comparable_descendant_only_impl
-REFUSED     test_comparable_eq_boxed
+PASS        test_comparable_eq_boxed
 REFUSED     test_comparable_eq_identity
 REFUSED     test_comparable_equality_lookup
 REFUSED     test_comparable_membership_registered
@@ -2396,7 +2396,7 @@ REFUSED     test_enumerable_methods
 REFUSED     test_enumerable_multi_value_yield
 REFUSED     test_enumerable_never_yields
 REFUSED     test_enumerable_reduce_proc_arg
-REFUSED     test_enumerable_reopen_beside_class_defining_builtin_name
+PASS        test_enumerable_reopen_beside_class_defining_builtin_name
 REFUSED     test_enumerable_reopen_calls_own_kernel_named
 REFUSED     test_enumerable_reopen_keeps_builtins
 REFUSED     test_enumerable_reopen_kernel_named
@@ -3498,7 +3498,7 @@ PASS        test_i916
 REFUSED     test_i918
 REFUSED     test_i919
 REFUSED     test_i920
-REFUSED     test_i960
+PASS        test_i960
 REFUSED     test_i972
 REFUSED     test_i974
 PASS        test_i994
@@ -3791,7 +3791,7 @@ REFUSED     test_int_array_nil_cr2
 REFUSED     test_int_array_nil_elements
 PASS        test_int_array_rotate_window
 PASS        test_int_array_search_poly_needle
-REFUSED     test_int_array_tally
+PASS        test_int_array_tally
 PASS        test_int_array_uniq_bang
 PASS        test_int_bit_beginless_raises
 REFUSED     test_int_bitop_class_operand
@@ -4233,7 +4233,7 @@ REFUSED     test_issue_3049b
 REFUSED     test_issue_3049
 REFUSED     test_issue_3050
 REFUSED     test_issue_3051
-REFUSED     test_issue_3053
+PASS        test_issue_3053
 REFUSED     test_issue_3054
 PASS        test_issue_3055
 PASS        test_issue_3056
@@ -4275,7 +4275,7 @@ REFUSED     test_issue_3093
 REFUSED     test_issue_3094
 REFUSED     test_issue_3095
 REFUSED     test_issue_3096
-REFUSED     test_issue_3097
+PASS        test_issue_3097
 REFUSED     test_issue_3098
 PASS        test_issue_3099
 BUILDFAIL   test_issue_3100
@@ -4316,7 +4316,7 @@ PASS        test_issue_3140
 REFUSED     test_issue_3141
 REFUSED     test_issue_3142
 PASS        test_issue_3143
-REFUSED     test_issue_3144
+PASS        test_issue_3144
 REFUSED     test_issue_3146
 REFUSED     test_issue_3147
 DIFF        test_issue_3148
@@ -4978,7 +4978,7 @@ REFUSED     test_method_call_arity_of_callable
 REFUSED     test_method_call_block_captures_outer
 REFUSED     test_method_call_many_args
 REFUSED     test_method_call_shapes
-REFUSED     test_method_call_shared_string_index_arity
+PASS        test_method_call_shared_string_index_arity
 REFUSED     test_method_call_splat_args
 REFUSED     test_method_call_splat_rest
 REFUSED     test_method_call_through_parameter
@@ -5032,12 +5032,12 @@ REFUSED     test_method_owner_receiver
 PASS        test_method_param_destructure
 REFUSED     test_method_parameters_every_kind_through_param
 REFUSED     test_method_parameters_keywords_through_param
-REFUSED     test_method_query_leaves_target_unreached
+BUILDFAIL   test_method_query_leaves_target_unreached
 PASS        test_method
 REFUSED     test_method_rebound_local_layout
 REFUSED     test_method_receiver_equal_self
 REFUSED     test_method_receiver_expr
-REFUSED     test_method_recv_local_rewritten_from_dup
+PASS        test_method_recv_local_rewritten_from_dup
 REFUSED     test_method_reflection_surface
 REFUSED     test_method_repeated_keyword
 REFUSED     test_method_respond_to_runtime_name
@@ -5659,7 +5659,7 @@ REFUSED     test_parentheses_string_values
 REFUSED     test_parentheses_struct_nil_target
 REFUSED     test_parity_poly_user_class
 PASS        test_parser_long_ast_record
-REFUSED     test_partition_boxed_predicate
+PASS        test_partition_boxed_predicate
 REFUSED     test_partition_nullable_separator
 PASS        test_p_as_expression
 REFUSED     test_path_call_args_rooted
@@ -5754,7 +5754,7 @@ REFUSED     test_poly_array_slice_bang_open_range
 PASS        test_poly_array_splice_equal_length
 PASS        test_poly_array_sum_block_break
 REFUSED     test_poly_array_sum_seed
-REFUSED     test_poly_array_tally
+PASS        test_poly_array_tally
 REFUSED     test_poly_array_uniq_bang_dups
 REFUSED     test_poly_array_uniq_hash
 REFUSED     test_poly_array_zip_empty_arg
@@ -6415,7 +6415,7 @@ REFUSED     test_proc_capture_inlined_local_same_name
 REFUSED     test_proc_capture_nested_frame
 REFUSED     test_proc_case_eq_bare_return
 REFUSED     test_proc_case_eq_param_type
-REFUSED     test_proc_case_eq
+PASS        test_proc_case_eq
 REFUSED     test_proc_case_eq_value
 REFUSED     test_proc_cell_capture_marked
 PASS        test_proc_cell_opassign_returns_new_value
@@ -6471,7 +6471,7 @@ REFUSED     test_proc_form_yield_boxed_regex
 REFUSED     test_proc_forward_arity
 REFUSED     test_proc_from_container_literal
 REFUSED     test_proc_in_boxed_self_reopen
-REFUSED     test_proc_introspection
+PASS        test_proc_introspection
 PASS        test_proc_iterator_ends_value_begin
 REFUSED     test_proc_keyword_param
 REFUSED     test_proc_keyword_with_kwrest
@@ -6530,7 +6530,7 @@ REFUSED     test_proc_safe_nav_call
 REFUSED     test_proc_source_location
 REFUSED     test_proc_source_location_var
 REFUSED     test_proc_tms_param
-REFUSED     test_proc_to_proc_self
+PASS        test_proc_to_proc_self
 REFUSED     test_proc_universal_return
 PASS        test_proc_unknown_tail_raise
 REFUSED     test_proc_writes_block_param
@@ -6613,7 +6613,7 @@ REFUSED     test_raise_non_exception
 REFUSED     test_raise_non_exception_typeerror
 PASS        test_raise_only_method_more_positions
 PASS        test_raise_only_method_value_overridden
-REFUSED     test_raise_only_method_value
+PASS        test_raise_only_method_value
 PASS        test_raise_receiver_typed_local
 REFUSED     test_raise_rejects_invalid_arguments
 PASS        test_raise_reraise_in_def
@@ -6678,7 +6678,7 @@ PASS        test_range_each_slice_returns_receiver
 REFUSED     test_range_endless_to_set
 REFUSED     test_range_endpoint_arg_changed
 REFUSED     test_range_endpoint_arg_identity
-REFUSED     test_range_enumerable_blocks
+PASS        test_range_enumerable_blocks
 REFUSED     test_range_enumerable_finite
 REFUSED     test_range_enumerable
 REFUSED     test_range_enum_family
@@ -7192,7 +7192,7 @@ PASS        test_same_named_attr_no_widen
 REFUSED     test_same_name_forwarder_union_receiver
 REFUSED     test_sample_random_boxed
 PASS        test_scalar_builtin_call_receiver_widens
-REFUSED     test_scalar_class_test_reads_nil
+PASS        test_scalar_class_test_reads_nil
 REFUSED     test_scalar_isa_dead_branch
 REFUSED     test_scalar_local_read_before_write
 REFUSED     test_scalar_op_assign_reads_slot_first
