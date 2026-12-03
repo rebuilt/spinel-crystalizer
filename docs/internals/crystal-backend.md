@@ -34552,3 +34552,23 @@ manifest: exactly ONE program's emitted Crystal changes,
 Counts at HEAD: **2,485 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 114 / REFUSED
 6,524** (2,635 emitted of 9,159); the claim line still points at run
 `20261202-110533` until the next run confirms n190–n199.
+
+## Phase n200 — adoption of run `20261202-171231` (2026-12-02)
+
+The driver's delta run `20261202-171231` (taken at the n199 HEAD `2e98c53c9`)
+is adopted: `test/crystal_corpus_baseline.txt` is re-baselined in place from its
+`results.txt` (9,159 rows, same keys, same order), the 34 DIFF programs match
+the clean inventory (28 structural, 6 environmental), and the claim line now
+points at the run.
+
+Its 27 forward transitions are exactly the gains recorded at phases n189–n199
+(n188's adoption left the baseline at 2,458 PASS). Four further programs moved
+honestly: `test_object_id_boxed_immediate` and `test_object_id_symbol_distinct`
+REFUSED→BUILDFAIL, `test_setter_nullable_result` REFUSED→BUILDFAIL (each at its
+next seam), and `test_method_object_poly_builtin_receiver` BUILDFAIL→REFUSED
+(the Method VALUE model). No new DIFF, no inventory row owed.
+
+`crystal_corpus_gate.sh` PASS (2,485 PASS baselined, 0 regressions),
+`crystal_diff_inventory.sh` rc 0. Counts at HEAD: **2,485 PASS / DIFF 34 /
+EXITDIFF 2 / BUILDFAIL 114 / REFUSED 6,524** (2,635 emitted of 9,159). Emitter
+drift is reset to zero.
