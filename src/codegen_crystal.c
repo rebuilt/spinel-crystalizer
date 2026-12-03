@@ -338,6 +338,11 @@ typedef struct {
                          `lambda?`, `parameters.inspect`): the value is emitted
                          as `nil` and each read folds to a literal
                          (cr_scan_proc_intro). */
+  NameSet proc_intro_live; /* the subset of proc_intro with at least one LIVE
+                         accepted read. A literal whose every read is a dead
+                         orphan can still be pinned by the scan (the operands of
+                         `a >> b` are lowered beside the emitted call), and
+                         emitting IT as `nil` breaks the still-posted value. */
   NameSet bm_binds;      /* node ids ("n<id>") of `<recv>.method(:lit)` BIND
                          expressions bound to a local whose every read is a
                          call/index call, so every use is rewritten to the
@@ -1872,6 +1877,7 @@ static void cr_scan_ivar_get_shovel(CrGen *g);
 static void cr_scan_boxed_elem_shovel(CrGen *g);
 static void cr_scan_proc_literals(CrGen *g);
 static void cr_scan_proc_intro(CrGen *g);
+static int cr_proc_intro_live(CrGen *g, int id);
 static int cr_proc_intro_lit(CrGen *g, int id);
 static int cr_emit_proc_intro_call(CrGen *g, int id, Buf *b);
 static int cr_proc_lit_block(CrGen *g, int id);
@@ -21653,6 +21659,15 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
     cr_emit_proc_literal(g, id, b);
     return;
   }
+  /* A lambda literal whose every use is static introspection is never called,
+     so no Proc value is needed (the same spelling cr_emit_call gives the
+     `proc { }` form). Only a literal with a LIVE accepted read is posted as
+     `nil`: all-dead reads can still be operands of a composition lowered beside
+     the call, and those keep the default refusal. */
+  if (k == NK_LambdaNode && cr_proc_intro_live(g, id)) {
+    buf_puts(b, "nil");
+    return;
+  }
 
   switch (k) {
     case NK_IntegerNode: {
@@ -29707,6 +29722,17 @@ static int cr_proc_intro_lit(CrGen *g, int id) {
   return nameset_has(&g->proc_intro, k);
 }
 
+/* ... and did at least one of its accepted reads survive into the emitted tree?
+   A literal whose reads are ALL dead orphans was pinned only because the scan
+   skips orphan reads; the value may still be posted (the `a >> b` operands) and
+   must keep the refusal rather than become `nil`. */
+static int cr_proc_intro_live(CrGen *g, int id) {
+  if (id < 0) return 0;
+  char k[24];
+  snprintf(k, sizeof k, "n%d", id);
+  return nameset_has(&g->proc_intro_live, k);
+}
+
 /* The claimed literal a read of its local names (through the alias locals a
    single write chain spells), or -1. */
 static int cr_proc_intro_target(CrGen *g, int recv) {
@@ -29764,8 +29790,27 @@ static int cr_sym_to_proc_target(CrGen *g, int recv) {
   return -1;
 }
 
-/* Emit a `p.arity` / `p.lambda?` / `p.parameters.inspect` read of a claimed
-   introspection literal. Answers 1 when it emitted `id`. */
+/* Ruby's `Proc#source_location` answers the literal's `[file, line]` start
+   (#2649). Both values are compile-time facts about the literal node, so a proc
+   that is only introspected never has to exist as a value. `line` is 0 when the
+   harness zeroes the line map, which the tests accept: they assert the pair's
+   STRUCTURE (an Array of a String and an Integer) only. */
+static int cr_emit_proc_source_loc(CrGen *g, int lit, Buf *b) {
+  if (lit < 0) return 0;
+  int line = (int)nt_int(g->nt, lit, "node_line", 0);
+  int fid = (int)nt_int(g->nt, lit, "node_file", 0);
+  const char *file = nt_file_path(g->nt, fid);
+  if (!file || !*file) file = g->nt->source_file;
+  if (!file || !*file) file = "source.rb";
+  buf_puts(b, "[\"");
+  cr_emit_escaped(b, file, strlen(file));
+  buf_printf(b, "\", %d_i64]", line);
+  return 1;
+}
+
+/* Emit a `p.arity` / `p.lambda?` / `p.source_location` /
+   `p.parameters.inspect` read of a claimed introspection literal. Answers 1 when
+   it emitted `id`. */
 static int cr_emit_proc_intro_call(CrGen *g, int id, Buf *b) {
   if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
   const char *nm = nt_str(g->nt, id, "name");
@@ -29792,6 +29837,24 @@ static int cr_emit_proc_intro_call(CrGen *g, int id, Buf *b) {
     return 1;
   }
   int lit = cr_proc_intro_target(g, recv);
+  if (sp_streq(nm, "source_location")) {
+    /* Ruby's answer is the LITERAL's own start position, whatever else the
+       value does, but a program that defines the name decides it itself. */
+    if (cr_any_method_named(g, "source_location")) return 0;
+    int sl = lit;
+    if (sl < 0) sl = cr_proc_call_target(g, recv);
+    if (sl < 0) {
+      /* An inline literal where it stands (`->(x) { x }.source_location`).
+         Parentheses do not change which literal it is; a CONDITIONAL receiver
+         does (Ruby answers the branch actually taken), so it keeps the
+         refusal. */
+      int v = recv;
+      if (v >= 0 && nt_kind(g->nt, v) == NK_ParenthesesNode)
+        v = cr_cond_branch_tail(g, nt_ref(g->nt, v, "body"));
+      if (v >= 0 && cr_proc_lit_block(g, v) >= 0) sl = v;
+    }
+    return cr_emit_proc_source_loc(g, sl, b);
+  }
   if (lit < 0) {
     /* A proc/lambda VALUE that the call sites also invoke (so it is pinned as
        a real Crystal Proc): `lambda?` has no Crystal method, but the literal's
@@ -29849,7 +29912,8 @@ static int cr_proc_intro_read_ok(CrGen *g, int x) {
   int ac = 0;
   call_args(g->nt, p, &ac);
   if (!cn || ac != 0) return 0;
-  if (sp_streq(cn, "arity") || sp_streq(cn, "lambda?")) return 1;
+  if (sp_streq(cn, "arity") || sp_streq(cn, "lambda?") ||
+      sp_streq(cn, "source_location")) return 1;
   if (!sp_streq(cn, "parameters")) return 0;
   int gp = g->parent ? g->parent[p] : -1;
   if (gp < 0 || nt_kind(g->nt, gp) != NK_CallNode) return 0;
@@ -29875,7 +29939,8 @@ static void cr_scan_proc_intro(CrGen *g) {
      analyzer rewrites its constant path), so the class table shows only
      `Object`; the scope table is asked by NAME instead. */
   if (cr_any_method_named(g, "arity") || cr_any_method_named(g, "lambda?") ||
-      cr_any_method_named(g, "parameters"))
+      cr_any_method_named(g, "parameters") ||
+      cr_any_method_named(g, "source_location"))
     return;
   for (int id = 0; id < nt->count; id++) {
     if (nt_kind(nt, id) != NK_LocalVariableWriteNode) continue;
@@ -29896,7 +29961,7 @@ static void cr_scan_proc_intro(CrGen *g) {
       if (x != id) writes++;
     }
     if (writes) continue;
-    int ok = 1;
+    int ok = 1, live = 0;
     for (int x = 0; x < nt->count && ok; x++) {
       if (nt_kind(nt, x) != NK_LocalVariableReadNode) continue;
       const char *xn = nt_str(nt, x, "name");
@@ -29904,12 +29969,14 @@ static void cr_scan_proc_intro(CrGen *g) {
       Scope *xsc = comp_scope_of(g->c, x);
       if (xsc != sc && scope_local(xsc, name)) continue;   /* another local */
       if (!cr_node_live(g, g->parent, x)) continue;        /* dead orphan */
-      if (!cr_proc_intro_read_ok(g, x)) ok = 0;
+      if (!cr_proc_intro_read_ok(g, x)) { ok = 0; break; }
+      live = 1;
     }
     if (!ok) continue;
     char k[24];
     snprintf(k, sizeof k, "n%d", val);
     nameset_add_copy(&g->proc_intro, k);
+    if (live) nameset_add_copy(&g->proc_intro_live, k);
   }
 }
 

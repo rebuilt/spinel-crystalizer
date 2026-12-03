@@ -35032,3 +35032,36 @@ refuse=18 diverge=0).
 
 Counts at HEAD: **2,512 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,495** (2,664 emitted of 9,159).
+
+## Phase n215 — `Proc#source_location` from the literal's own node (2026-12-03)
+
+Ruby answers a proc's `[file, line]` start, and both values are compile-time
+facts the emitter already carries on every node (`node_line` / `node_file`, the
+pair `cr_rb_bt_frame` spells). `cr_emit_proc_intro_call` now folds a zero-argument
+`source_location` read to `["<file>", <line>_i64]` — from an intro-pinned
+literal, from a value-pinned one (`cr_proc_call_target`), or from an INLINE
+literal where it stands (peeling parentheses only: a conditional receiver
+answers the branch actually taken, so it keeps the refusal). The read joins
+`cr_proc_intro_read_ok` beside `arity`/`lambda?`, the name joins
+`cr_scan_proc_intro`'s program-defines-it stand-down list, and a program-defined
+`source_location` stands the fold down.
+
+A measured correction came with it: an intro-claimed LAMBDA value had no `nil`
+spelling in `cr_emit_expr` (only the `proc { }` CALL form had one), so
+`a = ->(x) { x }` was refused at the LambdaNode default arm. Adding the arm
+exposed two programs (`test_proc_compose_gc`, `test_i920`) whose literals the
+scan had pinned with every read DEAD — the analyzer lowers `a >> b` operands
+beside the emitted call, so `cr_node_live` reports those reads as orphans — and
+emitting them as `nil` made both BUILDFAIL. The `nil` arm is therefore gated on
+a `proc_intro_live` set (a literal with at least one LIVE accepted read); an
+all-dead pin keeps the default refusal, and both programs stayed REFUSED.
+
+Manifest delta is exactly the two targets, both REFUSED→PASS byte-identically
+(`test_proc_source_location`, `test_proc_source_location_var`); all 875 corpus
+programs that mention `lambda`/`proc`/`Proc.new` re-ran through the corpus
+harness with 0 PASS regressions, no new DIFF and no BUILDFAIL exposure, and the
+six other programs mentioning `source_location` are unchanged. Gate green
+(inventory 34 rows, 0 fixable; difference ledger agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,514 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,493** (2,666 emitted of 9,159).
