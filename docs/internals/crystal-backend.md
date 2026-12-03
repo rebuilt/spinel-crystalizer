@@ -35448,3 +35448,58 @@ experiment note. Gate green (`agree=177 refuse=18 diverge=0`).
 
 Counts at HEAD: **2,558 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
 6,443** (2,716 emitted of 9,159).
+## Phase n226 — `take`/`drop` as lazy stages, array-typed sources, a Lazy held in a local (2026-12-03)
+
+Iteration 40's next item. The 779-program `.first`/`.take`/`.lazy`/`.drop_while`
+family was re-measured after n225; three shapes were left, all in the same
+model.
+
+- **`take`/`drop` as blockless lazy stages.** `cr_lazy_consumer` gained both
+  (the analyzer already lowers `take` to `first`, so `drop` is the one that
+  matters), `cr_lazy_stage_needs_no_block`/`cr_lazy_stage_seq_only` gate them,
+  and `cr_translate_name` spells a `drop` on an Array/Range (or a receiver
+  continuing a `lazy` chain) as Crystal's `skip(n)`: same prefix, same
+  ArgumentError on a negative count.
+- **An ARRAY-TYPED source.** `cr_lazy_source`/`cr_lazy_source_seq` accept a
+  value the analyzer types as a concrete Array (a parameter, a call's answer)
+  with `fresh = 0`, so a direct `.lazy.to_a` over an aliased source still
+  refuses while every stage before the terminal answers a new Array. This is
+  `test_lazy_blockless_take_drop`, whose six methods take array parameters.
+- **A Lazy HELD IN A LOCAL.** Ruby's Lazy is the chain itself; the analyzer's
+  `lazy_alias_chain`/`chain_is_lazy_valued` recognise `z = src.lazy...` with a
+  single plain write. `cr_lazy_chain_top` finds the chain's top link and
+  `cr_lazy_stored_ok` claims the write only when EVERY read of the local is a
+  forcing chain this pass already spells (a direct `.to_a`/`.entries` read
+  keeps it refused: Ruby answers a fresh Array there). The write then emits the
+  eager source, and an ENDLESS source emits `<source>.each`; `cr_recv_endless_lazy`
+  resolves a local read through the same alias, so `d.first(3)` becomes
+  `.first(3).to_a`.
+- **`take_while` as a stage on both paths.** `cr_lazy_consumer` and
+  `cr_endless_iter_stage` gained it (Crystal has `take_while` on Array, Range
+  and Iterator), which closes `test_enumerator_lazy` and
+  `test_lazy_endless_take_while`.
+- **A Range-typed value is an Iterator source.** `cr_lazy_endless_range`
+  answers for a node the analyzer types `TY_RANGE` (a parameter or a call's
+  answer) as well as a literal endless range: Crystal's `.each` walks it as an
+  Iterator, and `first(n)`/`skip(n)` on that Iterator terminate where
+  materializing could not. Finite Range literals keep the eager path, which is
+  tried first.
+
+**5 gains, 0 PASS regressions, 0 new DIFF** over the same 779-program family
+(the 65-program `.lazy` subset inside it: 15 → 20 PASS):
+`test_enumerator_lazy`, `test_issue_2932`, `test_issue_3012`,
+`test_lazy_blockless_take_drop` and `test_lazy_endless_take_while`
+REFUSED→PASS. The 154-program `.take(`/`.drop(` grep set adds no other
+transition and loses no PASS. Manifest delta is those five plus three
+intentional re-emissions (`test_bundle_misc_c_23`'s `drop` → `skip`,
+`test_lazy_range_local`/`test_lazy_range_method`'s `first(n)` now the Iterator
+form; all three hold PASS). Gate green (`agree=177 refuse=18 diverge=0`).
+
+Parked: `test_lazy_crosses_variable_and_method` and
+`test_lazy_method_block_local` need a METHOD whose tail is a Lazy value;
+`test_lazy_to_a_beside_user_to_a` needs `force` plus a stored chain written from
+another stored chain's read; the blockless `each_cons` endless programs still
+have no Crystal Iterator form.
+
+Counts at HEAD: **2,563 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
+6,438** (2,721 emitted of 9,159).

@@ -15090,6 +15090,8 @@ static int cr_lazy_consumer(const char *n) {
       sp_streq(n, "filter") || sp_streq(n, "find_all") ||
       sp_streq(n, "reject") || sp_streq(n, "uniq") || sp_streq(n, "compact") ||
       sp_streq(n, "zip") || sp_streq(n, "drop_while") ||
+      sp_streq(n, "take_while") ||
+      sp_streq(n, "take") || sp_streq(n, "drop") ||
       sp_streq(n, "each_slice") || sp_streq(n, "each_cons"))
     return 2;
   return 0;
@@ -15104,21 +15106,25 @@ static int cr_lazy_stage_needs_block(const char *n) {
   return sp_streq(n, "map") || sp_streq(n, "collect") ||
          sp_streq(n, "select") || sp_streq(n, "filter") ||
          sp_streq(n, "find_all") || sp_streq(n, "reject") ||
-         sp_streq(n, "drop_while");
+         sp_streq(n, "drop_while") || sp_streq(n, "take_while");
 }
 
 /* A stage Ruby answers as another Lazy only WITHOUT a block: `each_slice`/
    `each_cons` with a block runs the walk and answers nil, whose Crystal form
-   is the same nil rather than a chain. */
+   is the same nil rather than a chain; `take`/`drop` ignore the block, but
+   Crystal's `first(n)`/`skip(n)` take none, so a block-bearing one is not
+   claimed. */
 static int cr_lazy_stage_needs_no_block(const char *n) {
-  return sp_streq(n, "each_slice") || sp_streq(n, "each_cons");
+  return sp_streq(n, "each_slice") || sp_streq(n, "each_cons") ||
+         sp_streq(n, "take") || sp_streq(n, "drop");
 }
 
 /* A stage whose Crystal form yields the same elements only over a sequence
    (an Array or a Range): a Hash's window/pair shape differs. */
 static int cr_lazy_stage_seq_only(const char *n) {
-  return sp_streq(n, "drop_while") || sp_streq(n, "each_slice") ||
-         sp_streq(n, "each_cons");
+  return sp_streq(n, "drop_while") || sp_streq(n, "take_while") ||
+         sp_streq(n, "each_slice") || sp_streq(n, "each_cons") ||
+         sp_streq(n, "take") || sp_streq(n, "drop");
 }
 
 /* The Ruby method name a desugared `__enum_<name>_<id>` call stands for, or 0.
@@ -15192,6 +15198,18 @@ static int cr_lazy_call_range_tail(CrGen *g, int recv) {
   return cr_lazy_finite_range(g, cr_peek(g, bs[0]));
 }
 
+/* A value the analyzer types as a CONCRETE Array (a parameter, a call's
+   answer) is a source too: the eager chain visits it, and a stage before the
+   terminal answers a NEW Array, so nothing observes the receiver's identity
+   except a direct `.lazy.to_a`, which the freshness guard refuses for a
+   non-literal source. A poly array (`Array(SpValue)`) stays out: its stage
+   forms need the boxed model, not the receiver's own element type. */
+static int cr_lazy_src_array(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  TyKind t = comp_ntype(g->c, recv);
+  return (ty_is_array(t) && t != TY_POLY_ARRAY) || ty_is_obj_array(t);
+}
+
 /* The source a lazy chain may sit on: 2 for an array or hash LITERAL or a
    finite Range, 1 for a local whose ONE write is such a literal, 0 for
    anything else. A Range is immutable, so its own `to_a` answers the fresh
@@ -15202,8 +15220,11 @@ static int cr_lazy_call_range_tail(CrGen *g, int recv) {
 static int cr_lazy_source(CrGen *g, int recv, int depth) {
   if (recv < 0 || depth > 3) return 0;
   NodeKind k = nt_kind(g->nt, recv);
-  if (k == NK_LocalVariableReadNode)
-    return cr_lazy_source(g, cr_local_single_write_value(g, recv), depth + 1);
+  if (k == NK_LocalVariableReadNode) {
+    int w = cr_local_single_write_value(g, recv);
+    if (w >= 0) return cr_lazy_source(g, w, depth + 1);
+    /* no write: a parameter, decided from its type below */
+  }
   if (k == NK_ParenthesesNode) {
     int inner = cr_single_expr(g->nt, nt_ref(g->nt, recv, "body"));
     if (inner >= 0) return cr_lazy_source(g, inner, depth);
@@ -15215,8 +15236,11 @@ static int cr_lazy_source(CrGen *g, int recv, int depth) {
       nt_ref(g->nt, recv, "receiver") >= 0)
     return cr_lazy_source(g, nt_ref(g->nt, recv, "receiver"), depth);
   if (cr_lazy_finite_range(g, recv)) return 2;
-  if (k == NK_CallNode) return cr_lazy_call_range_tail(g, recv) ? 2 : 0;
-  if (k != NK_ArrayNode && k != NK_HashNode) return 0;
+  if (k == NK_CallNode && cr_lazy_call_range_tail(g, recv)) return 2;
+  if (k != NK_ArrayNode && k != NK_HashNode) {
+    if (cr_lazy_src_array(g, recv)) return 1;
+    return 0;
+  }
   TyKind rt = comp_ntype(g->c, recv);
   if (!ty_is_array(rt) && !ty_is_hash(rt)) return 0;
   return depth == 0 ? 2 : 1;
@@ -15241,8 +15265,11 @@ static int cr_lazy_source_node(CrGen *g, int recv) {
 static int cr_lazy_source_seq(CrGen *g, int recv, int depth) {
   if (recv < 0 || depth > 3) return 0;
   NodeKind k = nt_kind(g->nt, recv);
-  if (k == NK_LocalVariableReadNode)
-    return cr_lazy_source_seq(g, cr_local_single_write_value(g, recv), depth + 1);
+  if (k == NK_LocalVariableReadNode) {
+    int w = cr_local_single_write_value(g, recv);
+    if (w >= 0) return cr_lazy_source_seq(g, w, depth + 1);
+    /* no write: a parameter, decided from its type below */
+  }
   if (k == NK_ParenthesesNode) {
     int inner = cr_single_expr(g->nt, nt_ref(g->nt, recv, "body"));
     if (inner >= 0) return cr_lazy_source_seq(g, inner, depth);
@@ -15251,9 +15278,11 @@ static int cr_lazy_source_seq(CrGen *g, int recv, int depth) {
       nt_ref(g->nt, recv, "receiver") >= 0)
     return cr_lazy_source_seq(g, nt_ref(g->nt, recv, "receiver"), depth);
   if (cr_lazy_finite_range(g, recv)) return 1;
-  if (k == NK_CallNode) return cr_lazy_call_range_tail(g, recv);
+  if (k == NK_CallNode)
+    return cr_lazy_call_range_tail(g, recv) || cr_lazy_src_array(g, recv);
   if (k == NK_HashNode) return 0;
-  return ty_is_array(comp_ntype(g->c, recv));
+  return ty_is_array(comp_ntype(g->c, recv)) ||
+         ty_is_obj_array(comp_ntype(g->c, recv));
 }
 
 /* Does this receiver expression continue a chain a `lazy` call started? The
@@ -15264,6 +15293,16 @@ static int cr_chain_over_lazy(CrGen *g, int id, int depth) {
   const char *nm = nt_str(g->nt, id, "name");
   if (nm && nt_ref(g->nt, id, "block") < 0 && sp_streq(nm, "lazy")) return 1;
   return cr_chain_over_lazy(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+}
+
+/* A value the analyzer types as an INTEGRAL Range (a parameter, a call's
+   answer). Crystal spells such a value as a Range whether or not its end is
+   present, and its `.each` walks it as an Iterator, so the endless spelling
+   below covers it: `first(n)`/`skip(n)` on that Iterator terminate where
+   materializing the whole range would not. */
+static int cr_lazy_range_typed(CrGen *g, int id) {
+  return id >= 0 && nt_kind(g->nt, id) != NK_RangeNode &&
+         comp_ntype(g->c, id) == TY_RANGE;
 }
 
 /* An ENDLESS Range a lazy chain may sit on: no right end, or a right end that
@@ -15282,7 +15321,7 @@ static int cr_lazy_endless_range(CrGen *g, int id) {
   if (id >= 0 && nt_kind(g->nt, id) == NK_CallNode &&
       cr_recv_lazy_enum_value(g, id) && nt_ref(g->nt, id, "receiver") >= 0)
     return cr_lazy_endless_range(g, nt_ref(g->nt, id, "receiver"));
-  if (id < 0 || nt_kind(g->nt, id) != NK_RangeNode) return 0;
+  if (id < 0 || nt_kind(g->nt, id) != NK_RangeNode) return cr_lazy_range_typed(g, id);
   if (nt_ref(g->nt, id, "left") < 0) return 0;   /* beginless: walks to -Inf */
   int r = nt_ref(g->nt, id, "right");
   if (r < 0) return 1;                            /* `1..` */
@@ -15294,7 +15333,9 @@ static int cr_lazy_endless_range(CrGen *g, int id) {
 static int cr_endless_iter_stage(const char *n) {
   return sp_streq(n, "map") || sp_streq(n, "collect") ||
          sp_streq(n, "select") || sp_streq(n, "filter") ||
-         sp_streq(n, "find_all") || sp_streq(n, "reject");
+         sp_streq(n, "find_all") || sp_streq(n, "reject") ||
+         sp_streq(n, "take_while") ||
+         sp_streq(n, "take") || sp_streq(n, "drop");
 }
 
 /* Does every consumer of an ENDLESS lazy chain materialize it? The Crystal
@@ -15319,6 +15360,23 @@ static int cr_lazy_endless_chain_ok(CrGen *g, int node) {
       id = p;
       continue;
     }
+    /* A blockless `take`/`drop` is a stage when another call consumes it
+       (Crystal's Iterator keeps the lazy spelling); a `take` with nothing
+       above it is Ruby's materializing terminal. */
+    if (nt_ref(g->nt, p, "block") < 0 &&
+        (sp_streq(nm, "take") || sp_streq(nm, "drop"))) {
+      int gp = g->parent ? g->parent[p] : -1;
+      if (gp >= 0 && nt_kind(g->nt, gp) == NK_ParenthesesNode &&
+          nt_ref(g->nt, gp, "body") == p)
+        gp = g->parent[gp];
+      if (gp >= 0 && nt_kind(g->nt, gp) == NK_CallNode &&
+          nt_ref(g->nt, gp, "receiver") == p) {
+        id = p;
+        continue;
+      }
+      if (sp_streq(nm, "take")) return 1;
+      return 0;
+    }
     if (sp_streq(nm, "to_a") || sp_streq(nm, "entries") ||
         sp_streq(nm, "first") || sp_streq(nm, "take"))
       return 1;
@@ -15332,7 +15390,14 @@ static int cr_lazy_endless_chain_ok(CrGen *g, int node) {
    Array itself: Crystal's `Iterator#first(n)` is a lazy FirstIterator and the
    Array helpers this pass spells for `first`/`first(n)` take an Array. */
 static int cr_recv_endless_lazy(CrGen *g, int id, int depth) {
-  if (id < 0 || depth > 8 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (id < 0 || depth > 8) return 0;
+  /* A chain held in a local (`d = (1..Float::INFINITY).lazy.select { }`,
+     #2932): the single-plain-write alias names the chain. */
+  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+    int a = lazy_alias_chain(g->c, id);
+    return a >= 0 ? cr_recv_endless_lazy(g, a, depth + 1) : 0;
+  }
+  if (nt_kind(g->nt, id) != NK_CallNode) return 0;
   const char *nm = nt_str(g->nt, id, "name");
   if (!nm) return 0;
   if (sp_streq(nm, "lazy") && nt_ref(g->nt, id, "block") < 0)
@@ -15399,6 +15464,68 @@ static int cr_lazy_chain_materializes(CrGen *g, int node, int fresh_src, int seq
     return 1;
   }
   return 0;
+}
+
+/* The topmost link of the consumer chain a `lazy` call starts (the call
+   whose value is what a write or a reader sees). */
+static int cr_lazy_chain_top(CrGen *g, int lazy_id) {
+  int id = lazy_id;
+  for (int hop = 0; hop < 16; hop++) {
+    int p = g->parent ? g->parent[id] : -1;
+    if (p >= 0 && nt_kind(g->nt, p) == NK_ParenthesesNode &&
+        nt_ref(g->nt, p, "body") == id) {
+      id = p;
+      continue;
+    }
+    if (p < 0 || nt_kind(g->nt, p) != NK_CallNode) break;
+    const char *nm = nt_str(g->nt, p, "name");
+    if (nt_ref(g->nt, p, "receiver") == id) {
+      if (!nm || !cr_lazy_consumer(nm)) break;
+      id = p;
+      continue;
+    }
+    int ac = 0;
+    const int *av = call_args(g->nt, p, &ac);
+    char ruby[64];
+    if (nm && ac >= 1 && av && av[0] == id &&
+        cr_enum_desugar_name(nm, ruby, sizeof ruby) && cr_lazy_consumer(ruby)) {
+      id = p;
+      continue;
+    }
+    break;
+  }
+  return id;
+}
+
+/* A lazy chain HELD IN A LOCAL: `z = src.lazy...`. Ruby's Lazy IS the chain,
+   and a force on the variable walks it (the C backend fuses the same shape,
+   #2932/#3012). The emitted value can be the chain's source because EVERY
+   read of the variable is a force this pass already spells, so the Lazy itself
+   never escapes as a value. `endless` selects the Iterator spelling of those
+   reads. A direct `.to_a`/`.entries` read is refused: Ruby answers a fresh
+   Array there, and the source local is the one object this spelling shares. */
+static int cr_lazy_stored_ok(CrGen *g, int lazy_id, int endless) {
+  int top = cr_lazy_chain_top(g, lazy_id);
+  if (top < 0) return 0;
+  int w = g->parent ? g->parent[top] : -1;
+  if (w < 0 || nt_kind(g->nt, w) != NK_LocalVariableWriteNode) return 0;
+  if (nt_ref(g->nt, w, "value") != top) return 0;
+  const char *nm = nt_str(g->nt, w, "name");
+  if (!nm) return 0;
+  Scope *sc = comp_scope_of(g->c, w);
+  int seq = cr_lazy_source_seq(g, nt_ref(g->nt, lazy_id, "receiver"), 0);
+  int reads = 0;
+  for (int r = 0; r < g->nt->count; r++) {
+    if (nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, r, "name");
+    if (!rn || !sp_streq(rn, nm) || comp_scope_of(g->c, r) != sc) continue;
+    reads++;
+    if (lazy_alias_chain(g->c, r) != top) return 0;
+    if (endless ? !cr_lazy_endless_chain_ok(g, r)
+                : !cr_lazy_chain_materializes(g, r, 0, seq))
+      return 0;
+  }
+  return reads > 0;
 }
 
 /* Emit a subexpression that sits in receiver or operand position, adding the
@@ -18788,6 +18915,21 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
          rt == TY_FLOAT_RANGE || lazy_recv || cr_chain_over_lazy(g, recv, 0)) &&
         !cr_user_method_ok(g, n, rt, 0))
       return "skip_while";
+  }
+  /* Ruby's Array#drop(n) is Crystal's skip(n) (same prefix, same ArgumentError
+     on a negative count); a Range receiver answers the same prefix Array.
+     Only a receiver whose element shape the method preserves is translated; a
+     receiver continuing a `lazy` chain the eager spelling splices out has no
+     Array type of its own, so the chain is asked separately. */
+  if (sp_streq(n, "drop") && recv >= 0) {
+    TyKind rt = comp_ntype(g->c, recv);
+    int an = 0;
+    call_args(g->nt, id, &an);
+    if (an == 1 && nt_ref(g->nt, id, "block") < 0 &&
+        (ty_is_array(rt) || ty_is_obj_array(rt) || rt == TY_RANGE ||
+         cr_chain_over_lazy(g, recv, 0)) &&
+        !cr_user_method_ok(g, n, rt, 0))
+      return "skip";
   }
   /* Ruby's Array#collect! IS #map! (the same in-place transform returning the
      array); Crystal spells only map!. Guarded on the receiver being an Array
@@ -47845,7 +47987,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      error-message-text family), but the shape is no longer a build error. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "take") &&
       (ty_is_array(srt) || ty_is_obj_array(srt) ||
-       srt == TY_RANGE || srt == TY_FLOAT_RANGE) &&
+       srt == TY_RANGE || srt == TY_FLOAT_RANGE ||
+       (cr_chain_over_lazy(g, recv, 0) && !cr_recv_endless_lazy(g, recv, 0))) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".first(");
@@ -56634,6 +56777,19 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
          Array. A body that comes back materialized (a `sort`/`sum` over an
          endless chain would never finish in Ruby either) is not claimed. */
       if (cr_lazy_endless_range(g, recv) && cr_lazy_endless_chain_ok(g, id)) {
+        cr_emit_recv(g, cr_lazy_source_node(g, recv), b);
+        buf_puts(b, ".each");
+        return;
+      }
+      /* The chain is held in a local whose every read forces it: emitting the
+         EAGER source is Ruby's value at each force, since the Lazy itself
+         never escapes (#2932/#3012). An endless source keeps the Iterator
+         spelling its forcing reads already accept. */
+      if (fresh && cr_lazy_stored_ok(g, id, 0)) {
+        cr_emit_recv(g, cr_lazy_source_node(g, recv), b);
+        return;
+      }
+      if (cr_lazy_endless_range(g, recv) && cr_lazy_stored_ok(g, id, 1)) {
         cr_emit_recv(g, cr_lazy_source_node(g, recv), b);
         buf_puts(b, ".each");
         return;
