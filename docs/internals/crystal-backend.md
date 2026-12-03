@@ -34433,3 +34433,42 @@ targets are PASSes), 3 programs held their BUILDFAIL at their next seam.
 Counts at HEAD: **2,477 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 115 / REFUSED
 6,531** expected (2,628 emitted of 9,159); the claim line still points at run
 `20261202-110533` until the next run confirms n190–n196.
+
+## Phase n197 — `Random#rand` on a Float range (+1 PASS)
+
+`test_random_empty_float_range` emitted its range argument straight through to
+Crystal's `Random#rand`, which accepts only a HOMOGENEOUS
+`Range(Float, Float)` / `Range(Int, Int)`: a mixed literal like `3.5..1` is
+`Range(Float64, Int64)` and did not compile. Ruby's rule is also absent from
+Crystal: an empty range (`begin > end`, or `begin == end` with an exclusive
+end) raises `ArgumentError: invalid argument - <range.inspect>` BEFORE the
+draw, so the generator is not advanced; an equal inclusive range answers
+`begin`; every other Float range draws `begin + (end - begin) * rand` and
+answers a Float.
+
+`cr_arg_is_float_range` (a `TY_FLOAT_RANGE` argument, a literal with a Float
+bound, or a local whose only write is one) gates a new `cr_emit_call_special`
+arm on a `TY_RANDOM` receiver, which emits a gated `sp_rand_range`: a private
+core performing the empty check first and returning `begin` on equal bounds,
+plus one overload per numeric endpoint combination (the `Range(Int, Int)` arm
+is defensive and keeps Crystal's native uniform draw, with Ruby's own message
+for an empty range). An all-Integer range never changes shape.
+
+The parameter shape (`def roll(range); Random.new(5).rand(range); end`) works
+because the emitted parameter is unannotated and Crystal monomorphizes it per
+call site, so the helper's overload resolves at each instantiation.
+
+Measured: an inclusive CRuby float draw is NOT `begin + (end-begin)*t` with the
+exclusive draw's `t` (probed over five seeds and five ranges; the inclusive
+result differs by ~1e-9 relative in both directions, i.e. it is a different
+quantisation of the same stream, and this backend already draws Crystal's PCG32
+sequence rather than CRuby's MT19937, so no seeded program prints raw draws —
+the corpus checks the class and the interval, which the scaling satisfies).
+Emission-manifest delta is exactly one program, the target:
+BUILDFAIL→**PASS**, byte-identical to live CRuby (all 21 lines). **0 PASS
+regressions, 0 new DIFF** (34 rows, no row owed), and the 22-program
+`rand`/`random` subset reports the target PASS with every baselined PASS held.
+
+Counts at HEAD: **2,478 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 114 / REFUSED
+6,531** expected (2,629 emitted of 9,159); the claim line still points at run
+`20261202-110533` until the next run confirms n190–n197.

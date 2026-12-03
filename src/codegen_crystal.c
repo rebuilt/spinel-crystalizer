@@ -1473,6 +1473,9 @@ typedef struct {
   int uses_int_chr;     /* Integer#chr was emitted; the 0..255 binary-byte
                            helper (and RangeError) are appended only then. */
   int uses_int_chr_enc; /* Integer#chr(encoding) went through sp_int_chr_enc. */
+  int uses_rand_range;  /* Random#rand(<Float range>) was emitted; the
+                           sp_rand_range overloads (Ruby's empty-range check,
+                           message and Float draw) are appended only then. */
   int uses_sum_block;   /* a block (or poly-array) `sum` was folded through the
                            boxed sp_add_any; the helper is appended only then. */
   int uses_regex_split; /* String#split on a REGEXP separator was emitted; the
@@ -38262,6 +38265,25 @@ static int cr_emit_data_ctor_raise(CrGen *g, int cid, const int *argv,
   }
 }
 
+/* A numeric Range argument whose draw is a Float in Ruby: the range's static
+   kind is TY_FLOAT_RANGE, or it is a literal whose left or right operand is a
+   Float, or a local whose only write is such a literal. Only these reach
+   `sp_rand_range`; an all-Integer range keeps Crystal's native (uniform,
+   Integer-answering) draw. */
+static int cr_arg_is_float_range(CrGen *g, int arg) {
+  if (arg < 0) return 0;
+  if (comp_ntype(g->c, arg) == TY_FLOAT_RANGE) return 1;
+  int rn = arg;
+  if (nt_kind(g->nt, rn) == NK_LocalVariableReadNode) {
+    int wv = cr_local_single_write_value(g, rn);
+    if (wv >= 0) rn = wv;
+  }
+  if (nt_kind(g->nt, rn) != NK_RangeNode) return 0;
+  int lb = nt_ref(g->nt, rn, "left"), rb = nt_ref(g->nt, rn, "right");
+  return (lb >= 0 && comp_ntype(g->c, lb) == TY_FLOAT) ||
+         (rb >= 0 && comp_ntype(g->c, rb) == TY_FLOAT);
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
   int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* Ruby's IMMEDIATE classes have no allocator: `TrueClass.new`,
@@ -49287,6 +49309,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       buf_puts(b, "nil");
       return 1;
     }
+  }
+  /* Random#rand(<Float range>): Crystal's rand takes only a homogeneous
+     Range(Float, Float) or Range(Int, Int) -- a mixed literal like `3.5..1`
+     does not compile -- and it has none of Ruby's rules. Ruby rejects an
+     EMPTY range (`begin > end`, or `begin == end` with an exclusive end)
+     with `ArgumentError: invalid argument - <range>` BEFORE the draw, so the
+     generator is not advanced; an equal inclusive range answers `begin`; any
+     other Float range draws `begin + (end - begin) * rand` and answers a
+     Float. The four numeric endpoint combinations dispatch through
+     sp_rand_range. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "rand") &&
+      comp_ntype(g->c, recv) == TY_RANDOM &&
+      comp_class_index(g->c, "Random") < 0 &&
+      cr_arg_is_float_range(g, argv[0])) {
+    g->uses_rand_range = 1;
+    buf_puts(b, "sp_rand_range(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
   }
   /* Ruby's String#getbyte(i) answers the byte at i as an Integer (negative
      counts from the end) and nil out of range. Crystal has no getbyte on
@@ -72186,6 +72229,38 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "(f.infinite? == 1 ? \"Infinity\" : \"-Infinity\"))\n"
     "  end\n"
     "  sp_int_sqrt(f.to_i64)\n"
+    "end\n\n");
+
+  /* Random#rand(<Float range>) with Ruby's rules (see cr_emit_call_special):
+     the empty check runs BEFORE the draw, so a rejected range leaves the
+     generator untouched; equal inclusive bounds answer `begin`. Crystal's own
+     rand takes only a homogeneous endpoint pair, so each numeric combination
+     has an overload (the Int/Int arm is defensive and keeps Crystal's native
+     uniform draw). */
+  if (g.uses_rand_range) buf_puts(&b,
+    "private def sp_rand_range_core(r, b : Float64, e : Float64, excl : Bool, msg : String) : Float64\n"
+    "  if b > e || (excl && b == e)\n"
+    "    raise ArgumentError.new(\"invalid argument - #{msg}\")\n"
+    "  end\n"
+    "  return b if b == e\n"
+    "  b + (e - b) * r.rand\n"
+    "end\n"
+    "def sp_rand_range(r, range : Range(Float, Float)) : Float64\n"
+    "  sp_rand_range_core(r, range.begin.to_f64, range.end.to_f64, range.excludes_end?, range.to_s)\n"
+    "end\n"
+    "def sp_rand_range(r, range : Range(Int, Float)) : Float64\n"
+    "  sp_rand_range_core(r, range.begin.to_f64, range.end.to_f64, range.excludes_end?, range.to_s)\n"
+    "end\n"
+    "def sp_rand_range(r, range : Range(Float, Int)) : Float64\n"
+    "  sp_rand_range_core(r, range.begin.to_f64, range.end.to_f64, range.excludes_end?, range.to_s)\n"
+    "end\n"
+    "def sp_rand_range(r, range : Range(Int, Int))\n"
+    "  b = range.begin.to_i64\n"
+    "  e = range.end.to_i64\n"
+    "  if b > e || (range.excludes_end? && b == e)\n"
+    "    raise ArgumentError.new(\"invalid argument - #{range.to_s}\")\n"
+    "  end\n"
+    "  r.rand(range)\n"
     "end\n\n");
 
   /* Array#fill with Ruby's start coercion (see cr_emit_call_special). */
