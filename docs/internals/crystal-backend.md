@@ -34665,3 +34665,50 @@ inventory 34 rows with 0 fixable, difference ledger agree=177 refuse=18
 diverge=0); a 290-program `.method`/`method(` subset run reports 18 PASS / 6
 BUILDFAIL / 266 REFUSED with exactly the four transitions above (plus n201's
 two), 0 PASS regressions and 0 new DIFF.
+
+## Phase n203 — the `__enum_*` passthrough: object arrays, `tally`, `partition` (+9 PASS)
+
+The analyzer rewrites a builtin Enumerable call into a bare helper call whose
+receiver is argument 0 (`__enum_m__<id>(recv, args)`), and the emitter
+reconstructs Crystal's own method call from a name list in
+`cr_enum_passthrough`. Two measured gaps closed here, and four candidates
+measured and NARROWED (`experiments/2026-12-02-enum-passthrough-widening.md`).
+
+The quantifier gate accepted `ty_is_array`, which excludes a monomorphic
+OBJECT array though it is still a Crystal `Array(T)`; it now also accepts
+`ty_is_obj_array`. That is what `@items.any? { |x| x == m }` over an
+`Array(Money)` and `@foo.all? { |e| e.is_a?(Crash) }` needed.
+
+`tally` maps Crystal's native `Array#tally`. Its value type is Int32 where
+Ruby counts Integers, which the runtime's reopened `Hash#inspect` renders
+identically (`{1=>2}`, symbol labels included), and a Hash receiver keeps the
+refusal (it would count pair Tuples where Ruby counts pair Arrays).
+
+`partition` maps Crystal's Tuple answer and the call site appends `.to_a` to
+restore Ruby's two-element Array; a block containing `break` keeps the refusal
+because Ruby then answers the block's break value, which `.to_a` would corrupt.
+Only Array and integer-Range receivers map (a Hash partition yields pair
+Tuples).
+
+Measured and declined: widening `each_with_index` to object arrays (a
+`bodies.each_with_index { |b, i| b.step(...) }` then binds the element as a
+dynamic value and CRASHES at run time — a DIFF), `TY_STR_RANGE`/`TY_ENUMERATOR`
+receivers (each exposes a later unrelated seam: `Range#each_entry`,
+`String#pred`, a native `String`-range `find_index`, and the runtime
+`Enumerator`'s missing `all?`), the Hash partition, and `flat_map` (Crystal's
+form does match Ruby's non-Array answer rule, but both corpus targets stop at
+an unrelated receiver seam, so the mapping bought no PASS and only exposed
+build errors).
+
+The emission-manifest delta is exactly NINE programs, every one
+REFUSED->**PASS** and byte-identical to CRuby:
+`test_block_param_shadow`, `test_comparable_eq_boxed`,
+`test_enumerable_reopen_beside_class_defining_builtin_name`,
+`test_int_array_tally`, `test_issue_3144`, `test_partition_boxed_predicate`,
+`test_poly_array_tally`, `test_raise_only_method_value`,
+`test_range_enumerable_blocks`. 0 PASS regressions, 0 new DIFF, 0 BUILDFAIL
+exposures; gate green (build, refusal, manifest, inventory 34 rows with 0
+fixable, difference ledger agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,498 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,509** (2,650 emitted of 9,159).

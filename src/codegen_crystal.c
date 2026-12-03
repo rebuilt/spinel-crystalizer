@@ -25742,6 +25742,24 @@ static const char *cr_enum_passthrough(const char *name, TyKind recv_ty, char *r
   static const char *const same[] = { "each_with_object", "count", "none?" };
   for (size_t i = 0; i < sizeof same / sizeof same[0]; i++)
     if (CR_ENUM_IS(same[i])) return same[i];
+  if (CR_ENUM_IS("partition")) {
+    /* Ruby's block partition answers a TWO-element Array; Crystal's answers a
+       Tuple of Arrays, so the caller appends the `.to_a` that restores Ruby's
+       container. Only an Array or an integer Range receiver is mapped: a Hash
+       receiver yields pair Tuples where Ruby yields pair Arrays (and answers a
+       Tuple of pair Arrays, not a pair of Hashes). */
+    if (!ty_is_array(recv_ty) && recv_ty != TY_RANGE) return NULL;
+    return "partition";
+  }
+  if (CR_ENUM_IS("tally")) {
+    /* Crystal's Array#tally answers a native Hash keyed by the element with an
+       Int32 count; Ruby counts Integers, and the runtime's Hash#inspect renders
+       both the same (`{1=>2}`), including the symbol-label form. Only an Array
+       receiver is mapped: a Hash receiver counts its [k, v] pair Tuples where
+       Ruby counts pair Arrays. */
+    if (!ty_is_array(recv_ty)) return NULL;
+    return "tally";
+  }
   if (CR_ENUM_IS("each_with_index")) {
     /* Crystal's Array/Range#each_with_index yields (element, index), exactly
        Ruby's Enumerable#each_with_index for those receivers. A Hash receiver
@@ -25756,10 +25774,13 @@ static const char *cr_enum_passthrough(const char *name, TyKind recv_ty, char *r
     /* Ruby's quantifiers have Crystal's own answers on an Array or a Range:
        the block form is the same predicate, the pattern form compares with
        `===` in both, and the no-block form is the same truthiness rule. A
-       Hash receiver is deliberately absent (Crystal yields its [k, v] Tuple
-       where Ruby yields a pair Array, so a two-parameter block binds
-       differently) and a widened receiver could be one. */
-    if (!ty_is_array(recv_ty) && recv_ty != TY_RANGE) return NULL;
+       monomorphic OBJECT array is still a Crystal Array(T), so it answers the
+       same predicate (the block binds the element directly). A Hash receiver
+       is deliberately absent (Crystal yields its [k, v] Tuple where Ruby
+       yields a pair Array, so a two-parameter block binds differently) and a
+       widened receiver could be one. */
+    if (!ty_is_array(recv_ty) && !ty_is_obj_array(recv_ty) && recv_ty != TY_RANGE)
+      return NULL;
     if (CR_ENUM_IS("any?")) return "any?";
     if (CR_ENUM_IS("all?")) return "all?";
     return "one?";
@@ -53016,7 +53037,15 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       /* A blockless each_with_index answers an Iterator in Crystal where Ruby
          answers an Enumerator, so only the block form is passed through. */
       int ewi_noblock = real && sp_streq(real, "each_with_index") && block < 0;
-      if (real && !ewi_noblock &&
+      /* Ruby's tally never yields, so a block on it is ignored; Crystal's
+         tally takes none, so a block form keeps the refusal. */
+      int tally_block = real && sp_streq(real, "tally") && block >= 0;
+      /* Ruby's partition answers the block's BREAK value when the block breaks
+         (Crystal's would too), and `.to_a` below would then be applied to that
+         value, so a breaking block keeps the refusal. */
+      int part_brk = real && sp_streq(real, "partition") && block >= 0 &&
+                     cr_subtree_has_kind(g, block, NK_BreakNode);
+      if (real && !ewi_noblock && !tally_block && !part_brk &&
           !(sym_op && sp_streq(real, "reduce")) && recv < 0 && argc >= 1) {
         /* Ruby's each_with_index answers its RECEIVER (as `each` does), while
            Crystal's answers nil, so a value-position use keeps the receiver in
@@ -53060,6 +53089,11 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
           memcpy(g->self_ret_hit, saved_hit2, sizeof saved_hit2);
         } else if (block >= 0) {
           cr_emit_block(b, g, block, 0, argv[0], ruby);
+        }
+        if (real && sp_streq(real, "partition")) {
+          /* Crystal's partition answers a Tuple; Ruby's answers a two-element
+             Array (issue_2991's `.to_a`). A breaking block is excluded above. */
+          buf_puts(b, ".to_a");
         }
         if (ewi_brk) buf_printf(b, "; %s ? %s : %s)", ewi_h, ewi_v, ewi_t);
         else if (ewi_val) buf_printf(b, "; %s)", ewi_t);
