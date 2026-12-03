@@ -34773,3 +34773,29 @@ refuse=18 diverge=0).
 
 Counts at HEAD: **2,500 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,507** (2,652 emitted of 9,159).
+
+## Phase n206 — static Proc introspection (+1 PASS)
+
+`test/proc_introspection.rb` was refused at `method 'lambda' is not in the
+Crystal subset`. A proc/lambda literal whose every read is `arity`, `lambda?`
+or `parameters.inspect` is never CALLED, so Ruby's answers are compile-time
+facts and no Proc value has to exist. `cr_scan_proc_intro` claims such a
+literal when the parameter list is a plain required list (a rest/optional/
+post/keyword/block parameter keeps the refusal) and every read of its single
+binding local (closure reads included) is a foldable shape, and marks it in
+`proc_intro`; the literal then emits `nil` and `cr_emit_proc_intro_call` folds
+each read: `arity` → the required count, `lambda?` → the literal's flavour, and
+`parameters.inspect` / `.to_s` → the exact String Ruby answers (`[[:opt, :a],
+[:opt, :b]]` for a proc, `[:req, …]` for a lambda; the name is the one the
+program wrote, through `block_param_written_len`). A bare `parameters` read is
+NOT claimed: its value is an Array of 2-element Arrays of Symbols and Crystal's
+`[{:opt, :a}]` rendering is not Ruby's, so only the pair folds. A program that
+reopens `class Proc` keeps the refusal.
+
+The emission-manifest delta is exactly ONE program, which goes REFUSED→**PASS**
+byte-identically to CRuby; a 6-program subset re-ran with no other transition
+and 0 regressions. Gate green (build, refusal, manifest, inventory 34 rows with
+0 fixable, difference ledger agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,501 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,506** (2,653 emitted of 9,159).

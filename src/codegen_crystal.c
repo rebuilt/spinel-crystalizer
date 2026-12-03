@@ -333,6 +333,11 @@ typedef struct {
   NameSet proc_lits;     /* node ids ("n<id>") of `proc { }` / `Proc.new { }`
                          LITERALS emitted as Crystal `->(...) { }`
                          (cr_scan_proc_literals). */
+  NameSet proc_intro;    /* node ids ("n<id>") of proc/lambda LITERALS whose
+                         every use is static introspection (`arity`,
+                         `lambda?`, `parameters.inspect`): the value is emitted
+                         as `nil` and each read folds to a literal
+                         (cr_scan_proc_intro). */
   NameSet bm_binds;      /* node ids ("n<id>") of `<recv>.method(:lit)` BIND
                          expressions bound to a local whose every read is a
                          call/index call, so every use is rewritten to the
@@ -1866,6 +1871,9 @@ static int cr_expr_is_dyn_ivar_get_read(CrGen *g, int id, int depth);
 static void cr_scan_ivar_get_shovel(CrGen *g);
 static void cr_scan_boxed_elem_shovel(CrGen *g);
 static void cr_scan_proc_literals(CrGen *g);
+static void cr_scan_proc_intro(CrGen *g);
+static int cr_proc_intro_lit(CrGen *g, int id);
+static int cr_emit_proc_intro_call(CrGen *g, int id, Buf *b);
 static int cr_proc_lit_block(CrGen *g, int id);
 static int cr_proc_lit_is_lambda(CrGen *g, int id);
 static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi);
@@ -28828,8 +28836,7 @@ static void cr_scan_proc_literals(CrGen *g) {
 }
 
 /* `id` was pinned by cr_scan_proc_literals. */
-static int cr_proc_lit(CrGen *g, int id) {
-  char k[24];
+static int cr_proc_lit(CrGen *g, int id) {  char k[24];
   snprintf(k, sizeof k, "n%d", id);
   return nameset_has(&g->proc_lits, k);
 }
@@ -28949,6 +28956,209 @@ static int cr_proc_param_nil_safe(CrGen *g, Scope *bsc, const char *nm,
     return 0;
   }
   return 1;
+}
+
+/* ---- static Proc introspection ----
+
+   `p = proc { |a, b| }` whose every use is `p.arity` / `p.lambda?` /
+   `p.parameters.inspect` never CALLS the proc, so Ruby's answer is a
+   compile-time fact and no Crystal Proc value has to exist: the literal emits
+   `nil` and each read folds to its literal. Only a plain required-parameter
+   list is claimed -- a rest/optional/post/keyword/block parameter has its own
+   `:rest`/`:opt`/`:key`/`:block` row -- and a numbered-parameter body names no
+   parameter to report. */
+
+/* The required-parameter nodes of a `proc { }` / `lambda { }` / `-> { }`
+   literal's block when its parameter list is a plain required list (`|a, b|`,
+   or empty). Answers the count and sets *preqs; -1 for any other shape. */
+static int cr_proc_req_params(CrGen *g, int blk, const int **preqs) {
+  *preqs = NULL;
+  int params = nt_ref(g->nt, blk, "parameters");
+  if (params < 0) return 0;
+  const char *pty = nt_type(g->nt, params);
+  if (!pty) return -1;
+  int inner = params;
+  if (sp_streq(pty, "BlockParametersNode")) {
+    inner = nt_ref(g->nt, params, "parameters");
+    if (inner < 0) return 0;
+    pty = nt_type(g->nt, inner);
+    if (!pty) return -1;
+  }
+  if (!sp_streq(pty, "ParametersNode")) return -1;   /* numbered parameters */
+  int on = 0, posts = 0, kw = 0;
+  nt_arr(g->nt, inner, "optionals", &on);
+  nt_arr(g->nt, inner, "posts", &posts);
+  nt_arr(g->nt, inner, "keywords", &kw);
+  if (on || posts || kw || nt_ref(g->nt, inner, "rest") >= 0 ||
+      nt_ref(g->nt, inner, "keyword_rest") >= 0 ||
+      nt_ref(g->nt, inner, "block") >= 0)
+    return -1;
+  int pn = 0;
+  const int *reqs = nt_arr(g->nt, inner, "requireds", &pn);
+  *preqs = reqs;
+  return pn;
+}
+
+/* Is `id` a proc/lambda literal cr_scan_proc_intro claimed? */
+static int cr_proc_intro_lit(CrGen *g, int id) {
+  if (id < 0) return 0;
+  char k[24];
+  snprintf(k, sizeof k, "n%d", id);
+  return nameset_has(&g->proc_intro, k);
+}
+
+/* The claimed literal a read of its local names (through the alias locals a
+   single write chain spells), or -1. */
+static int cr_proc_intro_target(CrGen *g, int recv) {
+  int v = recv;
+  for (int guard = 0; guard < 8; guard++) {
+    if (v < 0) return -1;
+    if (cr_proc_intro_lit(g, v)) return v;
+    if (nt_kind(g->nt, v) != NK_LocalVariableReadNode) return -1;
+    int w = cr_local_single_write_value(g, v);
+    if (w < 0) return -1;
+    v = w;
+  }
+  return -1;
+}
+
+/* Ruby spells a proc's parameters `[[:opt, :a], [:opt, :b]]` and a lambda's
+   `[[:req, :a], [:req, :b]]` (probed on CRuby 4.0.9); the name is the one the
+   program WROTE, which the analyzer may have suffixed. */
+static void cr_proc_intro_params_text(CrGen *g, int lit, Buf *b) {
+  int blk = cr_proc_lit_block(g, lit);
+  const int *reqs = NULL;
+  int pn = cr_proc_req_params(g, blk, &reqs);
+  int strict = cr_proc_lit_is_lambda(g, lit);
+  buf_puts(b, "[");
+  for (int i = 0; i < pn; i++) {
+    const char *rn = nt_str(g->nt, reqs[i], "name");
+    if (i) buf_puts(b, ", ");
+    buf_puts(b, strict ? "[:" "req, :" : "[:" "opt, :");
+    if (rn) {
+      size_t wl = block_param_written_len(g->c, rn);
+      buf_printf(b, "%.*s", (int)wl, rn);
+    }
+    buf_puts(b, "]");
+  }
+  buf_puts(b, "]");
+}
+
+/* Emit a `p.arity` / `p.lambda?` / `p.parameters.inspect` read of a claimed
+   introspection literal. Answers 1 when it emitted `id`. */
+static int cr_emit_proc_intro_call(CrGen *g, int id, Buf *b) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (!nm || recv < 0 || nt_ref(g->nt, id, "block") >= 0 ||
+      nt_safe_nav(g->nt, id))
+    return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (argc != 0) return 0;
+  /* `.parameters.inspect` / `.parameters.to_s`: the parameters Array has no
+     Crystal spelling whose rendering is Ruby's (`[{:opt, :a}]`), so the PAIR
+     folds to the exact String both answer. */
+  if (sp_streq(nm, "inspect") || sp_streq(nm, "to_s")) {
+    if (nt_kind(g->nt, recv) != NK_CallNode) return 0;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, "parameters")) return 0;
+    int lit = cr_proc_intro_target(g, nt_ref(g->nt, recv, "receiver"));
+    if (lit < 0) return 0;
+    Buf t; memset(&t, 0, sizeof t);
+    cr_proc_intro_params_text(g, lit, &t);
+    buf_printf(b, "\"%s\"", t.p ? t.p : "");
+    free(t.p);
+    return 1;
+  }
+  int lit = cr_proc_intro_target(g, recv);
+  if (lit < 0) return 0;
+  if (sp_streq(nm, "arity")) {
+    const int *reqs = NULL;
+    int pn = cr_proc_req_params(g, cr_proc_lit_block(g, lit), &reqs);
+    if (pn < 0) return 0;
+    buf_printf(b, "%d_i64", pn);
+    return 1;
+  }
+  if (sp_streq(nm, "lambda?")) {
+    buf_puts(b, cr_proc_lit_is_lambda(g, lit) ? "true" : "false");
+    return 1;
+  }
+  return 0;
+}
+
+/* Does the read `x` sit in a position `cr_emit_proc_intro_call` folds: the
+   receiver of a zero-argument `arity`/`lambda?`, or of a zero-argument
+   `parameters` whose own parent is a zero-argument `inspect`/`to_s`? */
+static int cr_proc_intro_read_ok(CrGen *g, int x) {
+  int p = g->parent ? g->parent[x] : -1;
+  if (p < 0 || nt_kind(g->nt, p) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, p, "receiver") != x || nt_ref(g->nt, p, "block") >= 0 ||
+      nt_safe_nav(g->nt, p))
+    return 0;
+  const char *cn = nt_str(g->nt, p, "name");
+  int ac = 0;
+  call_args(g->nt, p, &ac);
+  if (!cn || ac != 0) return 0;
+  if (sp_streq(cn, "arity") || sp_streq(cn, "lambda?")) return 1;
+  if (!sp_streq(cn, "parameters")) return 0;
+  int gp = g->parent ? g->parent[p] : -1;
+  if (gp < 0 || nt_kind(g->nt, gp) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, gp, "receiver") != p || nt_ref(g->nt, gp, "block") >= 0 ||
+      nt_safe_nav(g->nt, gp))
+    return 0;
+  const char *gn = nt_str(g->nt, gp, "name");
+  if (!gn || !(sp_streq(gn, "inspect") || sp_streq(gn, "to_s"))) return 0;
+  int gc = 0;
+  call_args(g->nt, gp, &gc);
+  return gc == 0;
+}
+
+/* Claim the proc/lambda literals whose every use is static introspection: one
+   local write whose value is a plain-parameter literal, and every read of that
+   local a foldable shape (cr_proc_intro_read_ok). The literal then emits `nil`
+   and the reads fold, so the proc is never built and never called -- exactly
+   Ruby's behaviour for a value only its own introspection methods see. */
+static void cr_scan_proc_intro(CrGen *g) {
+  const NodeTable *nt = g->nt;
+  /* A program that REOPENS Proc changes what `arity`/`lambda?` answer. */
+  for (int ci = 0; ci < g->c->nclasses; ci++)
+    if (g->c->classes[ci].name && sp_streq(g->c->classes[ci].name, "Proc"))
+      return;
+  for (int id = 0; id < nt->count; id++) {
+    if (nt_kind(nt, id) != NK_LocalVariableWriteNode) continue;
+    const char *name = nt_str(nt, id, "name");
+    int val = nt_ref(nt, id, "value");
+    if (!name || val < 0) continue;
+    int blk = cr_proc_lit_block(g, val);
+    if (blk < 0) continue;
+    Scope *sc = comp_scope_of(g->c, id);
+    if (!sc) continue;
+    const int *reqs = NULL;
+    if (cr_proc_req_params(g, blk, &reqs) < 0) continue;
+    int writes = 0;
+    for (int x = 0; x < nt->count; x++) {
+      if (nt_kind(nt, x) != NK_LocalVariableWriteNode) continue;
+      const char *xn = nt_str(nt, x, "name");
+      if (!xn || !sp_streq(xn, name) || comp_scope_of(g->c, x) != sc) continue;
+      if (x != id) writes++;
+    }
+    if (writes) continue;
+    int ok = 1;
+    for (int x = 0; x < nt->count && ok; x++) {
+      if (nt_kind(nt, x) != NK_LocalVariableReadNode) continue;
+      const char *xn = nt_str(nt, x, "name");
+      if (!xn || !sp_streq(xn, name)) continue;
+      Scope *xsc = comp_scope_of(g->c, x);
+      if (xsc != sc && scope_local(xsc, name)) continue;   /* another local */
+      if (!cr_node_live(g, g->parent, x)) continue;        /* dead orphan */
+      if (!cr_proc_intro_read_ok(g, x)) ok = 0;
+    }
+    if (!ok) continue;
+    char k[24];
+    snprintf(k, sizeof k, "n%d", val);
+    nameset_add_copy(&g->proc_intro, k);
+  }
 }
 
 /* Emit a claimed proc literal as Crystal's `->(...) { }`. */
@@ -54941,6 +55151,18 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
     g->recv_call_name = saved;
     return;
   }
+  /* A proc/lambda literal whose every use is static introspection is never
+     called, so no Proc value is needed: the literal is a harmless `nil`. */
+  if (cr_proc_intro_lit(g, id)) {
+    buf_puts(b, "nil");
+    g->recv_call_name = saved;
+    return;
+  }
+  /* ... and each `arity` / `lambda?` / `parameters.inspect` read folds. */
+  if (cr_emit_proc_intro_call(g, id, b)) {
+    g->recv_call_name = saved;
+    return;
+  }
   /* A Hash mutation whose receiver may be frozen (the program contains a
      container `freeze`) is spelled `(SpFrz.check(recv); recv.mutator(...))`:
      the check asks the runtime registry and raises Ruby's FrozenError before
@@ -62499,6 +62721,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_store_box_widening(&g);
   cr_scan_array_concat_boxing(&g);
   cr_scan_proc_literals(&g);
+  cr_scan_proc_intro(&g);
   cr_scan_bound_method_locals(&g);
   cr_scan_self_hold_arrays(&g);
   cr_scan_callee_store_widening(&g);
