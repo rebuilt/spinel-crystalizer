@@ -1876,6 +1876,7 @@ static int cr_proc_intro_lit(CrGen *g, int id);
 static int cr_emit_proc_intro_call(CrGen *g, int id, Buf *b);
 static int cr_proc_lit_block(CrGen *g, int id);
 static int cr_proc_lit_is_lambda(CrGen *g, int id);
+static int cr_proc_params(CrGen *g, int blk, const int **preqs, int wid);
 static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi);
 static int cr_proc_param_nil_safe(CrGen *g, Scope *bsc, const char *nm, int depth);
 static int cr_proc_call_target(CrGen *g, int recv);
@@ -28237,6 +28238,119 @@ static int cr_proc_lit_block(CrGen *g, int id) {
   return blk;
 }
 
+/* The value a statement sequence yields: its LAST statement, looking through
+   the else clause's and parentheses' bodies. -1 when the sequence is empty (a
+   branch that yields nothing yields Ruby's nil, which is no Proc). */
+static int cr_cond_branch_tail(CrGen *g, int stmts) {
+  for (int guard = 0; guard < 8; guard++) {
+    if (stmts < 0) return -1;
+    NodeKind k = nt_kind(g->nt, stmts);
+    if (k == NK_ElseNode) { stmts = nt_ref(g->nt, stmts, "statements"); continue; }
+    if (k == NK_ParenthesesNode) { stmts = nt_ref(g->nt, stmts, "body"); continue; }
+    if (k != NK_StatementsNode) return stmts;
+    int n = 0;
+    const int *body = nt_arr(g->nt, stmts, "body", &n);
+    if (n <= 0) return -1;
+    stmts = body[n - 1];
+  }
+  return -1;
+}
+
+/* One branch of a conditional whose value is a proc literal. Every branch must
+   be a literal the pin accepts, and all of them must share ONE flavour and ONE
+   arity: a mixed lambda/proc pair or a branch of another kind (a `nil` branch
+   included) would need a union or nilable Proc slot, so those keep the
+   refusal. */
+static int cr_proc_cond_branch(CrGen *g, int v, int wid, int *vals, int *n,
+                               int max, int *flav, int *arity) {
+  int blk = cr_proc_lit_block(g, v);
+  if (blk < 0) return 0;
+  const int *reqs = NULL;
+  int pn = cr_proc_params(g, blk, &reqs, wid);
+  if (pn < 0) return 0;
+  int f = cr_proc_lit_is_lambda(g, v) ? 1 : 0;
+  if (*flav < 0) { *flav = f; *arity = pn; }
+  else if (*flav != f || *arity != pn) return 0;
+  if (*n >= max) return 0;
+  vals[(*n)++] = v;
+  return 1;
+}
+
+/* Collect the branch VALUE nodes of the conditional `id` -- `v ? l1 : l2`,
+   `if/elsif/else`, `case/when`/`case/in` with an else, a `begin/rescue` (and
+   its `else`), or a `rescue` modifier -- when EVERY branch is a proc literal
+   the pin accepts (see cr_proc_cond_branch). Answers 1 and fills `vals`. */
+static int cr_proc_cond_collect(CrGen *g, int id, int wid, int *vals, int *n,
+                                int max, int *flav, int *arity) {
+  const NodeTable *nt = g->nt;
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(nt, id);
+  if (k == NK_IfNode) {
+    if (!cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, id, "statements")),
+                             wid, vals, n, max, flav, arity))
+      return 0;
+    int sub = nt_ref(nt, id, "subsequent");
+    if (sub < 0) return 0;                     /* the missing else is nil */
+    if (nt_kind(nt, sub) == NK_ElseNode)
+      return cr_proc_cond_branch(
+          g, cr_cond_branch_tail(g, nt_ref(nt, sub, "statements")), wid, vals, n, max,
+          flav, arity);
+    return cr_proc_cond_collect(g, sub, wid, vals, n, max, flav, arity);
+  }
+  if (k == NK_CaseNode || k == NK_CaseMatchNode) {
+    int cn = 0;
+    const int *conds = nt_arr(nt, id, "conditions", &cn);
+    if (cn <= 0 || !conds) return 0;
+    for (int i = 0; i < cn; i++)
+      if (!cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, conds[i], "statements")),
+                               wid, vals, n, max, flav, arity))
+        return 0;
+    int els = nt_ref(nt, id, "else_clause");
+    if (els < 0) return 0;                     /* a when that misses is nil */
+    return cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, els, "statements")),
+                               wid, vals, n, max, flav, arity);
+  }
+  if (k == NK_BeginNode) {
+    /* With an `else` the body's value is discarded for the else's, so only the
+       branches that can BE the value are required to be literals. */
+    int els = nt_ref(nt, id, "else_clause");
+    if (els >= 0) {
+      if (!cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, els, "statements")),
+                               wid, vals, n, max, flav, arity))
+        return 0;
+    } else if (!cr_proc_cond_branch(g,
+                                    cr_cond_branch_tail(g, nt_ref(nt, id, "statements")),
+                                    wid, vals, n, max, flav, arity)) {
+      return 0;
+    }
+    for (int rc = nt_ref(nt, id, "rescue_clause"); rc >= 0;
+         rc = nt_ref(nt, rc, "subsequent")) {
+      if (!cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, rc, "statements")),
+                               wid, vals, n, max, flav, arity))
+        return 0;
+    }
+    return 1;
+  }
+  if (k == NK_RescueModifierNode) {
+    if (!cr_proc_cond_branch(g, cr_cond_branch_tail(g, nt_ref(nt, id, "expression")),
+                             wid, vals, n, max, flav, arity))
+      return 0;
+    return cr_proc_cond_branch(g,
+                               cr_cond_branch_tail(g, nt_ref(nt, id, "rescue_expression")),
+                               wid, vals, n, max, flav, arity);
+  }
+  return 0;
+}
+
+/* The proc-literal VALUE nodes of the local write's conditional value `id`, or
+   -1 when `id` is not a conditional every branch of which is a proc literal. */
+#define CR_PROC_COND_MAX 8
+static int cr_proc_cond_values(CrGen *g, int id, int wid, int *vals, int max) {
+  int n = 0, flav = -1, arity = -1;
+  if (!cr_proc_cond_collect(g, id, wid, vals, &n, max, &flav, &arity)) return -1;
+  return n > 0 ? n : -1;
+}
+
 /* The analyzer's type for a proc literal's parameter: the block BODY's scope
    holds the binding (the parameters node's own scope is a different one). */
 static TyKind cr_proc_param_ty(CrGen *g, int blk, int par) {
@@ -28758,6 +28872,16 @@ static int cr_proc_write_for(CrGen *g, int blk) {
     int val = nt_ref(nt, x, "value");
     if (val >= 0 && cr_proc_lit_block(g, val) == blk) return x;
   }
+  /* A CONDITIONAL value (`v ? l1 : l2`): the scan pins every branch literal
+     against this one write, so any of them answers its local's write. */
+  for (int x = 0; x < nt->count; x++) {
+    if (nt_kind(nt, x) != NK_LocalVariableWriteNode) continue;
+    int cond[CR_PROC_COND_MAX];
+    int nc = cr_proc_cond_values(g, nt_ref(nt, x, "value"), x, cond, CR_PROC_COND_MAX);
+    if (nc < 0) continue;
+    for (int i = 0; i < nc; i++)
+      if (cr_proc_lit_block(g, cond[i]) == blk) return x;
+  }
   return -1;
 }
 
@@ -28943,33 +29067,43 @@ static void cr_scan_proc_literals(CrGen *g) {
     const char *name = nt_str(nt, id, "name");
     int val = nt_ref(nt, id, "value");
     if (!name || val < 0) continue;
-    int blk = cr_proc_lit_block(g, val);
-    if (blk < 0) continue;
+    int lits[CR_PROC_COND_MAX];
+    int nlits;
+    if (cr_proc_lit_block(g, val) >= 0) { lits[0] = val; nlits = 1; }
+    else nlits = cr_proc_cond_values(g, val, id, lits, CR_PROC_COND_MAX);
+    if (nlits < 0) continue;
     Scope *sc = comp_scope_of(g->c, id);
     if (!sc) continue;
-    const int *reqs = NULL;
-    int pn = cr_proc_params(g, blk, &reqs, id);
-    if (pn < 0) continue;
-    if (cr_proc_body_mutates_outer(g, nt_ref(nt, blk, "body"), blk, reqs, pn, sc))
-      continue;
-    int strict = cr_proc_lit_is_lambda(g, val);
-    if (!cr_proc_local_uses_ok(g, sc, name, id, pn, blk, strict, 0)) continue;
-    /* A proc's omitted parameter is Ruby's nil at the short call, so the
-       emitted signature admits nil; the body must tolerate it there. */
-    if (!strict) {
-      Scope *bsc = comp_scope_of(g->c, nt_ref(nt, blk, "body"));
-      int ok = 1;
-      for (int i = 0; i < pn && ok; i++) {
-        if (!cr_proc_param_maybe_missing(g, val, i)) continue;
-        const char *rnm = nt_str(nt, reqs[i], "name");
-        if (rnm && sp_streq(rnm, "_")) continue;   /* discard: never read */
-        if (!cr_proc_param_nil_safe(g, bsc, rnm, 0)) ok = 0;
+    int ok = 1, strict = 0, pn0 = 0;
+    for (int i = 0; i < nlits && ok; i++) {
+      int blk = cr_proc_lit_block(g, lits[i]);
+      const int *reqs = NULL;
+      int pn = cr_proc_params(g, blk, &reqs, id);
+      if (pn < 0) { ok = 0; break; }
+      if (i == 0) { strict = cr_proc_lit_is_lambda(g, lits[i]); pn0 = pn; }
+      else if (pn != pn0) { ok = 0; break; }
+      if (cr_proc_body_mutates_outer(g, nt_ref(nt, blk, "body"), blk, reqs, pn, sc))
+        { ok = 0; break; }
+      if (!cr_proc_local_uses_ok(g, sc, name, id, pn, blk, strict, 0))
+        { ok = 0; break; }
+      /* A proc's omitted parameter is Ruby's nil at the short call, so the
+         emitted signature admits nil; the body must tolerate it there. */
+      if (!strict) {
+        Scope *bsc = comp_scope_of(g->c, nt_ref(nt, blk, "body"));
+        for (int j = 0; j < pn && ok; j++) {
+          if (!cr_proc_param_maybe_missing(g, lits[i], j)) continue;
+          const char *rnm = nt_str(nt, reqs[j], "name");
+          if (rnm && sp_streq(rnm, "_")) continue;   /* discard: never read */
+          if (!cr_proc_param_nil_safe(g, bsc, rnm, 0)) ok = 0;
+        }
       }
-      if (!ok) continue;
     }
-    char k[24];
-    snprintf(k, sizeof k, "n%d", val);
-    nameset_add_copy(&g->proc_lits, k);
+    if (!ok) continue;
+    for (int i = 0; i < nlits; i++) {
+      char k[24];
+      snprintf(k, sizeof k, "n%d", lits[i]);
+      nameset_add_copy(&g->proc_lits, k);
+    }
   }
   /* A proc/lambda literal with NO local binding, called where it stands
      (`->(x) { x * 2 }.call(21)`, `proc { ... }.()`). Ruby builds the Proc and

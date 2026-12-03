@@ -34949,3 +34949,27 @@ owed.
 `crystal_diff_inventory.sh` rc 0. Counts at HEAD: **2,506 PASS / DIFF 34 /
 EXITDIFF 2 / BUILDFAIL 116 / REFUSED 6,501** (2,659 emitted of 9,159). Emitter
 drift is reset to zero.
+
+## Phase n212 — a proc/lambda literal chosen by a conditional (2026-12-02)
+
+`pr = f ? lambda { |s| s + "!" } : lambda { |s| s + "?" }` kept both literals
+unpinned: the binding path asked `cr_proc_lit_block` of the write's VALUE (an
+`IfNode`), which answers -1, so the `lambda` name then hit the subset
+allowlist. The pin now learns the conditional shape: `cr_cond_branch_tail`
+answers the value a statement sequence yields, `cr_proc_cond_branch` requires
+every branch to be a proc literal the pin accepts with ONE flavour and ONE
+arity, and `cr_proc_cond_collect` walks `IfNode` (then/elsif/else, an else
+required), `CaseNode`/`CaseMatchNode`, `BeginNode` (else or body, plus every
+`rescue` clause) and `RescueModifierNode`. `cr_proc_write_for` answers the
+conditional write for any of its pinned branch literals, so parameter spelling
+and emission use the same `wid` the single-literal shape uses.
+
+Manifest delta is exactly the four targets, all REFUSED→PASS byte-identically
+(`test_block_arg_one_of_two_lambdas{,_begin,_case,_rescue_modifier}`);
+`_case_in` keeps its pattern-matching refusal and `_logic` (an `&&`/`||` value
+whose Crystal type is `Bool | Proc`) keeps its `lambda` refusal as the recorded
+next seam. Gate green (inventory 34 rows, 0 fixable; difference ledger
+agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,510 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,497** (2,662 emitted of 9,159).
