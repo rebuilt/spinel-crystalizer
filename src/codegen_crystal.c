@@ -1877,10 +1877,11 @@ static int cr_emit_proc_intro_call(CrGen *g, int id, Buf *b);
 static int cr_proc_lit_block(CrGen *g, int id);
 static int cr_proc_lit_is_lambda(CrGen *g, int id);
 static int cr_proc_params(CrGen *g, int blk, const int **preqs, int wid);
+static int cr_proc_req_params(CrGen *g, int blk, const int **preqs);
 static int cr_proc_inline_call(CrGen *g, int id, int *vals, int *n, int max,
                                int check);
 static int cr_proc_recv_invokes(CrGen *g, int recv, int lit);
-static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi);
+static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi, int pn);
 static int cr_proc_param_nil_safe(CrGen *g, Scope *bsc, const char *nm, int depth);
 static int cr_proc_call_target(CrGen *g, int recv);
 static int cr_ty_is_struct_class(CrGen *g, TyKind t);
@@ -28415,6 +28416,46 @@ static int cr_proc_inline_call(CrGen *g, int id, int *vals, int *n, int max,
   return site;
 }
 
+/* Ruby's `Proc#call` AUTO-SPLAT: a lenient (non-lambda) proc with more than
+   one parameter called with ONE argument that is an Array spreads that array
+   across the parameters (any length; a lambda never does). Crystal's
+   `Proc#call` has a fixed arity, so only a STATIC array literal is
+   expressible, and only when its length equals the literal's arity -- the
+   elements then become the arguments. Answers 1 and the elements for such an
+   argument, 0 when `arg` is not an array literal at all (an ordinary one-
+   argument call), and -1 when it IS one whose length does not match (Ruby
+   still spreads it, so the site keeps a refusal rather than a wrong answer).
+   `pn` may be -1 to ask only for the literal's element list. */
+static int cr_proc_lit_array(CrGen *g, int arg, int pn, const int **els,
+                             int *n) {
+  int v = arg;
+  for (int guard = 0; guard < 8 && v >= 0; guard++) {
+    if (nt_kind(g->nt, v) != NK_ParenthesesNode) break;
+    v = cr_cond_branch_tail(g, nt_ref(g->nt, v, "body"));
+  }
+  if (v < 0 || nt_kind(g->nt, v) != NK_ArrayNode) return 0;
+  int en = 0;
+  const int *ev = nt_arr(g->nt, v, "elements", &en);
+  for (int i = 0; i < en; i++)
+    if (ev[i] < 0 || nt_kind(g->nt, ev[i]) == NK_SplatNode) return -1;
+  if (pn >= 0 && en != pn) return -1;
+  *els = ev;
+  *n = en;
+  return 1;
+}
+
+/* May a value of kind `t` be a Ruby Array at run time? Ruby's Proc auto-splat
+   depends on it: only a definite non-array argument (or a statically known
+   array literal) can be spelled with Crystal's fixed-arity Proc. */
+static int cr_ty_may_array(TyKind t) {
+  if (t == TY_POLY || t == TY_UNKNOWN) return 1;
+  if ((int)t >= (int)TY_INT_ARRAY && (int)t <= (int)TY_POLY_ARRAY) return 1;
+  if (ty_is_obj_array(t) || t == TY_INT_ARRAY_ARRAY ||
+      t == TY_FLOAT_ARRAY_ARRAY)
+    return 1;
+  return 0;
+}
+
 /* The analyzer's type for a proc literal's parameter: the block BODY's scope
    holds the binding (the parameters node's own scope is a different one). */
 static TyKind cr_proc_param_ty(CrGen *g, int blk, int par) {
@@ -28487,6 +28528,11 @@ static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
   }
   free(t.p);
   if (!g->parent) return 0;
+  /* The literal's arity decides whether a single Array argument is Ruby's
+     auto-splat; cr_proc_req_params answers it without resolving any type (so
+     this cannot recurse into the spelling). */
+  const int *qreqs = NULL;
+  int qpn = cr_proc_req_params(g, blk, &qreqs);
   if (wid < 0) {
     /* A literal with no binding -- `->(x) { x * 2 }.call(21)`, called where it
        stands, possibly behind parentheses or a conditional whose every branch
@@ -28502,9 +28548,24 @@ static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
     if (cp < 0) return 0;
     int cc = 0;
     const int *cav = call_args(nt, cp, &cc);
-    if (cc <= pi) return 0;
+    int argn = -1;
+    if (cc == 1 && cav) {
+      /* Ruby's auto-splat: the one Array literal's elements are the
+         arguments, so parameter `pi` takes element `pi`'s type. A ONE-
+         parameter proc takes the whole array. */
+      const int *ev = NULL;
+      int en = 0;
+      if (qpn > 1 && cr_proc_lit_array(g, cav[0], -1, &ev, &en) == 1) {
+        if (pi < en) argn = ev[pi];
+      } else {
+        argn = cav[0];
+      }
+    } else if (cc > pi) {
+      argn = cav[pi];
+    }
+    if (argn < 0) return 0;
     Buf a; memset(&a, 0, sizeof a);
-    if (!cr_map_type(g, comp_ntype(g->c, cav[pi]), &a)) { free(a.p); return 0; }
+    if (!cr_map_type(g, comp_ntype(g->c, argn), &a)) { free(a.p); return 0; }
     if (b) buf_puts(b, a.p);
     free(a.p);
     return 1;
@@ -28546,9 +28607,24 @@ static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
     /* Proc#=== binds its one operand to the proc's first parameter, exactly
        as `call` does. */
     if (eqq_site && ac != 1) continue;
-    if (ac <= pi) continue;
+    int argn = -1;
+    if (ac == 1 && av) {
+      /* A single Array literal on a lenient proc is Ruby's auto-splat: the
+         parameter takes its own ELEMENT's type (see cr_proc_lit_array). A
+         one-parameter proc takes the whole array. */
+      const int *ev = NULL;
+      int en = 0;
+      if (qpn > 1 && cr_proc_lit_array(g, av[0], -1, &ev, &en) == 1) {
+        if (pi < en) argn = ev[pi];
+      } else {
+        argn = av[0];
+      }
+    } else if (ac > pi) {
+      argn = av[pi];
+    }
+    if (argn < 0) continue;
     Buf a; memset(&a, 0, sizeof a);
-    if (!cr_map_type(g, comp_ntype(g->c, av[pi]), &a)) { free(a.p); bad = 1; break; }
+    if (!cr_map_type(g, comp_ntype(g->c, argn), &a)) { free(a.p); bad = 1; break; }
     int dup = 0;
     for (int i = 0; i < n; i++)
       if (sp_streq(alts[i], a.p)) dup = 1;
@@ -28912,6 +28988,21 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
       for (int i = 0; i < ac; i++)
         if (av && av[i] >= 0 && nt_kind(nt, av[i]) == NK_SplatNode) return 0;
     }
+    /* Ruby's AUTO-SPLAT on a lenient proc: ONE static Array literal is spread
+       across the parameters, which Crystal's fixed arity can spell only when
+       the literal's length is exactly the proc's arity (the emitter passes the
+       elements). Any other length keeps the refusal rather than a wrong
+       answer; an argument that may be a run-time Array is equally
+       inexpressible, while a definite non-array is an ordinary short call. */
+    if (!strict && ac == 1 && av && nparams > 1) {
+      const int *ev = NULL;
+      int en = 0;
+      int ar = cr_proc_lit_array(g, av[0], -1, &ev, &en);
+      if (ar == 1) {
+        if (en != nparams) return 0;
+      } else if (cr_ty_may_array(comp_ntype(g->c, av[0])))
+        return 0;
+    }
     /* When the analyzer built this `.call` from a `&pr`, the call that owns the
        built block decides whether Crystal can spell it (see
        cr_proc_lowered_call_ok). */
@@ -28920,9 +29011,18 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
        body's mutators then need the shared-handle model (the parked rung), so
        such a site keeps the refusal. The set `cr_value_is_spstr` reads is only
        filled as the emitter walks the declarations, so at pin time the PRE-PASS
-       version is the one that knows. */
-    for (int i = 0; i < ac; i++)
+       version is the one that knows. An auto-splat array literal hands its
+       ELEMENTS, so each of those is asked too. */
+    for (int i = 0; i < ac; i++) {
       if (cr_proc_arg_hands_handle(g, av[i], &sargs)) return 0;
+      if (!strict && ac == 1) {
+        const int *ev = NULL;
+        int en = 0;
+        if (cr_proc_lit_array(g, av[i], -1, &ev, &en) == 1)
+          for (int j = 0; j < en; j++)
+            if (cr_proc_arg_hands_handle(g, ev[j], &sargs)) return 0;
+      }
+    }
   }
   return 1;
 }
@@ -29155,7 +29255,7 @@ static void cr_scan_proc_literals(CrGen *g) {
       if (!strict) {
         Scope *bsc = comp_scope_of(g->c, nt_ref(nt, blk, "body"));
         for (int j = 0; j < pn && ok; j++) {
-          if (!cr_proc_param_maybe_missing(g, lits[i], j)) continue;
+          if (!cr_proc_param_maybe_missing(g, lits[i], j, pn)) continue;
           const char *rnm = nt_str(nt, reqs[j], "name");
           if (rnm && sp_streq(rnm, "_")) continue;   /* discard: never read */
           if (!cr_proc_param_nil_safe(g, bsc, rnm, 0)) ok = 0;
@@ -29254,18 +29354,38 @@ static void cr_scan_proc_literals(CrGen *g) {
           if (av && av[i] >= 0 && nt_kind(nt, av[i]) == NK_SplatNode) bad = 1;
         if (bad) { ok = 0; break; }
       }
-      NameSet sargs; memset(&sargs, 0, sizeof sargs);
-      int hands = 0;
-      for (int i = 0; i < ac; i++)
-        if (cr_proc_arg_hands_handle(g, av[i], &sargs)) hands = 1;
-      if (hands) { ok = 0; break; }
+      /* Ruby's AUTO-SPLAT, as in cr_proc_local_uses_ok: one static Array
+         literal of exactly the proc's arity becomes its arguments; any other
+         length, or an argument that may be a run-time Array, is not
+         expressible with Crystal's fixed-arity Proc. */
+      {
+        const int *ev = NULL;
+        int en = 0;
+        int ar = (!strict && ac == 1 && av)
+                   ? cr_proc_lit_array(g, av[0], -1, &ev, &en) : 0;
+        if (ar == 1) {
+          if (pn > 1 && en != pn) { ok = 0; break; }
+        } else if (!strict && ac == 1 && av && pn > 1 &&
+                   cr_ty_may_array(comp_ntype(g->c, av[0]))) {
+          ok = 0;
+          break;
+        }
+        NameSet sargs; memset(&sargs, 0, sizeof sargs);
+        int hands = 0;
+        for (int i = 0; i < ac; i++)
+          if (cr_proc_arg_hands_handle(g, av[i], &sargs)) hands = 1;
+        if (ar == 1)
+          for (int j = 0; j < en; j++)
+            if (cr_proc_arg_hands_handle(g, ev[j], &sargs)) hands = 1;
+        if (hands) { ok = 0; break; }
+      }
       if (cr_proc_body_mutates_outer(g, nt_ref(nt, lblk, "body"), lblk, reqs, pn,
                                      sc))
         { ok = 0; break; }
       if (!strict) {
         Scope *bsc = comp_scope_of(g->c, nt_ref(nt, lblk, "body"));
         for (int i = 0; i < pn && ok; i++) {
-          if (!cr_proc_param_maybe_missing(g, lit, i)) continue;
+          if (!cr_proc_param_maybe_missing(g, lit, i, pn)) continue;
           const char *rnm = nt_str(nt, reqs[i], "name");
           if (rnm && sp_streq(rnm, "_")) continue;
           if (!cr_proc_param_nil_safe(g, bsc, rnm, 0)) ok = 0;
@@ -29451,8 +29571,10 @@ static int cr_proc_call_target(CrGen *g, int recv) {
 /* Some `.call` site of `lit` passes fewer arguments than parameter `pi`, so
    Ruby binds nil there and the emitted signature has to admit nil. Reads the
    sites through cr_proc_recv_invokes, so an alias local's calls and a branch of
-   a conditional receiver count. */
-static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi) {
+   a conditional receiver count. A single static Array literal of exactly `pn`
+   elements is Ruby's AUTO-SPLAT, not a short call: every parameter is bound
+   from an element. */
+static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi, int pn) {
   const NodeTable *nt = g->nt;
   if (lit < 0) return 0;
   for (int x = 0; x < nt->count; x++) {
@@ -29461,7 +29583,12 @@ static int cr_proc_param_maybe_missing(CrGen *g, int lit, int pi) {
     if (!nm || !sp_streq(nm, "call")) continue;
     if (!cr_proc_recv_invokes(g, nt_ref(nt, x, "receiver"), lit)) continue;
     int ac = 0;
-    call_args(nt, x, &ac);
+    const int *av = call_args(nt, x, &ac);
+    if (ac == 1 && av) {
+      const int *ev = NULL;
+      int en = 0;
+      if (cr_proc_lit_array(g, av[0], pn, &ev, &en) == 1) continue;
+    }
     if (ac <= pi) return 1;
   }
   return 0;
@@ -29811,7 +29938,7 @@ static void cr_emit_proc_literal(CrGen *g, int id, Buf *b) {
     if (i) buf_puts(b, ", ");
     /* A proc's parameter some `.call` site omits is Ruby's nil there, so the
        declared slot admits it (`T?`); the padding arm passes nil. */
-    int opt = lenient && cr_proc_param_maybe_missing(g, id, i);
+    int opt = lenient && cr_proc_param_maybe_missing(g, id, i, pn);
     /* Crystal reads `_` as a discard and refuses to type one in a Proc. */
     if (rn && sp_streq(rn, "_")) buf_printf(b, "__spup%d : %s", i, t.p);
     else if (opt) buf_printf(b, "%s : (%s)?", cr_local(rn), t.p);
@@ -39551,6 +39678,28 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       const int *prq = NULL;
       int wid = cr_proc_write_for(g, blk);
       int pn = cr_proc_params(g, blk, &prq, wid);
+      /* Ruby's AUTO-SPLAT: a lenient proc with more than one parameter called
+         with ONE static Array literal spreads that literal across the
+         parameters. Crystal's Proc#call is fixed-arity, so the elements are
+         passed one by one (the pin admits only a literal whose length IS the
+         proc's arity, and only a lenient proc). */
+      if (pn > 1 && argc == 1 && argv) {
+        const int *spl = NULL;
+        int spln = 0;
+        if (cr_proc_lit_array(g, argv[0], pn, &spl, &spln) == 1) {
+          int saved_nil_ok = g->nil_ok;
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, ".call(");
+          for (int i = 0; i < spln; i++) {
+            if (i) buf_puts(b, ", ");
+            g->nil_ok = 0;
+            cr_emit_expr(g, spl[i], b);
+          }
+          buf_puts(b, ")");
+          g->nil_ok = saved_nil_ok;
+          return 1;
+        }
+      }
       if (pn >= 0 && argc != pn && argc <= 16) {
         int saved_nil_ok = g->nil_ok;
         if (argc > pn) {

@@ -6404,7 +6404,7 @@ b02fb1e441b8fb58379c08e28c959985f72a9f5387e367c5199e9b0750a5b01f	test_proc_body_
 -	test_proc_boxed_digit_string_arg
 -	test_proc_boxed_param_hash_int_key
 -	test_proc_boxed_struct_arg_root
--	test_proc_call_array_autosplat
+34f7f249458e8f3c0f83cba4bf677389eddf366cce4eccd13bb364842a86faa2	test_proc_call_array_autosplat
 -	test_proc_call_blk_gc_root
 -	test_proc_call_block_scoped_to_call
 -	test_proc_call_empty_literal_arg

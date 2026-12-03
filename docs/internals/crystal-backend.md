@@ -35008,3 +35008,27 @@ diverge=0).
 
 Counts at HEAD: **2,511 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,496** (2,663 emitted of 9,159).
+
+## Phase n214 — `Proc#call` auto-splat
+
+Ruby's PROC (not a lambda) with more than one parameter spreads a SINGLE Array
+argument across its parameters (`proc { |a, b| }.call([1, 2])` binds 1 and 2);
+a lambda is strict and never does, and a one-parameter proc takes the whole
+array. Crystal's `Proc#call` has a fixed arity, so only the statically known
+shape is expressible: `cr_proc_lit_array` recognises an Array literal argument
+(through parentheses, no splat elements), the pin counts one whose length
+EQUALS the proc's arity as a full argument list (not a short call, so no nil
+padding and no nil-safety demand), the emitter passes its elements one by one,
+and `cr_proc_param_spell` reads each parameter's own ELEMENT type. Any other
+length, and a one-argument site whose argument may be a run-time Array
+(`cr_ty_may_array`: POLY/UNKNOWN or an array kind), keeps the refusal rather
+than a guessed binding; a lambda site is untouched.
+
+Manifest delta is exactly one program, `test_proc_call_array_autosplat`
+REFUSED→PASS byte-identically; all 754 proc-mentioning programs re-ran through
+the corpus harness with 0 PASS regressions, no new DIFF and no BUILDFAIL
+exposure. Gate green (inventory 34 rows, 0 fixable; difference ledger agree=177
+refuse=18 diverge=0).
+
+Counts at HEAD: **2,512 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,495** (2,664 emitted of 9,159).
