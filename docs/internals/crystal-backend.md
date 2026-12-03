@@ -35710,3 +35710,39 @@ inventory row owed.
 `crystal_diff_inventory.sh` rc 0. Counts at HEAD: **2,572 PASS / DIFF 35 /
 EXITDIFF 2 / BUILDFAIL 120 / REFUSED 6,430** (2,729 emitted of 9,159). Emitter
 drift is reset to zero.
+
+## Phase n233 — a chunk-family Enumerator's nil size (2026-12-03)
+
+Ruby's `chunk`/`chunk_while`/`slice_when`/`slice_before`/`slice_after` with a
+block answer a Generator-backed Enumerator whose `size` is nil, which does not
+run the block when asked, and which is re-iterable. Crystal's four natives
+answer a lazy single-use `Iterator` (its `size` is the chunk count, and a prior
+`size` drains the `to_a`), and `chunk` does not exist, so the emitted program
+answered numbers where CRuby answers nil.
+
+- `cr_chunk_family_call` gates a block-bearing, zero-argument call of the
+  family on a typed Array receiver with no program method of the name
+  (`chunk` is accepted only where the call itself is never emitted).
+- A `size`/`length` read of such a call emits `(<receiver>; nil)`: the receiver
+  is evaluated once and the block is never emitted, exactly as Ruby's
+  Enumerator#size neither runs the block nor answers a count.
+- `cr_scan_chunk_enum_locals` marks a local whose single write is one of the
+  four natives and whose every same-scope read is a zero-argument, blockless
+  `size`/`length`/`to_a`/`entries`/`count`, at least one of them a size read.
+  The write materializes the runs once as `(<call>).to_a` (an Array is
+  re-iterable like the Ruby Enumerator) and the local's size reads fold to nil.
+
+`test/chunk_family_size_nil` REFUSED → **PASS**, byte-identical to CRuby
+(`nil nil nil 2 2 nil nil nil 2 2`). A 38-program subset of every corpus file
+mentioning the family changes exactly that one row (0 PASS regressions), and
+the emission manifest delta is exactly that one program (2,729 → 2,730
+emitted). The handoff's premise that the natives already claimed their size was
+disproved by measurement and is recorded in
+`experiments/2026-12-03-chunk-enum-size.md`; `test/unknown_typed_enum_value` is
+now one emission obstacle (`chunk` as a stored value) plus two later seams.
+
+**1 REFUSED→PASS, 0 PASS regressions, 0 new DIFF.** Gate green
+(`agree=177 refuse=18 diverge=0`).
+
+Counts at HEAD: **2,573 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 /
+REFUSED 6,429** (2,730 emitted of 9,159).

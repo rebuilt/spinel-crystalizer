@@ -224,6 +224,12 @@ typedef struct {
   NameSet hash_box_locals; /* the same widening for a local bound to such a
                               literal and handed to such a parameter: its
                               literals box and its slot is a poly_hashes pin. */
+  NameSet chunk_enum_locals; /* locals bound to a chunk-family block call whose
+                         every same-scope read is size/length/to_a/entries/
+                         count: Ruby's Enumerator is re-iterable with a nil
+                         size, so the binding materializes once and the size
+                         reads fold to nil. Keyed scope@name by
+                         cr_scan_chunk_enum_locals. */
   NameSet gap_arrays; /* locals bound to a literal array that is stored past its
                          length: Ruby fills the holes with nil, so the local is
                          emitted Array(T?) and the store uses sp_arr_gap_store.
@@ -55719,6 +55725,77 @@ static int cr_bam_wrapper(CrGen *g, const char *name, CrBam *out) {
   return 1;
 }
 
+/* A block-bearing chunk-family call (`chunk_while`/`slice_when`/`slice_before`/
+   `slice_after`, and `chunk` when `with_chunk`) with no arguments on a typed
+   Array receiver. Ruby answers a Generator-backed Enumerator whose `size` is
+   nil and which is re-iterable; Crystal's chunk_while family answers a lazy
+   Iterator (its size is its own) and has no `chunk` at all. */
+static int cr_chunk_family_call(CrGen *g, int id, int with_chunk) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_safe_nav(g->nt, id)) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  int is_chunk = sp_streq(nm, "chunk");
+  if (is_chunk ? !with_chunk
+               : !(sp_streq(nm, "chunk_while") || sp_streq(nm, "slice_when") ||
+                   sp_streq(nm, "slice_before") || sp_streq(nm, "slice_after")))
+    return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  int blk = nt_ref(g->nt, id, "block");
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (recv < 0 || blk < 0 || argc != 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (!ty_is_array(rt) && !ty_is_obj_array(rt)) return 0;
+  if (cr_user_method_ok(g, nm, rt, 0)) return 0;
+  return 1;
+}
+
+/* Locals bound to a chunk-family block call whose every same-scope read is a
+   zero-argument, blockless `size`/`length`/`to_a`/`entries`/`count`, with at
+   least one size read. Such a local holds Ruby's Generator-backed Enumerator
+   (re-iterable, nil size), so the write materializes the runs once and the
+   size reads answer nil. A read of any other shape keeps the local unmarked,
+   leaving its emission exactly as it was. */
+static void cr_scan_chunk_enum_locals(CrGen *g) {
+  int n = g->nt->count;
+  if (n <= 0) return;
+  int *parent = malloc((size_t)n * sizeof(int));
+  if (!parent) return;
+  for (int i = 0; i < n; i++) parent[i] = -1;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, i) != NK_CallNode) continue;
+    int r = nt_ref(g->nt, i, "receiver");
+    if (r >= 0 && r < n && parent[r] < 0) parent[r] = i;
+  }
+  cr_lsw_build(g);
+  for (int e = 0; e < g->lsw_cap; e++) {
+    struct CrLswEnt *ent = &g->lsw[e];
+    if (!ent->name || ent->count != 1) continue;
+    if (!cr_chunk_family_call(g, ent->value, 0)) continue;
+    int reads = 0, size_reads = 0, ok = 1;
+    for (int r = 0; r < n && ok; r++) {
+      if (nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
+      const char *rn = nt_str(g->nt, r, "name");
+      if (!rn || !sp_streq(rn, ent->name)) continue;
+      if (comp_scope_of(g->c, r) != ent->sc) continue;
+      reads++;
+      int p = parent[r];
+      const char *nm = p >= 0 ? nt_str(g->nt, p, "name") : NULL;
+      int argc = 0;
+      if (p >= 0) call_args(g->nt, p, &argc);
+      if (!nm || argc != 0 || nt_ref(g->nt, p, "block") >= 0) { ok = 0; break; }
+      if (!(sp_streq(nm, "size") || sp_streq(nm, "length") ||
+            sp_streq(nm, "to_a") || sp_streq(nm, "entries") ||
+            sp_streq(nm, "count"))) { ok = 0; break; }
+      if (sp_streq(nm, "size") || sp_streq(nm, "length")) size_reads++;
+    }
+    if (ok && reads > 0 && size_reads > 0)
+      cr_pin_add_local(g, &g->chunk_enum_locals, ent->value, ent->name);
+  }
+  free(parent);
+}
+
 static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
@@ -56874,6 +56951,39 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       cr_emit_recv(g, recv, b);
       buf_puts(b, ")");
       return;
+    }
+    /* Ruby's chunk family with a block answers a Generator-backed Enumerator
+       whose `size` is nil, and asking it does NOT run the block. Crystal's
+       chunk_while/slice_when/slice_before/slice_after answer lazy iterators
+       with their own size, and `chunk` does not exist, so `.size`/`.length`
+       on such a call evaluates the RECEIVER (as Ruby does) and answers nil. */
+    if (recv >= 0 && block < 0 && argc == 0 &&
+        (sp_streq(name, "size") || sp_streq(name, "length")) &&
+        nt_kind(g->nt, recv) == NK_CallNode &&
+        cr_chunk_family_call(g, recv, 1)) {
+      int inner = nt_ref(g->nt, recv, "receiver");
+      if (inner >= 0 &&
+          (nt_kind(g->nt, inner) != NK_CallNode ||
+           nt_ref(g->nt, inner, "block") < 0)) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, inner, b);
+        buf_puts(b, "; nil)");
+        return;
+      }
+    }
+    /* The same Enumerator held in a LOCAL: the write arm materializes the runs
+       once (`(<call>).to_a`), so `to_a`/`count` answer them, while the size
+       stays nil (Ruby's Generator size). cr_scan_chunk_enum_locals certified
+       every read of the local. */
+    if (recv >= 0 && block < 0 && argc == 0 &&
+        (sp_streq(name, "size") || sp_streq(name, "length")) &&
+        nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+      const char *rn = nt_str(g->nt, recv, "name");
+      if (rn && cr_pin_has(g, &g->chunk_enum_locals, recv, rn) &&
+          cr_chunk_family_call(g, cr_local_single_write_value(g, recv), 0)) {
+        buf_puts(b, "nil");
+        return;
+      }
     }
     /* Ruby's Enumerable#chunk answers an Enumerator of [key, members] Arrays,
      omitting elements whose block answer is nil; the corpus materializes it
@@ -59818,7 +59928,14 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         if (missing) g->nil_ok = 1;   /* the RHS read is itself a maybe-missing read */
         const char *saved_wn = g->cur_write_name;
         g->cur_write_name = name;
+        /* A chunk-family Enumerator is re-iterable in Ruby; Crystal's lazy
+           iterator is single-use, so the binding materializes the runs once.
+           The size reads are folded to nil by the call arm. The parentheses
+           keep the block's `end` inside one expression. */
+        int chunkw = name && cr_pin_has(g, &g->chunk_enum_locals, id, name);
+        if (chunkw) buf_puts(b, "(");
         cr_emit_expr(g, val, b);
+        if (chunkw) buf_puts(b, ").to_a");
         g->cur_write_name = saved_wn;
         g->nil_ok = savv;
         if (name && cr_value_emitted_union(g, val))
@@ -65581,6 +65698,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_pin_flow(&g);
   cr_scan_gap_arrays(&g);
   cr_scan_gap_ivars(&g);
+  cr_scan_chunk_enum_locals(&g);
   cr_scan_hash_arg_boxing(&g);
   cr_scan_hash_elem_key_boxing(&g);
   cr_scan_hash_store_boxing(&g);
