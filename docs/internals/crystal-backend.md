@@ -35065,3 +35065,44 @@ six other programs mentioning `source_location` are unchanged. Gate green
 
 Counts at HEAD: **2,514 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,493** (2,666 emitted of 9,159).
+
+## Phase n216 — a proc value passed to a method that only calls it (2026-12-03)
+
+Ruby's Proc is a first-class value, but one argument-only shape needs no value
+at all: `def f1(g); g.call(1); end` + `f1(double)`, where the callee's parameter
+is only ever called (or forwarded to another such method). Crystal's
+UNANNOTATED parameter is monomorphic per call site, so
+`def f1(g); g.call(1_i64); end` compiles from `f1(->(x : Int64) { x * 2 })` and
+the Proc never has to exist as a Ruby value.
+
+`cr_pproc_walk` validates one chain: the callee is a UNIQUE top-level `def` with
+only required positional parameters, called with exactly them; its parameter is
+only the receiver of a `.call` at the literal's own exact arity or forwarded as
+the same argument of another such method (any store, return or other use marks
+the chain bad); and every call site of every method in the chain hands a proc
+literal or a local bound to one (`cr_pproc_sites_procish`), because a non-Proc
+argument would instantiate the body and `p.call` could not compile. The pin's
+argument-position read arm (`cr_proc_local_uses_ok`) and the no-binding arm
+(`cr_scan_proc_literals`, for an inline literal argument) both run it, and
+`cr_proc_param_spell` spells the literal's parameter types from the terminal
+`.call` arguments — resolving a callee parameter through the entry call's
+argument (`cr_pproc_actual_type`), and spelling a fresh array literal's own
+`Array(T)` when the analyzer left it TY_POLY_ARRAY and nothing mutates it.
+
+A measured correction: `cr_proc_param_spell`'s binding-less arm read the
+literal as `parent[blk]`, which is right for the `proc { }` call form (blk is
+the block, its parent the literal) but wrong for a `->` (blk IS the literal), so
+an inline LAMBDA argument's parameter had no spelling. The literal node is now
+computed for that arm alone; the `.call`/`when` paths keep their old value after
+the capture-lifted `->(__cap : String) { ... }.call(q)` shape was measured to
+turn `test_string_yield_captured_param` from a refusal into a build error.
+
+Manifest delta is exactly four programs, all REFUSED→PASS byte-identically:
+`test_lambda_inference_chain`, `test_proc_called_from_two_scopes`,
+`test_proc_escaped_arg_types` and `test_transform_values_block_argument` (whose
+`inside({ "k" => 3 }, ->(v) { v + 1 })` passes a lambda to a method that only
+forwards it as `&f` to `transform_values`, which then calls it). Gate green
+(inventory 34 rows, 0 fixable; difference ledger agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,518 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,489** (2,670 emitted of 9,159).

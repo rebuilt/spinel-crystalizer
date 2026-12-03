@@ -28532,6 +28532,311 @@ static int cr_proc_spell_subject(CrGen *g, int subj, Buf *b) {
    binds it from (cr_scan_proc_literals claims the literal only for that shape).
    `b` may be NULL to ask whether the parameter is spellable at all. */
 #define CR_PROC_ALTS 8
+
+/* ---- a proc value handed to a method that only CALLS it -----------------
+
+   `def f1(g); g.call(1); end` + `f1(double)` is Ruby's plain passing of a
+   Proc VALUE; the binding path otherwise admits only `.call` uses. Crystal can
+   still serve it because an UNANNOTATED parameter is monomorphic per call
+   site: `def f1(g); g.call(1_i64); end` compiles from
+   `f1(->(x : Int64) { x * 2 })`. The gate is therefore:
+
+     - the callee is one unique top-level `def`, with only required
+       positional parameters, called with exactly them;
+     - its parameter is only ever the receiver of a `.call` written at the
+       literal's own (exact) arity, or forwarded as the same argument of
+       another such method -- it never escapes;
+     - EVERY call site of every method in that forward chain hands a proc
+       literal or a local bound to one, because any other argument would
+       instantiate the unannotated body with a non-Proc and `p.call` would not
+       compile.
+
+   The terminal `.call` arguments then spell the Proc's parameter types --
+   which is what a literal whose only uses are arguments otherwise lacks. */
+
+#define CR_PPROC_TERMS 32
+#define CR_PPROC_DEPTH 32
+
+typedef struct {
+  int terms[CR_PPROC_TERMS];   /* terminal `p.call(...)` nodes */
+  int nterm;
+  int bad;                     /* a shape the gate does not model */
+} CrPprocChain;
+
+/* The unique top-level method `name` resolves to, or NULL when there is none,
+   a second version of it, or one of another kind. */
+static Scope *cr_pproc_toplevel_def(CrGen *g, const char *name) {
+  if (!name) return NULL;
+  Scope *found = NULL;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (!sc->name || !sp_streq(sc->name, name)) continue;
+    if (sc->class_id >= 0 || sc->is_cmethod || sc->is_proc_form ||
+        sc->def_node < 0)
+      continue;
+    if (found) return NULL;   /* a second version is not modelled */
+    found = sc;
+  }
+  return found;
+}
+
+/* The call `call` reaches `cs` with every parameter required and positional,
+   passing exactly them (no splat, no keyword hash). Answers the argument array
+   and count, or NULL when the layout is not that shape. */
+static const int *cr_pproc_layout(CrGen *g, int call, Scope *cs, int *pac) {
+  const NodeTable *nt = g->nt;
+  if (!cs || cs->nparams <= 0 || !cs->pnames || !cs->pdefault) return NULL;
+  if (cs->rest_idx >= 0 || cs->kwrest_idx >= 0) return NULL;
+  for (int i = 0; i < cs->nparams; i++)
+    if (cs->pdefault[i] >= 0) return NULL;
+  int ac = 0;
+  const int *av = call_args(nt, call, &ac);
+  if (ac != cs->nparams || !av) return NULL;
+  for (int i = 0; i < ac; i++) {
+    NodeKind k = nt_kind(nt, av[i]);
+    if (k == NK_SplatNode || k == NK_BlockArgumentNode ||
+        k == NK_ForwardingArgumentsNode)
+      return NULL;
+  }
+  if (nt_argv_kwh(nt, av, ac) >= 0) return NULL;
+  *pac = ac;
+  return av;
+}
+
+static int cr_pproc_sites_procish(CrGen *g, Scope *cs, int ai, int depth);
+static int cr_pproc_actual_type(CrGen *g, int e, int depth, int *stack, Buf *out);
+static void cr_pproc_walk(CrGen *g, Scope *cs, int ai, int pn, CrPprocChain *u,
+                          int depth, int *stack, int pi, int qpn, char **alts,
+                          int *nalts);
+
+/* The read `x` is a proc value the pin may rely on: a literal, a local whose
+   single write is one, or a parameter of a top-level method whose every call
+   hands one (the forward chain). */
+static int cr_pproc_value_procish(CrGen *g, int x, int depth) {
+  if (x < 0 || depth > CR_PPROC_DEPTH) return 0;
+  if (cr_proc_lit_block(g, x) >= 0) return 1;
+  if (nt_kind(g->nt, x) != NK_LocalVariableReadNode) return 0;
+  int w = cr_local_single_write_value(g, x);
+  if (w >= 0) return cr_proc_lit_block(g, w) >= 0;
+  const char *n = nt_str(g->nt, x, "name");
+  Scope *sc = comp_scope_of(g->c, x);
+  if (!n || !sc || sc->class_id >= 0 || sc->def_node < 0 || !sc->pnames ||
+      sc->is_proc_form)
+    return 0;
+  for (int i = 0; i < sc->nparams; i++)
+    if (sc->pnames[i] && sp_streq(sc->pnames[i], n))
+      return cr_pproc_sites_procish(g, sc, i, depth + 1);
+  return 0;
+}
+
+/* Every visible call site of `cs` hands a proc value at argument `ai` (and
+   there is at least one). A site inside a class body/method belongs to that
+   class's own method of the name, not to this def. */
+static int cr_pproc_sites_procish(CrGen *g, Scope *cs, int ai, int depth) {
+  if (!cs || !cs->name || depth > CR_PPROC_DEPTH) return 0;
+  int sites = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !sp_streq(nm, cs->name)) continue;
+    if (nt_ref(g->nt, id, "receiver") >= 0) continue;
+    Scope *caller = comp_scope_of(g->c, id);
+    if (!caller || caller->class_id >= 0) continue;
+    int ac = 0;
+    const int *av = cr_pproc_layout(g, id, cs, &ac);
+    if (!av || ai < 0 || ai >= ac) return 0;
+    if (!cr_pproc_value_procish(g, av[ai], depth + 1)) return 0;
+    sites++;
+  }
+  return sites > 0;
+}
+
+/* Walk the uses of parameter `ai` of top-level method `cs`: a `.call` at the
+   proc's own arity is a terminal site (recorded), a forward to another such
+   method recurses. Anything else (a store, a return, a `.call` of another
+   arity, a comparison) marks the chain bad: the Proc would escape or need a
+   lenient/strict ABI Crystal's fixed-arity Proc does not carry here.
+
+   `stack[d]` is the call that entered the scope of depth `d`, so a terminal
+   `.call` whose argument reads a parameter of that scope resolves to the value
+   the entry call actually passed (cr_pproc_actual_type). When `alts` is not
+   NULL, each such type is collected for the parameter spelling. */
+static void cr_pproc_walk(CrGen *g, Scope *cs, int ai, int pn, CrPprocChain *u,
+                          int depth, int *stack, int pi, int qpn, char **alts,
+                          int *nalts) {
+  const NodeTable *nt = g->nt;
+  if (u->bad) return;
+  if (depth < 0 || depth > CR_PPROC_DEPTH || !cs || ai < 0 || !cs->pnames ||
+      !stack) {
+    u->bad = 1;
+    return;
+  }
+  const char *pname = cs->pnames[ai];
+  if (!pname) { u->bad = 1; return; }
+  for (int x = 0; x < nt->count && !u->bad; x++) {
+    NodeKind k = nt_kind(nt, x);
+    if (k != NK_LocalVariableReadNode && k != NK_LocalVariableWriteNode) continue;
+    const char *xn = nt_str(nt, x, "name");
+    if (!xn || !sp_streq(xn, pname)) continue;
+    Scope *xsc = comp_scope_of(g->c, x);
+    if (xsc != cs && scope_local(xsc, pname)) continue;   /* another local */
+    if (k == NK_LocalVariableWriteNode) { u->bad = 1; break; }
+    if (g->parent && !cr_node_live(g, g->parent, x)) continue;
+    int p = g->parent ? g->parent[x] : -1;
+    if (p >= 0 && nt_kind(nt, p) == NK_CallNode) {
+      const char *cn = nt_str(nt, p, "name");
+      if (!cn || !sp_streq(cn, "call") || nt_ref(nt, p, "receiver") != x ||
+          nt_ref(nt, p, "block") >= 0 || nt_safe_nav(nt, p)) {
+        u->bad = 1;
+        break;
+      }
+      int ac = 0;
+      const int *av = call_args(nt, p, &ac);
+      if (ac != pn || nt_argv_kwh(nt, av, ac) >= 0) { u->bad = 1; break; }
+      for (int i = 0; i < ac; i++)
+        if (av && av[i] >= 0 && nt_kind(nt, av[i]) == NK_SplatNode) {
+          u->bad = 1;
+          break;
+        }
+      if (u->bad) break;
+      int argn = ac == pn && pi >= 0 && pi < ac ? av[pi] : -1;
+      if (alts) {
+        if (argn < 0) { u->bad = 1; break; }
+        Buf ty; memset(&ty, 0, sizeof ty);
+        int ok = cr_pproc_actual_type(g, argn, depth, stack, &ty);
+        if (!ok) { free(ty.p); u->bad = 1; break; }
+        int dup = 0;
+        for (int i = 0; i < *nalts; i++)
+          if (sp_streq(alts[i], ty.p)) dup = 1;
+        if (dup) free(ty.p);
+        else if (*nalts < CR_PROC_ALTS) alts[(*nalts)++] = ty.p;
+        else { free(ty.p); u->bad = 1; break; }
+      }
+      if (u->nterm >= CR_PPROC_TERMS) { u->bad = 1; break; }
+      u->terms[u->nterm++] = p;
+      continue;
+    }
+    if (p >= 0 && nt_kind(nt, p) == NK_ArgumentsNode) {
+      int call = g->parent ? g->parent[p] : -1;
+      if (call < 0 || nt_kind(nt, call) != NK_CallNode) { u->bad = 1; break; }
+      const char *cn = nt_str(nt, call, "name");
+      Scope *cs2 = cn ? cr_pproc_toplevel_def(g, cn) : NULL;
+      int ac2 = 0;
+      const int *av2 = cs2 ? cr_pproc_layout(g, call, cs2, &ac2) : NULL;
+      int ai2 = -1;
+      for (int i = 0; av2 && i < ac2; i++)
+        if (av2[i] == x) { ai2 = i; break; }
+      if (!av2 || ai2 < 0 || !cr_pproc_sites_procish(g, cs2, ai2, depth + 1)) {
+        u->bad = 1;
+        break;
+      }
+      stack[depth + 1] = call;
+      cr_pproc_walk(g, cs2, ai2, pn, u, depth + 1, stack, pi, qpn, alts, nalts);
+      continue;
+    }
+    u->bad = 1;
+  }
+}
+
+/* A fresh array literal's own Crystal type: `Array(T)` when every element (a
+   nested literal included) has the same concrete type. The analyzer types a
+   nested literal TY_POLY_ARRAY, which cr_map_type deliberately does not map;
+   the literal's value still has this narrower type, and the gate only reaches
+   here for a local nothing mutates. */
+static int cr_pproc_lit_array_type(CrGen *g, int arr, Buf *out) {
+  int n = 0;
+  const int *els = nt_arr(g->nt, arr, "elements", &n);
+  if (!els || n == 0) return 0;
+  char *elem = NULL;
+  for (int i = 0; i < n; i++) {
+    Buf t; memset(&t, 0, sizeof t);
+    int ok = nt_kind(g->nt, els[i]) == NK_ArrayNode
+                 ? cr_pproc_lit_array_type(g, els[i], &t)
+                 : cr_map_type(g, comp_ntype(g->c, els[i]), &t);
+    if (!ok) { free(t.p); free(elem); return 0; }
+    if (!elem) elem = t.p;
+    else {
+      int same = sp_streq(elem, t.p);
+      free(t.p);
+      if (!same) { free(elem); return 0; }
+    }
+  }
+  buf_printf(out, "Array(%s)", elem);
+  free(elem);
+  return 1;
+}
+
+/* The local has no mutating call on it anywhere (a widened literal would
+   emit the boxed carrier instead, so its narrow type is not its value). */
+static int cr_pproc_local_unmutated(CrGen *g, int read) {
+  const char *n = nt_str(g->nt, read, "name");
+  Scope *sc = comp_scope_of(g->c, read);
+  if (!n || !sc) return 0;
+  static const char *const mut[] = {
+    "<<", "push", "append", "concat", "unshift", "prepend", "insert", "[]=",
+    "fill", "replace", "clear", "delete", "delete_at", "pop", "shift", "map!",
+    "collect!", "sort!", "sort_by!", "uniq!", "compact!", "flatten!", NULL };
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, id, "name");
+    if (!cn) continue;
+    int hit = 0;
+    for (int i = 0; mut[i]; i++) if (sp_streq(cn, mut[i])) hit = 1;
+    if (!hit) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, n)) continue;
+    if (comp_scope_of(g->c, recv) == sc) return 0;
+  }
+  return 1;
+}
+
+/* The type `e` will actually have at a terminal site: a read of one of the
+   callee's parameters resolves to the value the entry call (stack[depth])
+   passed there, then back through that call's own scope. */
+static int cr_pproc_actual_type(CrGen *g, int e, int depth, int *stack, Buf *out) {
+  if (e < 0) return 0;
+  if (nt_kind(g->nt, e) == NK_LocalVariableReadNode) {
+    const char *nm = nt_str(g->nt, e, "name");
+    Scope *sc = comp_scope_of(g->c, e);
+    if (nm && sc && sc->pnames) {
+      int j = -1;
+      for (int i = 0; i < sc->nparams; i++)
+        if (sc->pnames[i] && sp_streq(sc->pnames[i], nm)) { j = i; break; }
+      if (j >= 0 && depth >= 0 && stack[depth] >= 0) {
+        int ac = 0;
+        const int *av = call_args(g->nt, stack[depth], &ac);
+        if (av && j < ac) return cr_pproc_actual_type(g, av[j], depth - 1, stack, out);
+        return 0;
+      }
+    }
+  }
+  if (nt_kind(g->nt, e) == NK_LocalVariableReadNode) {
+    int w = cr_local_single_write_value(g, e);
+    if (w >= 0 && nt_kind(g->nt, w) == NK_ArrayNode &&
+        cr_pproc_local_unmutated(g, e))
+      return cr_pproc_lit_array_type(g, w, out);
+  }
+  return cr_map_type(g, comp_ntype(g->c, e), out);
+}
+
+/* Collect the parameter types of proc parameter `pi` from the terminal
+   `.call` sites reached through the argument chain of `call`/`ai`. */
+static int cr_pproc_chain_types(CrGen *g, int call, int ai, int pi, int qpn,
+                                char **alts, int *n) {
+  const char *cn = call >= 0 ? nt_str(g->nt, call, "name") : NULL;
+  Scope *cs = cn ? cr_pproc_toplevel_def(g, cn) : NULL;
+  if (!cs || ai < 0) return 0;
+  CrPprocChain ch;
+  memset(&ch, 0, sizeof ch);
+  int stack[CR_PPROC_DEPTH + 2];
+  for (int i = 0; i < CR_PPROC_DEPTH + 2; i++) stack[i] = -1;
+  stack[0] = call;
+  cr_pproc_walk(g, cs, ai, qpn, &ch, 0, stack, pi, qpn, alts, n);
+  return !ch.bad && ch.nterm > 0 && *n > 0;
+}
+
 static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
                                Buf *b) {
   const NodeTable *nt = g->nt;
@@ -28556,6 +28861,47 @@ static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
        claims such a literal only for that shape), so the one argument's type is
        the whole answer. */
     int lit = g->parent[blk];
+    /* `cr_proc_lit_block` answers the literal itself for a `->` and the BLOCK
+       for the `proc { }` call form, whose literal is the block's parent: the
+       LITERAL node is needed to see the argument it is handed as. */
+    int alit = nt_kind(nt, blk) == NK_LambdaNode ? blk : g->parent[blk];
+    /* `f5(->(x) { x * 2 })`: the literal is handed to a top-level method whose
+       parameter is only called; the parameter types are the terminal `.call`
+       arguments of that chain. */
+    if (alit >= 0) {
+      int lp = g->parent[alit];
+      if (lp >= 0 && nt_kind(nt, lp) == NK_ArgumentsNode) {
+        int call = g->parent[lp];
+        int ac = 0;
+        const int *av = call >= 0 ? call_args(nt, call, &ac) : NULL;
+        int ai = -1;
+        for (int i = 0; av && i < ac; i++) if (av[i] == alit) { ai = i; break; }
+        char *alts[CR_PROC_ALTS];
+        int n = 0;
+        if (ai >= 0 &&
+            cr_pproc_chain_types(g, call, ai, pi, qpn, alts, &n)) {
+          int bad = 0;
+          for (int i = 0; i < n; i++) bad |= alts[i] == NULL;
+          if (!bad) {
+            if (b) {
+              if (n == 1) buf_puts(b, alts[0]);
+              else {
+                buf_puts(b, "(");
+                for (int i = 0; i < n; i++) {
+                  if (i) buf_puts(b, " | ");
+                  buf_puts(b, alts[i]);
+                }
+                buf_puts(b, ")");
+              }
+            }
+            for (int i = 0; i < n; i++) free(alts[i]);
+            return 1;
+          }
+        }
+        for (int i = 0; i < n; i++) free(alts[i]);
+        return 0;
+      }
+    }
     /* `case v when ->(x) { ... }`: the label is called with the case subject. */
     int subj = cr_proc_when_subject(g, lit);
     if (subj >= 0) return cr_proc_spell_subject(g, subj, b);
@@ -28609,6 +28955,20 @@ static int cr_proc_param_spell(CrGen *g, int blk, int par, int pi, int wid,
       if (dup) free(a.p);
       else if (n < CR_PROC_ALTS) alts[n++] = a.p;
       else { free(a.p); bad = 1; }
+      continue;
+    }
+    /* `f5(double)`: an argument use whose callee only calls its parameter;
+       the types come from the terminal `.call` sites of the chain. */
+    if (p >= 0 && nt_kind(nt, p) == NK_ArgumentsNode) {
+      int call = g->parent ? g->parent[p] : -1;
+      int ac = 0;
+      const int *av = call >= 0 ? call_args(nt, call, &ac) : NULL;
+      int ai = -1;
+      for (int i = 0; av && i < ac; i++) if (av[i] == x) { ai = i; break; }
+      if (ai < 0 || !cr_pproc_chain_types(g, call, ai, pi, qpn, alts, &n)) {
+        bad = 1;
+        break;
+      }
       continue;
     }
     if (p < 0 || nt_kind(nt, p) != NK_CallNode) continue;
@@ -28977,6 +29337,36 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
         continue;
       return 0;
     }
+    /* `f5(double)`: the value handed to a user method whose parameter is only
+       ever called (see cr_pproc_walk). Every call site of the whole forward
+       chain must hand such a value, or the unannotated parameter would be
+       instantiated with a non-Proc and `p.call` could not compile. */
+    if (p >= 0 && nt_kind(nt, p) == NK_ArgumentsNode) {
+      int call = g->parent ? g->parent[p] : -1;
+      const char *cn2 = call >= 0 ? nt_str(nt, call, "name") : NULL;
+      Scope *cs = cn2 ? cr_pproc_toplevel_def(g, cn2) : NULL;
+      int ac2 = 0;
+      const int *av2 = cs ? cr_pproc_layout(g, call, cs, &ac2) : NULL;
+      int ai = -1;
+      for (int i = 0; av2 && i < ac2; i++)
+        if (av2[i] == self_node) { ai = i; break; }
+      if (!av2 || ai < 0) return 0;
+      CrPprocChain ch;
+      memset(&ch, 0, sizeof ch);
+      if (!cr_pproc_sites_procish(g, cs, ai, 0)) return 0;
+      int stack[CR_PPROC_DEPTH + 2];
+      for (int si = 0; si < CR_PPROC_DEPTH + 2; si++) stack[si] = -1;
+      stack[0] = call;
+      cr_pproc_walk(g, cs, ai, nparams, &ch, 0, stack, -1, nparams, NULL, NULL);
+      if (ch.bad || ch.nterm <= 0) return 0;
+      for (int t = 0; t < ch.nterm; t++) {
+        int tac = 0;
+        const int *tav = call_args(nt, ch.terms[t], &tac);
+        for (int i = 0; i < tac; i++)
+          if (cr_proc_arg_hands_handle(g, tav[i], &sargs)) return 0;
+      }
+      continue;
+    }
     if (p < 0 || nt_kind(nt, p) != NK_CallNode) return 0;
     const char *pn2 = nt_str(nt, p, "name");
     if (!pn2) return 0;
@@ -29304,6 +29694,47 @@ static void cr_scan_proc_literals(CrGen *g) {
     if (cp >= 0 && cr_proc_to_proc_hop(g, cp) == id) {
       self_node = cp;
       cp = g->parent ? g->parent[cp] : -1;
+    }
+    /* `f5(->(x) { x * 2 })`: the literal handed straight to a top-level method
+       whose parameter is only called. The chain is the one cr_pproc_walk
+       validates; the terminal `.call` arguments spell the parameters. */
+    if (cp >= 0 && nt_kind(nt, cp) == NK_ArgumentsNode) {
+      int call = g->parent ? g->parent[cp] : -1;
+      const char *cn = call >= 0 ? nt_str(nt, call, "name") : NULL;
+      Scope *cs = cn ? cr_pproc_toplevel_def(g, cn) : NULL;
+      int ac = 0;
+      const int *av = cs ? cr_pproc_layout(g, call, cs, &ac) : NULL;
+      int ai = -1;
+      for (int i = 0; av && i < ac; i++)
+        if (av[i] == self_node) { ai = i; break; }
+      if (!av || ai < 0 || !cr_pproc_sites_procish(g, cs, ai, 0)) continue;
+      Scope *isc = comp_scope_of(g->c, id);
+      const int *ireqs = NULL;
+      int ipn = cr_proc_params(g, blk, &ireqs, -1);
+      if (!isc || ipn < 0) continue;
+      CrPprocChain ch;
+      memset(&ch, 0, sizeof ch);
+      int stack[CR_PPROC_DEPTH + 2];
+      for (int si = 0; si < CR_PPROC_DEPTH + 2; si++) stack[si] = -1;
+      stack[0] = call;
+      cr_pproc_walk(g, cs, ai, ipn, &ch, 0, stack, -1, ipn, NULL, NULL);
+      if (ch.bad || ch.nterm <= 0) continue;
+      NameSet hargs; memset(&hargs, 0, sizeof hargs);
+      int hands = 0;
+      for (int t = 0; t < ch.nterm; t++) {
+        int tac = 0;
+        const int *tav = call_args(nt, ch.terms[t], &tac);
+        for (int i = 0; i < tac; i++)
+          if (cr_proc_arg_hands_handle(g, tav[i], &hargs)) hands = 1;
+      }
+      if (hands) continue;
+      if (cr_proc_body_mutates_outer(g, nt_ref(nt, blk, "body"), blk, ireqs, ipn,
+                                     isc))
+        continue;
+      char k2[24];
+      snprintf(k2, sizeof k2, "n%d", id);
+      nameset_add_copy(&g->proc_lits, k2);
+      continue;
     }
     /* `case v when ->(x) { ... }`: the label is CALLED with the case subject
        (Proc#===), and that call is the only site Ruby ever binds it from. One
