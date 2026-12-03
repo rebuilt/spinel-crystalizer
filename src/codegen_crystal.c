@@ -577,6 +577,9 @@ typedef struct {
   int uses_kw_splat_hash; /* a `**hash` call site bound an UNPROVEN operand through
                            sp_kw_splat_hash (Ruby's TypeError for a non-Hash); the
                            helper pair is appended only then. */
+  int uses_kw_hash;     /* a `**hash` operand is copied/boxed into the keyword-rest
+                           parameter's Hash(Symbol, SpValue) through sp_kw_hash; the
+                           helper is appended only then. */
   int kw_splat_call;    /* the call node that rung is emitting, so its re-emission
                            through the normal call path does not enter the rung
                            again (-1 otherwise) */
@@ -2045,6 +2048,8 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b);
 /* The Crystal symbol literal for a keyword name, used by the keyword-argument
    arms (`:a`, `:"a b"`). */
 static void cr_emit_sym_name(Buf *b, const char *s);
+/* The same name as plain Ruby TEXT for an error message (`:name`). */
+static void cr_kw_sym_text(char *out, size_t cap, const char *s);
 /* Recursion guard for the `enum_self_result` wrapper: it re-emits the same call
    node once, and must not wrap again. */
 static int cr_selfres_active = -1;
@@ -22833,6 +22838,205 @@ static int cr_scope_has_positional(CrGen *g, Scope *sc, const char *key) {
   return 0;
 }
 
+/* The NAME of a def's keyword-REST parameter (`def f(**opts)`), or NULL when
+   the def declares none, an anonymous `**`, or Ruby's `**nil` rejection form.
+   Crystal has no catch-all named parameter, so the emitter spells such a
+   parameter as one positional `Hash(Symbol, SpValue)`: the def site writes it
+   into the signature and the call sites hand it the keyword hash. */
+static const char *cr_scope_kwrest_name(CrGen *g, Scope *sc) {
+  if (!g || !sc || sc->def_node < 0) return NULL;
+  int pn = nt_ref(g->nt, sc->def_node, "parameters");
+  if (pn < 0 || !sp_streq(nt_type(g->nt, pn), "ParametersNode")) return NULL;
+  int kr = nt_ref(g->nt, pn, "keyword_rest");
+  if (kr < 0 || nt_kind(g->nt, kr) != NK_KeywordRestParameterNode) return NULL;
+  const char *nm = nt_str(g->nt, kr, "name");
+  return (nm && nm[0]) ? nm : NULL;
+}
+
+/* Can a def that declares `**kwrest` be emitted as one positional
+   Hash(Symbol, SpValue) parameter plus a body prologue? Every declared keyword
+   is then bound out of that hash, so each one needs a Crystal unboxing form for
+   its analyzer kind and must not be a mutable String (the hash holds the boxed
+   value, and a `String | SpStr` parameter has no unbox spelling). */
+static int cr_kwrest_def_ok(CrGen *g, Scope *sc, const int *kws, int kn,
+                            const char *kwrn) {
+  if (!g || !sc || !kwrn || !kwrn[0]) return 0;
+  /* The hash is one POSITIONAL parameter, so a call can reach it only after
+     filling every optional before it -- and Crystal cannot skip one to pass a
+     later argument. A call that omits an optional would bind the hash to it
+     (measured: `inner(key_down: :escape)` bound the keyword hash to `event`),
+     so a def with any optional positional parameter keeps the refusal. */
+  int pn = nt_ref(g->nt, sc->def_node, "parameters");
+  int opn = 0;
+  if (pn >= 0) nt_arr(g->nt, pn, "optionals", &opn);
+  if (opn > 0) return 0;
+  for (int i = 0; i < kn; i++) {
+    if (kws[i] < 0) return 0;
+    const char *nm = nt_str(g->nt, kws[i], "name");
+    if (!nm || !nm[0]) return 0;
+    LocalVar *lv = scope_local(sc, nm);
+    if (!lv) return 0;
+    if (cr_param_is_spstr(g, sc, nm)) return 0;
+    /* A REQUIRED keyword whose analyzer type is unknown (the call site handed
+       a `**hash` the analyzer could not type) binds the boxed value: every
+       READ of the local is then the emitter's poly path, exactly as the
+       analyzer typed it. An OPTIONAL keyword still needs a concrete unbox so
+       its default and its boxed value share one Crystal type. */
+    if (nt_kind(g->nt, kws[i]) != NK_RequiredKeywordParameterNode &&
+        !cr_unbox_fn(lv->type))
+      return 0;
+  }
+  return 1;
+}
+
+/* Emit a keyword-argument hash as the one POSITIONAL Hash(Symbol, SpValue) the
+   callee's `**kwrest` parameter takes. Ruby binds the keywords in call order (a
+   `**h` splat contributes h's pairs; a later duplicate key wins) and hands the
+   callee a COPY, so each literal pair is a fresh one-element literal and each
+   splat is copied/boxed by sp_kw_hash, merged in order. Answers 0, after naming
+   the node unsupported, for a shape this rung cannot spell: a computed key, a
+   non-Symbol literal key, or a `**` operand that is not provably a Symbol-keyed
+   Hash (`**nil` adds nothing and is allowed). */
+static int cr_emit_kwrest_hash(CrGen *g, int kw, Buf *b) {
+  int en = 0;
+  const int *els = nt_arr(g->nt, kw, "elements", &en);
+  char *chunks[64];
+  int nch = 0;
+  for (int i = 0; i < en; i++) {
+    NodeKind k = nt_kind(g->nt, els[i]);
+    if (k == NK_AssocSplatNode) {
+      int v = nt_ref(g->nt, els[i], "value");
+      if (v >= 0 && nt_kind(g->nt, v) == NK_NilNode) continue;   /* `**nil` */
+      if (v >= 0 && nt_kind(g->nt, v) == NK_HashNode) {
+        /* A literal `**{...}` splat: its own pairs, in place. */
+        int ln = 0;
+        const int *lels = nt_arr(g->nt, v, "elements", &ln);
+        for (int j = 0; j < ln; j++) {
+          if (nt_kind(g->nt, lels[j]) != NK_AssocNode ||
+              nt_ref(g->nt, lels[j], "key") < 0 ||
+              nt_kind(g->nt, nt_ref(g->nt, lels[j], "key")) != NK_SymbolNode) {
+            cr_mark_unsupported(g, kw, "a `**hash` literal with a non-Symbol key");
+            return 0;
+          }
+        }
+        for (int j = 0; j < ln && nch < 64; j++) {
+          Buf cb; memset(&cb, 0, sizeof cb);
+          int key = nt_ref(g->nt, lels[j], "key");
+          int val = nt_ref(g->nt, lels[j], "value");
+          buf_puts(&cb, "{ ");
+          cr_emit_sym_name(&cb, nt_str(g->nt, key, "value"));
+          buf_puts(&cb, " => sp_box(");
+          cr_emit_arg1(g, val, NULL, -1, -1, &cb);
+          buf_puts(&cb, ") }");
+          chunks[nch++] = cb.p;
+        }
+        continue;
+      }
+      TyKind vt = v >= 0 ? comp_ntype(g->c, v) : TY_UNKNOWN;
+      if (v < 0 || !ty_is_hash(vt) || ty_hash_key(vt) != TY_SYMBOL ||
+          nch >= 64) {
+        cr_mark_unsupported(g, kw,
+          "a `**hash` operand whose keys are not provably Symbols");
+        return 0;
+      }
+      Buf cb; memset(&cb, 0, sizeof cb);
+      buf_puts(&cb, "sp_kw_hash(");
+      cr_emit_expr(g, v, &cb);
+      buf_puts(&cb, ")");
+      g->uses_kw_hash = 1;
+      chunks[nch++] = cb.p;
+      continue;
+    }
+    if (k != NK_AssocNode || nt_ref(g->nt, els[i], "key") < 0 ||
+        nt_kind(g->nt, nt_ref(g->nt, els[i], "key")) != NK_SymbolNode ||
+        nch >= 64) {
+      cr_mark_unsupported(g, kw,
+        "a computed keyword argument at a call into a `**kwrest` method");
+      return 0;
+    }
+    Buf cb; memset(&cb, 0, sizeof cb);
+    int key = nt_ref(g->nt, els[i], "key");
+    int val = nt_ref(g->nt, els[i], "value");
+    buf_puts(&cb, "{ ");
+    cr_emit_sym_name(&cb, nt_str(g->nt, key, "value"));
+    buf_puts(&cb, " => sp_box(");
+    cr_emit_arg1(g, val, NULL, -1, -1, &cb);
+    buf_puts(&cb, ") }");
+    chunks[nch++] = cb.p;
+  }
+  if (nch == 0) buf_puts(b, "Hash(Symbol, SpValue).new");
+  else {
+    buf_puts(b, chunks[0]);
+    for (int i = 1; i < nch; i++) {
+      buf_puts(b, ".merge(");
+      buf_puts(b, chunks[i]);
+      buf_puts(b, ")");
+    }
+  }
+  for (int i = 0; i < nch; i++) free(chunks[i]);
+  return 1;
+}
+
+/* The body prologue of a `**kwrest` def: bind each declared keyword out of the
+   positional hash (Ruby's `missing keyword(s)` check first, in declaration
+   order, then the defaults), and build the kwrest local as the hash minus the
+   declared names. `kwp` is the emitted name of the hash parameter. */
+static void cr_emit_kwrest_bindings(CrGen *g, Scope *s, const int *kws, int kn,
+                                    const char *kwrn, const char *kwp, Buf *b) {
+  int mt = g->tmp_seq++;
+  char mtxt[32];
+  snprintf(mtxt, sizeof mtxt, "__spkwm%d", mt);
+  int any_req = 0;
+  for (int i = 0; i < kn; i++)
+    if (nt_kind(g->nt, kws[i]) == NK_RequiredKeywordParameterNode) any_req = 1;
+  if (any_req) {
+    buf_printf(b, "  %s = [] of String\n", mtxt);
+    for (int i = 0; i < kn; i++) {
+      if (nt_kind(g->nt, kws[i]) != NK_RequiredKeywordParameterNode) continue;
+      const char *pn = nt_str(g->nt, kws[i], "name");
+      char sym[512];
+      cr_kw_sym_text(sym, sizeof sym, pn);
+      buf_printf(b, "  %s << \"", mtxt);
+      cr_emit_escaped(b, sym, strlen(sym));
+      buf_printf(b, "\" unless %s.has_key?(", kwp);
+      cr_emit_sym_name(b, pn);
+      buf_puts(b, ")\n");
+    }
+    buf_printf(b, "  raise ArgumentError.new(\"missing keyword#{%s.size == 1 ? \"\" : \"s\"}: #{%s.join(\", \")}\") unless %s.empty?\n",
+               mtxt, mtxt, mtxt);
+  }
+  for (int i = 0; i < kn; i++) {
+    const char *pn = nt_str(g->nt, kws[i], "name");
+    LocalVar *lv = scope_local(s, pn);
+    const char *uf = cr_unbox_fn(lv ? lv->type : TY_UNKNOWN);
+    int dflt = nt_ref(g->nt, kws[i], "value");
+    int req = nt_kind(g->nt, kws[i]) == NK_RequiredKeywordParameterNode;
+    buf_printf(b, "  %s = ", cr_local(pn));
+    if (req) {
+      if (uf) buf_printf(b, "%s(%s[", uf, kwp);
+      else buf_printf(b, "%s[", kwp);
+      cr_emit_sym_name(b, pn);
+      buf_puts(b, uf ? "])\n" : "]\n");
+    } else {
+      buf_printf(b, "%s.has_key?(", kwp);
+      cr_emit_sym_name(b, pn);
+      buf_printf(b, ") ? %s(%s[", uf, kwp);
+      cr_emit_sym_name(b, pn);
+      buf_puts(b, "]) : ");
+      if (dflt >= 0) cr_emit_expr(g, dflt, b);
+      else buf_puts(b, "nil");
+      buf_puts(b, "\n");
+    }
+  }
+  buf_printf(b, "  %s = %s.reject { |__k, __v| ", cr_local(kwrn), kwp);
+  for (int i = 0; i < kn; i++) {
+    if (i) buf_puts(b, " || ");
+    buf_puts(b, "__k == ");
+    cr_emit_sym_name(b, nt_str(g->nt, kws[i], "name"));
+  }
+  buf_puts(b, " }\n");
+}
+
 /* The def scope whose parameter list binds this call's keywords: the method the
    name resolves to, or the `initialize` a `Klass.new(...)` reaches. A
    synthesized Struct/Data constructor keeps its own arm (its `keyword_init`
@@ -23752,6 +23956,20 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         const char *pty0 = nt_type(g->nt, kp);
         if (pty0 && sp_streq(pty0, "ArgumentsNode") && kpar[kp] >= 0)
           kp = kpar[kp];
+      }
+      /* A call into a method that DECLARES a `**kwrest` parameter: Crystal has
+         no catch-all named parameter, so the callee takes one positional
+         Hash(Symbol, SpValue) and this keyword hash is emitted as exactly that
+         value (the def site binds the keywords back out of it). */
+      if (kp >= 0 && nt_kind(g->nt, kp) == NK_CallNode) {
+        const char *kcn = nt_str(g->nt, kp, "name");
+        Scope *kcs = kcn ? cr_call_kw_callee(g, kp, kcn) : NULL;
+        if (cr_scope_kwrest_name(g, kcs)) {
+          int ok = cr_emit_kwrest_hash(g, id, b);
+          if (!ok) buf_puts(b, "nil");
+          free(kpar);
+          return;
+        }
       }
       /* A `**hash` call site (cr_emit_kw_splat_call) left this node for the
          argument arm. Two shapes reach here, both already checked by that
@@ -27947,7 +28165,8 @@ static int cr_emit_kw_call_guard(CrGen *g, int id, const char *name, int recv,
   Scope *cs = cr_call_kw_callee(g, id, name);
   int kn = 0;
   cr_scope_keywords(g, cs, &kn);
-  if (kn <= 0) return 0;
+  int kwrest = cr_scope_kwrest_name(g, cs) != NULL;
+  if (kn <= 0 && !kwrest) return 0;
   int npos = cr_scope_npos(g, cs);
   int kw = -1;
   int pos_argc = argc;
@@ -28006,6 +28225,11 @@ static int cr_emit_kw_call_guard(CrGen *g, int id, const char *name, int recv,
     buf_puts(b, ")\")");
     return 1;
   }
+  /* A `**kwrest` callee takes the keyword hash as one positional
+     Hash(Symbol, SpValue) (the argument arm emits it) and the def's own
+     prologue raises Ruby's missing-keyword error, so no keyword checks belong
+     at the call site. */
+  if (kwrest) return 0;
   /* The count fits, so Ruby checks the keywords: every required one must be
      present, then the keys must all be declared. */
   int req_hit[16];
@@ -61716,6 +61940,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
      requireds-first, so that shape is refused too. */
   int reqn = 0, opn = 0; const int *reqs = NULL, *opts = NULL;
   int kwn = 0; const int *kws = NULL;
+  const char *kwrn = cr_scope_kwrest_name(g, s);
   int params = nt_ref(g->nt, s->def_node, "parameters");
   if (params >= 0 && sp_streq(nt_type(g->nt, params), "ParametersNode")) {
     reqs = nt_arr(g->nt, params, "requireds", &reqn);
@@ -61724,10 +61949,14 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
     int pn2 = 0;
     nt_arr(g->nt, params, "posts", &pn2);
     if (pn2 || nt_ref(g->nt, params, "rest") >= 0 ||
-        nt_ref(g->nt, params, "keyword_rest") >= 0)
+        (nt_ref(g->nt, params, "keyword_rest") >= 0 && !kwrn))
       cr_mark_unsupported(g, s->def_node, "keyword/rest parameters");
     else if (kwn && !cr_kw_def_ok(g, s, kws, kwn))
       cr_mark_unsupported(g, s->def_node, "keyword/rest parameters");
+    else if (kwrn && !cr_kwrest_def_ok(g, s, kws, kwn, kwrn))
+      cr_mark_unsupported(g, s->def_node,
+        "a keyword-rest parameter whose declared keywords this backend cannot "
+        "bind out of the hash");
     else if (kwn && s->name && s->name[0] && s->name[strlen(s->name) - 1] == '=' &&
              strchr(s->name, '=') == s->name + strlen(s->name) - 1 &&
              !sp_streq(s->name, "[]="))
@@ -61776,6 +62005,19 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
   int bcopies = pair ? 2 : 1;
   for (int bc = 0; bc < bcopies; bc++) {
     g->blockcopy = pair ? (bc == 0 ? 1 : 2) : 0;
+    /* The emitted name of the keyword-rest Hash parameter: the user's own
+       `**opts` name when no keyword is declared beside it, otherwise a temp
+       the body prologue reads the declared keywords out of. */
+    char kwpbuf[32];
+    const char *kwp = NULL;
+    if (kwrn) {
+      if (kwn > 0) {
+        snprintf(kwpbuf, sizeof kwpbuf, "__spkw%d", g->tmp_seq++);
+        kwp = kwpbuf;
+      } else {
+        kwp = cr_local(kwrn);
+      }
+    }
     buf_printf(b, "def %s%s(", s->is_cmethod ? "self." : "", cr_scope_name(s));
     int first = 1;
     for (int i = 0; i < reqn; i++) {
@@ -61818,12 +62060,22 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
           buf_puts(b, ".to_i64");
       }
     }
+    /* A keyword-REST parameter has no Crystal named form: it is one positional
+       Hash(Symbol, SpValue), defaulted empty so a call with no keywords binds
+       Ruby's `{}`. Its declared-keyword siblings (if any) are bound from it by
+       the body prologue. */
+    if (kwrn) {
+      if (!first) buf_puts(b, ", ");
+      first = 0;
+      buf_printf(b, "%s : Hash(Symbol, SpValue) = Hash(Symbol, SpValue).new",
+                 kwp);
+    }
     /* Keyword parameters: Crystal's named parameters, after a `*` so no
        positional argument can bind them (Ruby's own rule). A required keyword
        gets the `sp_missing_kwarg` default, which raises Ruby's
        `ArgumentError: missing keyword: :k` at the call when it is omitted, so
        a call site this program does not show cannot silently bind nil. */
-    if (kwn > 0) {
+    else if (kwn > 0) {
       if (!first) buf_puts(b, ", ");
       buf_puts(b, "*");
       first = 0;
@@ -61901,6 +62153,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
     for (int i = 0; i < reqn; i++) nameset_add(&g->locals, nt_str(g->nt, reqs[i], "name"));
     for (int i = 0; i < opn; i++) nameset_add(&g->locals, nt_str(g->nt, opts[i], "name"));
     for (int i = 0; i < kwn; i++) nameset_add(&g->locals, nt_str(g->nt, kws[i], "name"));
+    if (kwrn) nameset_add(&g->locals, kwrn);
     if (bp_ok) {
       /* The block parameter is a local: a read of the name answers Crystal's
          Proc, and `.call` on it is the plain Proc#call (see cr_emit_call_special). */
@@ -61918,6 +62171,8 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
     cr_mark_or_right_reads(g, &g->nil_uses);
     int saved_tail = g->tail_value;
     g->tail_value = cr_tail_stmt(g, s->body);
+    if (kwrn && kwn > 0)
+      cr_emit_kwrest_bindings(g, s, kws, kwn, kwrn, kwp, b);
     cr_emit_stmts(g, s->body, b, 1);
     g->tail_value = saved_tail;
     g->cur_meth = saved_meth;
@@ -75805,6 +76060,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_kw_splat_hash(v) : NoReturn\n"
     "  raise TypeError.new(\"no implicit conversion of #{sp_ruby_class_name(v)} into Hash\")\n"
+    "end\n\n");
+  if (g.uses_kw_hash) buf_puts(&b,
+    "# A `**hash` operand handed to a `**kwrest` parameter: Ruby passes a\n"
+    "# copy whose values are boxed like every keyword value.\n"
+    "def sp_kw_hash(h : Hash(Symbol, T)) : Hash(Symbol, SpValue) forall T\n"
+    "  r = Hash(Symbol, SpValue).new\n"
+    "  h.each { |k, v| r[k] = sp_box(v) }\n"
+    "  r\n"
     "end\n\n");
   if (g.uses_missing_kw) buf_puts(&b,
     "def sp_missing_kwarg(name : String) : NoReturn\n"

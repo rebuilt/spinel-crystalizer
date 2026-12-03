@@ -35884,3 +35884,41 @@ positional position"). Measured in
 
 Counts at HEAD: **2,599 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 128 /
 REFUSED 6,393** (2,766 emitted of 9,159).
+
+## Phase n238 — the keyword-rest parameter as one positional hash (2026-12-03)
+
+Crystal has no catch-all named parameter, so `def f(**opts)` had no emission at
+all: the def site refused and every keyword call into it then refused as "a
+keyword-argument hash in a positional position". The analyzer already types the
+kwrest local `TY_SYM_POLY_HASH`, which maps to `Hash(Symbol, SpValue)`, so the
+def now declares exactly that positional parameter (defaulted empty, because
+Crystal evaluates a default per call and Ruby's kwrest is always a fresh `{}`).
+With declared keywords beside it the parameter is a temp and a body prologue
+binds them out of it: Ruby's `missing keyword(s)` list in DECLARATION order
+first, then `sp_unbox_*` by the analyzer kind, then the kwrest local as the hash
+minus the declared names. A REQUIRED keyword whose analyzer type is unknown (the
+call passed a `**hash`) keeps the boxed `SpValue`, which is the poly path its
+reads already use.
+
+Call sites emit the trailing keyword hash as that one value: a literal pair is a
+fresh `{ :k => sp_box(v) }`, a `**h` operand is the gated `sp_kw_hash(h)` copy
+(Crystal 1.21 renders the result `{a: 1}`, Ruby 4.0's own format), the chunks
+merge in call order so a later duplicate wins, `**nil` contributes nothing, and
+a non-Symbol literal key or an operand not provably a Symbol-keyed Hash stays a
+named refusal (Ruby 4.0 keeps a String key from `**{"a"=>1}`). The keyword-hash
+guard skips the named-argument checks for a kwrest callee (the prologue raises)
+but keeps the positional-count check.
+
+A measured limit: a def with an OPTIONAL positional parameter before the kwrest
+is refused, because the hash is one more positional argument and Crystal cannot
+skip an omitted optional to reach it (`inner(key_down: :escape)` bound the hash
+to `event`). That correction kept both exposure programs honest.
+
+The emission delta is eight programs and the 614-program `**` surface re-ran
+through the corpus harness with **8 REFUSED→PASS**, byte-identical to CRuby, 0
+PASS regressions, 0 new DIFF, 0 new BUILDFAIL. Measured in
+`experiments/2026-12-03-kwrest-parameter.md`. Gate green
+(`agree=177 refuse=18 diverge=0`).
+
+Counts at HEAD: **2,607 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 128 /
+REFUSED 6,385** (2,774 emitted of 9,159).
