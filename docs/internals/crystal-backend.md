@@ -35143,3 +35143,47 @@ next adoption in the existing `fs-engine` / `environmental` family. Gate green
 
 Counts at HEAD: **2,524 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 119 / REFUSED
 6,479** (2,680 emitted of 9,159).
+
+## Phase n218 — the `StandardError` constant family (2026-12-03)
+
+`StandardError` names no Crystal type (the base is `Exception`), so both
+`StandardError.new(msg)` and `x.is_a?(StandardError)` were refused. Two arms and
+two reflection repairs close the family.
+
+`StandardError.new(msg)` emits the gated `SpNamedError.new("StandardError",
+msg.to_s)` — the class already carries the RUBY name, so `class`, `inspect`,
+`message` and a later `raise` answer Ruby's answers; Ruby reads nil (and a
+missing argument) as "no message", which renders the class name, and a maybe-nil
+argument is evaluated once through a temp. The arm sits AFTER
+`cr_exc_new_alias_arg`, so the mutable-message identity rewrite keeps its
+programs. `SpNamedError` gained an `inspect(io)` override
+(`#<StandardError: x>`); Crystal printed `#<SpNamedError: x>` before.
+
+`x.is_a?(StandardError)` is the ANCESTRY question, not a Crystal type test:
+`Exception` also covers the Ruby classes outside StandardError. A receiver whose
+static class is a program class folds from its Ruby parent chain
+(`cr_class_non_std_exc`); a `TY_EXCEPTION` receiver (a bare `rescue => e`) goes
+through the existing `sp_std_error?` predicate.
+
+The measurement that names the two repairs: folding (1) alone turned
+`isa_namespaced_exception_collision` REFUSED→DIFF because
+`class B::Error < RuntimeError` was emitted `< Exception` (`b.is_a?(RuntimeError)`
+false where Ruby says true) and its `ancestors` tail read `Object` where Ruby
+reads `StandardError`. So `cr_exception_superclass` now attaches
+`cr_exception_name(parent)` whenever that is a REAL Crystal class
+(`RuntimeError`, `ArgumentError`, `IndexError`, `KeyError`, `OverflowError`,
+`NotImplementedError`, `ZeroDivisionError`, `StopIteration`, a declared
+`FrozenError`), and `cr_exc_builtin_chain` (probed against CRuby 4.0.9) spells
+the ancestry above a builtin exception parent for `Klass.ancestors` and
+`Klass.superclass`. Ruby's stdlib mixins (DidYouMean/ErrorHighlight) and the
+`Errno::*` chains stay out.
+
+Manifest delta is 206 programs, all hash-only changes (no program entered or left
+the emitted set); the 206 plus every `.ancestors` and `StandardError` program
+(474) were re-run: **11 REFUSED→PASS**, 1 REFUSED→BUILDFAIL
+(`exc_message_identity_user_equal`, whose next seam is the mutable message's
+identity), **0 PASS regressions and 0 new DIFF**. Gate green (inventory 34 rows,
+0 fixable; difference ledger agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,535 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED
+6,467** (2,692 emitted of 9,159).

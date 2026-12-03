@@ -17483,15 +17483,80 @@ static const char *cr_exception_superclass(CrGen *g, ClassInfo *ci) {
     const char *cn = cr_exception_name(g, pn);
     if (cn && *cn) return cn;
   }
-  /* A BUILTIN parent that the backend itself defines: the runtime's synthetic
-     StopIteration (the Enumerator shim) is a real emitted class, so a program
-     subclassing it must attach to THAT class -- inheriting `Exception` lost
-     `rescue StopIteration` and the `result` slot. Every other builtin parent
-     keeps the `Exception` base (its message constructor is what the header
-     needs). */
+  /* A BUILTIN parent: attach the nearest CRYSTAL base that agrees with Ruby's
+     ancestry. `cr_exception_name` answers the same name for the classes Crystal
+     HAS (RuntimeError, ArgumentError, IndexError, KeyError, OverflowError,
+     NotImplementedError) and the runtime's synthetic StopIteration, so
+     `class MyErr < RuntimeError` inherits RuntimeError -- `rescue RuntimeError`
+     and `is_a?(RuntimeError)` then answer Ruby's answer. Everything else keeps
+     the `Exception` base (its message constructor is what the header needs). */
   const char *rp = cr_class_ruby_parent(g, cidx);
-  if (rp && sp_streq(rp, "StopIteration")) return "StopIteration";
+  if (rp) {
+    const char *rcn = cr_exception_name(g, rp);
+    if (rcn && *rcn && !sp_streq(rcn, "Exception")) {
+      if (sp_streq(rcn, "FrozenError")) g->uses_frozen_error = 1;
+      return rcn;
+    }
+  }
   return "Exception";
+}
+
+/* Ruby's ancestry ABOVE a BUILTIN exception class, for the reflection arms
+   (`Klass.ancestors`, `Klass.superclass`): the class table stops at a builtin
+   parent, so the names above it come from Ruby's own hierarchy (probed against
+   CRuby 4.0.9, the stdlib mixins DidYouMean/ErrorHighlight left out: they are
+   loaded into the core classes only when their libraries are). NULL when the
+   name is not one of them, so a caller keeps its old tail. */
+static const char *const *cr_exc_builtin_chain(const char *name) {
+  static const char *const exc[]      = { NULL };
+  static const char *const std[]      = { "Exception", NULL };
+  static const char *const rt[]       = { "StandardError", "Exception", NULL };
+  static const char *const index[]    = { "StandardError", "Exception", NULL };
+  static const char *const key[]      = { "IndexError", "StandardError", "Exception", NULL };
+  static const char *const nameerr[]  = { "StandardError", "Exception", NULL };
+  static const char *const nomethod[] = { "NameError", "StandardError", "Exception", NULL };
+  static const char *const notimpl[]  = { "ScriptError", "Exception", NULL };
+  static const char *const io[]       = { "StandardError", "Exception", NULL };
+  static const char *const eof[]      = { "IOError", "StandardError", "Exception", NULL };
+  static const char *const script[]   = { "Exception", NULL };
+  static const char *const syntax[]   = { "ScriptError", "Exception", NULL };
+  static const char *const frozen[]   = { "RuntimeError", "StandardError", "Exception", NULL };
+  static const char *const stopiter[] = { "IndexError", "StandardError", "Exception", NULL };
+  static const char *const uncaught[] = { "ArgumentError", "StandardError", "Exception", NULL };
+  static const char *const interrupt[]= { "SignalException", "Exception", NULL };
+  if (!name) return NULL;
+  if (sp_streq(name, "Exception"))           return exc;
+  if (sp_streq(name, "StandardError"))       return std;
+  if (sp_streq(name, "RuntimeError") ||
+      sp_streq(name, "ArgumentError") ||
+      sp_streq(name, "ZeroDivisionError") ||
+      sp_streq(name, "RangeError") ||
+      sp_streq(name, "TypeError"))           return rt;
+  if (sp_streq(name, "IndexError"))          return index;
+  if (sp_streq(name, "KeyError"))            return key;
+  if (sp_streq(name, "NameError"))           return nameerr;
+  if (sp_streq(name, "NoMethodError"))       return nomethod;
+  if (sp_streq(name, "NotImplementedError")) return notimpl;
+  if (sp_streq(name, "IOError"))             return io;
+  if (sp_streq(name, "EOFError"))            return eof;
+  if (sp_streq(name, "ScriptError"))         return script;
+  if (sp_streq(name, "SyntaxError") ||
+      sp_streq(name, "LoadError"))           return syntax;
+  if (sp_streq(name, "SystemCallError") ||
+      sp_streq(name, "LocalJumpError") ||
+      sp_streq(name, "EncodingError") ||
+      sp_streq(name, "FiberError") ||
+      sp_streq(name, "ThreadError") ||
+      sp_streq(name, "RegexpError"))         return rt;
+  if (sp_streq(name, "SecurityError") ||
+      sp_streq(name, "SystemExit") ||
+      sp_streq(name, "SystemStackError") ||
+      sp_streq(name, "SignalException"))     return script;
+  if (sp_streq(name, "FrozenError"))         return frozen;
+  if (sp_streq(name, "StopIteration"))       return stopiter;
+  if (sp_streq(name, "UncaughtThrowError"))  return uncaught;
+  if (sp_streq(name, "Interrupt"))           return interrupt;
+  return NULL;
 }
 
 /* The dotted/colon name of an exception operand in a rescue clause, e.g.
@@ -44798,6 +44863,39 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       }
     }
   }
+  /* Ruby's `StandardError.new(msg)` -- the base exception class Crystal has no
+     declaration for (its own base is Exception, and `StandardError` names no
+     type), so the constructor is the gated SpNamedError carrying the RUBY name:
+     `class`, `inspect`, `message` and a later `raise` then answer Ruby's
+     answers. Ruby reads nil (and a missing argument) as "no message", which
+     renders the class name. A program class of the same name never reaches
+     here: the ordinary constructor path resolves it. */
+  if (recv >= 0 && block < 0 && argc <= 1 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (rn && sp_streq(rn, "StandardError") && comp_class_index(g->c, rn) < 0 &&
+        cr_missing_const(NULL, rn)) {
+      g->uses_named_error = 1;
+      buf_printf(b, "SpNamedError.new(\"%s\", ", rn);
+      int msg = argc == 1 ? argv[0] : -1;
+      if (msg < 0 || nt_kind(g->nt, msg) == NK_NilNode) {
+        buf_printf(b, "\"%s\"", rn);
+      } else if (cr_arg_may_emit_nil(g, msg)) {
+        /* Ruby's message is the class name only when the argument is nil, and
+           the argument is evaluated ONCE. */
+        int t = g->tmp_seq++;
+        buf_printf(b, "(begin __spnm%d = ", t);
+        cr_emit_expr(g, msg, b);
+        buf_printf(b, "; __spnm%d.nil? ? \"%s\" : __spnm%d.to_s end)", t, rn, t);
+      } else {
+        buf_puts(b, "(");
+        cr_emit_expr(g, msg, b);
+        buf_puts(b, ").to_s");
+      }
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* Ruby's Exception#== compares the CLASS and the MESSAGE (Crystal's is object
      identity), which matters for a program that compares a rescued exception
      with a freshly built one. */
@@ -48256,6 +48354,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     int bad = !is_const_arg;   /* a runtime class value has no type form */
     if (is_const_arg) {
       const char *cn = nt_str(g->nt, argv[0], "name");
+      /* `x.is_a?(StandardError)`: Ruby's base exception class names no Crystal
+         type (Crystal's base is Exception, which ALSO covers the Ruby classes
+         outside StandardError: SystemExit, ScriptError, ...). The answer is
+         therefore the ancestry question, not a Crystal type test: a receiver
+         whose static class is a program exception class is folded from its
+         Ruby parent chain, and an exception-typed receiver goes through the
+         same `sp_std_error?` predicate the modifier rescue uses. */
+      if (recv >= 0 && cn && sp_streq(cn, "StandardError") &&
+          comp_class_index(g->c, cn) < 0 && !sp_streq(name, "instance_of?") &&
+          cr_missing_const(NULL, cn)) {
+        TyKind rt = comp_ntype(g->c, recv);
+        if (ty_is_object(rt)) {
+          int oci = ty_object_class(rt);
+          if (oci >= 0 && oci < g->c->nclasses &&
+              class_is_exc_subclass(g->c, oci)) {
+            buf_puts(b, cr_class_non_std_exc(g, oci) ? "false" : "true");
+            return 1;
+          }
+        } else if (rt == TY_EXCEPTION) {
+          g->uses_std_filter = 1;
+          buf_puts(b, "sp_std_error?(");
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, ")");
+          return 1;
+        }
+      }
       if (recv >= 0 && cn && sp_streq(cn, "String") &&
           comp_class_index(g->c, cn) < 0 &&
           (cr_read_is_spstr(g, recv) || cr_read_may_spstr(g, recv))) {
@@ -50698,7 +50822,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         cr_emit_escaped(b, rn ? rn : "Object", rn ? strlen(rn) : 6);
         buf_puts(b, "\")");
       } else {
-        buf_puts(b, "SpClassName.new(\"Object\")");
+        /* No user superclass: Ruby's parent is a BUILTIN. An exception class
+           keeps its Ruby parent name (`class X < StandardError`) instead of
+           claiming Object. */
+        const char *rp = class_is_exc_subclass(g->c, sci)
+                             ? cr_class_ruby_parent(g, sci) : NULL;
+        if (rp && cr_exc_builtin_chain(rp)) {
+          buf_puts(b, "SpClassName.new(\"");
+          cr_emit_escaped(b, rp, strlen(rp));
+          buf_puts(b, "\")");
+        } else {
+          buf_puts(b, "SpClassName.new(\"Object\")");
+        }
       }
       return 1;
     }
@@ -50736,6 +50871,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
           buf_puts(b, "\")");
         }
         if (!saw_object) {
+          /* The class table stops at a BUILTIN parent; Ruby's ancestry for an
+             exception class continues through it (StandardError, Exception, ...
+             above a `class X < StandardError`). */
+          const char *rp = nc > 0 ? cr_class_ruby_parent(g, chain[nc - 1]) : NULL;
+          const char *const *rch =
+              (rp && class_is_exc_subclass(g->c, chain[nc - 1]))
+                  ? cr_exc_builtin_chain(rp) : NULL;
+          if (rp && rch) {
+            if (emitted++) buf_puts(b, ", ");
+            buf_puts(b, "SpClassName.new(\"");
+            cr_emit_escaped(b, rp, strlen(rp));
+            buf_puts(b, "\")");
+            for (int j = 0; rch[j]; j++) {
+              buf_puts(b, ", SpClassName.new(\"");
+              cr_emit_escaped(b, rch[j], strlen(rch[j]));
+              buf_puts(b, "\")");
+            }
+          }
           if (emitted++) buf_puts(b, ", ");
           buf_puts(b, "SpClassName.new(\"Object\")");
         }
@@ -69704,6 +69857,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  getter rname : String\n"
     "  def initialize(@rname : String, msg : String)\n"
     "    super(msg)\n"
+    "  end\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << \"#<\" << @rname << \": \" << (message || @rname) << \">\"\n"
     "  end\n"
     "end\n"
     "def sp_exc_name(e) : String\n"
