@@ -15089,18 +15089,53 @@ static int cr_lazy_consumer(const char *n) {
   if (sp_streq(n, "map") || sp_streq(n, "collect") || sp_streq(n, "select") ||
       sp_streq(n, "filter") || sp_streq(n, "find_all") ||
       sp_streq(n, "reject") || sp_streq(n, "uniq") || sp_streq(n, "compact") ||
-      sp_streq(n, "zip"))
+      sp_streq(n, "zip") || sp_streq(n, "drop_while") ||
+      sp_streq(n, "each_slice") || sp_streq(n, "each_cons"))
     return 2;
   return 0;
 }
 
 /* A stage Ruby only answers as another Lazy when a block is given: without one
    it is a plain new Enumerator, and Crystal's blockless Array#map answers a
-   lazy Iterator this pass does not claim. */
+   lazy Iterator this pass does not claim. `drop_while` is Ruby's Enumerable
+   definition here, and its eager Crystal spelling (`skip_while`) requires the
+   block, so a blockless one would be a build error. */
 static int cr_lazy_stage_needs_block(const char *n) {
   return sp_streq(n, "map") || sp_streq(n, "collect") ||
          sp_streq(n, "select") || sp_streq(n, "filter") ||
-         sp_streq(n, "find_all") || sp_streq(n, "reject");
+         sp_streq(n, "find_all") || sp_streq(n, "reject") ||
+         sp_streq(n, "drop_while");
+}
+
+/* A stage Ruby answers as another Lazy only WITHOUT a block: `each_slice`/
+   `each_cons` with a block runs the walk and answers nil, whose Crystal form
+   is the same nil rather than a chain. */
+static int cr_lazy_stage_needs_no_block(const char *n) {
+  return sp_streq(n, "each_slice") || sp_streq(n, "each_cons");
+}
+
+/* A stage whose Crystal form yields the same elements only over a sequence
+   (an Array or a Range): a Hash's window/pair shape differs. */
+static int cr_lazy_stage_seq_only(const char *n) {
+  return sp_streq(n, "drop_while") || sp_streq(n, "each_slice") ||
+         sp_streq(n, "each_cons");
+}
+
+/* The Ruby method name a desugared `__enum_<name>_<id>` call stands for, or 0.
+   The analyzer hands the receiver to an `__enum_` helper as ARGUMENT 0, so a
+   lazy chain that continues through one has to be walked by that shape. */
+static int cr_enum_desugar_name(const char *name, char *out, size_t cap) {
+  if (!name || strncmp(name, "__enum_", 7) != 0) return 0;
+  const char *p = name + 7;
+  const char *sep = strrchr(p, '_');
+  if (!sep || sep <= p || sep[-1] != '_') return 0;
+  for (const char *d = sep + 1; *d; d++)
+    if (*d < '0' || *d > '9') return 0;
+  size_t n = (size_t)(sep - 1 - p);
+  if (n == 0 || n >= cap) return 0;
+  memcpy(out, p, n);
+  out[n] = 0;
+  return 1;
 }
 
 static int cr_float_inf_sign(CrGen *g, int id);
@@ -15173,6 +15208,12 @@ static int cr_lazy_source(CrGen *g, int recv, int depth) {
     int inner = cr_single_expr(g->nt, nt_ref(g->nt, recv, "body"));
     if (inner >= 0) return cr_lazy_source(g, inner, depth);
   }
+  /* Ruby's blockless `each` is an Enumerator over the receiver, and the eager
+     spelling reads that receiver (`[1,2,3].each.lazy.first(2)`). The same depth
+     keeps the freshness of an inline literal. */
+  if (k == NK_CallNode && cr_recv_lazy_enum_value(g, recv) &&
+      nt_ref(g->nt, recv, "receiver") >= 0)
+    return cr_lazy_source(g, nt_ref(g->nt, recv, "receiver"), depth);
   if (cr_lazy_finite_range(g, recv)) return 2;
   if (k == NK_CallNode) return cr_lazy_call_range_tail(g, recv) ? 2 : 0;
   if (k != NK_ArrayNode && k != NK_HashNode) return 0;
@@ -15181,12 +15222,87 @@ static int cr_lazy_source(CrGen *g, int recv, int depth) {
   return depth == 0 ? 2 : 1;
 }
 
-/* Does every consumer of this `lazy` call materialize the chain? The walk is
-   the chain itself: each link must be a call that takes the lazy value as its
-   RECEIVER (not an argument, not a statement, not an assignment -- those let
-   the value escape, where Ruby answers an Enumerator::Lazy and the eager value
-   would be an Array), through stages, until a terminal. */
-static int cr_lazy_chain_materializes(CrGen *g, int node, int fresh_src) {
+/* The node a lazy chain's eager spelling reads: a blockless `.each` (an
+   Enumerator over its receiver) means the receiver is what the eager chain
+   walks, so the wrapper is skipped when the source decision looked through it. */
+static int cr_lazy_source_node(CrGen *g, int recv) {
+  for (int h = 0; h < 8 && recv >= 0; h++) {
+    if (nt_kind(g->nt, recv) != NK_CallNode || !cr_recv_lazy_enum_value(g, recv) ||
+        nt_ref(g->nt, recv, "receiver") < 0)
+      break;
+    recv = nt_ref(g->nt, recv, "receiver");
+  }
+  return recv;
+}
+
+/* Is the source a SEQUENCE -- an Array or a finite Range? A Hash yields its
+   pair Tuples in Crystal where Ruby yields pair Arrays, so a pair-shaped
+   stage over one cannot be claimed. */
+static int cr_lazy_source_seq(CrGen *g, int recv, int depth) {
+  if (recv < 0 || depth > 3) return 0;
+  NodeKind k = nt_kind(g->nt, recv);
+  if (k == NK_LocalVariableReadNode)
+    return cr_lazy_source_seq(g, cr_local_single_write_value(g, recv), depth + 1);
+  if (k == NK_ParenthesesNode) {
+    int inner = cr_single_expr(g->nt, nt_ref(g->nt, recv, "body"));
+    if (inner >= 0) return cr_lazy_source_seq(g, inner, depth);
+  }
+  if (k == NK_CallNode && cr_recv_lazy_enum_value(g, recv) &&
+      nt_ref(g->nt, recv, "receiver") >= 0)
+    return cr_lazy_source_seq(g, nt_ref(g->nt, recv, "receiver"), depth);
+  if (cr_lazy_finite_range(g, recv)) return 1;
+  if (k == NK_CallNode) return cr_lazy_call_range_tail(g, recv);
+  if (k == NK_HashNode) return 0;
+  return ty_is_array(comp_ntype(g->c, recv));
+}
+
+/* Does this receiver expression continue a chain a `lazy` call started? The
+   eager spelling splices that call out, so a name translation keyed on the
+   receiver's analyzer type does not reach the stages above it. */
+static int cr_chain_over_lazy(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 8 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (nm && nt_ref(g->nt, id, "block") < 0 && sp_streq(nm, "lazy")) return 1;
+  return cr_chain_over_lazy(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+}
+
+/* An ENDLESS Range a lazy chain may sit on: no right end, or a right end that
+   is +Float::INFINITY. Materializing one would never finish, but Crystal can
+   walk it lazily as its `.each` Iterator, and every stage claimed for such a
+   chain is an Iterator stage. A range whose LEFT end is infinite is left out:
+   its first element is not an Integer this pass can spell. */
+static int cr_lazy_endless_range(CrGen *g, int id) {
+  for (int h = 0; h < 8 && id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode; h++) {
+    int in = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+    if (in < 0) break;
+    id = in;
+  }
+  /* `.each.lazy` is the same source: Ruby's blockless `each` is an Enumerator
+     over the receiver, and the eager spelling reads that receiver. */
+  if (id >= 0 && nt_kind(g->nt, id) == NK_CallNode &&
+      cr_recv_lazy_enum_value(g, id) && nt_ref(g->nt, id, "receiver") >= 0)
+    return cr_lazy_endless_range(g, nt_ref(g->nt, id, "receiver"));
+  if (id < 0 || nt_kind(g->nt, id) != NK_RangeNode) return 0;
+  if (nt_ref(g->nt, id, "left") < 0) return 0;   /* beginless: walks to -Inf */
+  int r = nt_ref(g->nt, id, "right");
+  if (r < 0) return 1;                            /* `1..` */
+  return cr_float_inf_sign(g, r) > 0;             /* `1..Float::INFINITY` */
+}
+
+/* The stages a Crystal Iterator defines without a block: a lazy chain over an
+   endless Range keeps Crystal's lazy spelling for exactly these. */
+static int cr_endless_iter_stage(const char *n) {
+  return sp_streq(n, "map") || sp_streq(n, "collect") ||
+         sp_streq(n, "select") || sp_streq(n, "filter") ||
+         sp_streq(n, "find_all") || sp_streq(n, "reject");
+}
+
+/* Does every consumer of an ENDLESS lazy chain materialize it? The Crystal
+   spelling walks the source as an Iterator, so every stage must be one an
+   Iterator defines and the walk must end at a terminal that builds an Array
+   (`to_a`/`entries`/`first(n)`/`take`) -- a value that would escape as an
+   Iterator is not Ruby's Lazy. */
+static int cr_lazy_endless_chain_ok(CrGen *g, int node) {
   int id = node;
   for (int hop = 0; hop < 16; hop++) {
     int p = g->parent ? g->parent[id] : -1;
@@ -15198,10 +15314,77 @@ static int cr_lazy_chain_materializes(CrGen *g, int node, int fresh_src) {
     if (p < 0 || nt_kind(g->nt, p) != NK_CallNode) return 0;
     if (nt_ref(g->nt, p, "receiver") != id || nt_safe_nav(g->nt, p)) return 0;
     const char *nm = nt_str(g->nt, p, "name");
+    if (!nm) return 0;
+    if (nt_ref(g->nt, p, "block") >= 0 && cr_endless_iter_stage(nm)) {
+      id = p;
+      continue;
+    }
+    if (sp_streq(nm, "to_a") || sp_streq(nm, "entries") ||
+        sp_streq(nm, "first") || sp_streq(nm, "take"))
+      return 1;
+    return 0;
+  }
+  return 0;
+}
+
+/* Is this receiver the emitted form of an ENDLESS lazy chain (the spliced
+   `lazy` call under the Iterator stages)? A terminal on one has to build an
+   Array itself: Crystal's `Iterator#first(n)` is a lazy FirstIterator and the
+   Array helpers this pass spells for `first`/`first(n)` take an Array. */
+static int cr_recv_endless_lazy(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 8 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm) return 0;
+  if (sp_streq(nm, "lazy") && nt_ref(g->nt, id, "block") < 0)
+    return cr_lazy_endless_range(g, nt_ref(g->nt, id, "receiver"));
+  if (nt_ref(g->nt, id, "block") < 0 || !cr_endless_iter_stage(nm)) return 0;
+  return cr_recv_endless_lazy(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+}
+
+/* Does every consumer of this `lazy` call materialize the chain? The walk is
+   the chain itself: each link must be a call that takes the lazy value as its
+   RECEIVER (not an argument, not a statement, not an assignment -- those let
+   the value escape, where Ruby answers an Enumerator::Lazy and the eager value
+   would be an Array), through stages, until a terminal. */
+static int cr_lazy_chain_materializes(CrGen *g, int node, int fresh_src, int seq_src) {
+  int id = node;
+  for (int hop = 0; hop < 16; hop++) {
+    int p = g->parent ? g->parent[id] : -1;
+    if (p >= 0 && nt_kind(g->nt, p) == NK_ParenthesesNode &&
+        nt_ref(g->nt, p, "body") == id) {
+      id = p;
+      p = g->parent[p];
+    }
+    if (p < 0 || nt_kind(g->nt, p) != NK_CallNode) return 0;
+    const char *nm = nt_str(g->nt, p, "name");
+    if (nt_ref(g->nt, p, "receiver") != id || nt_safe_nav(g->nt, p)) {
+      /* An Enumerable builtin the analyzer lowered to `__enum_<ruby>_<n>(recv,
+         ...)` hands the lazy value as ARGUMENT 0. The eager spelling applies
+         the same method to the materialized chain, so such a call is a stage
+         when the Ruby name is one; a materializing builtin is not a link. */
+      int ac = 0;
+      const int *av = call_args(g->nt, p, &ac);
+      char ruby[64];
+      if (nt_ref(g->nt, p, "receiver") >= 0 || nt_safe_nav(g->nt, p) ||
+          !nm || ac < 1 || !av || av[0] != id ||
+          !cr_enum_desugar_name(nm, ruby, sizeof ruby) ||
+          cr_lazy_consumer(ruby) != 2)
+        return 0;
+      if (nt_ref(g->nt, p, "block") < 0 && cr_lazy_stage_needs_block(ruby))
+        return 0;
+      if (nt_ref(g->nt, p, "block") >= 0 && cr_lazy_stage_needs_no_block(ruby))
+        return 0;
+      if (!seq_src && cr_lazy_stage_seq_only(ruby)) return 0;
+      id = p;
+      continue;
+    }
     int what = cr_lazy_consumer(nm);
     if (what == 2) {
       if (nt_ref(g->nt, p, "block") < 0 && cr_lazy_stage_needs_block(nm))
         return 0;
+      if (nt_ref(g->nt, p, "block") >= 0 && cr_lazy_stage_needs_no_block(nm))
+        return 0;
+      if (!seq_src && cr_lazy_stage_seq_only(nm)) return 0;
       id = p;
       continue;
     }
@@ -18587,6 +18770,24 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
   if (sp_streq(n, "kind_of?")) {
     TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
     if (!cr_user_method_ok(g, n, rt, recv < 0)) return "is_a?";
+  }
+  /* Ruby's Enumerable#drop_while is Crystal's skip_while. Only a receiver
+     whose element shape the method preserves -- an Array or a Range -- is
+     safe: Crystal's Hash#skip_while yields pair Tuples where Ruby yields
+     pair Arrays, and a widened receiver could be one at run time. */
+  if (sp_streq(n, "drop_while") && recv >= 0) {
+    TyKind rt = comp_ntype(g->c, recv);
+    /* A `lazy` call the eager spelling splices out is typed as the Enumerator
+       it is in Ruby, not as the Range/Array it stands for here, so the
+       syntactic receiver shape is what identifies it. */
+    int lazy_recv = nt_kind(g->nt, recv) == NK_CallNode &&
+                    nt_ref(g->nt, recv, "block") < 0 &&
+                    sp_streq(nt_str(g->nt, recv, "name") ?
+                             nt_str(g->nt, recv, "name") : "", "lazy");
+    if ((ty_is_array(rt) || ty_is_obj_array(rt) || rt == TY_RANGE ||
+         rt == TY_FLOAT_RANGE || lazy_recv || cr_chain_over_lazy(g, recv, 0)) &&
+        !cr_user_method_ok(g, n, rt, 0))
+      return "skip_while";
   }
   /* Ruby's Array#collect! IS #map! (the same in-place transform returning the
      array); Crystal spells only map!. Guarded on the receiver being an Array
@@ -41642,6 +41843,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ")");
     return 1;
   }
+  /* A terminal on an ENDLESS lazy chain: the chain emits as Crystal's Iterator
+     (`<source>.each` plus Iterator stages), whose `first(n)` is a lazy
+     FirstIterator and whose `first` raises on an empty walk where Ruby answers
+     nil. Ruby's `first(n)` is an Array and `first` a value-or-nil, so build
+     both here. */
+  if (recv >= 0 && block < 0 && !cr_user_method_ok(g, name, srt, 0) &&
+      ((argc == 0 && sp_streq(name, "first")) ||
+       (argc == 1 && (sp_streq(name, "first") || sp_streq(name, "take")))) &&
+      cr_recv_endless_lazy(g, recv, 0)) {
+    cr_emit_recv(g, recv, b);
+    if (argc == 0) {
+      buf_puts(b, ".first?");
+    } else {
+      buf_puts(b, ".first(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ").to_a");
+    }
+    return 1;
+  }
   /* `.first`/`.last` of an EMPTY array is nil in Ruby, and it stays nil unless
      the array is mutated. When the empty literal is inline (`[].first`) or the
      receiver is a local whose ONLY write is an empty array literal (and no
@@ -47577,18 +47797,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   }
   /* Ruby's Enumerable#take(n) on a blockless each_line/each_char/each_byte
      enumerator is an ARRAY of the first n; Crystal's iterator `first(n)` is a
-     lazy iterator, so materialize it. */
+     lazy iterator, so materialize it. The same holds for every blockless
+     `each`-family call (`[1,2].each`, `(1..3).each`, `n.times`) and for the
+     window/pairing chains, whose Crystal spelling is an Iterator too: Ruby's
+     `take` is an Array, Crystal's `Iterator#first(n)` is a lazy FirstIterator. */
   if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "take") &&
-      nt_kind(g->nt, recv) == NK_CallNode && nt_ref(g->nt, recv, "block") < 0) {
-    const char *ern = nt_str(g->nt, recv, "name");
-    if (ern && (sp_streq(ern, "each_line") || sp_streq(ern, "each_char") ||
-                sp_streq(ern, "each_byte"))) {
-      cr_emit_recv(g, recv, b);
-      buf_puts(b, ".first(");
-      cr_emit_expr(g, argv[0], b);
-      buf_puts(b, ").to_a");
-      return 1;
-    }
+      (cr_recv_lazy_enum_value(g, recv) ||
+       cr_recv_lazy_window_chain(g, recv, 0)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ".first(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ").to_a");
+    return 1;
   }
   /* Ruby's `x.to_s(base)` on a boxed value: Integer renders in that base, every
      other receiver raises ArgumentError (Integer#to_s is the only one taking a
@@ -56402,8 +56623,19 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "lazy") &&
         !user_meth && !obj_meth) {
       int fresh = cr_lazy_source(g, recv, 0);
-      if (fresh && cr_lazy_chain_materializes(g, id, fresh)) {
-        cr_emit_recv(g, recv, b);
+      if (fresh && cr_lazy_chain_materializes(g, id, fresh,
+                                              cr_lazy_source_seq(g, recv, 0))) {
+        cr_emit_recv(g, cr_lazy_source_node(g, recv), b);
+        return;
+      }
+      /* An ENDLESS source cannot be materialized, but Crystal's own Iterator
+         can walk it lazily: spliced to `<source>.each`, the stages below keep
+         Crystal's lazy forms and the terminals this walk accepts build the
+         Array. A body that comes back materialized (a `sort`/`sum` over an
+         endless chain would never finish in Ruby either) is not claimed. */
+      if (cr_lazy_endless_range(g, recv) && cr_lazy_endless_chain_ok(g, id)) {
+        cr_emit_recv(g, cr_lazy_source_node(g, recv), b);
+        buf_puts(b, ".each");
         return;
       }
     }

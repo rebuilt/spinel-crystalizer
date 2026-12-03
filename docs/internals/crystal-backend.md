@@ -35401,3 +35401,50 @@ exactly the four programs. See
 
 Counts at HEAD: **2,551 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 122 / REFUSED
 6,449** (2,710 emitted of 9,159).
+
+## Phase n225 — `take` on an iterator chain, lazy `drop_while`/`each_slice`, ENDLESS lazy sources (2026-12-03)
+
+Iteration 39 closed the finite-Range lazy source and left three measured leads:
+the `take` exposure it created, the `drop_while`/`each_slice` lazy stages
+(reverted there after measuring no gain), and 15 endless-range lazy programs.
+All three are landed together.
+
+- **`take` on a blockless iterator chain.** Ruby's `Enumerable#take(n)` is an
+  Array; Crystal's `Iterator#first(n)` is a lazy `FirstIterator`. The arm now
+  claims `cr_recv_lazy_enum_value` (a blockless `each`/`each_index`/`each_byte`/
+  `each_char`/`each_line`/`times`/`upto`/`downto`/`step`… call) and
+  `cr_recv_lazy_window_chain`, emitting `<recv>.first(n).to_a`. This closes the
+  n224 exposure `test_int_min_range_iteration` (`(m..).each.first`) and the
+  `n.step.take(2)`/`0.times.first` shapes.
+- **Lazy `drop_while` / `each_slice` / `each_cons` stages.** `cr_lazy_consumer`
+  gains them (`drop_while` needs a block — Crystal's `skip_while` requires one;
+  `each_slice`/`each_cons` only without one). The chain walk follows the
+  analyzer's `__enum_<ruby>_<id>(recv, ...)` lowering, which hands the lazy
+  value as ARGUMENT 0, and `cr_translate_name` renames a direct `drop_while` to
+  `skip_while` for an Array/Range receiver and for one continuing a `lazy`
+  chain. Pair-shaped stages are gated to a sequence source
+  (`cr_lazy_source_seq`), because Crystal's Hash window/pair methods yield
+  Tuples where Ruby yields pair Arrays.
+- **An ENDLESS Range as a lazy source.** `1..`/`1..Float::INFINITY` cannot be
+  materialized, but Crystal's Iterator walks them. `cr_lazy_endless_chain_ok`
+  proves every consumer materializes (Iterator stages only; a terminal
+  `to_a`/`entries`/`first`/`take`), `lazy` then emits `<source>.each`, and
+  `cr_recv_endless_lazy` makes the `first`/`first(n)`/`take(n)` terminals emit
+  `.first?` / `.first(n).to_a` (the Array helpers take an Array).
+- **`.each.lazy`.** The blockless Enumerator wrapper is looked through for the
+  source decision and the eager emission reads its receiver, at the same depth,
+  so an inline literal keeps its freshness and a held local does not.
+
+**7 gains, 0 PASS regressions, 0 new DIFF** over a 779-program
+`.first`/`.take`/`.lazy`/`.drop_while` subset:
+`test_int_min_range_iteration` BUILDFAIL→PASS;
+`test_lazy_drop_while_each_slice`, `test_lazy_unfused_terminal`,
+`test_issue_2993`, `test_issue_2994`, `test_enum_terminal_chunk_zip_lazy` and
+`test_lazy_first_no_stage` REFUSED→PASS. Manifest delta is exactly those seven
+plus two neutral re-emissions. `test_issue_2932` (a lazy chain stored in a
+local), the two `each_cons` programs (no blockless Iterator form) and
+`lazy_blockless_take_drop` (a parameter source) stay refused, sized in the
+experiment note. Gate green (`agree=177 refuse=18 diverge=0`).
+
+Counts at HEAD: **2,558 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
+6,443** (2,716 emitted of 9,159).
