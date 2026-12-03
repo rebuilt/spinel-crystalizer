@@ -54,6 +54,13 @@ int builtin_instance_method_known(const char *cls, const char *m);
    respond_to?(name, true) also answers). */
 int object_public_method_name(const char *n);
 int object_instance_method_name(const char *n);
+/* A builtin method's Ruby arity, and a user method's (codegen_call.c, the
+   shared facts): Method#arity of a bound method is folded from these. */
+int builtin_method_arity(const char *cls, const char *m, int *out);
+int method_scope_arity(Compiler *c, int target, int *out);
+/* The Ruby class name a TyKind maps to (defined far below; the bind-arity
+   helper at the Method arm reads it). */
+static const char *cr_respond_kind_cls(TyKind rt);
 
 /* ---- output buffer (defined in codegen_util.c, shared with the C backend) ---- */
 typedef struct { char *p; size_t len, cap; } Buf;
@@ -28537,6 +28544,67 @@ static int cr_bound_method_bind(CrGen *g, int id, const char **name,
   return 1;
 }
 
+/* The Ruby name a bound method answers for `#name`: a `__bam_N` builtin
+   wrapper carries its builtin's name on the def (`bam_sym` -- the emitted call
+   itself may be renamed, `slice` -> `[]`), and any other bind's literal IS the
+   name. NULL when the wrapper cannot be resolved. */
+static const char *cr_bind_name(CrGen *g, const char *bn) {
+  if (!bn) return NULL;
+  if (strncmp(bn, "__bam_", 6) != 0) return bn;
+  int mi = comp_method_index(g->c, bn);
+  if (mi < 0) return NULL;
+  int dn = g->c->scopes[mi].def_node;
+  return dn >= 0 ? nt_str(g->nt, dn, "bam_sym") : NULL;
+}
+
+/* Does the bind `val` name a target that EXISTS? A bind to an undefined name
+   (`x.method(:nope)`) raises Ruby's NameError before `#name`/`#arity`/`#class`
+   could answer, so the folds below must not claim it: the construct keeps its
+   refusal instead of silently answering the folded value. */
+static int cr_bind_target_exists(CrGen *g, const char *bn, int br) {
+  if (!bn) return 0;
+  if (strncmp(bn, "__bam_", 6) == 0) return comp_method_index(g->c, bn) >= 0;
+  if (br < 0) return comp_method_index(g->c, bn) >= 0;
+  TyKind rt = comp_ntype(g->c, br);
+  if (ty_is_object(rt)) {
+    int cid = ty_object_class(rt);
+    return cid >= 0 && comp_method_in_chain(g->c, cid, bn, NULL) >= 0;
+  }
+  const char *cls = cr_respond_kind_cls(rt);
+  return cls && builtin_instance_method_known(cls, bn);
+}
+
+/* Method#arity of the method a bind names, from the shared facts (a builtin)
+   or the target DefNode (a user method). Answers 0 when the target or its
+   arity is not resolvable, so the read keeps its refusal. */
+static int cr_bind_arity(CrGen *g, const char *bn, int br, int *out) {
+  if (!bn) return 0;
+  if (strncmp(bn, "__bam_", 6) == 0) {
+    int mi = comp_method_index(g->c, bn);
+    if (mi < 0) return 0;
+    int dn = g->c->scopes[mi].def_node;
+    const char *sym = dn >= 0 ? nt_str(g->nt, dn, "bam_sym") : NULL;
+    if (!sym) return 0;
+    if (nt_int(g->nt, dn, "bam_cmp", 0)) { *out = builtin_comparable_arity(sym); return 1; }
+    if (nt_int(g->nt, dn, "bam_num", 0)) return builtin_numeric_arity(sym, out);
+    TyKind rt = br >= 0 ? comp_ntype(g->c, br) : TY_UNKNOWN;
+    if (br < 0) return builtin_method_arity("Kernel", sym, out);
+    /* a user accessor's wrapper, whose parameter list IS its arity */
+    if (ty_is_object(rt)) return method_scope_arity(g->c, mi, out);
+    const char *cls = cr_respond_kind_cls(rt);
+    return cls ? builtin_method_arity(cls, sym, out) : 0;
+  }
+  if (br < 0) {
+    int mi = comp_method_index(g->c, bn);
+    return mi >= 0 ? method_scope_arity(g->c, mi, out) : 0;
+  }
+  TyKind rt = comp_ntype(g->c, br);
+  if (!ty_is_object(rt)) return 0;
+  int cid = ty_object_class(rt);
+  int mi = cid >= 0 ? comp_method_in_chain(g->c, cid, bn, NULL) : -1;
+  return mi >= 0 ? method_scope_arity(g->c, mi, out) : 0;
+}
+
 /* Can `wr` (a local write whose value is the bind `val`) be dropped in favour
    of rewriting each read as the direct call? Every read of the name must be
    the receiver of a `call`/`[]` that resolves to this same write, the binding
@@ -28565,6 +28633,24 @@ static int cr_bound_method_local_ok(CrGen *g, int wr, int val) {
     int p = g->parent ? g->parent[id] : -1;
     if (p < 0 || nt_kind(g->nt, p) != NK_CallNode) return 0;
     const char *cn = nt_str(g->nt, p, "name");
+    /* Method INTROSPECTION: `m.name`, `m.arity` and `m.class` have a folded
+       answer (see cr_emit_call_inner), so they too may replace the binding.
+       `.arity` is only claimable when the target's arity resolves, and every
+       fold needs the target to exist (a bind to an undefined name raises
+       NameError before any of them could answer). */
+    if (cn && (sp_streq(cn, "name") || sp_streq(cn, "arity") || sp_streq(cn, "class"))) {
+      int cargc = 0;
+      call_args(g->nt, p, &cargc);
+      if (cargc != 0 || nt_ref(g->nt, p, "block") >= 0 || nt_safe_nav(g->nt, p) ||
+          nt_ref(g->nt, p, "receiver") != id)
+        return 0;
+      if (!cr_bind_target_exists(g, bn, br)) return 0;
+      if (sp_streq(cn, "arity")) {
+        int a;
+        if (!cr_bind_arity(g, bn, br, &a)) return 0;
+      }
+      continue;
+    }
     if (!cn || !(sp_streq(cn, "call") || sp_streq(cn, "[]"))) return 0;
     if (nt_ref(g->nt, p, "receiver") != id) return 0;
     if (nt_ref(g->nt, p, "block") >= 0 || nt_safe_nav(g->nt, p)) return 0;
@@ -52141,6 +52227,7 @@ typedef struct {
   int expected;            /* arguments the site must pass */
   int binop;               /* `__bam_r <op> __bam_a`: exactly one operand */
   int variadic;            /* a rest parameter: the body dispatches on length */
+  int any_args;            /* a receiverless rest forward: any count accepted */
   int lo, hi;              /* the counts its dispatch arms accept (variadic) */
   int poly_self;           /* `bam_poly`: the body reads `__bam_r[0]` */
 } CrBam;
@@ -52214,6 +52301,41 @@ static int cr_bam_variadic(CrGen *g, int wbody, const char **cname, int *lo, int
   return 1;
 }
 
+/* `def __bam_N(*__bam_r) = puts(*__bam_r)`: the receiverless Kernel printer a
+   `method(:puts)` bind becomes when the analyzer makes its wrapper variadic.
+   Only a wrapper whose whole body is that ONE receiverless call over the rest
+   parameter is claimed, and only for the four printers (the analyzer makes
+   exactly those variadic whatever their sites pass). */
+static int cr_bam_receiverless_rest(CrGen *g, Scope *ws, const char **out) {
+  const NodeTable *nt = g->nt;
+  if (ws->rest_idx != 0 || ws->nparams != 1 || !ws->pnames || !ws->pnames[0])
+    return 0;
+  if (!sp_streq(ws->pnames[0], "__bam_r")) return 0;
+  int dn = ws->def_node;
+  const char *sym = dn >= 0 ? nt_str(nt, dn, "bam_sym") : NULL;
+  if (!sym) return 0;
+  if (!(sp_streq(sym, "puts") || sp_streq(sym, "print") ||
+        sp_streq(sym, "p") || sp_streq(sym, "pp")))
+    return 0;
+  int bn = 0;
+  const int *bv = ws->body >= 0 ? nt_arr(nt, ws->body, "body", &bn) : NULL;
+  if (bn != 1 || !bv || nt_kind(nt, bv[0]) != NK_CallNode) return 0;
+  int call = bv[0];
+  const char *cn = nt_str(nt, call, "name");
+  if (!cn || !sp_streq(cn, sym)) return 0;
+  if (nt_ref(nt, call, "receiver") >= 0 || nt_ref(nt, call, "block") >= 0)
+    return 0;
+  int an = 0;
+  const int *av = call_args(nt, call, &an);
+  if (an != 1 || !av || nt_kind(nt, av[0]) != NK_SplatNode) return 0;
+  int ex = nt_ref(nt, av[0], "expression");
+  const char *xn = ex >= 0 && nt_kind(nt, ex) == NK_LocalVariableReadNode
+                       ? nt_str(nt, ex, "name") : NULL;
+  if (!xn || !sp_streq(xn, "__bam_r")) return 0;
+  *out = sym;
+  return 1;
+}
+
 static int cr_bam_wrapper(CrGen *g, const char *name, CrBam *out) {
   const NodeTable *nt = g->nt;
   if (!name || strncmp(name, "__bam_", 6) != 0) return 0;
@@ -52232,17 +52354,40 @@ static int cr_bam_wrapper(CrGen *g, const char *name, CrBam *out) {
   if (ws->rest_idx >= 0) {
     const char *vname = NULL;
     int vlo = 0, vhi = 0;
-    if (!cr_bam_variadic(g, ws->body, &vname, &vlo, &vhi)) return 0;
-    out->call_name = vname;
-    out->binds_recv = ws->nparams >= 1 && ws->pnames && ws->pnames[0] &&
-                      sp_streq(ws->pnames[0], "__bam_r");
-    out->expected = 0;
-    out->binop = 0;
-    out->variadic = 1;
-    out->lo = vlo;
-    out->hi = vhi;
-    out->poly_self = poly_self;
-    return 1;
+    if (cr_bam_variadic(g, ws->body, &vname, &vlo, &vhi)) {
+      out->call_name = vname;
+      out->binds_recv = ws->nparams >= 1 && ws->pnames && ws->pnames[0] &&
+                        sp_streq(ws->pnames[0], "__bam_r");
+      out->expected = 0;
+      out->binop = 0;
+      out->variadic = 1;
+      out->any_args = 0;
+      out->lo = vlo;
+      out->hi = vhi;
+      out->poly_self = poly_self;
+      return 1;
+    }
+    /* `def __bam_N(*__bam_r) = puts(*__bam_r)`: a receiverless Kernel printer
+       whose call sites pass any number of arguments (the wrapper is made
+       variadic unconditionally for puts/print/p/pp). Its DEF cannot be emitted
+       either -- a rest parameter is a per-site Tuple -- so the call site is
+       spelled as the builtin call it makes, with the arguments it already
+       has. Only the shape-verified single forward of the rest local is
+       claimed (cr_bam_receiverless_rest); a site that still carries a
+       SplatNode keeps the refusal. */
+    if (cr_bam_receiverless_rest(g, ws, &vname)) {
+      out->call_name = vname;
+      out->binds_recv = 0;
+      out->expected = 0;
+      out->binop = 0;
+      out->variadic = 1;
+      out->any_args = 1;
+      out->lo = 0;
+      out->hi = 0;
+      out->poly_self = 0;
+      return 1;
+    }
+    return 0;
   }
   /* A non-rest `bam_poly` body reads `__bam_r[0]`, the receiver boxed in a
      one-element array. Crystal needs no box for a definite Float, so the call
@@ -52276,6 +52421,7 @@ static int cr_bam_wrapper(CrGen *g, const char *name, CrBam *out) {
   out->binop = binds && ws->nparams >= 2 && ws->pnames && ws->pnames[1] &&
                sp_streq(ws->pnames[1], "__bam_a");
   out->variadic = 0;
+  out->any_args = 0;
   out->lo = out->hi = 0;
   out->poly_self = poly_self;
   return 1;
@@ -52313,6 +52459,44 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     if (bnode >= 0 && cr_bound_method_bind(g, bnode, &bn, &br)) {
       name = bn;
       recv = br;
+    }
+  }
+  /* Method INTROSPECTION on a bound method: `m.name`, `m.arity`, `m.class`,
+     where `m` is the immediate bind or a local cr_bound_method_local_ok
+     certified (the write is dropped, so these reads are its only spelling).
+     The Method VALUE has no Crystal form, so each answer is folded: the name
+     is the literal (or the wrapper's bam_sym), the class is Ruby's `Method`,
+     and the arity comes from the shared facts or the target DefNode. A target
+     that does not resolve keeps its refusal -- Ruby raises NameError at the
+     bind before the read could answer. */
+  if (recv >= 0 && block < 0 && name && argc == 0 && !nt_safe_nav(g->nt, id) &&
+      (sp_streq(name, "name") || sp_streq(name, "arity") || sp_streq(name, "class"))) {
+    int bnode = -1;
+    if (nt_kind(g->nt, recv) == NK_CallNode) bnode = recv;
+    else if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+      int wv = cr_local_single_write_value(g, recv);
+      if (wv >= 0 && cr_bound_method_local_certified(g, wv)) bnode = wv;
+    }
+    const char *bn = NULL; int br = -1;
+    if (bnode >= 0 && cr_bound_method_bind(g, bnode, &bn, &br) &&
+        cr_bind_target_exists(g, bn, br)) {
+      if (sp_streq(name, "class")) {
+        buf_puts(b, "SpClassName.new(\"Method\")");
+        return;
+      }
+      if (sp_streq(name, "name")) {
+        const char *sym = cr_bind_name(g, bn);
+        if (sym) {
+          if (cr_sym_is_bare(sym)) { buf_printf(b, ":%s", sym); return; }
+          buf_puts(b, ":\"");
+          cr_emit_escaped(b, sym, strlen(sym));
+          buf_puts(b, "\"");
+          return;
+        }
+      } else {
+        int a;
+        if (cr_bind_arity(g, bn, br, &a)) { buf_printf(b, "%d_i64", a); return; }
+      }
     }
   }
   /* `f(*array)`: Ruby binds the array's ELEMENTS, one per parameter, while
@@ -52381,9 +52565,11 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
            argument count. Each accepted count IS a direct builtin call, which
            every receiver gate and index spelling below already handles; a
            count outside the arms gets Ruby's own arity text. A receiverless
-           rest wrapper (method(:puts)) keeps the refusal: its receiver is not
-           an argument to move. */
-        if (bw.binds_recv && poly_ok) {
+           rest wrapper (method(:puts)) is the any-count Kernel printer: every
+           count it is called with is the direct receiverless call. */
+        if (bw.any_args && !bw.binds_recv) {
+          name = bw.call_name;
+        } else if (bw.binds_recv && poly_ok) {
           if (argc < bw.lo || argc > bw.hi) {
             if (bw.lo == bw.hi)
               buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "

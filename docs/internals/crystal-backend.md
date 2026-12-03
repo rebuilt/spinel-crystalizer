@@ -34612,3 +34612,56 @@ Counts at HEAD: **2,487 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 114 / REFUSED
 inventory 34 rows with 0 fixable, difference ledger agree=177 refuse=18
 diverge=0), targeted 4-program subset 2 PASS / 2 REFUSED with 0 PASS
 regressions and 0 new DIFF. The next corpus run confirms the two gains.
+
+## Phase n202 — Method introspection on a bind, and the receiverless printer wrapper (2026-12-02)
+
+The frontier was re-measured first: the whole-corpus obstacle survey gives 2,271
+sole-obstacle programs, the largest first obstacle being `method 'X'` (898), but
+by NAME only 22 are `method`. Their Method surface was classified program by
+program; they need Method VALUES stored in containers, returned, passed as
+parameters or blocks, or `#owner`/`#receiver`/`#to_proc`/`#unbind`/`#curry`.
+Only the shape "bind held in a local, read through `.call`/`.name`/`.arity`/
+`.class`" is closeable here, so this phase lands exactly that, plus the
+receiverless any-count printer wrapper (`experiments/2026-12-02-method-
+introspection-slice1.md`).
+
+`cr_bound_method_local_ok` certified a bound local only when EVERY read was a
+`.call`/`[]` receiver, so `m = c.method(:add); m.name` left the binding in place
+and refused at `method`. A `.name`/`.arity`/`.class` read is now certified too,
+and the emitter folds it (`cr_emit_call_inner`, before the splice):
+`#name` is the literal, or the wrapper's `bam_sym` (the emitted call may be
+renamed, `slice` -> `[]`); `#class` is Ruby's `Method` through
+`SpClassName.new("Method")`; `#arity` comes from the shared facts
+(`builtin_method_arity`, `builtin_comparable_arity`, `builtin_numeric_arity`)
+for a builtin and from the target DefNode (`method_scope_arity`) for a user
+method. Every fold is gated on the target EXISTING — a bind to an undefined
+name raises Ruby's NameError before the read could answer — so `x.method(:nope)`
+keeps its refusal rather than silently answering `:nope`.
+
+The second piece is the receiverless printer wrapper. `method(:puts)` (and
+print/p/pp) becomes `def __bam_N(*__bam_r) = puts(*__bam_r)` whatever its sites
+pass, and n201 declined the rest shape. `cr_bam_receiverless_rest` verifies the
+wrapper is that one receiverless forward of the rest local and the emit arm
+spells every call site as the direct `puts(...)`/`p(...)` it stands for (a site
+that still carries a SplatNode keeps the refusal). This also fixes
+`&method(:p)` passed as a block, whose target the block arm already calls by
+name.
+
+Remaining parked: the Method VALUE model proper (containers, `owner`,
+`receiver`, `parameters`, `to_proc`, `curry`, `source_location`, multi-write
+locals), recorded in BLOCKERS with this measurement.
+
+Manifest delta is exactly FOUR programs. Two go REFUSED->**PASS**, byte-identical
+to CRuby: `i960` (`m.class`/`m.name` on `method(:puts)` and `method(:dbl)`) and
+`method_recv_local_rewritten_from_dup` (`show = method(:puts)`). Two are
+recorded REFUSED->BUILDFAIL exposures at their real next seam:
+`combination_blockless_boxed_enumerator` (`combinations` on a union receiver)
+and `method_query_leaves_target_unreached` (`c.method(c.name)` on a poly
+receiver — already emitted verbatim before, hidden behind the refusal).
+
+Counts at HEAD: **2,489 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,518** (2,641 emitted of 9,159). Gate green (build, refusal, manifest,
+inventory 34 rows with 0 fixable, difference ledger agree=177 refuse=18
+diverge=0); a 290-program `.method`/`method(` subset run reports 18 PASS / 6
+BUILDFAIL / 266 REFUSED with exactly the four transitions above (plus n201's
+two), 0 PASS regressions and 0 new DIFF.
