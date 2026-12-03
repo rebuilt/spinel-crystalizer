@@ -1308,6 +1308,10 @@ typedef struct {
                            separator, paragraph and chomp rules (and the
                            receiver as the block form's answer) are appended
                            then. */
+  int uses_missing_kw;  /* a def declares a REQUIRED keyword parameter, whose
+                           Crystal default raises Ruby's
+                           `ArgumentError: missing keyword: :k`; appended
+                           then. */
   int uses_lines_nil;   /* `String#each_line(nil)` with a block was emitted; the
                            one-value helper that yields THE RECEIVER itself --
                            Ruby does not split, so the block's parameter and the
@@ -2009,6 +2013,7 @@ static void cr_scan_self_hold_arrays(CrGen *g);
 static void cr_scan_callee_store_widening(CrGen *g);
 static int cr_lit_push_needs_lift(CrGen *g, int recv, const int *argv, int argc);
 static int cr_node_is_pure_read(CrGen *g, int id);
+static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, int call, Buf *b);
 static int cr_splat_elem_pure(CrGen *g, int id, int lits);
 static int cr_is_binop(const char *n);
 static int cr_sym_is_bare(const char *s);
@@ -22711,6 +22716,122 @@ static int cr_kw_callee_positional_hash(CrGen *g, int call, const char *name,
 /* The class whose body this node sits in, when the owning scope is a class
    METHOD of a generated Data class: a receiverless `new(<keywords>)` inside it
    is Ruby's `self.new`, i.e. the Data constructor's keyword form. */
+/* The KEYWORD parameters a def scope declares, read off its AST parameter
+   list. Answers the `keywords` array (NULL when the scope declares none, or
+   has no AST body to read) and its length. Crystal's named arguments are the
+   direct spelling of Ruby's `k:` / `k: default`, so both the def site and a
+   call site ask this same list. */
+static const int *cr_scope_keywords(CrGen *g, Scope *sc, int *kn) {
+  *kn = 0;
+  if (!g || !sc || sc->def_node < 0) return NULL;
+  int pn = nt_ref(g->nt, sc->def_node, "parameters");
+  if (pn < 0 || !sp_streq(nt_type(g->nt, pn), "ParametersNode")) return NULL;
+  return nt_arr(g->nt, pn, "keywords", kn);
+}
+
+/* The POSITIONAL parameters of a def scope: requireds, optionals and
+   post-splat requireds (posts are refused by the def emitter, so the last is
+   normally 0). A call's positional arguments must not exceed this count when
+   the callee declares keywords: Ruby rejects the surplus, while Crystal would
+   bind it to a keyword parameter. */
+static int cr_scope_npos(CrGen *g, Scope *sc) {
+  if (!g || !sc || sc->def_node < 0) return 0;
+  int pn = nt_ref(g->nt, sc->def_node, "parameters");
+  if (pn < 0 || !sp_streq(nt_type(g->nt, pn), "ParametersNode")) return 0;
+  int n = 0, m = 0;
+  nt_arr(g->nt, pn, "requireds", &n);
+  int total = n;
+  nt_arr(g->nt, pn, "optionals", &m);
+  total += m;
+  nt_arr(g->nt, pn, "posts", &m);
+  return total + m;
+}
+
+/* The REQUIRED positional parameters of a def scope (Ruby's arity floor). */
+static int cr_scope_nreq_pos(CrGen *g, Scope *sc) {
+  if (!g || !sc || sc->def_node < 0) return 0;
+  int pn = nt_ref(g->nt, sc->def_node, "parameters");
+  if (pn < 0 || !sp_streq(nt_type(g->nt, pn), "ParametersNode")) return 0;
+  int n = 0, m = 0;
+  nt_arr(g->nt, pn, "requireds", &n);
+  int total = n;
+  nt_arr(g->nt, pn, "posts", &m);
+  return total + m;
+}
+
+/* A def that declares keyword parameters can be emitted when every one of
+   them names a local whose Crystal spelling is a plain identifier and whose
+   default (Ruby's own, or the `sp_missing_kwarg` raise for a required one)
+   gives Crystal a type. A required keyword whose analyzer type has no Crystal
+   spelling still works because the raise default is NoReturn, so the one
+   thing that cannot be spelled is a name `cr_local` would rewrite into
+   something Crystal rejects. */
+static int cr_kw_def_ok(CrGen *g, Scope *sc, const int *kws, int kn) {
+  for (int i = 0; i < kn; i++) {
+    if (kws[i] < 0) return 0;
+    const char *nm = nt_str(g->nt, kws[i], "name");
+    if (!nm || !nm[0]) return 0;
+    if (!scope_local(sc, nm)) return 0;
+  }
+  return 1;
+}
+
+/* A default expression that always raises (`raise ...`, `fail ...`): Crystal
+   types it NoReturn, which cannot be restricted to the analyzer's parameter
+   type ("can't restrict NoReturn to Int64 | Nil"), so such a parameter takes no
+   annotation and Crystal infers its type from the call sites. */
+static int cr_kw_default_noreturn(CrGen *g, int dflt) {
+  dflt = cr_peek(g, dflt);
+  if (dflt < 0 || nt_kind(g->nt, dflt) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, dflt, "receiver") >= 0) return 0;
+  const char *nm = nt_str(g->nt, dflt, "name");
+  return nm && (sp_streq(nm, "raise") || sp_streq(nm, "fail"));
+}
+
+/* Is `key` a keyword parameter of the def scope `sc`? */
+static int cr_scope_has_keyword(CrGen *g, Scope *sc, const char *key) {
+  int kn = 0;
+  const int *kws = cr_scope_keywords(g, sc, &kn);
+  for (int i = 0; i < kn; i++) {
+    const char *nm = nt_str(g->nt, kws[i], "name");
+    if (nm && sp_streq(nm, key)) return 1;
+  }
+  return 0;
+}
+
+/* Is `key` a POSITIONAL parameter of the def scope `sc`? Ruby refuses a
+   call that names a positional parameter (`def f(a, k: 1); f(a: 2)`), while
+   Crystal would bind it by name and diverge. */
+static int cr_scope_has_positional(CrGen *g, Scope *sc, const char *key) {
+  if (!g || !sc || sc->def_node < 0) return 0;
+  int pn = nt_ref(g->nt, sc->def_node, "parameters");
+  if (pn < 0 || !sp_streq(nt_type(g->nt, pn), "ParametersNode")) return 0;
+  static const char *const lists[] = { "requireds", "optionals", "posts", NULL };
+  for (int l = 0; lists[l]; l++) {
+    int n = 0;
+    const int *ps = nt_arr(g->nt, pn, lists[l], &n);
+    for (int i = 0; i < n; i++) {
+      const char *nm = nt_str(g->nt, ps[i], "name");
+      if (nm && sp_streq(nm, key)) return 1;
+    }
+  }
+  return 0;
+}
+
+/* The def scope whose parameter list binds this call's keywords: the method the
+   name resolves to, or the `initialize` a `Klass.new(...)` reaches. A
+   synthesized Struct/Data constructor keeps its own arm (its `keyword_init`
+   spelling is emitted there), so it is not claimed here. */
+static Scope *cr_call_kw_callee(CrGen *g, int call, const char *name) {
+  if (call < 0 || !name) return NULL;
+  Scope *cs = cr_callee_scope_of_node(g, name, call);
+  if (cs) return scope_is_struct_synth(g->c, (int)(cs - g->c->scopes)) ? NULL : cs;
+  if (!sp_streq(name, "new")) return NULL;
+  cs = cr_constructor_scope(g, name, nt_ref(g->nt, call, "receiver"));
+  if (cs && scope_is_struct_synth(g->c, (int)(cs - g->c->scopes))) return NULL;
+  return cs;
+}
+
 static int cr_own_data_class(CrGen *g, int node) {
   Scope *sc = comp_scope_of(g->c, node);
   if (!sc || !sc->is_cmethod || sc->class_id < 0 ||
@@ -23616,6 +23737,53 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         const char *pty0 = nt_type(g->nt, kp);
         if (pty0 && sp_streq(pty0, "ArgumentsNode") && kpar[kp] >= 0)
           kp = kpar[kp];
+      }
+      /* A call into a program method that DECLARES keyword parameters: Crystal's
+         named arguments are the direct spelling, so `f(a, k: 1)` reads exactly
+         that. Only literal Symbol keys the callee declares are claimed -- a key
+         that names one of its POSITIONAL parameters, an undeclared key and a
+         `**hash` splat each mean a Ruby ArgumentError this rung does not spell
+         yet, so they keep the named refusal. */
+      if (kp >= 0 && nt_kind(g->nt, kp) == NK_CallNode) {
+        const char *kcn0 = nt_str(g->nt, kp, "name");
+        Scope *kcs = kcn0 ? cr_call_kw_callee(g, kp, kcn0) : NULL;
+        int kkn = 0;
+        cr_scope_keywords(g, kcs, &kkn);
+        if (kkn > 0) {
+          int en = 0;
+          const int *els = nt_arr(g->nt, id, "elements", &en);
+          int bad = 0;
+          for (int i = 0; i < en && !bad; i++) {
+            if (nt_kind(g->nt, els[i]) != NK_AssocNode) { bad = 1; break; }
+            int key = nt_ref(g->nt, els[i], "key");
+            if (key < 0 || nt_kind(g->nt, key) != NK_SymbolNode) { bad = 1; break; }
+            const char *ks = nt_str(g->nt, key, "value");
+            if (!ks || cr_scope_has_positional(g, kcs, ks) ||
+                !cr_scope_has_keyword(g, kcs, ks)) { bad = 1; break; }
+          }
+          if (!bad && en > 0) {
+            for (int i = 0; i < en; i++) {
+              int key = nt_ref(g->nt, els[i], "key");
+              int val = nt_ref(g->nt, els[i], "value");
+              if (i) buf_puts(b, ", ");
+              buf_printf(b, "%s: ", cr_local(nt_str(g->nt, key, "value")));
+              /* A multi-line control expression as a value needs parentheses
+                 (`x: if c ... end` is a parse error in an argument list), the
+                 same wrap the positional argument emitter applies. */
+              cr_emit_arg1(g, val, NULL, -1, -1, b);
+            }
+            free(kpar);
+            return;
+          }
+          if (bad) {
+            cr_mark_unsupported(g, id,
+              "a keyword argument the callee does not declare (Ruby raises "
+              "ArgumentError; this backend does not spell that yet)");
+            buf_puts(b, "nil");
+            free(kpar);
+            return;
+          }
+        }
       }
       if (kp >= 0 && nt_kind(g->nt, kp) == NK_CallNode) {
         const char *kcn = nt_str(g->nt, kp, "name");
@@ -27370,6 +27538,204 @@ static int cr_node_is_pure_read(CrGen *g, int id) {
     case NK_InstanceVariableReadNode: case NK_SelfNode: return 1;
     default: return 0;
   }
+}
+
+/* A value expression with no observable side effect for the static raise
+   above: a read or literal, or a container literal of those (a braced Hash
+   passed as a positional argument is the common shape). */
+static int cr_kw_arg_pure(CrGen *g, int id) {
+  if (cr_node_is_pure_read(g, id)) return 1;
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k != NK_HashNode && k != NK_KeywordHashNode && k != NK_ArrayNode)
+    return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, id, "elements", &n);
+  for (int i = 0; i < n; i++) {
+    if (els[i] < 0) return 0;
+    int key = nt_ref(g->nt, els[i], "key");
+    int val = nt_ref(g->nt, els[i], "value");
+    if (key >= 0 && !cr_kw_arg_pure(g, key)) return 0;
+    if (val >= 0 && !cr_kw_arg_pure(g, val)) return 0;
+    if (key < 0 && val < 0 && !cr_kw_arg_pure(g, els[i])) return 0;
+  }
+  return 1;
+}
+
+/* The names of the callee's REQUIRED keyword parameters, in declaration order,
+   into `out` (each entry borrowed from the node table). Answers the count. */
+static int cr_scope_req_keywords(CrGen *g, Scope *sc, const char **out, int cap) {
+  int kn = 0, n = 0;
+  const int *kws = cr_scope_keywords(g, sc, &kn);
+  for (int i = 0; i < kn && n < cap; i++)
+    if (nt_kind(g->nt, kws[i]) == NK_RequiredKeywordParameterNode)
+      out[n++] = nt_str(g->nt, kws[i], "name");
+  return n;
+}
+
+/* Ruby's argument binding at a call into a program method that DECLARES
+   keyword parameters. Crystal binds named arguments statically, so the shapes
+   Ruby answers with an ArgumentError would not build there: a surplus
+   positional argument, a missing required keyword, an undeclared key. Each
+   emits Ruby's own text as a static raise (probed on CRuby 4.0.9):
+
+     def f(a, k:)  f()        wrong number of arguments (given 0, expected 1; required keyword: k)
+     def f(a, k:)  f(1, 2)    wrong number of arguments (given 2, expected 1; required keyword: k)
+     def f(k:)     f          missing keyword: :k
+     def f(k:, j:) f(z: 1)    missing keywords: :k, :j
+     def f(k:)     f(k: 1, z: 2)  unknown keyword: :z
+
+   The receiver is evaluated before the arguments and the arguments before the
+   binding, so the raise is claimed only when every operand is a pure read (a
+   side effect would be skipped); any other shape keeps a named refusal. Answers
+   1 when the call, its raise, or its refusal was emitted. */
+static int cr_emit_kw_call_guard(CrGen *g, int id, const char *name, int recv,
+                                 int argc, const int *argv, Buf *b) {
+  if (id < 0 || !name) return 0;
+  Scope *cs = cr_call_kw_callee(g, id, name);
+  int kn = 0;
+  cr_scope_keywords(g, cs, &kn);
+  if (kn <= 0) return 0;
+  int npos = cr_scope_npos(g, cs);
+  int kw = -1;
+  int pos_argc = argc;
+  if (argc > 0 && nt_kind(g->nt, argv[argc - 1]) == NK_KeywordHashNode) {
+    kw = argv[argc - 1];
+    pos_argc = argc - 1;
+  }
+  for (int i = 0; i < pos_argc; i++) {
+    if (nt_kind(g->nt, argv[i]) != NK_SplatNode) continue;
+    /* A positional splat binds an unknown number of parameters, so nothing
+       here is static; Ruby's own count error is a run-time fact. */
+    cr_mark_unsupported(g, id, "a splat argument at a call into a method that "
+                               "declares keyword parameters");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  int pure = (recv < 0 || cr_kw_arg_pure(g, recv));
+  for (int i = 0; i < pos_argc && pure; i++)
+    if (!cr_kw_arg_pure(g, argv[i])) pure = 0;
+  int en = 0;
+  const int *els = kw >= 0 ? nt_arr(g->nt, kw, "elements", &en) : NULL;
+  int literal_keys = 1;
+  for (int i = 0; i < en; i++) {
+    if (nt_kind(g->nt, els[i]) != NK_AssocNode) { literal_keys = 0; continue; }
+    int key = nt_ref(g->nt, els[i], "key");
+    int val = nt_ref(g->nt, els[i], "value");
+    if (key < 0 || nt_kind(g->nt, key) != NK_SymbolNode) literal_keys = 0;
+    if (val < 0 || !cr_kw_arg_pure(g, val)) pure = 0;
+  }
+  const char *reqkw[16];
+  int nreq = cr_scope_req_keywords(g, cs, reqkw, 16);
+  /* Ruby's positional binding first: an argument count outside [required ..
+     optional] is the wrong number of arguments (an OPTIONAL parameter the call
+     omits is not an error, which is the whole point of `def f(a = nil, k: 1)`
+     reached as `f(k: 1)`). */
+  int nreqpos = cr_scope_nreq_pos(g, cs);
+  if (pos_argc < nreqpos || pos_argc > npos) {
+    if (!pure) {
+      cr_mark_unsupported(g, id, "a call with the wrong number of positional "
+                                 "arguments into a method that declares keyword "
+                                 "parameters (an argument has a side effect)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
+                  "(given %d, expected ", pos_argc);
+    if (nreqpos == npos) buf_printf(b, "%d", npos);
+    else buf_printf(b, "%d..%d", nreqpos, npos);
+    if (nreq > 0) {
+      buf_puts(b, "; required keyword");
+      if (nreq > 1) buf_puts(b, "s");
+      buf_puts(b, ": ");
+      for (int i = 0; i < nreq; i++)
+        buf_printf(b, "%s%s", i ? ", " : "", reqkw[i] ? reqkw[i] : "");
+    }
+    buf_puts(b, ")\")");
+    return 1;
+  }
+  /* The count fits, so Ruby checks the keywords: every required one must be
+     present, then the keys must all be declared. */
+  int req_hit[16];
+  for (int i = 0; i < nreq; i++) req_hit[i] = 0;
+  for (int i = 0; i < en; i++) {
+    if (nt_kind(g->nt, els[i]) != NK_AssocNode) continue;
+    int key = nt_ref(g->nt, els[i], "key");
+    if (key < 0 || nt_kind(g->nt, key) != NK_SymbolNode) continue;
+    const char *ks = nt_str(g->nt, key, "value");
+    for (int j = 0; j < nreq; j++)
+      if (ks && reqkw[j] && sp_streq(ks, reqkw[j]) && !req_hit[j]) req_hit[j] = 1;
+  }
+  int nmiss = 0;
+  for (int j = 0; j < nreq; j++) nmiss += !req_hit[j];
+  if (!literal_keys) {
+    /* A `**hash` or a computed key: the keys are a run-time fact. */
+    cr_mark_unsupported(g, id, "a call into a method that declares keyword "
+                               "parameters with a `**hash` or computed key");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (nmiss > 0) {
+    if (!pure) {
+      cr_mark_unsupported(g, id, "a call missing a required keyword with a "
+                                 "side-effecting argument");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    buf_printf(b, "raise ArgumentError.new(\"%s: ", nmiss == 1 ? "missing keyword"
+                                                               : "missing keywords");
+    int first = 1;
+    for (int j = 0; j < nreq; j++) {
+      if (req_hit[j]) continue;
+      buf_printf(b, "%s:%s", first ? "" : ", ", reqkw[j] ? reqkw[j] : "");
+      first = 0;
+    }
+    buf_puts(b, "\")");
+    return 1;
+  }
+  /* Every declared name is bound; a key that names none is Ruby's unknown
+     keyword (a POSITIONAL parameter named as a keyword is one too). */
+  const char *unk[16];
+  int nunk = 0, dup = 0;
+  for (int i = 0; i < en; i++) {
+    int key = nt_ref(g->nt, els[i], "key");
+    const char *ks = nt_str(g->nt, key, "value");
+    if (!ks) continue;
+    int seen = 0;
+    for (int j = 0; j < i && !seen; j++) {
+      if (nt_kind(g->nt, els[j]) != NK_AssocNode) continue;
+      int k2 = nt_ref(g->nt, els[j], "key");
+      if (k2 >= 0 && nt_kind(g->nt, k2) == NK_SymbolNode &&
+          nt_str(g->nt, k2, "value") && sp_streq(nt_str(g->nt, k2, "value"), ks))
+        seen = 1;
+    }
+    if (seen) { dup = 1; continue; }
+    if (cr_scope_has_keyword(g, cs, ks) && !cr_scope_has_positional(g, cs, ks))
+      continue;
+    if (nunk < 16) unk[nunk] = ks;
+    nunk++;
+  }
+  if (dup || nunk > 16) {
+    cr_mark_unsupported(g, id, "a repeated keyword argument at a call into a "
+                               "method that declares keyword parameters");
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (nunk > 0) {
+    if (!pure) {
+      cr_mark_unsupported(g, id, "an undeclared keyword with a side-effecting "
+                                 "argument");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    buf_printf(b, "raise ArgumentError.new(\"unknown keyword%s: ",
+               nunk == 1 ? "" : "s");
+    for (int i = 0; i < nunk; i++)
+      buf_printf(b, "%s:%s", i ? ", " : "", unk[i] ? unk[i] : "");
+    buf_puts(b, "\")");
+    return 1;
+  }
+  return 0;
 }
 
 /* Is `want` a node in the subtree rooted at `root`? Used to relate a block
@@ -41453,8 +41819,22 @@ static int cr_arg_is_float_range(CrGen *g, int arg) {
          (rb >= 0 && comp_ntype(g->c, rb) == TY_FLOAT);
 }
 
-static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;
-  int argc = c->argc; const int *argv = c->argv; int block = c->block;
+/* One member argument of a Struct/Data constructor's keyword form: boxed when
+   the member's own slot is the boxed carrier (`sp_box` is the identity for an
+   SpValue), and wrapped in parentheses when the value is a multi-line control
+   form -- a ternary emits as if/else, whose trailing `end` would otherwise close
+   the argument list (`expecting token ')', not ','`). */
+static void cr_emit_member_arg(CrGen *g, int val, int mpoly, Buf *b) {
+  int boxing = mpoly && val >= 0 && !cr_node_is_spvalue(g, val);
+  int wrap = val >= 0 && cr_is_multiline_ctl(nt_kind(g->nt, cr_peek(g, val)));
+  if (boxing) buf_puts(b, "sp_box(");
+  if (wrap) buf_puts(b, "(");
+  if (val >= 0) cr_emit_expr(g, val, b);
+  if (wrap) buf_puts(b, ")");
+  if (boxing) buf_puts(b, ")");
+}
+
+static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;  int argc = c->argc; const int *argv = c->argv; int block = c->block;
   /* Ruby's `Proc#===` IS `call` (#3818: the proc is invoked with the operand),
      and Crystal's Proc has only `==` (identity), so an explicit
      `<proc-value> === x` emits the call. The pin proves the receiver is a
@@ -46372,11 +46752,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                   mpoly = 1;
               if (e) buf_puts(b, ", ");
               buf_printf(b, "%s: ", kn2 ? kn2 : "");
-              if (mpoly && val >= 0 && !cr_node_is_spvalue(g, val)) {
-                buf_puts(b, "sp_box(");
-                cr_emit_expr(g, val, b);
-                buf_puts(b, ")");
-              } else if (val >= 0) cr_emit_expr(g, val, b);
+              cr_emit_member_arg(g, val, mpoly, b);
             }
             buf_puts(b, ")");
             return 1;
@@ -46448,11 +46824,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
               mpoly = 1;
           if (e) buf_puts(b, ", ");
           buf_printf(b, "%s: ", knm ? knm : "");
-          if (mpoly && val >= 0 && !cr_node_is_spvalue(g, val)) {
-            buf_puts(b, "sp_box(");
-            cr_emit_expr(g, val, b);
-            buf_puts(b, ")");
-          } else if (val >= 0) cr_emit_expr(g, val, b);
+          cr_emit_member_arg(g, val, mpoly, b);
         }
         buf_puts(b, ")");
         return 1;
@@ -46536,11 +46908,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
             int mpoly = cr_is_poly(ci7->ivar_types[ksp_mem[e]]);
             if (e) buf_puts(b, ", ");
             buf_printf(b, "%s: ", ci7->ivars[ksp_mem[e]] + 1);
-            if (mpoly && val >= 0 && !cr_node_is_spvalue(g, val)) {
-              buf_puts(b, "sp_box(");
-              cr_emit_expr(g, val, b);
-              buf_puts(b, ")");
-            } else if (val >= 0) cr_emit_expr(g, val, b);
+            cr_emit_member_arg(g, val, mpoly, b);
           }
         } else if (kwh7 >= 1) {
           int kn = 0; const int *ke = nt_arr(g->nt, kwh7, "elements", &kn);
@@ -46555,11 +46923,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
               if (sp_streq(ci7->ivars[i] + 1, kn2) && cr_is_poly(ci7->ivar_types[i]))
                 mpoly = 1;
             buf_printf(b, "%s: ", kn2 ? kn2 : "");
-            if (mpoly && val >= 0 && !cr_node_is_spvalue(g, val)) {
-              buf_puts(b, "sp_box(");
-              cr_emit_expr(g, val, b);
-              buf_puts(b, ")");
-            } else if (val >= 0) cr_emit_expr(g, val, b);
+            cr_emit_member_arg(g, val, mpoly, b);
           }
         } else {
           for (int i = 0; i < argc; i++) {
@@ -55920,6 +56284,11 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
                                              sizeof spliced_args[0]),
                                        &spliced);
   if (spliced) { argv = spliced_args; argc = spliced_n; }
+  /* A call into a program method that declares KEYWORD parameters: Crystal
+     binds named arguments statically, so Ruby's run-time binding errors (a
+     surplus positional, a missing required keyword, an undeclared key) would
+     be build errors there and are emitted as Ruby's own ArgumentError text. */
+  if (name && cr_emit_kw_call_guard(g, id, name, recv, argc, argv, b)) return;
   /* A bound BUILTIN Method's wrapper ("__bam_N", see cr_bam_wrapper): the
      bind rewrite above already turned `<recv>.method(:sym).call(args)` into
      `<recv>.__bam_N(args)`, so the wrapper is a direct call and its body's
@@ -56627,7 +56996,12 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       int any_splat = 0;
       for (int i = 0; i < argc; i++)
         if (nt_kind(g->nt, argv[i]) == NK_SplatNode) any_splat = 1;
-      if (acal && acal->body >= 0 && !kw && !any_splat &&
+      /* A callee that declares keywords binds its positional arguments only up
+         to its positional parameters (the trailing keyword hash is not one), so
+         cr_emit_kw_call_guard owns its count. */
+      int kw_n = 0;
+      if (acal) cr_scope_keywords(g, acal, &kw_n);
+      if (kw_n == 0 && acal && acal->body >= 0 && !kw && !any_splat &&
           acal->nparams == acal->nrequired &&
           acal->nrequired > 0 && argc < acal->nrequired &&
           acal->rest_idx < 0 && acal->npost_rest == 0) {
@@ -60974,23 +61348,35 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
   g->nmethods++;
 
   /* Read the parameter list straight from the DefNode. Required and optional
-     positional params have a direct Crystal form (`a : T`, `b : T = dflt`);
-     keyword, rest, post-rest params do not (Crystal's named/positional model
-     differs), so their presence is still a refusal. An optional that precedes a
+     positional params have a direct Crystal form (`a : T`, `b : T = dflt`), and
+     so do keyword params -- Crystal's named arguments (`k : T = dflt`, after the
+     `*` that makes them keyword-only so a positional call cannot bind them).
+     A rest, post-rest or keyword-rest param still has no direct spelling
+     (Crystal's splat is a Tuple, Ruby's an Array; a double-splat has no
+     Crystal form at all), so those are a refusal. An optional that precedes a
      required one (legal Ruby: `def f(a = 1, b)`) would be reordered by emitting
      requireds-first, so that shape is refused too. */
   int reqn = 0, opn = 0; const int *reqs = NULL, *opts = NULL;
+  int kwn = 0; const int *kws = NULL;
   int params = nt_ref(g->nt, s->def_node, "parameters");
   if (params >= 0 && sp_streq(nt_type(g->nt, params), "ParametersNode")) {
     reqs = nt_arr(g->nt, params, "requireds", &reqn);
     opts = nt_arr(g->nt, params, "optionals", &opn);
-    int kn = 0, pn2 = 0;
-    nt_arr(g->nt, params, "keywords", &kn);
+    kws = nt_arr(g->nt, params, "keywords", &kwn);
+    int pn2 = 0;
     nt_arr(g->nt, params, "posts", &pn2);
-    if (kn || pn2 || nt_ref(g->nt, params, "rest") >= 0 ||
+    if (pn2 || nt_ref(g->nt, params, "rest") >= 0 ||
         nt_ref(g->nt, params, "keyword_rest") >= 0)
       cr_mark_unsupported(g, s->def_node, "keyword/rest parameters");
-    else if (s->nrequired != reqn)
+    else if (kwn && !cr_kw_def_ok(g, s, kws, kwn))
+      cr_mark_unsupported(g, s->def_node, "keyword/rest parameters");
+    else if (kwn && s->name && s->name[0] && s->name[strlen(s->name) - 1] == '=' &&
+             strchr(s->name, '=') == s->name + strlen(s->name) - 1 &&
+             !sp_streq(s->name, "[]="))
+      cr_mark_unsupported(g, s->def_node,
+        "a setter method with a keyword parameter (Crystal's setter form takes "
+        "exactly one parameter)");
+    else if (!kwn && s->nrequired != reqn)
       cr_mark_unsupported(g, s->def_node, "an optional parameter before a required one");
   }
 
@@ -61074,6 +61460,33 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
           buf_puts(b, ".to_i64");
       }
     }
+    /* Keyword parameters: Crystal's named parameters, after a `*` so no
+       positional argument can bind them (Ruby's own rule). A required keyword
+       gets the `sp_missing_kwarg` default, which raises Ruby's
+       `ArgumentError: missing keyword: :k` at the call when it is omitted, so
+       a call site this program does not show cannot silently bind nil. */
+    if (kwn > 0) {
+      if (!first) buf_puts(b, ", ");
+      buf_puts(b, "*");
+      first = 0;
+      for (int i = 0; i < kwn; i++) {
+        const char *pn = nt_str(g->nt, kws[i], "name");
+        LocalVar *lv = scope_local(s, pn);
+        TyKind pt = lv ? lv->type : TY_UNKNOWN;
+        int dflt = nt_ref(g->nt, kws[i], "value");
+        buf_puts(b, ", ");
+        buf_printf(b, "%s", cr_local(pn));
+        if (!(dflt >= 0 && cr_kw_default_noreturn(g, dflt)))
+          cr_emit_param_ann(g, s, pn, lv, pt, b);
+        buf_puts(b, " = ");
+        if (dflt >= 0) {
+          cr_emit_expr(g, dflt, b);
+        } else {
+          g->uses_missing_kw = 1;
+          buf_printf(b, "sp_missing_kwarg(\"%s\")", pn);
+        }
+      }
+    }
     /* Block parameter: Ruby treats a captured block as fully dynamic, and Crystal
        cannot. Declaring `&b` untyped looks plausible but is a trap -- Crystal
        infers the proc type from the *declaration*, so `block.call` on a block
@@ -61129,6 +61542,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
     ScopeMark saved = cr_push_scope(g);
     for (int i = 0; i < reqn; i++) nameset_add(&g->locals, nt_str(g->nt, reqs[i], "name"));
     for (int i = 0; i < opn; i++) nameset_add(&g->locals, nt_str(g->nt, opts[i], "name"));
+    for (int i = 0; i < kwn; i++) nameset_add(&g->locals, nt_str(g->nt, kws[i], "name"));
     if (bp_ok) {
       /* The block parameter is a local: a read of the name answers Crystal's
          Proc, and `.call` on it is the plain Proc#call (see cr_emit_call_special). */
@@ -61162,7 +61576,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
      interpolation and `puts` call, but Crystal's own formatters never reach it,
      so `puts obj` / `"#{obj}"` / `p obj` would use the default. Emit a delegating
      IO form so the program's method is the one they actually use. */
-  if (reqn == 0 && opn == 0 && blkparam0 < 0 &&
+  if (reqn == 0 && opn == 0 && kwn == 0 && blkparam0 < 0 &&
       (sp_streq(s->name, "to_s") || sp_streq(s->name, "inspect")))
     buf_printf(b, "def %s%s(io : IO) : Nil\n  io << %s\nend\n",
                s->is_cmethod ? "self." : "", s->name, s->name);
@@ -61171,7 +61585,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
      Crystal's default class inspect follows the synthesized `to_s(io)`
      override. Restore the name when this class has no `self.inspect` anywhere
      in its class-method chain (an inherited one already answers). */
-  if (s->is_cmethod && reqn == 0 && opn == 0 && blkparam0 < 0 &&
+  if (s->is_cmethod && reqn == 0 && opn == 0 && kwn == 0 && blkparam0 < 0 &&
       sp_streq(s->name, "to_s") && s->class_id >= 0 &&
       comp_cmethod_in_chain(g->c, s->class_id, "inspect", NULL) < 0)
     buf_puts(b, "def self.inspect : String\n  name\nend\n"
@@ -75023,6 +75437,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  r = Hash(K, V).new\n"
     "  h.each { |hk, hv| r[hk] = hv unless keys.any? { |k| sp_eql(hk, k) } }\n"
     "  r\n"
+    "end\n\n");
+  if (g.uses_missing_kw) buf_puts(&b,
+    "def sp_missing_kwarg(name : String) : NoReturn\n"
+    "  raise ArgumentError.new(\"missing keyword: :#{name}\")\n"
     "end\n\n");
   /* The comparator helpers' nil answer is Ruby's ArgumentError
      "comparison of A with b failed" — the render sp_cmp_user spells (kept in

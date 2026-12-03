@@ -35808,3 +35808,39 @@ rest/post-parameter shape, not a `&` use.
 (`agree=177 refuse=18 diverge=0`).
 Counts at HEAD: **2,575 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 /
 REFUSED 6,427** (2,732 emitted of 9,159).
+
+## Phase n236 — Ruby's keyword parameters as Crystal named parameters (2026-12-03)
+
+The def emitter refused every parameter list carrying a keyword, and a keyword
+hash reached a call site only through the Hash-merge and positional-hash arms.
+Crystal's named parameters are the direct spelling, so a def now emits
+`k : T = <default>` after a `*` (Crystal's keyword-only tail, which also makes a
+positional call to it a binding error Ruby rejects) and a call site's literal
+`k: v` emits `k: v`. A REQUIRED keyword takes `sp_missing_kwarg("k")` as its
+default — a `NoReturn` raising Ruby's `ArgumentError: missing keyword: :k` — so
+a call the program never shows cannot silently bind nil. Rest, post-rest and
+keyword-rest parameters keep their named refusal.
+
+Ruby's own binding errors are static at a visible call, and Crystal binds named
+arguments at compile time, so `cr_emit_kw_call_guard` emits Ruby's exact text
+instead of a build error: the wrong number of positional arguments (with the
+`required keyword: k` suffix, and the `lo..hi` range when optionals exist),
+`missing keyword(s): :k` (checked before unknown keys) and
+`unknown keyword(s): :z`. It is claimed only when the receiver and every
+argument are side-effect-free, because Ruby evaluates them before the binding
+raises; a `*splat`, a `**hash`/computed key or a repeated key keep a refusal. A
+setter with a keyword parameter stays refused (Crystal's setter form takes
+exactly one parameter), as does a required keyword whose default is a `raise`
+won't type (it drops its restriction instead).
+
+A Data/Struct `keyword_init` constructor's member argument is now parenthesized
+when it is a multi-line control form (a ternary emits as if/else and its `end`
+closed the argument list); no already-emitted program changed.
+
+`test/kw_only_positional_hash_sym_local` REFUSED → **PASS**, byte-identical to
+CRuby. The 31-program emission delta was re-run in full: **21 REFUSED→PASS**, 0
+PASS regressions, 8 REFUSED→BUILDFAIL exposures and 2 REFUSED→DIFF exposures at
+each program's next, unrelated seam (the DIFF rows are owed at the next
+adoption). Gate green (`agree=177 refuse=18 diverge=0`). Counts at HEAD:
+**2,596 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 128 / REFUSED 6,396** (2,763
+emitted of 9,159).
