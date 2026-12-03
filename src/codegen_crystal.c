@@ -4275,6 +4275,74 @@ static int cr_value_reads_spstr(CrGen *g, int id);
 static int cr_read_is_spstr(CrGen *g, int recv);
 static int cr_read_may_spstr(CrGen *g, int recv);
 static int cr_str_elems_value(CrGen *g, int id, int depth);
+static int cr_ivar_read_is_spstr(CrGen *g, int recv);
+
+/* The parameter POSITIONS a method's value may answer, as a bitmask (bit i =
+   its i-th parameter), or 0 when some path answers anything else. Parentheses,
+   statement lists and both arms of an `if`/`unless` are peeled, so
+   `def choose(x, y, f) = f ? x : y` answers {x, y}. The arms are UNIONed:
+   every path that can run contributes. */
+static unsigned cr_ret_param_mask(CrGen *g, Scope *cs, int id, int depth) {
+  if (id < 0 || !cs || depth > 8) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_ret_param_mask(g, cs, nt_ref(g->nt, id, "body"), depth + 1);
+  if (k == NK_StatementsNode) {
+    int n = 0;
+    const int *b = nt_arr(g->nt, id, "body", &n);
+    return n > 0 ? cr_ret_param_mask(g, cs, b[n - 1], depth + 1) : 0;
+  }
+  if (k == NK_LocalVariableReadNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (!n) return 0;
+    int here = (int)(cs - g->c->scopes);
+    for (int pi = 0; pi < cs->nparams && pi < 31; pi++) {
+      const char *pn = cs->pnames ? cs->pnames[pi] : NULL;
+      if (!pn || !sp_streq(pn, n)) continue;
+      LocalVar *lv = scope_local(cs, n);
+      if (!lv || !lv->is_param || lv->owner != here) return 0;
+      return 1u << pi;
+    }
+    return 0;
+  }
+  if (k == NK_IfNode || k == NK_UnlessNode) {
+    unsigned a = cr_ret_param_mask(g, cs, cr_tail_stmt(g, nt_ref(g->nt, id, "statements")),
+                                   depth + 1);
+    if (!a) return 0;
+    int sub = nt_ref(g->nt, id, "subsequent");
+    if (sub < 0) return 0;
+    NodeKind sk = nt_kind(g->nt, sub);
+    unsigned b2;
+    if (sk == NK_ElseNode)
+      b2 = cr_ret_param_mask(g, cs, cr_tail_stmt(g, nt_ref(g->nt, sub, "statements")),
+                             depth + 1);
+    else if (sk == NK_IfNode || sk == NK_UnlessNode)
+      b2 = cr_ret_param_mask(g, cs, sub, depth + 1);
+    else
+      return 0;
+    return b2 ? (a | b2) : 0;
+  }
+  return 0;
+}
+
+/* Does this call to `cs` answer an SpStr because its value is one of its own
+   `String | SpStr` parameters and every parameter it can answer received an
+   SpStr argument HERE? Crystal instantiates a union-restricted parameter per
+   argument type, so the answer's type at this site is that argument's. */
+static int cr_call_ret_param_spstr(CrGen *g, Scope *cs, const int *argv, int argc) {
+  if (!cs || cs->body < 0) return 0;
+  int tail = cr_tail_stmt(g, cs->body);
+  unsigned mask = cr_ret_param_mask(g, cs, tail, 0);
+  if (!mask) return 0;
+  for (int pi = 0; pi < 31; pi++) {
+    if (!(mask & (1u << pi))) continue;
+    if (pi >= argc || !argv) return 0;
+    const char *pn = cs->pnames ? cs->pnames[pi] : NULL;
+    if (!pn || !cr_param_is_spstr(g, cs, pn)) return 0;
+    if (!cr_value_is_spstr(g, argv[pi])) return 0;
+  }
+  return 1;
+}
 
 static int cr_value_is_spstr(CrGen *g, int id) {
   if (id < 0) return 0;
@@ -4319,16 +4387,35 @@ static int cr_value_is_spstr(CrGen *g, int id) {
         hit = any && all;
       }
       if (hit) return 1;
+      /* A method whose value is one of its own `String | SpStr` parameters
+         (`def choose(x, y, f) = f ? x : y`, `def pick(t) = t`) answers the
+         SpStr it was handed: Crystal instantiates a union restriction per
+         argument type, so THIS call's answer is that argument's type. */
+      if (cs2) {
+        int ac2 = 0;
+        const int *av2 = call_args(g->nt, id, &ac2);
+        if (cr_call_ret_param_spstr(g, cs2, av2, ac2)) return 1;
+      }
     }
+    /* Ruby's `scrub!` answers the RECEIVER even when nothing needed scrubbing
+       (probed on CRuby 4.0.9: `r = +"ok"; r.scrub!.equal?(r)` is true), and the
+       emitter's sp_str_scrub_bang answers the handle for an SpStr receiver, so
+       an append through the retained name reaches the same buffer. */
+    if (nm && recv >= 0 && sp_streq(nm, "scrub!") &&
+        (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv)))
+      return 1;
     if (nm && sp_streq(nm, "+@") && recv >= 0) {
       TyKind t = comp_ntype(g->c, recv);
       return t == TY_STRING || t == TY_STRBUF;
     }
     /* A Ruby String mutator answers its RECEIVER, so a CHAINED shovel
        (`u << 100 << 101`) has an SpStr value even though the analyzer types the
-       inner call as a String read. */
+       inner call as a String read. A MUTABLE-IVAR root (`r = @s << "x" << "q"`)
+       is the same chain: the emissions are `sp_mut_shovel`, whose SpStr arm
+       answers the handle, so the retained name reaches the field's buffer. */
     if (nm && recv >= 0 && (sp_streq(nm, "<<") || sp_streq(nm, "concat")) &&
-        (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv)))
+        (cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv) ||
+         cr_ivar_read_is_spstr(g, recv)))
       return 1;
     /* String.new is Ruby's other spelling for a fresh mutable String. */
     if (nm && sp_streq(nm, "new") && recv >= 0 &&
@@ -4392,6 +4479,10 @@ static int cr_value_is_spstr(CrGen *g, int id) {
         char key[192];
         cr_pin_scope_key(key, sizeof key, cs, nm);
         if (nameset_has(&g->spstr_returns, key)) return 1;
+        /* The same parameter-answer rule as the receiver call above. */
+        int ac3 = 0;
+        const int *av3 = call_args(g->nt, id, &ac3);
+        if (cr_call_ret_param_spstr(g, cs, av3, ac3)) return 1;
       }
     }
   }
@@ -23044,7 +23135,7 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       int mk = cr_value_mut_container(g, val);
       if (mk == 1) nameset_add(&g->spstr_arrays, name);
       else if (mk == 2) nameset_add(&g->spstr_hashes, name);
-      else if (cr_value_may_spstr(g, val)) nameset_add(&g->spstr_maybe, name);
+      else if (cr_flow_may_spstr(g, val)) nameset_add(&g->spstr_maybe, name);
       buf_puts(b, "(");
       if (loop_pred) {
         /* Ruby evaluates the value and tests THAT: nil ends the loop, and every
@@ -58134,7 +58225,7 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         int mk = cr_value_mut_container(g, val);
         if (mk == 1) nameset_add(&g->spstr_arrays, name);
         else if (mk == 2) nameset_add(&g->spstr_hashes, name);
-        else if (cr_value_may_spstr(g, val)) nameset_add(&g->spstr_maybe, name);
+        else if (cr_flow_may_spstr(g, val)) nameset_add(&g->spstr_maybe, name);
       }
       /* A bare `Hash.new` -- or, identically, a bare `{}` literal -- bound to a
          new local: Crystal cannot infer K/V for either empty hash spelling, so

@@ -35268,3 +35268,37 @@ emitted).
 
 Counts at HEAD: **2,540 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED
 6,462** (2,697 emitted of 9,159).
+
+## Phase n221 — the `<<`-on-an-immutable-String bucket: the false refusals (2026-12-03)
+
+The sole-obstacle `<<` bucket is 62 programs. Disabling the `TY_STRING, "<<"`
+refusal and running all 62 shows the shape of the family: **15 emit correct
+Crystal already** (the receiver's emitted type is `SpStr` while the analyzer
+types it `STRING`, so the native `<<` typechecks), 45 are genuine immutable
+Strings, and one turns DIFF — so a blanket lift is wrong and the work is to
+teach the emitter's own predicates the shapes it already spells `SpStr`:
+
+- `cr_flow_may_spstr` (not `cr_value_may_spstr`) feeds the two local-write
+  `spstr_maybe` registrations, so a local bound to a conditional with an
+  `SpStr` arm takes the `sp_mut_shovel` dispatch.
+- `cr_ret_param_mask` + `cr_call_ret_param_spstr`: a method whose value is one
+  of its own `String | SpStr` parameters (parentheses, statement lists and
+  both `if`/`unless` arms peeled, unioned) answers the `SpStr` it was handed at
+  a call site — Crystal instantiates a union-restricted parameter per ARGUMENT
+  type (probed: `def f(x : String | S2)` answers `S2` for an `S2` argument).
+- `scrub!` answers its receiver even when nothing changed (probed on CRuby
+  4.0.9), and the emitter's `sp_str_scrub_bang` answers the handle.
+- A chained `<<`/`concat` rooted at a mutable-String IVAR is the same chain as
+  one rooted at a local.
+
+That is **4 REFUSED→PASS** (`test_scrub_bang_retained_append`,
+`test_strbuf_ivar_chained_append`, `test_string_conditional_elsif_ladder`,
+`test_string_returned_arg_second`) with 1 recorded REFUSED→BUILDFAIL exposure
+(`test_share_between_handle_bound`, whose next seam is an ordered comparison
+with an `SpStr` operand) and 0 new DIFF. The emission manifest delta is
+exactly 7 programs (the gains, the exposure and two baselined PASSes that
+re-emit unchanged in status), all re-run through the corpus harness. See
+`experiments/2026-12-03-shovel-immutable-string-bucket.md`.
+
+Counts at HEAD: **2,544 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
+6,457** (2,701 emitted of 9,159).
