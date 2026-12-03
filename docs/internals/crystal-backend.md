@@ -35585,3 +35585,45 @@ wrong); a Hash-source lazy chain with a pair-destructuring stage still needs
 
 Counts at HEAD: **2,569 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
 6,432** (2,725 emitted of 9,159).
+
+## Phase n229 — a lazy `each_cons`/`each_slice` window on an ENDLESS chain (2026-12-03)
+
+Ruby's `Lazy#each_cons(n)`/`#each_slice(n)` stay LAZY: the terminal only reads a
+prefix, so the window must never walk the source. Crystal's `Iterator#each_cons`/
+`#each_slice` REQUIRE a block and its `Enumerable` forms answer an eager
+Enumerator, so the chain gets its own gated window Iterator:
+
+- **`class SpLazyWindow(T)`** (emitted as `sp_lazy_cons`/`sp_lazy_slice`, gated
+  by `uses_lazy_window`) holds the source `Iterator(T)`, a buffer and a step
+  (1 for `each_cons`, n for `each_slice`). It fills n elements once, then reads
+  `step` more and shifts the buffer down; a short source answers `Stop` (Ruby's
+  `[]` for a window longer than the source). The size is validated at
+  CONSTRUCTION, which is where Ruby raises (`invalid size` /
+  `invalid slice size`). It is a `class`, not a `struct`: a struct holding the
+  abstract `Iterator(T)` next to a `MapIterator` over it is a recursive type
+  Crystal rejects.
+- `cr_endless_window_stage` marks the two names; `cr_recv_endless_lazy` and
+  `cr_lazy_endless_chain_ok` accept a blockless window as a chain STAGE (and a
+  blockless `lazy` in the middle as transparent) and `cr_lazy_endless_range`
+  treats the stage itself as the endless source (`s.each_cons(2).lazy`).
+- The emitter arm claims the stage only for a numeric size (Ruby's conversion
+  text for a String/nil operand is not modelled), and it skips the receiver's
+  nil assert: a stored chain's local holds the Iterator, never nil.
+- `cr_lazy_chain_materializes` also looks through a middle `.lazy`, and the eager
+  window-chain materialization (`.to_a` after the consumer) is SKIPPED for an
+  endless chain — appending it turned `first(3)` into a walk of an infinite
+  stream, which hung the built program.
+- A middle `.lazy` over a FINITE stored chain still refuses: its receiver is the
+  materialized Array, and the blockless-window arm does not recognise the local
+  as an array (the analyzer types it Enumerator). That is the next rung.
+
+**3 REFUSED→PASS, 0 PASS regressions, 0 new DIFF** over the 65-program `.lazy`
+subset (24 → 27 PASS, measured against the pre-change binary):
+`test_issue_3313_lazy_each_cons`, `test_issue_3318_lazy_each_cons_chain` and
+`test_issue_3323_lazy_var_each_cons`, all byte-identical to CRuby. Manifest
+delta is exactly those three programs (2,725 → 2,728 emitted). Gate green
+(`agree=177 refuse=18 diverge=0`). `test_issue_3324_lazy_var_each_cons_relazy`
+stays REFUSED (see above).
+
+Counts at HEAD: **2,572 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
+6,429** (2,728 emitted of 9,159).

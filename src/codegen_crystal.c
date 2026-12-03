@@ -1492,6 +1492,8 @@ typedef struct {
                           dispatch arm are appended only then. */
   int uses_arr_fill;    /* Array#fill with a non-Int start (or a boxed value)
                            was emitted; the helper is appended only then. */
+  int uses_lazy_window; /* a Lazy#each_cons/#each_slice stage over an ENDLESS
+                           chain was emitted; the window Iterator is appended. */
   int uses_map_bang;    /* map!/collect! on a boxed array was emitted; the
                            boxing helper is appended only then. */
   int map_bang_mask;    /* which TYPED variants of the fold are needed: 1 =
@@ -15310,6 +15312,7 @@ static int cr_lazy_range_typed(CrGen *g, int id) {
    walk it lazily as its `.each` Iterator, and every stage claimed for such a
    chain is an Iterator stage. A range whose LEFT end is infinite is left out:
    its first element is not an Integer this pass can spell. */
+static int cr_recv_endless_lazy(CrGen *g, int id, int depth);
 static int cr_lazy_endless_range(CrGen *g, int id) {
   for (int h = 0; h < 8 && id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode; h++) {
     int in = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
@@ -15321,6 +15324,12 @@ static int cr_lazy_endless_range(CrGen *g, int id) {
   if (id >= 0 && nt_kind(g->nt, id) == NK_CallNode &&
       cr_recv_lazy_enum_value(g, id) && nt_ref(g->nt, id, "receiver") >= 0)
     return cr_lazy_endless_range(g, nt_ref(g->nt, id, "receiver"));
+  /* A stage of an endless chain is the same source (`s.each_cons(2).lazy`
+     re-lazifies the Iterator the stage already holds), so the chain above it
+     keeps the Iterator spelling. */
+  if (id >= 0 && nt_kind(g->nt, id) == NK_CallNode &&
+      cr_recv_endless_lazy(g, id, 0))
+    return 1;
   if (id < 0 || nt_kind(g->nt, id) != NK_RangeNode) return cr_lazy_range_typed(g, id);
   if (nt_ref(g->nt, id, "left") < 0) return 0;   /* beginless: walks to -Inf */
   int r = nt_ref(g->nt, id, "right");
@@ -15336,6 +15345,14 @@ static int cr_endless_iter_stage(const char *n) {
          sp_streq(n, "find_all") || sp_streq(n, "reject") ||
          sp_streq(n, "take_while") ||
          sp_streq(n, "take") || sp_streq(n, "drop");
+}
+
+/* Ruby's Lazy#each_cons(n)/#each_slice(n) stay LAZY over an endless source.
+   Crystal's Iterator window stages require a block and its Enumerable form
+   answers an eager Enumerator, so the emitter spells this stage with its own
+   window Iterator (SpLazyWindow, emitted as sp_lazy_cons/sp_lazy_slice). */
+static int cr_endless_window_stage(const char *n) {
+  return sp_streq(n, "each_cons") || sp_streq(n, "each_slice");
 }
 
 /* Does every consumer of an ENDLESS lazy chain materialize it? The Crystal
@@ -15359,6 +15376,24 @@ static int cr_lazy_endless_chain_ok(CrGen *g, int node) {
     if (nt_ref(g->nt, p, "block") >= 0 && cr_endless_iter_stage(nm)) {
       id = p;
       continue;
+    }
+    /* A re-lazifying `lazy` in the middle of the chain is transparent: Ruby's
+       Lazy#lazy is the receiver, and the emitter splices the call out. */
+    if (nt_ref(g->nt, p, "block") < 0 && sp_streq(nm, "lazy")) {
+      id = p;
+      continue;
+    }
+    /* A blockless `each_cons(n)`/`each_slice(n)` is a stage too: Ruby stays
+       lazy and the terminal only reads a prefix, so the window the emitter
+       spells never walks past it. */
+    if (nt_ref(g->nt, p, "block") < 0 && cr_endless_window_stage(nm)) {
+      int wac = 0;
+      call_args(g->nt, p, &wac);
+      if (wac == 1) {
+        id = p;
+        continue;
+      }
+      return 0;
     }
     /* A blockless `take`/`drop` is a stage when another call consumes it
        (Crystal's Iterator keeps the lazy spelling); a `take` with nothing
@@ -15402,8 +15437,46 @@ static int cr_recv_endless_lazy(CrGen *g, int id, int depth) {
   if (!nm) return 0;
   if (sp_streq(nm, "lazy") && nt_ref(g->nt, id, "block") < 0)
     return cr_lazy_endless_range(g, nt_ref(g->nt, id, "receiver"));
+  /* A blockless window stage stays on the Iterator the chain emits. */
+  if (nt_ref(g->nt, id, "block") < 0 && cr_endless_window_stage(nm)) {
+    int ac = 0;
+    call_args(g->nt, id, &ac);
+    if (ac != 1) return 0;
+    return cr_recv_endless_lazy(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+  }
   if (nt_ref(g->nt, id, "block") < 0 || !cr_endless_iter_stage(nm)) return 0;
   return cr_recv_endless_lazy(g, nt_ref(g->nt, id, "receiver"), depth + 1);
+}
+
+/* The `lazy` call at the bottom of the chain a stage belongs to: the stage is
+   spliced into an Iterator, and the claim for the WHOLE chain is made there
+   (cr_lazy_stored_ok asks this call for the stored shape). */
+static int cr_chain_bottom_lazy(CrGen *g, int id) {
+  for (int h = 0; h < 16 && id >= 0; h++) {
+    if (nt_kind(g->nt, id) == NK_ParenthesesNode) {
+      int in = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+      if (in < 0) return -1;
+      id = in;
+      continue;
+    }
+    /* A chain held in a local (`s = src.lazy.select { }` then
+       `s.each_cons(2).lazy`): the single-plain-write alias names the chain. */
+    if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+      int a = lazy_alias_chain(g->c, id);
+      if (a < 0) return -1;
+      id = a;
+      continue;
+    }
+    if (nt_kind(g->nt, id) != NK_CallNode) return -1;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (nm && nt_ref(g->nt, id, "block") < 0 && sp_streq(nm, "lazy")) return id;
+    if (cr_recv_lazy_enum_value(g, id) && nt_ref(g->nt, id, "receiver") >= 0) {
+      id = nt_ref(g->nt, id, "receiver");
+      continue;
+    }
+    id = nt_ref(g->nt, id, "receiver");
+  }
+  return -1;
 }
 
 /* The value a parenthesised body denotes: its single expression, or the LAST
@@ -15595,6 +15668,12 @@ static int cr_lazy_chain_materializes(CrGen *g, int node, int fresh_src,
       continue;
     }
     int what = cr_lazy_consumer(nm);
+    /* A re-lazifying `lazy` in the middle of the chain is transparent: Ruby's
+       Lazy#lazy is the receiver, and the eager spelling splices it out. */
+    if (nt_ref(g->nt, p, "block") < 0 && sp_streq(nm, "lazy")) {
+      id = p;
+      continue;
+    }
     if (what == 2) {
       if (nt_ref(g->nt, p, "block") < 0 && cr_lazy_stage_needs_block(nm))
         return 0;
@@ -32872,6 +32951,39 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
+  /* Ruby's Lazy#each_cons(n)/#each_slice(n) over an ENDLESS chain stays lazy:
+     the terminal only reads a prefix, so the window must not walk the source.
+     Crystal's Iterator window stages require a block and its Enumerable form
+     answers an eager Enumerator, so the chain gets a gated window Iterator
+     (SpLazyWindow). Only a numeric size is claimed: Ruby's conversion text
+     for a String/nil operand is not modelled here. */
+  if (recv >= 0 && block < 0 && argc == 1 &&
+      cr_endless_window_stage(name) &&
+      ty_is_numeric(comp_ntype(g->c, argv[0])) &&
+      cr_recv_endless_lazy(g, recv, 0) &&
+      (cr_lazy_endless_chain_ok(g, id) ||
+       (cr_chain_bottom_lazy(g, recv) >= 0 &&
+        cr_lazy_stored_ok(g, cr_chain_bottom_lazy(g, recv), 1))) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    g->uses_lazy_window = 1;
+    buf_puts(b, sp_streq(name, "each_cons") ? "sp_lazy_cons(" : "sp_lazy_slice(");
+    /* The stored chain's local holds the Iterator itself (never nil, and every
+       read of it is a force this pass spells), so the receiver read keeps the
+       plain spelling instead of a nil assert. */
+    int savsn = g->nil_ok;
+    g->nil_ok = 1;
+    /* A receiver ending in a `do ... end` block must be parenthesized before
+       the following comma. */
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    g->nil_ok = savsn;
+    buf_puts(b, ", (");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ").to_i32)");
+    return 1;
+  }
+
   /* Blockless each_slice/each_cons answer a materialized first-class
      Enumerator in Ruby; Crystal's iterators have no next/peek/rewind surface.
      Build the wrapper around the eager window array. */
@@ -49292,6 +49404,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      finish. An endless source hangs here exactly as Ruby's own eager Enumerable
      method does. */
   if (recv >= 0 && block >= 0 && cr_recv_lazy_window_chain(g, recv, 0) &&
+      !cr_recv_endless_lazy(g, recv, 0) &&
       cr_eager_enum_consumer(name) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
     cr_emit_recv(g, recv, b);
@@ -76207,6 +76320,55 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    raise ArgumentError.new(\"invalid argument - #{range.to_s}\")\n"
     "  end\n"
     "  r.rand(range)\n"
+    "end\n\n");
+
+  /* Ruby's Lazy#each_cons/#each_slice over an ENDLESS chain (see
+     cr_emit_poly_call): the window itself must stay lazy, and Crystal's
+     Iterator window stages take a block while its Enumerable forms answer an
+     eager Enumerator. */
+  if (g.uses_lazy_window) buf_puts(&b,
+    "class SpLazyWindow(T)\n"
+    "  include Iterator(Array(T))\n"
+    "  def initialize(@src : Iterator(T), @n : Int32, @step : Int32)\n"
+    "    @buf = Array(T).new\n"
+    "    @started = false\n"
+    "    @done = false\n"
+    "  end\n"
+    "  def next\n"
+    "    return Iterator::Stop::INSTANCE if @done\n"
+    "    unless @started\n"
+    "      @started = true\n"
+    "      while @buf.size < @n\n"
+    "        v = @src.next\n"
+    "        if v.is_a?(Iterator::Stop)\n"
+    "          @done = true\n"
+    "          return Iterator::Stop::INSTANCE\n"
+    "        end\n"
+    "        @buf << v\n"
+    "      end\n"
+    "      return @buf.dup\n"
+    "    end\n"
+    "    @step.times do\n"
+    "      v = @src.next\n"
+    "      if v.is_a?(Iterator::Stop)\n"
+    "        @done = true\n"
+    "        return Iterator::Stop::INSTANCE\n"
+    "      end\n"
+    "      @buf << v\n"
+    "      while @buf.size > @n\n"
+    "        @buf.shift\n"
+    "      end\n"
+    "    end\n"
+    "    @buf.dup\n"
+    "  end\n"
+    "end\n"
+    "def sp_lazy_cons(src : Iterator(T), n : Int32) : SpLazyWindow(T) forall T\n"
+    "  raise ArgumentError.new(\"invalid size\") if n <= 0\n"
+    "  SpLazyWindow(T).new(src, n, 1)\n"
+    "end\n"
+    "def sp_lazy_slice(src : Iterator(T), n : Int32) : SpLazyWindow(T) forall T\n"
+    "  raise ArgumentError.new(\"invalid slice size\") if n <= 0\n"
+    "  SpLazyWindow(T).new(src, n, n)\n"
     "end\n\n");
 
   /* Array#fill with Ruby's start coercion (see cr_emit_call_special). */
