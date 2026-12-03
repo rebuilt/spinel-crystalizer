@@ -35746,3 +35746,31 @@ now one emission obstacle (`chunk` as a stored value) plus two later seams.
 
 Counts at HEAD: **2,573 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 /
 REFUSED 6,429** (2,730 emitted of 9,159).
+
+### n234 — a stored `chunk` Enumerator and its mixed-literal element
+
+`test/unknown_typed_enum_value.rb` refused at its only emission obstacle: line
+17 `z = a.chunk { |v| v > 2 }`, because the emitter claimed `chunk` only inside
+the gated `.to_a` arm. A bare block-bearing `chunk` on a typed Array now emits
+the same `sp_chunk(recv) { }` materialization (the allowlist gate gained the
+`cr_chunk_family_call(g, id, 1)` predicate, so every other `chunk` shape still
+refuses by name).
+
+Its `l = [a.chunk_while { |i, j| j > i }, 1]` element read then failed to
+build: the constant-index read's Crystal type is the literal's element union
+`Int64 | Iterator::ChunkWhileIterator(...)`, where only the Iterator has
+`to_a`. `cr_index_read_chunk_elem` recognises the shape (the local's single
+write is the literal, no direct mutator, the selected element is a chunk-family
+block call) and `.to_a` on it emits the gated `sp_enum_to_a_any(recv)`, whose
+`Iterator(T)` overload answers Ruby's runs and whose fallback raises Ruby's
+`NoMethodError` through `sp_nomethod_union`. `p l[0].class` needed no fold: the
+runtime name shim already maps a Crystal Iterator to `Enumerator`.
+
+`test/unknown_typed_enum_value` REFUSED → **PASS**, byte-identical to CRuby.
+The emission manifest delta is exactly that one program (2,730 → 2,731 emitted);
+a 38-program chunk-family subset moves only that row (0 PASS regressions), and
+no DIFF is added.
+
+**1 REFUSED→PASS, 0 PASS regressions, 0 new DIFF.** Gate green.
+Counts at HEAD: **2,574 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 /
+REFUSED 6,428** (2,731 emitted of 9,159).

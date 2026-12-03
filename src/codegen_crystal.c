@@ -1064,6 +1064,11 @@ typedef struct {
                             range helper is appended only then. */
   int uses_chunk;       /* Enumerable#chunk materialized with .to_a was emitted;
                            the CRuby-conformant grouping helper is appended. */
+  int uses_enum_to_a_any; /* a constant-index read of a mixed literal selecting a
+                            chunk-family block call took `.to_a`: Crystal types
+                            the read as the literal's element union (the lazy
+                            Iterator beside a scalar), where only the Iterator
+                            answers, so the runtime kind dispatch is appended. */
   int uses_display;     /* Kernel#display was emitted; the to_s-writer helper is
                            appended only then. */
   int uses_between;      /* Comparable#between? was emitted for String/Symbol;
@@ -55796,6 +55801,35 @@ static void cr_scan_chunk_enum_locals(CrGen *g) {
   free(parent);
 }
 
+/* The chunk-family call a CONSTANT-INDEX read of a mixed literal selects
+   (`l = [a.chunk_while { |i, j| ... }, 1]; l[0]`), or -1. The literal is a
+   local's single write with no direct mutator (cr_local_literal_array), the
+   index is in range, so the read answers exactly that element -- Ruby's
+   Generator-backed Enumerator, which Crystal holds as its lazy Iterator beside
+   the other elements' kinds. */
+static int cr_index_read_chunk_elem(CrGen *g, int call) {
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return -1;
+  if (nt_safe_nav(g->nt, call)) return -1;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm || !sp_streq(nm, "[]")) return -1;
+  int recv = nt_ref(g->nt, call, "receiver");
+  int argc = 0;
+  const int *argv = call_args(g->nt, call, &argc);
+  if (recv < 0 || argc != 1 || !argv) return -1;
+  int arr = -1;
+  if (nt_kind(g->nt, recv) == NK_ArrayNode) arr = recv;
+  else if (!cr_local_literal_array(g, recv, &arr)) return -1;
+  if (arr < 0 || nt_kind(g->nt, arr) != NK_ArrayNode) return -1;
+  int n = 0;
+  const int *els = nt_arr(g->nt, arr, "elements", &n);
+  if (n == 0 || nt_kind(g->nt, argv[0]) != NK_IntegerNode) return -1;
+  long long v = nt_int(g->nt, argv[0], "value", 0);
+  if (v < 0) v += n;
+  if (v < 0 || v >= n) return -1;
+  if (!cr_chunk_family_call(g, els[(int)v], 1)) return -1;
+  return els[(int)v];
+}
+
 static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
@@ -56985,6 +57019,36 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         return;
       }
     }
+    /* `.to_a` on a constant-index read of a mixed literal that selects a
+       chunk-family block call (`l = [a.chunk_while { }, 1]; l[0].to_a`): the
+       read's Crystal type is the literal's element union, where a scalar beside
+       the lazy Iterator has no `to_a`. Ruby's answer is the Enumerator's runs,
+       so the runtime dispatch keeps the Iterator arm and gives a non-iterable
+       receiver Ruby's NoMethodError. */
+    if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "to_a") &&
+        cr_index_read_chunk_elem(g, recv) >= 0) {
+      g->uses_enum_to_a_any = 1;
+      g->uses_nomethod_union = 1;
+      buf_puts(b, "sp_enum_to_a_any(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return;
+    }
+    /* A BARE `chunk` with a block in value position (a stored local, an
+       argument, an Array element): Crystal has no chunk at all, while Ruby
+       answers a Generator-backed Enumerator over the runs. The gated helper
+       builds exactly the Array of {key, members} Tuples the `.to_a` arm below
+       materializes, and the runtime renders a Tuple like Ruby's Array, so the
+       value (printed, indexed, iterated) agrees. */
+    if (recv >= 0 && block >= 0 && argc == 0 && sp_streq(name, "chunk") &&
+        cr_chunk_family_call(g, id, 1)) {
+      g->uses_chunk = 1;
+      buf_puts(b, "sp_chunk(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return;
+    }
     /* Ruby's Enumerable#chunk answers an Enumerator of [key, members] Arrays,
      omitting elements whose block answer is nil; the corpus materializes it
      with `.to_a`. Crystal has no chunk (chunk_while differs), so the gated
@@ -57569,6 +57633,10 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     int translated = tname0 && !sp_streq(tname0, name);
     if (!cr_builtin_ok(name) && !translated && !isa_const && !user_meth &&
         !obj_meth &&
+        /* A bare `chunk` with a block on a typed Array has its own emission
+           below (Crystal has no chunk); the allowlist cannot carry the name
+           because every other `chunk` shape must still refuse. */
+        !cr_chunk_family_call(g, id, 1) &&
         !(recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name)) &&
         /* The element parameter of a block over Array(SpStr) answers Ruby's
            in-place mutators the same way (cr_spstr_mutator_recv claims it). */
@@ -72857,6 +72925,17 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  out << {cur.not_nil!, bucket} unless cur.nil?\n"
     "  out\n"
+    "end\n\n");
+
+  /* Enumerator#to_a on a mixed-literal element read (see
+     cr_index_read_chunk_elem): a Crystal Iterator answers its runs, and the
+     union's other member raises Ruby's NoMethodError. */
+  if (g.uses_enum_to_a_any) buf_puts(&b,
+    "def sp_enum_to_a_any(x : Iterator(T)) : Array(T) forall T\n"
+    "  x.to_a\n"
+    "end\n"
+    "def sp_enum_to_a_any(x) : NoReturn\n"
+    "  sp_nomethod_union(\"to_a\", x)\n"
     "end\n\n");
 
   /* Kernel#display (see the display arm): to_s to stdout, answering nil. */
