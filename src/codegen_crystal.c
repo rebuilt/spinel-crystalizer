@@ -53134,6 +53134,89 @@ static int cr_local_write_is_owned_str(CrGen *g, int id, int val) {
   return 1;
 }
 
+/* A String expression Ruby builds at run time is a FRESH unfrozen object: an
+   interpolated literal, `dup`, unary plus on a String, and `to_s` on an
+   immediate (probed against CRuby 4.0: `"a#{1}"`, `s.dup`, `+s` and `42.to_s`
+   all answer false, even `+frozen_s` and `frozen_s.dup`). Only shapes whose
+   copy a program method of the same name cannot override are claimed; the
+   caller decides whether a later `freeze` could have reached the value (the
+   local arm requires a program with no `freeze` call at all). */
+static int cr_str_fresh_unfrozen(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 4) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_str_fresh_unfrozen(
+        g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")), depth + 1);
+  if (k == NK_InterpolatedStringNode) return 1;
+  if (k != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || cr_any_method_named(g, nm)) return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (argc != 0 || nt_ref(g->nt, id, "block") >= 0) return 0;
+  /* `dup` answers an unfrozen copy of anything, whatever the source's bit. */
+  if (sp_streq(nm, "dup")) return 1;
+  int r = nt_ref(g->nt, id, "receiver");
+  if (r < 0) return 0;
+  TyKind rt = comp_ntype(g->c, r);
+  /* `String#+@` answers a fresh unfrozen String: it copies a frozen one and
+     Ruby 4 copies a chilled literal too (probed). An Integer's `+@` answers the
+     (frozen) immediate, so only a String receiver is claimed. */
+  if (sp_streq(nm, "+@")) {
+    if (rt == TY_STRING || rt == TY_STRBUF || cr_value_is_spstr(g, r) ||
+        cr_read_is_spstr(g, r))
+      return 1;
+    return 0;
+  }
+  /* `to_s` on an IMMEDIATE builds a fresh String, EXCEPT nil/true/false, whose
+     `to_s` answers the frozen ""/"true"/"false" (probed); `String#to_s` answers
+     the receiver itself, whose own bit this function cannot see here. */
+  if (sp_streq(nm, "to_s") &&
+      (rt == TY_INT || rt == TY_BIGINT || rt == TY_FLOAT || rt == TY_SYMBOL ||
+       rt == TY_RATIONAL || rt == TY_COMPLEX))
+    return 1;
+  return 0;
+}
+
+/* Ruby duplicates and FREEZES a String used as a Hash key as it is stored, so
+   an element of a String-keyed Hash's `keys` is a frozen String. */
+static int cr_str_hash_keys_elem(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  if (argc != 1 || argv[0] < 0 || nt_kind(g->nt, argv[0]) != NK_IntegerNode)
+    return 0;
+  int kr = nt_ref(g->nt, id, "receiver");
+  if (kr < 0 || nt_kind(g->nt, kr) != NK_CallNode) return 0;
+  const char *kn = nt_str(g->nt, kr, "name");
+  if (!kn || !sp_streq(kn, "keys")) return 0;
+  int kac = 0;
+  call_args(g->nt, kr, &kac);
+  if (kac != 0 || nt_ref(g->nt, kr, "block") >= 0) return 0;
+  int hr = nt_ref(g->nt, kr, "receiver");
+  if (hr < 0) return 0;
+  TyKind ht = cr_recv_ty(g, hr);
+  return ht == TY_STR_INT_HASH || ht == TY_STR_STR_HASH ||
+         ht == TY_STR_POLY_HASH;
+}
+
+/* Ruby's `Symbol#name` and `Encoding#name` answer a FROZEN String (probed).
+   The receiver is a Symbol or an Encoding value (a local's single write is
+   looked through). A class value's own singleton `name` can answer anything, so
+   a TY_CLASS receiver is not claimed here. */
+static int cr_str_name_frozen(CrGen *g, int r) {
+  if (r < 0) return 0;
+  int e = r;
+  if (nt_kind(g->nt, e) == NK_LocalVariableReadNode) {
+    int w = cr_local_single_write_value(g, e);
+    if (w >= 0) e = w;
+  }
+  if (comp_ntype(g->c, e) == TY_SYMBOL) return 1;
+  return cr_expr_is_encoding_value(g, e, 0);
+}
+
 static int cr_str_frozen_static(CrGen *g, int id, int depth) {
   if (id < 0 || depth > 6) return -1;
   NodeKind k = nt_kind(g->nt, id);
@@ -53146,20 +53229,32 @@ static int cr_str_frozen_static(CrGen *g, int id, int depth) {
      value a local holds, so it keeps the refusal like the String-literal arm. */
   if (!g->has_freeze_call && cr_is_dir_path_call(g, id)) return 0;
   if (k == NK_StringNode) return cr_node_file_freezes_lits(g, id) ? 1 : 0;
+  /* `__FILE__` answers a frozen String exactly when the file carries the
+     `# frozen_string_literal: true` pragma (probed). */
+  if (k == NK_SourceFileNode) return cr_node_file_freezes_lits(g, id) ? 1 : 0;
   if (k == NK_LocalVariableReadNode) {
     /* A Hash hands out frozen keys; every other local value could be either
        (a parameter may receive a frozen String), so it stays unknown. */
     if (cr_read_is_hash_key_param(g, id)) return 1;
     /* A local whose only write is a value this function PROVES frozen
-       (`f = -s0`, `f = "x".freeze`) is frozen. Only the TRUE answer is
-       followed: a guessed `false` would let a program that freezes the String
-       later print the wrong text, so that shape keeps its refusal. */
+       (`f = -s0`, `f = "x".freeze`) is frozen. A GUESSED false is followed only
+       when the program has no `freeze` call at all: then nothing can have
+       frozen the value after that write, so a write this function proves
+       unfrozen (a plain literal, a fresh copy, a String built by `+@`/`dup`)
+       is the local's answer. */
     {
       int wv = cr_local_single_write_value(g, id);
-      if (wv >= 0 && cr_str_frozen_static(g, wv, depth + 1) == 1) return 1;
+      if (wv >= 0) {
+        int wf = cr_str_frozen_static(g, wv, depth + 1);
+        if (wf == 1) return 1;
+        if (wf == 0 && !g->has_freeze_call) return 0;
+      }
     }
     return -1;
   }
+  /* A String Ruby builds at run time is unfrozen (an interpolated literal, a
+     `dup`/`+@` copy, an immediate's `to_s`). */
+  if (cr_str_fresh_unfrozen(g, id, depth)) return 0;
   if (k != NK_CallNode) return -1;
   const char *nm = nt_str(g->nt, id, "name");
   if (!nm) return -1;
@@ -53184,6 +53279,21 @@ static int cr_str_frozen_static(CrGen *g, int id, int depth) {
      whose emitted form the arm cannot name. */
   if (argc == 0 && blk < 0 && sp_streq(nm, "string") && rt == TY_MATCHDATA)
     return 1;
+  /* `Symbol#name` and `Encoding#name` answer a frozen String (probed); a
+     program that defines `name` anywhere keeps its own dispatch, and a POLY
+     receiver (a boxed container read) needs the union dispatch model. */
+  if (argc == 0 && blk < 0 && sp_streq(nm, "name") &&
+      !cr_any_method_named(g, "name") &&
+      comp_ntype(g->c, r) != TY_POLY && comp_ntype(g->c, r) != TY_UNKNOWN &&
+      !cr_value_emitted_union(g, r) && cr_str_name_frozen(g, r))
+    return 1;
+  /* An element of a String-keyed Hash's `keys` is a frozen String. */
+  if (cr_str_hash_keys_elem(g, id)) return 1;
+  /* `nil.to_s`, `true.to_s` and `false.to_s` answer the frozen ""/"true"/
+     "false" object (probed). */
+  if (argc == 0 && blk < 0 && sp_streq(nm, "to_s") && r >= 0 &&
+      (rt == TY_NIL || rt == TY_BOOL))
+    return 1;
   /* A bare call answers its callee's tail. `spstr_returns` marks the methods
      whose value is the mutable handle; a callee that also calls `freeze` may
      have frozen it, so that one stays unknown. */
@@ -53194,6 +53304,17 @@ static int cr_str_frozen_static(CrGen *g, int id, int depth) {
       if (tail >= 0) {
         int t = cr_str_frozen_static(g, tail, depth + 1);
         if (t >= 0) return t;
+      }
+      /* A method the analyzer proves answers a PARAMETER unchanged hands on
+         the caller's own object, so the frozen bit is that call's argument
+         (probed: a frozen literal passed through `def s(x) = x` stays frozen). */
+      int rp = scope_ret_param(g->c, (int)(cs - g->c->scopes));
+      int rac = 0;
+      const int *bav = call_args(g->nt, id, &rac);
+      if (rp >= 0 && bav && rp < rac && bav[rp] >= 0 &&
+          nt_kind(g->nt, bav[rp]) != NK_SplatNode) {
+        int af = cr_str_frozen_static(g, bav[rp], depth + 1);
+        if (af >= 0) return af;
       }
       /* A callee the analyzer types TY_STRBUF answers the mutable String handle,
          which Ruby leaves unfrozen unless the callee freezes it (then the

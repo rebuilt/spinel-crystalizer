@@ -35187,3 +35187,42 @@ identity), **0 PASS regressions and 0 new DIFF**. Gate green (inventory 34 rows,
 
 Counts at HEAD: **2,535 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED
 6,467** (2,692 emitted of 9,159).
+
+## Phase n219 — the static `frozen?` answers Ruby really gives (2026-12-03)
+
+The refreshed sole-obstacle survey puts exactly 11 corpus programs whose only
+obstacle is `frozen?`. Two of them are answered by STATIC facts Ruby's own
+model already implies, and iteration 480's arm answered neither:
+
+- A String Ruby BUILT at run time is unfrozen: an interpolated literal, `dup`,
+  `+@` on a String, and `to_s` on an Integer/Float/Symbol/Rational/Complex
+  (`cr_str_fresh_unfrozen`). Probed against CRuby 4.0.9: `nil.to_s`,
+  `true.to_s` and `false.to_s` answer the FROZEN `""`/`"true"`/`"false"`, so
+  those two kinds are excluded and get their own frozen answer.
+- A String used as a Hash key is duped and frozen on store, so an element read
+  of `.keys` on a String-keyed Hash is a frozen String
+  (`cr_str_hash_keys_elem`).
+- `Symbol#name` and `Encoding#name` answer a frozen String
+  (`cr_str_name_frozen`, non-POLY receivers, no program `name`); `__FILE__`
+  answers from the file's `# frozen_string_literal: true` pragma.
+
+The local arm follows a proven-UNFROZEN write too, but only when the program
+has no `freeze` call at all (nothing can freeze the value after the write), and
+the bare-call tail walk now follows `scope_ret_param`: a method the analyzer
+proves answers a parameter unchanged hands on the caller's own object, so the
+frozen bit is the call's argument. That last piece also fixes a latent wrong
+answer (`def s(x) = x` with a frozen argument answered false through the
+TY_STRBUF arm).
+
+Measured over every top-level program that mentions `frozen?` or a `freeze`
+call (471): **2 REFUSED→PASS** (`test_frozen_string_literal_pragma`,
+`test_share_strings_hash_key`), **0 PASS regressions, 0 new DIFF**. The other
+nine need a model this iteration measured and parked: the boxed union dispatch
+(`Int64 | SpEncoding`/`MatchData` receivers), a class value's overridable
+`self.name`, a parameter's caller-provenance, the clone copy's nested
+safe-navigation lowering, and ENV's frozen values/assoc/rassoc surface.
+Manifest delta is 3 programs (the two gains plus `test_nil_object_dup_clone`,
+whose `…dup.frozen?` reads now answer the static false, verified PASS).
+
+Counts at HEAD: **2,537 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED
+6,465** (2,694 emitted of 9,159).
