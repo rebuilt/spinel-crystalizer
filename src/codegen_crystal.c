@@ -319,6 +319,11 @@ typedef struct {
   NameSet proc_lits;     /* node ids ("n<id>") of `proc { }` / `Proc.new { }`
                          LITERALS emitted as Crystal `->(...) { }`
                          (cr_scan_proc_literals). */
+  NameSet bm_binds;      /* node ids ("n<id>") of `<recv>.method(:lit)` BIND
+                         expressions bound to a local whose every read is a
+                         call/index call, so every use is rewritten to the
+                         direct call and the binding statement is dropped
+                         (cr_scan_bound_method_locals). */
   NameSet miss_locals;   /* locals DECLARED `T?` from a maybe-missing read: a
                             rebind takes the same nil-tolerant read. */
   NameSet nilable_locals; /* locals whose emitted value may be nil although the
@@ -28484,6 +28489,100 @@ static int cr_proc_write_for(CrGen *g, int blk) {
   return -1;
 }
 
+/* The characters a Ruby method name may carry through to the emitted Crystal
+   call. A name outside this set would reach Crystal's parser as text, so it is
+   declined (the bind keeps its named refusal). */
+static int cr_bound_name_chars_ok(const char *s) {
+  if (!s || !*s || strlen(s) > 64) return 0;
+  for (const char *p = s; *p; p++) {
+    char ch = *p;
+    int ident = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                (ch >= '0' && ch <= '9') || ch == '_';
+    if (!(ident || ch == '=' || ch == '?' || ch == '!' || ch == '[' ||
+          ch == ']' || ch == '<' || ch == '>' || ch == '+' || ch == '-' ||
+          ch == '*' || ch == '/' || ch == '%' || ch == '&' || ch == '|' ||
+          ch == '^' || ch == '~' || ch == '`'))
+      return 0;
+  }
+  return 1;
+}
+
+/* `<recv>.method(:lit)`: the bind expression Ruby's Object#method produces.
+   Answers 1 with the literal method name and the bind's receiver reference
+   (-1 for a bare `method(:m)`). A program-defined `method`/`method_missing`
+   makes the call a user one, and a safe-navigated bind can answer nil, so both
+   keep their own path. */
+static int cr_bound_method_bind(CrGen *g, int id, const char **name,
+                                int *recv) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "method")) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0 || nt_safe_nav(g->nt, id)) return 0;
+  if (cr_any_method_named(g, "method") ||
+      cr_any_method_named(g, "method_missing")) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  if (argc != 1 || !argv) return 0;
+  const char *lit = cr_lit_key_text(g, argv[0]);
+  if (!cr_bound_name_chars_ok(lit)) return 0;
+  *name = lit;
+  *recv = nt_ref(g->nt, id, "receiver");
+  return 1;
+}
+
+/* Can `wr` (a local write whose value is the bind `val`) be dropped in favour
+   of rewriting each read as the direct call? Every read of the name must be
+   the receiver of a `call`/`[]` that resolves to this same write, the binding
+   must be a statement of its own, and the bound receiver must be stable across
+   the uses (a bare call, self, a constant, or a single-write local -- NOT a
+   container literal, which is a fresh object at each evaluation). */
+static int cr_bound_method_local_ok(CrGen *g, int wr, int val) {
+  const char *name = nt_str(g->nt, wr, "name");
+  if (!name || !comp_scope_of(g->c, wr)) return 0;
+  int par = g->parent ? g->parent[wr] : -1;
+  if (par < 0 || nt_kind(g->nt, par) != NK_StatementsNode) return 0;
+  const char *bn = NULL; int br = -1;
+  if (!cr_bound_method_bind(g, val, &bn, &br)) return 0;
+  if (br >= 0) {
+    NodeKind rk = nt_kind(g->nt, br);
+    if (rk == NK_ConstantReadNode || rk == NK_SelfNode) { /* stable */ }
+    else if (rk == NK_LocalVariableReadNode) {
+      if (cr_local_single_write_value(g, br) < 0) return 0;
+    } else return 0;
+  }
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) continue;
+    const char *rn = nt_str(g->nt, id, "name");
+    if (!rn || !sp_streq(rn, name)) continue;
+    if (cr_local_single_write_value(g, id) != val) return 0;
+    int p = g->parent ? g->parent[id] : -1;
+    if (p < 0 || nt_kind(g->nt, p) != NK_CallNode) return 0;
+    const char *cn = nt_str(g->nt, p, "name");
+    if (!cn || !(sp_streq(cn, "call") || sp_streq(cn, "[]"))) return 0;
+    if (nt_ref(g->nt, p, "receiver") != id) return 0;
+    if (nt_ref(g->nt, p, "block") >= 0 || nt_safe_nav(g->nt, p)) return 0;
+  }
+  return 1;
+}
+
+static void cr_scan_bound_method_locals(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_LocalVariableWriteNode) continue;
+    int val = nt_ref(g->nt, id, "value");
+    if (val < 0 || !cr_bound_method_local_ok(g, id, val)) continue;
+    char k[24];
+    snprintf(k, sizeof k, "n%d", val);
+    nameset_add_copy(&g->bm_binds, k);
+  }
+}
+
+/* `val` is a bind expression cr_scan_bound_method_locals certified. */
+static int cr_bound_method_local_certified(CrGen *g, int val) {
+  char k[24];
+  snprintf(k, sizeof k, "n%d", val);
+  return nameset_has(&g->bm_binds, k);
+}
+
 static void cr_scan_proc_literals(CrGen *g) {
   const NodeTable *nt = g->nt;
   for (int ci = 0; ci < g->c->nclasses; ci++)
@@ -51983,6 +52082,28 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
                                              sizeof spliced_args[0]),
                                        &spliced);
   if (spliced) { argv = spliced_args; argc = spliced_n; }
+  /* A BOUND METHOD called where it stands: `<recv>.method(:lit)` (immediate)
+     or a local whose every use cr_scan_bound_method_locals certified a
+     `call`/`[]` on it. Ruby's Method IS the receiver plus the name, so the
+     callee and receiver are replaced here and every arm below -- the receiver
+     gates, the arity rules, the index/store spelling -- sees exactly the
+     direct call. The immediate receiver is evaluated once, as Ruby's bind does;
+     the local form is only certified with a stable receiver. */
+  if (!spliced && recv >= 0 && block < 0 && name &&
+      !nt_safe_nav(g->nt, id) &&
+      (sp_streq(name, "call") || sp_streq(name, "[]"))) {
+    int bnode = -1;
+    if (nt_kind(g->nt, recv) == NK_CallNode) bnode = recv;
+    else if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+      int wv = cr_local_single_write_value(g, recv);
+      if (wv >= 0 && cr_bound_method_local_certified(g, wv)) bnode = wv;
+    }
+    const char *bn = NULL; int br = -1;
+    if (bnode >= 0 && cr_bound_method_bind(g, bnode, &bn, &br)) {
+      name = bn;
+      recv = br;
+    }
+  }
   /* A computed send/public_send the analyzer lowered to one arm per candidate
      method name: the run-time dispatch (see cr_emit_dyn_send). Placed before
      every name-keyed arm, because `send`'s name is not the method's. */
@@ -55043,6 +55164,11 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
     case NK_LocalVariableWriteNode: {
       const char *name = nt_str(g->nt, id, "name");
       int val = nt_ref(g->nt, id, "value");
+      /* A local that only spells a bound method (`m = <recv>.method(:lit)`)
+         whose every read was rewritten to the direct call: the binding has no
+         emitted form of its own, so the statement is dropped (the scan
+         certified that every use was claimed). */
+      if (val >= 0 && cr_bound_method_local_certified(g, val)) return;
       /* A REBINDING of an already-declared local to a bare empty array literal
          must spell the SAME carrier its DECLARATION chose. The declaration's
          element type comes from the local's push evidence (cr_find_pushed_elem),
@@ -61582,6 +61708,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_store_box_widening(&g);
   cr_scan_array_concat_boxing(&g);
   cr_scan_proc_literals(&g);
+  cr_scan_bound_method_locals(&g);
   cr_scan_self_hold_arrays(&g);
   cr_scan_callee_store_widening(&g);
   cr_scan_elem_literal_boxing(&g);

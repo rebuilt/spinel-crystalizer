@@ -34472,3 +34472,44 @@ regressions, 0 new DIFF** (34 rows, no row owed), and the 22-program
 Counts at HEAD: **2,478 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 114 / REFUSED
 6,531** expected (2,629 emitted of 9,159); the claim line still points at run
 `20261202-110533` until the next run confirms n190–n197.
+
+## Phase n198 — bound-method calls (+6 PASS)
+
+`recv.method(:lit).call(args)` (and the `[...]`/`.()` spellings) was refused by
+name: `method 'method' is not in the Crystal subset`. Ruby's Method IS the
+receiver plus the name, so the OUTER call is now rewritten to the direct call
+before any name-keyed arm sees it. `cr_bound_method_bind` recognises the bind
+(a `method` call with one String/Symbol literal argument, no block or safe
+navigation, and no program-defined `method`/`method_missing`), and
+`cr_emit_call_inner` replaces the callee name and receiver with the bound ones;
+every receiver gate, arity rule, index/store spelling and special arm below then
+applies exactly as for the direct call, and the immediate receiver is evaluated
+once as Ruby's bind does.
+
+A local holding the bind (`m = obj.method(:f)`, then `m.call`/`m[...]`) is
+claimed only by `cr_scan_bound_method_locals`: the write must be a statement of
+its own, every read of the name must resolve to that write and be the receiver
+of a `call`/`[]`, and the bound receiver must be stable across the uses (a bare
+call, self, a constant, or a single-write local — never a container literal,
+which is a fresh object per evaluation). The binding statement is then dropped
+and each read emits the direct call. Every other use (`arity`/`name`/`owner`/
+`receiver`/`unbind`, a container, a return, a computed name) keeps the named
+refusal and the Method VALUE model stays parked.
+
+Measured: a Crystal probe (`w.value=(9)` answers `:ret`, the body value, matching
+`Method#call`; `a.[]=(1, 200)`, `.+(2)` and `.**(2)` are valid spellings). The
+per-program use census over the 165 `.method` candidates
+(`.agent-loop/experiments/2026-12-02-bound-method-census.md`) found 27 corpus
+programs whose only obstacle was `method 'method'`; 6 of them use the bind only
+through `call`/`[]` and turn REFUSED→**PASS** (`bound_method_single_eval`,
+`cext_no_extension_names`, `method_obj_bare_resolves_like_call`,
+`method_obj_call_object_result`, `method`, `strbuf_accumulator_lent`). Two more
+moved honestly: `setter_nullable_result` REFUSED→BUILDFAIL (its remaining seam is
+the statically out-of-range `writers[1]`) and
+`method_object_poly_builtin_receiver` BUILDFAIL→REFUSED. The emission-manifest
+delta is exactly those 8 programs. **0 PASS regressions, 0 new DIFF** (34 rows,
+no row owed); gate green (agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,484 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 114 / REFUSED
+6,525** (2,634 emitted of 9,159); the claim line still points at run
+`20261202-110533` until the next run confirms n190–n198.
