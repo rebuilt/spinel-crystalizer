@@ -1236,6 +1236,8 @@ typedef struct {
   int uses_int_conv;    /* Kernel#Integer was emitted; the strict, Ruby-message
                            conversion helpers are appended only then. */
   int uses_float_conv;  /* Kernel#Float was emitted; likewise. */
+  int uses_int_conv_opt;   /* `Integer(x, exception: false)` answers nil. */
+  int uses_float_conv_opt; /* `Float(x, exception: false)` answers nil. */
   int uses_to_f_any;    /* to_f on a poly/union receiver was emitted; the
                            arm-dispatching helper is appended only then. */
   int uses_pack;        /* Array#pack with a covered literal format; the
@@ -56177,22 +56179,41 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       int conv_int = sp_streq(name, "Integer");
       int conv_flt = sp_streq(name, "Float");
       TyKind at = comp_ntype(g->c, argv[0]);
-      /* `Integer(s, exception: false)` answers nil instead of raising; that
-         needs a nilable result type, so the keyword form keeps its refusal. */
-      int conv_kw = 0;
+      /* Ruby's `exception:` keyword: `true` (the default) raises, `false`
+         answers NIL where CRuby's conversion would raise (`Integer("abc",
+         exception: false)` is nil, and so is a nil/true/container argument),
+         while an invalid RADIX still raises. Only a literal boolean is
+         claimed; a computed value keeps the refusal. */
+      int conv_npos = argc, conv_kwh = -1, conv_exc = 0;
+      if (argc >= 2 && nt_kind(g->nt, argv[argc - 1]) == NK_KeywordHashNode) {
+        conv_kwh = argv[argc - 1];
+        conv_npos = argc - 1;
+        int ev = cr_kw_one(g, conv_kwh, "exception");
+        NodeKind ek = ev >= 0 ? nt_kind(g->nt, ev) : NK_NilNode;
+        if (ek == NK_FalseNode) conv_exc = 1;
+        else if (ek != NK_TrueNode) conv_npos = -1;   /* not the literal form */
+      }
       int conv_an = nt_ref(g->nt, id, "arguments");
-      if (conv_an >= 0) {
+      if (conv_an >= 0 && conv_kwh < 0) {
         int kn = 0;
         nt_arr(g->nt, conv_an, "keywords", &kn);
-        conv_kw = kn > 0;
+        if (kn > 0) conv_npos = -1;
       }
-      if ((conv_int || conv_flt) && !conv_kw && !ty_is_object(at) &&
-          ((conv_int && (argc == 1 || argc == 2)) || (conv_flt && argc == 1)) &&
-          (argc == 1 || comp_ntype(g->c, argv[1]) == TY_INT)) {
+      if ((conv_int || conv_flt) && conv_npos >= 1 && !ty_is_object(at) &&
+          ((conv_int && (conv_npos == 1 || conv_npos == 2)) ||
+           (conv_flt && conv_npos == 1)) &&
+          (conv_npos == 1 || comp_ntype(g->c, argv[1]) == TY_INT)) {
         g->uses_int_conv |= conv_int;
         g->uses_float_conv |= conv_flt;
-        buf_printf(b, "%s(", conv_int ? "sp_int_conv" : "sp_float_conv");
-        for (int i = 0; i < argc; i++) {
+        if (conv_exc) {
+          if (conv_int) g->uses_int_conv_opt = 1;
+          else g->uses_float_conv_opt = 1;
+        }
+        buf_printf(b, "%s(", conv_int ? (conv_exc ? "sp_int_conv_opt" :
+                                        "sp_int_conv")
+                                      : (conv_exc ? "sp_float_conv_opt" :
+                                         "sp_float_conv"));
+        for (int i = 0; i < conv_npos; i++) {
           if (i) buf_puts(b, ", ");
           cr_emit_expr(g, argv[i], b);
         }
@@ -56374,6 +56395,9 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         (sp_streq(name, "to_sym") || sp_streq(name, "intern")) &&
         cr_emit_static_to_sym(g, recv, b))
       return;
+    /* (a `String#b` arm was measured here and REVERTED: the binary encoding
+       tag is not modelled through a value, so index/char/split/inspect probes
+       answered the UTF-8 way -- 2 gains for 4 REFUSED->DIFF.) */
     /* A method Crystal does not have on THIS receiver, whatever its name is in
        the allowlist. Checked after the user-method test, so a method the program
        defines always wins, and before the allowlist gate, which cannot see a
@@ -70515,9 +70539,20 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "\n"
     "def sp_int_scan(s : String, b : Int64, strict : Bool, kind : String) : Int64\n"
+    "  autod = false\n"
+    "  if b < 0\n"
+    /* Ruby's NEGATIVE base: the digits are read in base |b|, and a 0x/0b/0o/0d
+       (or a bare leading 0, which is octal) prefix OVERRIDES it -- the same
+       auto-detection base 0 does. `-1` is base 0 exactly (probed: "0x1f" with
+       -1 is 31, "017" is 15, "ff" is an ArgumentError). */
+    "    b = -b\n"
+    "    b = 0 if b == 1\n"
+    "    autod = true\n"
+    "  end\n"
     "  unless b == 0 || (2 <= b && b <= 36)\n"
     "    raise ArgumentError.new(\"invalid radix #{b}\")\n"
     "  end\n"
+    "  autod = true if b == 0\n"
     "  ws = \" \\t\\n\\v\\f\\r\"\n"
     "  n = s.bytesize\n"
     "  i = 0\n"
@@ -70539,8 +70574,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      j -= 1\n"
     "    end\n"
     "  end\n"
-    "  if b == 0\n"
-    "    b = 10\n"
+    "  if autod\n"
+    "    b = 10 if b == 0\n"
     "    if i + 1 < j && s.byte_at(i) == 48_u8\n"
     "      case s.byte_at(i + 1).unsafe_chr\n"
     "      when 'x', 'X' then b = 16; i += 2\n"
@@ -70874,6 +70909,48 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "end\n");
   }
+
+  /* `Integer(v, base, exception: false)` / `Float(v, exception: false)`: Ruby
+     answers nil where the conversion would raise, but an invalid RADIX still
+     raises its ArgumentError (probed: `Integer("12", 99, exception: false)`
+     raises "invalid radix 99" while `Integer(nil, 99, exception: false)` is
+     nil -- the radix is only checked on the String path). Appended only when
+     used. */
+  if (g.uses_int_conv_opt) buf_puts(&b,
+    "def sp_int_conv_opt(v, base = nil) : Int64?\n"
+    "  if v.is_a?(String) || v.is_a?(SpStr)\n"
+    "    unless base.nil?\n"
+    "      b = sp_conv_base(base)\n"
+    "      unless b == 0 || b == -1 || (2 <= b && b <= 36) || (-36 <= b && b <= -2)\n"
+    "        raise ArgumentError.new(\"invalid radix #{b.abs}\")\n"
+    "      end\n"
+    "    end\n"
+    "  end\n"
+    "  begin\n"
+    "    sp_int_conv(v, base)\n"
+    "  rescue ArgumentError | TypeError | FloatDomainError\n"
+    "    nil\n"
+    "  end\n"
+    "end\n\n");
+  if (g.uses_float_conv_opt) buf_puts(&b,
+    "def sp_float_conv_opt(v) : Float64?\n"
+    "  begin\n"
+    "    sp_float_conv(v)\n"
+    "  rescue ArgumentError | TypeError | FloatDomainError\n"
+    "    nil\n"
+    "  end\n"
+    "end\n\n");
+  /* Ruby's conversions accept a Rational (they call its to_int / to_f), which
+     the generic helpers above cannot answer. A separate overload, so it exists
+     only in a program that already carries the value. */
+  if (g.uses_rational && (g.uses_int_conv || g.uses_float_conv)) buf_puts(&b,
+    "def sp_int_conv(v : SpRational, base = nil) : Int64\n"
+    "  raise ArgumentError.new(\"base specified for non string value\") unless base.nil? || base == 0\n"
+    "  v.to_i\n"
+    "end\n"
+    "def sp_float_conv(v : SpRational) : Float64\n"
+    "  v.to_f\n"
+    "end\n\n");
 
   /* Ruby's String#to_s: the receiver itself for a String (the shared-mutable
      SpStr included) and a FRESH "" for nil (a no-op mutator's answer).

@@ -35332,3 +35332,35 @@ directions, a `dup` operand and the non-String protocols. 0 PASS regressions,
 
 Counts at HEAD: **2,545 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED
 6,457** (2,702 emitted of 9,159).
+
+## Phase n223 — `Kernel#Integer`/`#Float` with `exception:` and a negative radix (2026-12-03)
+
+Re-surveying the frontier from the per-program why logs put every large family
+behind a parked model; two candidates were measured and REVERTED first
+(`String#b` as the receiver: 2 PASS for 4 REFUSED→DIFF, because the binary tag
+is not carried by a value; the `… not SpStr` slot family: every program needs
+two parked pieces). The landed rung is the conversion surface the 16-program
+`exception: false` cluster names:
+
+- `sp_int_scan` takes a NEGATIVE base: the digits are read in base `|base|`
+  and the base-0 prefix block (`0x`/`0b`/`0o`/`0d`, a bare leading 0 = octal)
+  overrides it, with `-1` folded to base 0 — CRuby's measured rule (e.g.
+  `Integer("017", -10)` is 15, `Integer("31", -16)` is 49, `Integer("08", -10)`
+  raises). The invalid-radix message names the absolute value.
+- `sp_int_conv_opt` / `sp_float_conv_opt` answer Ruby's `exception: false`
+  (nil where the conversion would raise, with an invalid radix still
+  raising through a String-path pre-check), and `sp_int_conv`/`sp_float_conv`
+  gain an `SpRational` overload so `Integer(Rational(-3,2))` is -1.
+- The emitter claims a trailing keyword hash holding exactly one literal
+  `exception:` value; any other keyword shape keeps the refusal.
+
+`test_integer_leading_zero_octal`, `test_kernel_integer_float_convert` and
+`test_rational_kernel_lenient` REFUSED→**PASS**, with
+`test_integer_conversion_of_nilable` a recorded REFUSED→BUILDFAIL exposure at
+its next seam (Crystal's `Int#to_i` is Int32). The helper block is shared, so
+the manifest delta is 108 programs; all 108 re-ran (99 PASS, 1 DIFF, 8
+BUILDFAIL) with no PASS regression and no new DIFF. See
+`experiments/2026-12-03-integer-exception-false.md`.
+
+Counts at HEAD: **2,548 PASS / DIFF 35 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED
+6,453** (2,706 emitted of 9,159).
