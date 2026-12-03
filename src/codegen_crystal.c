@@ -52065,6 +52065,61 @@ static int cr_emit_dyn_send(CrGen *g, int id, const char *name, int recv,
   return 1;
 }
 
+/* A bound BUILTIN Method's wrapper, as the emitter needs it. `recv.method(:[])`
+   on a builtin is retargeted by the analyzer at a synthesized top-level wrapper
+   `def __bam_N(__bam_r, ...) = __bam_r.<sym>(...)` (desugar_builtin_method_obj),
+   and the Method's own call site reaches the emitter as the direct call
+   `recv.__bam_N(args)` through the bind rewrite above -- Ruby's Method IS the
+   receiver plus the name, so the wrapper is a plain forward and the call is
+   emitted as the builtin call it makes.
+
+   Only the shape whose count the wrapper FIXES is claimed. A wrapper with a
+   rest parameter exists because its call sites disagree, and the analyzer put
+   Ruby's run-time arity dispatch in its BODY (splat_dispatch_on_length), which a
+   direct spelling cannot carry; a BOXED receiver (`bam_poly`) travels in a
+   one-element array; and an accessor wrapper's body is an ATTRIBUTE write.
+   Those three keep the named refusal. */
+typedef struct {
+  const char *call_name;   /* the body call's name (the slice->[] alias) */
+  int binds_recv;          /* the first parameter is the bound receiver */
+  int expected;            /* arguments the site must pass */
+  int binop;               /* `__bam_r <op> __bam_a`: exactly one operand */
+} CrBam;
+static int cr_bam_wrapper(CrGen *g, const char *name, CrBam *out) {
+  const NodeTable *nt = g->nt;
+  if (!name || strncmp(name, "__bam_", 6) != 0) return 0;
+  int mi = comp_method_index(g->c, name);
+  if (mi < 0) return 0;
+  Scope *ws = &g->c->scopes[mi];
+  int dn = ws->def_node;
+  if (dn < 0 || !nt_str(nt, dn, "bam_sym")) return 0;
+  if (nt_int(nt, dn, "bam_poly", 0)) return 0;
+  if (ws->rest_idx >= 0 || ws->kwrest_idx >= 0 || ws->npost_rest > 0) return 0;
+  int wn = 0;
+  const int *wv = ws->body >= 0 ? nt_arr(nt, ws->body, "body", &wn) : NULL;
+  if (wn != 1 || !wv) return 0;
+  int wcall = wv[0];
+  if (wcall < 0 || nt_kind(nt, wcall) != NK_CallNode) return 0;
+  if (nt_attr_write(nt, wcall)) return 0;
+  const char *cname = nt_str(nt, wcall, "name");
+  if (!cname || !*cname) return 0;
+  int wrecv = nt_ref(nt, wcall, "receiver");
+  int binds = 0;
+  if (wrecv >= 0) {
+    const char *rn = nt_kind(nt, wrecv) == NK_LocalVariableReadNode
+                         ? nt_str(nt, wrecv, "name") : NULL;
+    if (!rn || !sp_streq(rn, "__bam_r")) return 0;
+    binds = 1;
+  }
+  out->call_name = cname;
+  out->binds_recv = binds;
+  out->expected = ws->nparams - (binds ? 1 : 0);
+  if (out->expected < 0) out->expected = 0;
+  out->binop = binds && ws->nparams >= 2 && ws->pnames && ws->pnames[1] &&
+               sp_streq(ws->pnames[1], "__bam_a");
+  return 1;
+}
+
 static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
@@ -52102,6 +52157,36 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     if (bnode >= 0 && cr_bound_method_bind(g, bnode, &bn, &br)) {
       name = bn;
       recv = br;
+    }
+  }
+  /* A bound BUILTIN Method's wrapper ("__bam_N", see cr_bam_wrapper): the
+     bind rewrite above already turned `<recv>.method(:sym).call(args)` into
+     `<recv>.__bam_N(args)`, so the wrapper is a direct call and its body's
+     forward is the call Ruby makes. A binop wrapper takes exactly one operand
+     in Ruby, and the analyzer leaves that ArgumentError to codegen (the C
+     backend raises it too), so an over- or under-supplied site emits Ruby's
+     text instead of a call Crystal rejects. */
+  if (!spliced && block < 0 && name && strncmp(name, "__bam_", 6) == 0) {
+    CrBam bw;
+    if (cr_bam_wrapper(g, name, &bw) &&
+        (bw.binds_recv ? recv >= 0 : recv < 0)) {
+      int any_splat = 0;
+      for (int i = 0; i < argc; i++)
+        if (nt_kind(g->nt, argv[i]) == NK_SplatNode) any_splat = 1;
+      if (any_splat) {
+        /* the spread belongs to the wrapper's body, which this spelling drops */
+      } else if (!bw.binop) {
+        /* the sites agree, so the count IS the wrapper's: a plain forward */
+        name = bw.call_name;
+      } else {
+        /* an operator takes exactly one operand, whatever the sites passed */
+        if (argc != bw.expected) {
+          buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
+                        "(given %d, expected %d)\")", argc, bw.expected);
+          return;
+        }
+        name = bw.call_name;
+      }
     }
   }
   /* A computed send/public_send the analyzer lowered to one arm per candidate

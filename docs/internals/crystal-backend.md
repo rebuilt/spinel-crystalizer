@@ -34513,3 +34513,42 @@ no row owed); gate green (agree=177 refuse=18 diverge=0).
 Counts at HEAD: **2,484 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 114 / REFUSED
 6,525** (2,634 emitted of 9,159); the claim line still points at run
 `20261202-110533` until the next run confirms n190–n198.
+
+## Phase n199 — the builtin-Method wrapper's forward (+1 PASS)
+
+`recv.method(:op)` on a BUILTIN has no compiled target, so
+`desugar_builtin_method_obj` (src/analyze.c) synthesizes a top-level wrapper
+`def __bam_N(__bam_r, ...) = __bam_r.<sym>(...)` (or, for a Kernel function, a
+receiverless `def __bam_N(__bam_r, ...) = Integer(__bam_r, ...)`), rewrites the
+Method's symbol to the wrapper's name and lets the resolved-target machinery type
+the `.call`. n198's bind rewrite then turned the call site into the DIRECT call
+`recv.__bam_N(args)`, which this backend refused by name — so the wrapper was the
+last obstacle of the remainder of the `.method` census.
+
+Ruby's Method IS the receiver plus the name, and the wrapper is a plain forward,
+so the call is now emitted as the builtin call it makes: `cr_bam_wrapper` reads
+the wrapper's def (`bam_sym`, `bam_poly`, the single-call body and whether its
+receiver is the `__bam_r` read) and the arm replaces the callee name with the
+body call's own name — so the `slice`→`[]` alias is honoured and every receiver
+gate, index/store spelling, arity rule and special arm applies exactly as for a
+written-out call, with the immediate receiver evaluated once. A binop wrapper
+takes exactly one operand in Ruby and the analyzer leaves that ArgumentError to
+codegen (the C backend raises it too), so an over- or under-supplied site emits
+Ruby's text statically.
+
+Only the shape whose count the wrapper FIXES is claimed. A wrapper with a REST
+parameter exists because its call sites disagree, and the analyzer puts Ruby's
+run-time arity dispatch in its BODY (`splat_dispatch_on_length`), which one
+direct spelling cannot carry; a BOXED receiver (`bam_poly`) travels in a
+one-element array; and an accessor wrapper's body is an ATTRIBUTE write. Those
+keep the named refusal, as does a site with a SplatNode argument.
+
+Measured over the census's 27 `.method` candidates and the whole emission
+manifest: exactly ONE program's emitted Crystal changes,
+`builtin_array_method_capture` REFUSED→**PASS**, byte-identical to CRuby.
+**0 PASS regressions, 0 new DIFF** (34 rows, no row owed); gate green
+(build, refusal, manifest, inventory, agree=177 refuse=18 diverge=0).
+
+Counts at HEAD: **2,485 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 114 / REFUSED
+6,524** (2,635 emitted of 9,159); the claim line still points at run
+`20261202-110533` until the next run confirms n190–n199.

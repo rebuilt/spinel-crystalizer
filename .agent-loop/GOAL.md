@@ -4053,7 +4053,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       its `TypeError`/`ArgumentError: circular causes` checks — **5
       REFUSED→PASS** over a twelve-program manifest delta, 0 regressions, so
       HEAD reads **PASS 2,438 / DIFF 34 / BUILDFAIL 106 / REFUSED 6,577**
-      (2,582 emitted).
+      (2,582 emitted). Later phases carry HEAD to **2,485 PASS / DIFF 34 /
+      BUILDFAIL 114 / REFUSED 6,524** (see `docs/internals/crystal-backend.md`
+      and STATE.md for each). Phase n199 (2026-12-02) emits the analyzer's
+      builtin-Method wrapper (`def __bam_N(__bam_r, ...) = __bam_r.<sym>(...)`)
+      at its call site as the builtin call it forwards, carrying Ruby's arity
+      rule for a binop wrapper and declining the rest-parameter (runtime
+      arity dispatch), boxed-receiver and accessor shapes —
+      `builtin_array_method_capture` REFUSED→**PASS**, a one-program manifest
+      delta, 0 regressions.
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:
