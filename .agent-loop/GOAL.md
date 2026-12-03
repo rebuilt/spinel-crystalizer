@@ -4061,7 +4061,15 @@ closed, M3 work is what moves it; do not hold M3 back waiting for M1.
       rule for a binop wrapper and declining the rest-parameter (runtime
       arity dispatch), boxed-receiver and accessor shapes —
       `builtin_array_method_capture` REFUSED→**PASS**, a one-program manifest
-      delta, 0 regressions.
+      delta, 0 regressions. Phases n200–n208 then worked the proc/Method value
+      family: the `__enum_*` passthrough (+9 PASS), `filter_map`, Ruby's
+      LENIENT `proc` arity at the `.call` site, static Proc introspection
+      (`arity`/`lambda?`/`parameters`, a literal introspection-only proc emits
+      `nil`), `Symbol#to_proc` as a value (+2 PASS) and (n208) `Proc#to_proc`
+      on a proc value as the value itself — `test/proc_to_proc_self`
+      REFUSED→**PASS**, a one-program manifest delta, 0 regressions. HEAD reads
+      **PASS 2,504 / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED 6,503**
+      (2,656 emitted of 9,159).
 
 - [ ] **M4 — frozen acceptance set at 100%.**
       At M4 start, freeze the set into `.agent-loop/acceptance.txt`:

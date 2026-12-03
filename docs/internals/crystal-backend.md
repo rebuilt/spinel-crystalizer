@@ -34835,3 +34835,40 @@ fixable, difference ledger agree=177 refuse=18 diverge=0).
 
 Counts at HEAD: **2,503 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
 6,504** (2,655 emitted of 9,159).
+
+## Phase n208 — `Proc#to_proc` on a Proc value is the proc itself (+1 PASS)
+
+`test/proc_to_proc_self.rb` refused with three reasons: `a lambda/proc` on
+lines 1–2 and `method 'proc' is not in the Crystal subset` on line 5. Ruby's
+`Proc#to_proc` answers the receiver (#3687), and every use in the file went
+through that hop (`->(x) { x }.to_proc.call(3)`, `l001.to_proc.arity`,
+`pr.to_proc.call(4)`, `[1,2].map(&l001.to_proc)`), so neither proc-literal scan
+saw a use it recognised and the literal was never pinned.
+
+`cr_proc_to_proc_hop` recognises a zero-argument, blockless, non-safe-nav
+`to_proc` call and answers its receiver; only callers that already know the
+receiver is a proc value use it, so `Hash#to_proc` (a lookup proc) and
+`Symbol#to_proc` (a lambda) keep their arms. `cr_proc_local_uses_ok` and the
+inline `.call` arm of `cr_scan_proc_literals` look through the hop and accept a
+`.call`, a static `arity`/`lambda?` read, a `&x.to_proc` block argument, and an
+ORPHANED hop — the analyzer's `&p.to_proc` → `&p` rewrite (analyze.c:10798)
+leaves the to_proc node with no ref, which the use scan now ignores the way it
+ignores the orphan `BlockArgumentNode` of a lowered `&pr`. `cr_proc_receiver_literal`
+sees through the hop too, so the `.call` target and the lenient-arity arm find
+the literal.
+
+The emitter spells `.to_proc` on a pinned proc value as the value, and folds
+`lambda?` from the literal's flavour; `arity` keeps Crystal's own `Proc#arity`,
+which agrees for the plain-required parameter shapes a pinned literal can spell
+(`cr_proc_params` refuses every optional/rest shape, so no negative Ruby arity
+can reach it). Probed: Crystal's `Proc` has `arity` but no `to_proc`/`lambda?`.
+
+The emission-manifest delta is exactly ONE program, `test_proc_to_proc_self`
+REFUSED→**PASS** byte-identically to CRuby; all 85 corpus programs that mention
+`to_proc` re-ran through the corpus harness with no other transition (the two
+n207 gains are already at HEAD) and 0 regressions. Gate green (build, refusal,
+manifest, inventory 34 rows with 0 fixable, difference ledger agree=177
+refuse=18 diverge=0).
+
+Counts at HEAD: **2,504 PASS / DIFF 34 / EXITDIFF 2 / BUILDFAIL 116 / REFUSED
+6,503** (2,656 emitted of 9,159).

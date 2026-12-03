@@ -28471,6 +28471,23 @@ static int cr_proc_lowered_call_ok(CrGen *g, int call) {
   return 1;
 }
 
+/* Ruby's `Proc#to_proc` answers the proc itself (#3687), and Crystal's Proc has
+   no `to_proc` at all. A zero-argument `to_proc` call with no block and no safe
+   navigation is a pure hop: answer the receiver node so every caller can look
+   through it. Only callers that already know the receiver is a proc value use
+   it -- Hash#to_proc (a lookup proc) and Symbol#to_proc (a lambda) must keep
+   their own paths. */
+static int cr_proc_to_proc_hop(CrGen *g, int x) {
+  if (x < 0 || nt_kind(g->nt, x) != NK_CallNode) return -1;
+  const char *nm = nt_str(g->nt, x, "name");
+  if (!nm || !sp_streq(nm, "to_proc")) return -1;
+  if (nt_ref(g->nt, x, "block") >= 0 || nt_safe_nav(g->nt, x)) return -1;
+  int ac = 0;
+  call_args(g->nt, x, &ac);
+  if (ac != 0) return -1;
+  return nt_ref(g->nt, x, "receiver");
+}
+
 static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
                                  int nparams, int blk, int strict, int depth) {
   const NodeTable *nt = g->nt;
@@ -28492,6 +28509,19 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
     if (xsc != sc && scope_local(xsc, name)) continue;   /* another local */
     if (cr_proc_inside(g, x, blk)) return 0;             /* recursion: refuse */
     int p = g->parent ? g->parent[x] : -1;
+    /* `<x>.to_proc` is the proc VALUE itself: judge the read that consumes the
+       hop (a `.call`, a static introspection read, a `&x.to_proc` block
+       argument, or a temp the analyzer hoisted the hop into). */
+    int self_node = x;
+    if (p >= 0 && cr_proc_to_proc_hop(g, p) == x) {
+      self_node = p;
+      p = g->parent ? g->parent[p] : -1;
+      /* The analyzer rewrites `&x.to_proc` to `&x` (its TY_PROC rule), which
+         leaves the hop as an orphan of the pre-lowering tree: nothing emits
+         it, and the rewrite already decided the value's use. Accept it, like
+         the orphan BlockArgumentNode below. */
+      if (p < 0) continue;
+    }
     /* A read the analyzer left behind when it lowered `&pr`: it rewrites the
        call's block into a real block whose body calls the proc, so the old
        BlockArgumentNode and the read inside it are ORPHANS of the pre-lowering
@@ -28501,7 +28531,7 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
        argument a call DOES own is still refused, because Crystal's `&` on a
        proc is not the general shape this rung spells. */
     if (p >= 0 && nt_kind(nt, p) == NK_BlockArgumentNode &&
-        nt_ref(nt, p, "expression") == x) {
+        nt_ref(nt, p, "expression") == self_node) {
       int owned = 0;
       for (int k = 0; k < nt->count && !owned; k++)
         if (nt_kind(nt, k) == NK_CallNode && nt_ref(nt, k, "block") == p) owned = 1;
@@ -28511,7 +28541,7 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
     /* `m = pr` is the same Proc VALUE under another name; its own reads must
        be `.call` sites too. */
     if (p >= 0 && nt_kind(nt, p) == NK_LocalVariableWriteNode &&
-        nt_ref(nt, p, "value") == x) {
+        nt_ref(nt, p, "value") == self_node) {
       const char *mn = nt_str(nt, p, "name");
       if (!mn) return 0;
       if (cr_proc_local_uses_ok(g, sc, mn, p, nparams, blk, strict,
@@ -28519,9 +28549,21 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
         continue;
       return 0;
     }
+    /* `<x>.to_proc.arity` / `.lambda?`: a static read of the value, never a
+       call and never an escape, so the literal may stay pinned as a proc. */
+    if (p >= 0 && nt_kind(nt, p) == NK_CallNode) {
+      const char *inm = nt_str(nt, p, "name");
+      if (inm && (sp_streq(inm, "arity") || sp_streq(inm, "lambda?")) &&
+          nt_ref(nt, p, "receiver") == self_node &&
+          nt_ref(nt, p, "block") < 0 && !nt_safe_nav(nt, p)) {
+        int iac = 0;
+        call_args(nt, p, &iac);
+        if (iac == 0) continue;
+      }
+    }
     if (p < 0 || nt_kind(nt, p) != NK_CallNode) return 0;
     const char *pn2 = nt_str(nt, p, "name");
-    if (!pn2 || !sp_streq(pn2, "call") || nt_ref(nt, p, "receiver") != x ||
+    if (!pn2 || !sp_streq(pn2, "call") || nt_ref(nt, p, "receiver") != self_node ||
         nt_ref(nt, p, "block") >= 0 || nt_safe_nav(nt, p))
       return 0;
     int ac = 0;
@@ -28788,10 +28830,17 @@ static void cr_scan_proc_literals(CrGen *g) {
     if (blk < 0) continue;
     if (cr_proc_write_for(g, blk) >= 0) continue;   /* the binding path decides */
     int cp = g->parent ? g->parent[id] : -1;
+    /* `<lit>.to_proc.call(...)`: Proc#to_proc is the value itself, so the hop
+       is transparent and the `.call` written past it is this literal's. */
+    int self_node = id;
+    if (cp >= 0 && cr_proc_to_proc_hop(g, cp) == id) {
+      self_node = cp;
+      cp = g->parent ? g->parent[cp] : -1;
+    }
     if (cp < 0 || nt_kind(nt, cp) != NK_CallNode || cr_proc_inside(g, cp, blk))
       continue;
     const char *cn = nt_str(nt, cp, "name");
-    if (!cn || !sp_streq(cn, "call") || nt_ref(nt, cp, "receiver") != id ||
+    if (!cn || !sp_streq(cn, "call") || nt_ref(nt, cp, "receiver") != self_node ||
         nt_ref(nt, cp, "block") >= 0 || nt_safe_nav(nt, cp))
       continue;
     Scope *sc = comp_scope_of(g->c, id);
@@ -28862,6 +28911,9 @@ static int cr_proc_receiver_literal(CrGen *g, int recv) {
   for (int guard = 0; guard < 8; guard++) {
     if (v < 0) return -1;
     if (cr_proc_lit_block(g, v) >= 0) return v;
+    /* `<lit>.to_proc` is the literal itself (#3687). */
+    int hop = cr_proc_to_proc_hop(g, v);
+    if (hop >= 0) { v = hop; continue; }
     if (nt_kind(g->nt, v) != NK_LocalVariableReadNode) return -1;
     int w = cr_local_single_write_value(g, v);
     if (w < 0) return -1;
@@ -29093,6 +29145,15 @@ static int cr_emit_proc_intro_call(CrGen *g, int id, Buf *b) {
   }
   int lit = cr_proc_intro_target(g, recv);
   if (lit < 0) {
+    /* A proc/lambda VALUE that the call sites also invoke (so it is pinned as
+       a real Crystal Proc): `lambda?` has no Crystal method, but the literal's
+       flavour decides it. `arity` keeps Crystal's Proc#arity, which answers the
+       parameter count for the plain-required shapes a Proc literal can spell. */
+    int plit = cr_proc_call_target(g, recv);
+    if (plit >= 0 && sp_streq(nm, "lambda?")) {
+      buf_puts(b, cr_proc_lit_is_lambda(g, plit) ? "true" : "false");
+      return 1;
+    }
     /* A Symbol#to_proc value: its introspection answers are fixed. A bare
        `parameters` read stays refused (Crystal's rendering is not Ruby's),
        and a program that REOPENS Proc or defines its own `to_proc` decides
@@ -55205,6 +55266,25 @@ static void cr_emit_call(CrGen *g, int id, Buf *b) {
   if (cr_emit_proc_intro_call(g, id, b)) {
     g->recv_call_name = saved;
     return;
+  }
+  /* Ruby's `Proc#to_proc` answers the proc itself (#3687); Crystal's Proc has
+     no `to_proc`, so a hop on a pinned proc VALUE is that value. Only a
+     receiver resolved through a proc literal is claimed: Hash#to_proc (a
+     lookup proc) and Symbol#to_proc (a lambda) keep their own arms. */
+  if (nt_str(g->nt, id, "name") && sp_streq(nt_str(g->nt, id, "name"), "to_proc")) {
+    int rc = nt_ref(g->nt, id, "receiver");
+    int tac = 0;
+    call_args(g->nt, id, &tac);
+    if (rc >= 0 && tac == 0 && nt_ref(g->nt, id, "block") < 0 &&
+        !nt_safe_nav(g->nt, id) &&
+        (cr_proc_call_target(g, rc) >= 0 || cr_proc_intro_target(g, rc) >= 0)) {
+      int paren = cr_needs_parens(g, rc);
+      if (paren) buf_puts(b, "(");
+      cr_emit_expr(g, rc, b);
+      if (paren) buf_puts(b, ")");
+      g->recv_call_name = saved;
+      return;
+    }
   }
   /* A Hash mutation whose receiver may be frozen (the program contains a
      container `freeze`) is spelled `(SpFrz.check(recv); recv.mutator(...))`:
