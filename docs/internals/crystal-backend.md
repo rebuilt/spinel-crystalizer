@@ -36258,3 +36258,34 @@ neither a closed nor a write-only stream before its limit-0 answer, and
 `IO#readbyte` still answers Crystal's `UInt8` rather than Ruby's Integer.
 Counts at HEAD: **2,645 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 143 /
 REFUSED 6,332** (2,826 emitted of 9,159).
+
+### Phase n248 -- IO readers: the closed-stream check before the limit-0 answer
+
+CRuby checks the stream before it checks the limit: `gets(0)` on a CLOSED
+handle raises `IOError "closed stream"`, and `each_line(0)`/`readlines(0)` on a
+closed handle raise that same `IOError` before their `ArgumentError "invalid
+limit: 0"` (probed against CRuby 4.0.9; a WRITE-ONLY handle answers
+`IOError "not opened for reading"` for `gets`/`readline`, but each_line and
+readlines still check the limit first). The emitted helpers had the limit-0
+shortcut ahead of every stream check, so a closed handle answered `""`.
+
+`sp_rb_io_gets`, `sp_rb_io_gets_para`, `sp_rb_io_each_line` and
+`sp_rb_io_readlines` now begin with `raise IOError.new("closed stream") if
+io.closed?`, ahead of the limit test; `sp_rb_io_readline` inherits it through
+`sp_rb_io_gets`. The `class IOError < IO::Error` reopen that already guarded
+the getc/sysseek/pid helpers is now also emitted for a program that uses the
+gets helpers, and it is skipped when the PROGRAM declares its own `IOError`
+class (a user class of that name would otherwise collide with the reopen's
+superclass and fail to build).
+
+This is a latent-divergence fix: the corpus programs that emit these helpers
+never read a closed handle and print from it, so no status moves. The manifest
+delta is exactly five programs (`test_boxed_file_gets_args`,
+`test_io_instance_read_surface`, `test_io_lines_chomp_paragraph`,
+`test_io_stdin_lines_chomp_paragraph`, `test_loop_yield_root`), all re-run PASS.
+0 PASS regressions, 0 new DIFF. The write-only half stays a named gap: a scan
+of every `test/*.rb` finds no program that reads a handle bound to a write-only
+open except `test_io_access_mode_checks`, which is refused on 63 unrelated
+first obstacles, and Crystal's `IO` carries no open mode to dispatch on.
+Counts at HEAD: **2,645 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 143 /
+REFUSED 6,332** (2,826 emitted of 9,159).

@@ -72437,6 +72437,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  s\n"
     "end\n"
     "def sp_rb_io_gets_para(io : IO, limit : Int?, chomp : Bool) : String?\n"
+    "  raise IOError.new(\"closed stream\") if io.closed?\n"
     "  if lim = limit\n"
     "    if lim == 0\n"
     "      return nil if io.peek.nil?\n"
@@ -72519,6 +72520,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  s\n"
     "end\n"
     "def sp_rb_io_gets(io : IO, sep : String?, limit : Int?, chomp : Bool) : String?\n"
+    "  raise IOError.new(\"closed stream\") if io.closed?\n"
     "  return \"\" if limit && limit.not_nil! == 0\n"
     "  if sep && sep.not_nil!.empty?\n"
     "    return sp_rb_io_gets_para(io, limit, chomp)\n"
@@ -72582,6 +72584,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      ahead of the loop. Appended only when used. */
   if (g.uses_io_each_line) buf_puts(&b,
     "def sp_rb_io_each_line(io : IO, sep : String?, limit : Int?, chomp : Bool)\n"
+    "  raise IOError.new(\"closed stream\") if io.closed?\n"
     "  raise ArgumentError.new(\"invalid limit: 0 for each_line\") if limit && limit == 0\n"
     "  lim = limit\n"
     "  lim = nil if lim && lim < 0\n"
@@ -72591,6 +72594,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
   if (g.uses_io_readlines_args) buf_puts(&b,
     "def sp_rb_io_readlines(io : IO, sep : String?, limit : Int?, chomp : Bool) : Array(String)\n"
+    "  raise IOError.new(\"closed stream\") if io.closed?\n"
     "  raise ArgumentError.new(\"invalid limit: 0 for readlines\") if limit && limit == 0\n"
     "  lim = limit\n"
     "  lim = nil if lim && lim < 0\n"
@@ -77400,10 +77404,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  sl.size.to_i64\n"
     "end\n\n");
   /* IO#pid: Ruby raises IOError on a closed stream and answers nil for a
-     regular file (child pids are not modelled). */
-  if (g.uses_io_pid || g.uses_dir_pos_set || g.uses_dir_rb_names ||
+     regular file (child pids are not modelled). The same class is what the
+     gets/line-reader helpers raise their closed-stream check with, so those
+     flags emit it too; a program that declares its own `IOError` keeps that
+     class (the reopen would collide on the superclass). */
+  if (!cr_class_named(&g, "IOError") &&
+      (g.uses_io_pid || g.uses_dir_pos_set || g.uses_dir_rb_names ||
       g.uses_io_sysseek || g.uses_io_getc || g.uses_io_readchar ||
-      g.uses_io_each_char || g.uses_io_getbyte) buf_puts(&b,
+      g.uses_io_each_char || g.uses_io_getbyte ||
+      g.uses_io_gets_args || g.uses_io_gets_para)) buf_puts(&b,
     "# Ruby's IOError: Crystal spells the class IO::Error, which RENDERS as\n"
     "# \"IO::Error\" where Ruby prints \"IOError\" (a `$!.class` read prints the\n"
     "# Crystal name directly). A program-local subclass keeps the Ruby name.\n"
