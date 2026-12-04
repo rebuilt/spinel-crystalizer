@@ -1168,6 +1168,19 @@ typedef struct {
   int uses_io_readlines_args; /* IO#readlines with a separator, a limit or
                                  `chomp:` went through sp_rb_io_readlines
                                  (Crystal has no IO#readlines at all). */
+  int uses_io_pos_args; /* An IO reader's positional argument had an
+                           unprovable kind (a poly/union value), so the call
+                           went through sp_rb_io_args1/2 (Ruby classifies a
+                           lone String/nil as the separator and any other lone
+                           value as the limit) plus sp_rb_io_limit. */
+  int uses_io_readlines_path; /* File.readlines(path, "") went through the IO
+                                 paragraph reader (Ruby's IO paragraph mode
+                                 skips leading blank lines, which the
+                                 String#lines("") helper keeps). */
+  int has_lineno_call;  /* The program names IO#lineno/#lineno= (cr_scan_io_lineno
+                           sets it before emission). Crystal's IO has no line
+                           counter, so the reopened IO carries one, the reader
+                           helpers increment it, and rewind/pos= reset it. */
   int uses_readbyte_any; /* IO#readbyte on a poly/IO receiver went through
                             sp_readbyte_any (Ruby's EOFError at EOF; Crystal's
                             read_byte answers nil, and a program class may own
@@ -2054,6 +2067,7 @@ static int cr_ivar_reads_accept_nil(CrGen *g, ClassInfo *ci, const char *name);
 static int cr_ivar_read_slot_is_hash(CrGen *g, int recv);
 static void cr_scan_random(CrGen *g);
 static void cr_scan_argf(CrGen *g);
+static void cr_scan_io_lineno(CrGen *g);
 static void cr_scan_openstruct(CrGen *g);
 static void cr_scan_ostruct_keys(CrGen *g);
 static const char *cr_ostruct_key_name(CrGen *g, int key);
@@ -20508,6 +20522,24 @@ static int cr_call_remap(CrGen *g, int id, int recv, const char *name, Buf *b) {
       buf_puts(b, "nil");
       return 1;
     }
+    /* Ruby's File.readlines reads through IO paragraph mode, which differs
+       from String#lines("") on leading blank lines (the IO skips them) and on
+       a CRLF run (only a "\n\n" byte pair ends a paragraph); use the IO model
+       and close the handle. */
+    if (fsep >= 0 && nt_kind(g->nt, fsep) == NK_StringNode &&
+        nt_str(g->nt, fsep, "content") &&
+        nt_str_len(g->nt, fsep, "content") == 0) {
+      g->uses_io_readlines_path = 1;
+      g->uses_io_readlines_args = 1;
+      g->uses_io_gets_args = 1;
+      buf_puts(b, "sp_rb_io_readlines_path(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ", \"\", ");
+      if (fchomp >= 0) cr_emit_chomp_bool(g, fchomp, b);
+      else buf_puts(b, "false");
+      buf_puts(b, ")");
+      return 1;
+    }
     if (fsep < 0) {
       buf_puts(b, "File.read(");
       cr_emit_expr(g, argv[0], b);
@@ -34856,6 +34888,7 @@ typedef struct {
   int sep;
   int lim;
   int ch;
+  int npos;
   int bad;
 } CrIoReadArgs;
 
@@ -34864,6 +34897,7 @@ static int cr_io_read_args(CrGen *g, int argc, const int *argv,
   o->sep = -1;
   o->lim = -1;
   o->ch = -1;
+  o->npos = 0;
   o->bad = 0;
   int pos[2];
   int np = 0;
@@ -34883,6 +34917,7 @@ static int cr_io_read_args(CrGen *g, int argc, const int *argv,
     pos[np++] = argv[a];
   }
   if (o->bad) return 0;
+  o->npos = np;
   if (np == 1) {
     if (nt_kind(g->nt, pos[0]) != NK_NilNode &&
         comp_ntype(g->c, pos[0]) == TY_INT)
@@ -34907,6 +34942,121 @@ static void cr_emit_chomp_bool(CrGen *g, int val, Buf *b) {
   buf_puts(b, "sp_truthy(");
   cr_emit_expr(g, val, b);
   buf_puts(b, ")");
+}
+
+/* A separator or limit argument of an IO reader whose KIND the analyzer leaves
+   unprovable -- a poly value, an unknown, the mutable String, or an emitted
+   union. Ruby classifies such an argument at RUN time, so the readers below
+   hand it to sp_rb_io_args1/sp_rb_io_args2/sp_rb_io_limit. */
+static int cr_io_arg_maybe(CrGen *g, int id) {
+  if (id < 0) return 0;
+  TyKind t = comp_ntype(g->c, id);
+  return t == TY_POLY || t == TY_UNKNOWN || t == TY_STRBUF ||
+         cr_value_is_spstr(g, id) || cr_value_emitted_union(g, id);
+}
+
+/* The receiver of an IO reader the faithful helpers take: ARGF for the
+   receiverless bare `gets`, the constant for ARGF/STDIN, else the expression. */
+static void cr_emit_io_reader_recv(CrGen *g, int recv, Buf *b,
+                                   int argf_default) {
+  if (recv < 0) {
+    buf_puts(b, argf_default ? "ARGF" : "STDIN");
+    return;
+  }
+  if (nt_kind(g->nt, recv) == NK_ConstantReadNode) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (rn && (sp_streq(rn, "ARGF") || sp_streq(rn, "STDIN"))) {
+      buf_puts(b, rn);
+      return;
+    }
+  }
+  cr_emit_recv(g, recv, b);
+}
+
+/* How many positional arguments of a Ruby IO reader need the runtime
+   classifier: 0 = none (both kinds are provable), 1 = the lone positional
+   (Ruby reads a String/nil as the separator and any other value as the
+   limit), 2 = both (the first must be a String/nil, the second a limit). */
+static int cr_io_arg_cls(CrGen *g, const CrIoReadArgs *a) {
+  if (a->sep >= 0 && cr_io_arg_maybe(g, a->sep))
+    return a->npos == 1 ? 1 : 2;
+  return 0;
+}
+
+/* Emits the separator and limit of a faithful IO reader whose kinds are both
+   provable (cls == 0). A nil literal/kind is Ruby's nil (read the rest, or no
+   limit); a non-Integer limit of unprovable kind goes through the runtime
+   to_int conversion (a Float truncates, anything else raises Ruby's
+   TypeError). */
+static void cr_emit_io_sep_lim(CrGen *g, const CrIoReadArgs *a, Buf *b) {
+  if (a->sep >= 0) {
+    int sv = g->nil_ok;
+    g->nil_ok = 1; /* nil is Ruby's "read the rest"; do not assert it */
+    cr_emit_expr(g, a->sep, b);
+    g->nil_ok = sv;
+  } else {
+    buf_puts(b, "\"\\n\"");
+  }
+  buf_puts(b, ", ");
+  if (a->lim >= 0) {
+    NodeKind lk = nt_kind(g->nt, a->lim);
+    TyKind lt = comp_ntype(g->c, a->lim);
+    if (lk == NK_NilNode || lt == TY_NIL) {
+      buf_puts(b, "nil");
+    } else if (lt == TY_INT) {
+      cr_emit_expr(g, a->lim, b);
+    } else {
+      g->uses_io_pos_args = 1;
+      buf_puts(b, "sp_rb_io_limit(");
+      int sv = g->nil_ok;
+      g->nil_ok = 1;
+      cr_emit_expr(g, a->lim, b);
+      g->nil_ok = sv;
+      buf_puts(b, ")");
+    }
+  } else {
+    buf_puts(b, "nil");
+  }
+}
+
+/* Emits a faithful IO reader call -- sp_rb_io_gets, sp_rb_io_readline or
+   sp_rb_io_readlines -- evaluating the receiver first (Ruby's order), then the
+   arguments. An unprovable positional is classified at run time inside a
+   parenthesised sequence, so the argument is evaluated exactly once:
+     (<r> = <recv>; <t> = sp_rb_io_args1(<arg>); <func>(<r>, <t>[0], <t>[1], <chomp>))
+   The caller appends `.not_nil!` when its position needs a non-nil value. */
+static void cr_emit_io_reader(CrGen *g, Buf *b, const char *func, int recv,
+                              const CrIoReadArgs *a, int ch) {
+  int cls = cr_io_arg_cls(g, a);
+  if (cls != 0) {
+    g->uses_io_pos_args = 1;
+    char r[48], t[48];
+    snprintf(r, sizeof r, "__cr_ior%d", g->tmp_seq++);
+    snprintf(t, sizeof t, "__cr_ioa%d", g->tmp_seq++);
+    buf_printf(b, "(%s = ", r);
+    cr_emit_io_reader_recv(g, recv, b, 1);
+    buf_printf(b, "; %s = sp_rb_io_args%d(", t, cls);
+    int sv = g->nil_ok;
+    g->nil_ok = 1;
+    cr_emit_expr(g, a->sep, b);
+    if (cls == 2) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, a->lim, b);
+    }
+    g->nil_ok = sv;
+    buf_printf(b, "); %s(%s, %s[0], %s[1], ", func, r, t, t);
+  } else {
+    buf_puts(b, func);
+    buf_puts(b, "(");
+    cr_emit_io_reader_recv(g, recv, b, 1);
+    buf_puts(b, ", ");
+    cr_emit_io_sep_lim(g, a, b);
+    buf_puts(b, ", ");
+  }
+  if (ch >= 0) cr_emit_chomp_bool(g, ch, b);
+  else buf_puts(b, "false");
+  buf_puts(b, ")");
+  if (cls != 0) buf_puts(b, ")");
 }
 
 /* A String#each_line receiver whose analyzer kind is not String (a poly,
@@ -38536,6 +38686,22 @@ static void cr_scan_argf(CrGen *g) {
         nt_kind(g->nt, id) != NK_ConstantPathNode) continue;
     const char *n = nt_str(g->nt, id, "name");
     if (n && sp_streq(n, "ARGF")) { g->uses_argf = 1; return; }
+  }
+}
+
+/* Pre-emission: does the program read or write IO#lineno? Ruby's line counter
+   is on the handle and is incremented by every line read, so the answer must
+   be known before any body is emitted (a `rewind` before the first `lineno`
+   read still resets it). A user method of the name is included: the reopening
+   and the increment cost nothing when the counter is never read. */
+static void cr_scan_io_lineno(CrGen *g) {
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && (sp_streq(n, "lineno") || sp_streq(n, "lineno="))) {
+      g->has_lineno_call = 1;
+      return;
+    }
   }
 }
 
@@ -46862,8 +47028,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   if (block < 0 && argc == 0 && sp_streq(name, "readlines") && recv >= 0 &&
       comp_ntype(g->c, recv) == TY_IO &&
       !cr_user_method_ok(g, name, TY_IO, 0)) {
-    cr_emit_recv(g, recv, b);
-    buf_puts(b, ".each_line(chomp: false).to_a");
+    if (g->has_lineno_call) {
+      g->uses_io_readlines_args = 1;
+      g->uses_io_gets_args = 1;
+      buf_puts(b, "sp_rb_io_readlines(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", \"\\n\", nil, false)");
+    } else {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".each_line(chomp: false).to_a");
+    }
     return 1;
   }
   /* Ruby's IO#readlines takes the same separator/limit/`chomp:` arguments as
@@ -46882,36 +47056,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
          sp_streq(nt_str(g->nt, recv, "name"), "STDIN"))))) {
     CrIoReadArgs ra2;
     if (cr_io_read_args(g, argc, argv, &ra2) && !ra2.bad) {
-      int ok = 1, rnil = 0, rpara = 0;
+      int rnil = 0, rstr = 0, rpara = 0, rlim_int = 0, rlim_nil = 0;
+      int rsep_maybe = 0, rlim_maybe = 0;
       if (ra2.sep >= 0) {
         NodeKind sk2 = nt_kind(g->nt, ra2.sep);
         TyKind st2 = comp_ntype(g->c, ra2.sep);
         rnil = sk2 == NK_NilNode || st2 == TY_NIL;
         rpara = sk2 == NK_StringNode && nt_str(g->nt, ra2.sep, "content") &&
                 nt_str_len(g->nt, ra2.sep, "content") == 0;
-        if (!rnil && !rpara &&
-            !(sk2 == NK_StringNode ||
-              (st2 == TY_STRING && !cr_value_is_spstr(g, ra2.sep))))
-          ok = 0;
+        rstr = !rnil && !rpara &&
+               (sk2 == NK_StringNode ||
+                (st2 == TY_STRING && !cr_value_is_spstr(g, ra2.sep)));
+        rsep_maybe = !rnil && !rpara && !rstr &&
+                     cr_io_arg_maybe(g, ra2.sep);
       }
-      if (ra2.lim >= 0 && comp_ntype(g->c, ra2.lim) != TY_INT) ok = 0;
-      if (ok) {
+      rlim_int = ra2.lim >= 0 && comp_ntype(g->c, ra2.lim) == TY_INT;
+      rlim_nil = ra2.lim >= 0 && (nt_kind(g->nt, ra2.lim) == NK_NilNode ||
+                                  comp_ntype(g->c, ra2.lim) == TY_NIL);
+      rlim_maybe = ra2.lim >= 0 && !rlim_int && !rlim_nil &&
+                   cr_io_arg_maybe(g, ra2.lim);
+      if ((ra2.sep < 0 || rnil || rpara || rstr || rsep_maybe) &&
+          (ra2.lim < 0 || rlim_int || rlim_nil || rlim_maybe)) {
         g->uses_io_readlines_args = 1;
         g->uses_io_gets_args = 1;
-        buf_puts(b, "sp_rb_io_readlines(");
-        cr_emit_recv(g, recv, b);
-        buf_puts(b, ", ");
-        if (rnil) buf_puts(b, "nil");
-        else if (rpara) buf_puts(b, "\"\"");
-        else if (ra2.sep >= 0) cr_emit_expr(g, ra2.sep, b);
-        else buf_puts(b, "\"\\n\"");
-        buf_puts(b, ", ");
-        if (ra2.lim >= 0) cr_emit_expr(g, ra2.lim, b);
-        else buf_puts(b, "nil");
-        buf_puts(b, ", ");
-        if (ra2.ch >= 0) cr_emit_chomp_bool(g, ra2.ch, b);
-        else buf_puts(b, "false");
-        buf_puts(b, ")");
+        cr_emit_io_reader(g, b, "sp_rb_io_readlines", recv, &ra2, ra2.ch);
         return 1;
       }
     }
@@ -46950,15 +47118,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                   (sk == NK_StringNode ||
                    (st == TY_STRING && !cr_value_is_spstr(g, gsep)));
     int lim_int = glim >= 0 && comp_ntype(g->c, glim) == TY_INT;
+    int lim_nil = glim >= 0 && (nt_kind(g->nt, glim) == NK_NilNode ||
+                                comp_ntype(g->c, glim) == TY_NIL);
+    int sep_maybe = gsep >= 0 && !sep_nil && !sep_para && !sep_str &&
+                    cr_io_arg_maybe(g, gsep);
+    int lim_maybe = glim >= 0 && !lim_int && !lim_nil &&
+                    cr_io_arg_maybe(g, glim);
+    /* Ruby's gets(limit) reads up to `limit` BYTES but never splits a UTF-8
+       character, which Crystal's own gets(limit) does; the faithful reader
+       keeps the rule, so the lone-Integer form goes through it too. A
+       RECEIVERLESS `gets(5)` is left alone: a program may define its own
+       top-level gets, which shadows Kernel's (a test does exactly that). */
+    int lone_lim = ga.npos == 1 && gsep < 0 && lim_int && recv >= 0;
     int helper = !sep_para && (sep_nil || (sep_str && glim >= 0) ||
-                               (gch >= 0 && glim >= 0 && gsep < 0));
+                               (gch >= 0 && glim >= 0 && gsep < 0) ||
+                               (g->has_lineno_call && sep_str) ||
+                               sep_maybe || lim_maybe || lone_lim);
     /* Without a keyword the generic emission is already Crystal's exact
        answer for a separator or a limit alone; only the shapes it cannot
        spell are claimed here. */
     if (!ga.bad && ioish &&
-        (gch >= 0 || sep_para || sep_nil || (sep_str && glim >= 0))) {
-      if ((!sep_para && !sep_nil && gsep >= 0 && !sep_str) ||
-          (glim >= 0 && !lim_int)) {
+        (gch >= 0 || sep_para || sep_nil || (sep_str && glim >= 0) ||
+         lone_lim || helper)) {
+      if ((!sep_para && !sep_nil && gsep >= 0 && !sep_str && !sep_maybe) ||
+          (glim >= 0 && !lim_int && !lim_nil && !lim_maybe)) {
         cr_mark_unsupported(g, id, "gets with an argument shape Crystal's IO "
                                    "has no overload for (Ruby's separator/limit "
                                    "kinds)");
@@ -46976,8 +47159,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
           buf_puts(b, nt_str(g->nt, recv, "name"));
         else cr_emit_recv(g, recv, b);
         buf_puts(b, ", ");
-        if (glim >= 0) cr_emit_expr(g, glim, b);
-        else buf_puts(b, "nil");
+        if (glim < 0) buf_puts(b, "nil");
+        else if (lim_int) cr_emit_expr(g, glim, b);
+        else if (lim_nil) buf_puts(b, "nil");
+        else {
+          g->uses_io_pos_args = 1;
+          buf_puts(b, "sp_rb_io_limit(");
+          int sv = g->nil_ok;
+          g->nil_ok = 1;
+          cr_emit_expr(g, glim, b);
+          g->nil_ok = sv;
+          buf_puts(b, ")");
+        }
         buf_puts(b, ", ");
         if (gch >= 0) cr_emit_chomp_bool(g, gch, b);
         else buf_puts(b, "false");
@@ -46987,24 +47180,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       }
       if (helper) {
         g->uses_io_gets_args = 1;
-        buf_puts(b, "sp_rb_io_gets(");
-        if (recv < 0) buf_puts(b, "ARGF");
-        else if (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
-                 (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
-                  sp_streq(nt_str(g->nt, recv, "name"), "STDIN")))
-          buf_puts(b, nt_str(g->nt, recv, "name"));
-        else cr_emit_recv(g, recv, b);
-        buf_puts(b, ", ");
-        if (sep_nil) buf_puts(b, "nil");
-        else if (gsep >= 0) cr_emit_expr(g, gsep, b);
-        else buf_puts(b, "\"\\n\"");
-        buf_puts(b, ", ");
-        if (glim >= 0) cr_emit_expr(g, glim, b);
-        else buf_puts(b, "nil");
-        buf_puts(b, ", ");
-        if (gch >= 0) cr_emit_chomp_bool(g, gch, b);
-        else buf_puts(b, "false");
-        buf_puts(b, ")");
+        cr_emit_io_reader(g, b, "sp_rb_io_gets", recv, &ga, gch);
         if (!nok) buf_puts(b, ".not_nil!");
         return 1;
       }
@@ -47039,7 +47215,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     CrIoReadArgs ra;
     if (cr_io_read_args(g, argc, argv, &ra) && !ra.bad) {
       int rsep = ra.sep, rlim = ra.lim, rch = ra.ch;
-      int rok = 1, rnil = 0, rstr = 0, rpara = 0;
+      int rnil = 0, rstr = 0, rpara = 0, rlim_int = 0, rlim_nil = 0;
+      int rsep_maybe = 0, rlim_maybe = 0;
       if (rsep >= 0) {
         NodeKind rk = nt_kind(g->nt, rsep);
         TyKind rt = comp_ntype(g->c, rsep);
@@ -47049,24 +47226,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         rstr = !rnil && !rpara &&
                (rk == NK_StringNode ||
                 (rt == TY_STRING && !cr_value_is_spstr(g, rsep)));
-        if (!rnil && !rstr && !rpara) rok = 0;
+        rsep_maybe = !rnil && !rstr && !rpara && cr_io_arg_maybe(g, rsep);
       }
-      if (rlim >= 0 && comp_ntype(g->c, rlim) != TY_INT) rok = 0;
-      if (rok) {
+      rlim_int = rlim >= 0 && comp_ntype(g->c, rlim) == TY_INT;
+      rlim_nil = rlim >= 0 && (nt_kind(g->nt, rlim) == NK_NilNode ||
+                               comp_ntype(g->c, rlim) == TY_NIL);
+      rlim_maybe = rlim >= 0 && !rlim_int && !rlim_nil &&
+                   cr_io_arg_maybe(g, rlim);
+      if ((rsep < 0 || rnil || rstr || rpara || rsep_maybe) &&
+          (rlim < 0 || rlim_int || rlim_nil || rlim_maybe)) {
         g->uses_io_gets_args = 1;
-        buf_puts(b, "sp_rb_io_readline(");
-        cr_emit_recv(g, recv, b);
-        buf_puts(b, ", ");
-        if (rnil) buf_puts(b, "nil");
-        else if (rsep >= 0) cr_emit_expr(g, rsep, b);
-        else buf_puts(b, "\"\\n\"");
-        buf_puts(b, ", ");
-        if (rlim >= 0) cr_emit_expr(g, rlim, b);
-        else buf_puts(b, "nil");
-        buf_puts(b, ", ");
-        if (rch >= 0) cr_emit_chomp_bool(g, rch, b);
-        else buf_puts(b, "false");
-        buf_puts(b, ")");
+        cr_emit_io_reader(g, b, "sp_rb_io_readline", recv, &ra, rch);
         return 1;
       }
     }
@@ -47081,8 +47251,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       comp_ntype(g->c, recv) == TY_IO &&
       !cr_user_method_ok(g, name, TY_IO, 0)) {
     int nok = g->nil_ok;   /* cr_emit_recv clears it for the receiver */
-    cr_emit_recv(g, recv, b);
-    buf_puts(b, ".gets(chomp: false)");
+    if (g->has_lineno_call) {
+      /* A program that reads lineno counts this read too. */
+      g->uses_io_gets_args = 1;
+      buf_puts(b, "sp_rb_io_gets(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", \"\\n\", nil, false)");
+    } else {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".gets(chomp: false)");
+    }
     if (!nok) buf_puts(b, ".not_nil!");
     return 1;
   }
@@ -47099,9 +47277,60 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                    sp_streq(nt_str(g->nt, recv, "name"), "STDIN"));
     if (recv < 0 || is_argf) {
       int nok = g->nil_ok;   /* cr_emit_recv clears it for the receiver */
-      if (recv >= 0) { buf_puts(b, nt_str(g->nt, recv, "name")); buf_puts(b, ".gets(chomp: false)"); }
-      else buf_puts(b, "gets(chomp: false)");
+      if (g->has_lineno_call) {
+        g->uses_io_gets_args = 1;
+        buf_puts(b, "sp_rb_io_gets(");
+        if (recv >= 0) buf_puts(b, nt_str(g->nt, recv, "name"));
+        else buf_puts(b, "ARGF");
+        buf_puts(b, ", \"\\n\", nil, false)");
+      } else if (recv >= 0) {
+        buf_puts(b, nt_str(g->nt, recv, "name"));
+        buf_puts(b, ".gets(chomp: false)");
+      } else {
+        buf_puts(b, "gets(chomp: false)");
+      }
       if (!nok) buf_puts(b, ".not_nil!");
+      return 1;
+    }
+  }
+
+  /* Ruby's IO#lineno/#lineno=, rewind and pos= (which reset the counter). The
+     counter is the reopened IO's property; the reader helpers increment it.
+     Only a program that NAMES lineno carries the model (cr_scan_io_lineno),
+     so every other program's IO emission is untouched. */
+  if (block < 0 && recv >= 0 && g->has_lineno_call &&
+      (comp_ntype(g->c, recv) == TY_IO || cr_recv_reads_io(g, recv) ||
+       (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+        (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
+         sp_streq(nt_str(g->nt, recv, "name"), "STDIN")))) &&
+      !cr_user_method_ok(g, name, TY_IO, 0)) {
+    if (argc == 0 && sp_streq(name, "lineno")) {
+      buf_puts(b, "sp_io_lineno(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (argc == 1 && sp_streq(name, "lineno=")) {
+      buf_puts(b, "sp_io_lineno_set(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (argc == 0 && sp_streq(name, "rewind")) {
+      buf_puts(b, "sp_io_rewind_ln(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
+    if (argc == 1 && sp_streq(name, "pos=") &&
+        comp_ntype(g->c, argv[0]) == TY_INT) {
+      buf_puts(b, "sp_io_pos_set_ln(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
       return 1;
     }
   }
@@ -54443,7 +54672,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
               (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
                (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
                 sp_streq(nt_str(g->nt, recv, "name"), "STDIN")));
-    if (ech >= 0 && eio) {
+    /* A program that reads lineno counts this read too, so the chomp-only
+       shape falls through to the faithful reader below. */
+    if (ech >= 0 && eio && !g->has_lineno_call) {
       if (cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) return 0;
       if (g->cur_ctx.value) {
         if (cr_node_has_kind(g->nt, block, NK_BreakNode, 0)) {
@@ -54490,20 +54721,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     CrIoReadArgs ia;
     if (eio2 && !cr_user_method_ok(g, name, TY_IO, 0) &&
         cr_io_read_args(g, argc, argv, &ia) && !ia.bad) {
-      int ok = 1, isnil = 0, para = 0;
+      int isnil = 0, para = 0, isstr = 0, sep_maybe = 0;
+      int lim_int = 0, lim_nil = 0, lim_maybe = 0;
       if (ia.sep >= 0) {
         NodeKind sk2 = nt_kind(g->nt, ia.sep);
         TyKind st2 = comp_ntype(g->c, ia.sep);
         isnil = sk2 == NK_NilNode || st2 == TY_NIL;
         para = sk2 == NK_StringNode && nt_str(g->nt, ia.sep, "content") &&
                nt_str_len(g->nt, ia.sep, "content") == 0;
-        if (!isnil && !para &&
-            !(sk2 == NK_StringNode ||
-              (st2 == TY_STRING && !cr_value_is_spstr(g, ia.sep))))
-          ok = 0;
+        isstr = !isnil && !para &&
+                (sk2 == NK_StringNode ||
+                 (st2 == TY_STRING && !cr_value_is_spstr(g, ia.sep)));
+        sep_maybe = !isnil && !para && !isstr && cr_io_arg_maybe(g, ia.sep);
       }
-      if (ia.lim >= 0 && comp_ntype(g->c, ia.lim) != TY_INT) ok = 0;
-      if (ok) {
+      lim_int = ia.lim >= 0 && comp_ntype(g->c, ia.lim) == TY_INT;
+      lim_nil = ia.lim >= 0 && (nt_kind(g->nt, ia.lim) == NK_NilNode ||
+                                comp_ntype(g->c, ia.lim) == TY_NIL);
+      lim_maybe = ia.lim >= 0 && !lim_int && !lim_nil &&
+                  cr_io_arg_maybe(g, ia.lim);
+      if ((ia.sep < 0 || isnil || para || isstr || sep_maybe) &&
+          (ia.lim < 0 || lim_int || lim_nil || lim_maybe)) {
         int used = g->cur_ctx.value;
         if (used && cr_node_has_kind(g->nt, block, NK_BreakNode, 0)) {
           cr_mark_unsupported(g, block, "a break in a used IO#each_line (the "
@@ -54513,33 +54750,64 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         }
         g->uses_io_each_line = 1;
         g->uses_io_gets_args = 1;
+        int cls = cr_io_arg_cls(g, &ia);
+        char at[48];
+        if (cls != 0) {
+          g->uses_io_pos_args = 1;
+          snprintf(at, sizeof at, "__cr_ioa%d", g->tmp_seq++);
+        }
         if (used) {
           char tmp[48];
           snprintf(tmp, sizeof tmp, "__cr_ret%d", g->tmp_seq++);
           cr_emit_recv(g, recv, b);
-          buf_printf(b, ".tap { |%s| sp_rb_io_each_line(%s, ", tmp, tmp);
+          buf_printf(b, ".tap { |%s| ", tmp);
+          if (cls != 0) {
+            buf_printf(b, "%s = sp_rb_io_args%d(", at, cls);
+            int sv = g->nil_ok;
+            g->nil_ok = 1;
+            cr_emit_expr(g, ia.sep, b);
+            if (cls == 2) {
+              buf_puts(b, ", ");
+              cr_emit_expr(g, ia.lim, b);
+            }
+            g->nil_ok = sv;
+            buf_puts(b, "); ");
+            buf_printf(b, "sp_rb_io_each_line(%s, %s[0], %s[1], ", tmp, at, at);
+          } else {
+            buf_printf(b, "sp_rb_io_each_line(%s, ", tmp);
+            cr_emit_io_sep_lim(g, &ia, b);
+            buf_puts(b, ", ");
+          }
         } else {
-          buf_puts(b, "sp_rb_io_each_line(");
-          cr_emit_recv(g, recv, b);
-          buf_puts(b, ", ");
+          if (cls != 0) {
+            char rt[48];
+            snprintf(rt, sizeof rt, "__cr_ior%d", g->tmp_seq++);
+            buf_printf(b, "(%s = ", rt);
+            cr_emit_recv(g, recv, b);
+            buf_printf(b, "; %s = sp_rb_io_args%d(", at, cls);
+            int sv = g->nil_ok;
+            g->nil_ok = 1;
+            cr_emit_expr(g, ia.sep, b);
+            if (cls == 2) {
+              buf_puts(b, ", ");
+              cr_emit_expr(g, ia.lim, b);
+            }
+            g->nil_ok = sv;
+            buf_printf(b, "); sp_rb_io_each_line(%s, %s[0], %s[1], ", rt, at, at);
+          } else {
+            buf_puts(b, "sp_rb_io_each_line(");
+            cr_emit_recv(g, recv, b);
+            buf_puts(b, ", ");
+            cr_emit_io_sep_lim(g, &ia, b);
+            buf_puts(b, ", ");
+          }
         }
-        if (isnil) buf_puts(b, "nil");
-        else if (para) buf_puts(b, "\"\"");
-        else if (ia.sep >= 0) cr_emit_expr(g, ia.sep, b);
-        else buf_puts(b, "\"\\n\"");
-        buf_puts(b, ", ");
-        if (ia.lim >= 0) cr_emit_expr(g, ia.lim, b);
-        else buf_puts(b, "nil");
-        buf_puts(b, ", ");
         if (ia.ch >= 0) cr_emit_chomp_bool(g, ia.ch, b);
         else buf_puts(b, "false");
         buf_puts(b, ")");
-        if (used) {
-          cr_emit_block(b, g, block, 0, recv, name);
-          buf_puts(b, " }");
-        } else {
-          cr_emit_block(b, g, block, 0, recv, name);
-        }
+        cr_emit_block(b, g, block, 0, recv, name);
+        if (used) buf_puts(b, " }");
+        else if (cls != 0) buf_puts(b, ")");
         return 1;
       }
     }
@@ -67712,6 +67980,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   cr_scan_ie_ivar_writes(&g);
   cr_scan_random(&g);
   cr_scan_argf(&g);
+  cr_scan_io_lineno(&g);
   cr_scan_openstruct(&g);
   cr_scan_file_errno(&g);
   cr_scan_dir_errno(&g);
@@ -69546,7 +69815,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
       g.uses_case_op || g.uses_len_any || g.uses_sum_any ||
       g.uses_no_method_error || g.uses_match_any ||
       g.uses_mut_aset || g.uses_mut_insert || g.uses_mut_prepend ||
-      g.uses_mut_prepend_n || g.uses_nomethod_union || g.uses_rat_rz) {
+      g.uses_mut_prepend_n || g.uses_nomethod_union || g.uses_rat_rz ||
+      g.uses_str_lines) {
     int u_name = comp_class_index(g.c, "NameError") >= 0;
     int u_nm = comp_class_index(g.c, "NoMethodError") >= 0;
     if (!u_nm) {
@@ -71940,7 +72210,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
      text ends with one newline keeps it). Crystal's gets("") reads the REST
      of the stream instead, so those calls come here. Appended only when
      used. */
-  if (g.uses_io_gets_para || g.uses_io_gets_args) buf_puts(&b,
+  if (g.uses_io_gets_para || g.uses_io_gets_args) {
+    buf_puts(&b,
     "def sp_rb_para_chomp(s : String) : String\n"
     "  e = s.bytesize\n"
     "  if e >= 2 && s.byte_at(e - 2) == 10_u8 && s.byte_at(e - 1) == 10_u8\n"
@@ -71976,9 +72247,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      prev = c == 10_u8\n"
     "    end\n"
     "  end\n"
-    "  s = buf.to_s\n"
+    "  s = buf.to_s\n");
+    if (g.has_lineno_call) buf_puts(&b, "  io.sp_lineno += 1_i64\n");
+    buf_puts(&b,
     "  chomp ? sp_rb_para_chomp(s) : s\n"
     "end\n\n");
+  }
 
   /* Ruby's IO#gets with a nil separator (read the rest), a String separator
      beside a limit, or a limit beside `chomp:` has no Crystal overload, and
@@ -71990,15 +72264,27 @@ char *codegen_program_crystal(const NodeTable *nt) {
      matched separator (plus the "\r" of a "\r\n" when the separator is "\n")
      -- never a byte that was not part of the separator. The paragraph model
      above handles an empty separator. Appended only when used. */
-  if (g.uses_io_gets_args) buf_puts(&b,
-    "def sp_rb_utf8_extra(b : UInt8) : Int32\n"
-    "  return 1 if b >= 0xC0_u8 && b <= 0xDF_u8\n"
-    "  return 2 if b >= 0xE0_u8 && b <= 0xEF_u8\n"
-    "  return 3 if b >= 0xF0_u8 && b <= 0xF7_u8\n"
+  if (g.uses_io_gets_args) {
+    buf_puts(&b,
+    "def sp_rb_utf8_need(lead : UInt8) : Int32\n"
+    "  return 2 if lead >= 0xC2_u8 && lead <= 0xDF_u8\n"
+    "  return 3 if lead >= 0xE0_u8 && lead <= 0xEF_u8\n"
+    "  return 4 if lead >= 0xF0_u8 && lead <= 0xF4_u8\n"
     "  0\n"
     "end\n"
-    "def sp_rb_io_chomp(s : String, sep : String?, chomp : Bool) : String\n"
-    "  return s unless chomp\n"
+    "def sp_rb_utf8_cont_ok(lead : UInt8, pos : Int32, b : UInt8) : Bool\n"
+    "  lo = 0x80_u8\n"
+    "  hi = 0xBF_u8\n"
+    "  if pos == 1\n"
+    "    lo = 0xA0_u8 if lead == 0xE0_u8\n"
+    "    hi = 0x9F_u8 if lead == 0xED_u8\n"
+    "    lo = 0x90_u8 if lead == 0xF0_u8\n"
+    "    hi = 0x8F_u8 if lead == 0xF4_u8\n"
+    "  end\n"
+    "  b >= lo && b <= hi\n"
+    "end\n"
+    "def sp_rb_io_chomp(s : String, sep : String?, chomp : Bool, hit : Bool) : String\n"
+    "  return s unless chomp && hit\n"
     "  sp = sep\n"
     "  return s if sp.nil? || sp.not_nil!.empty?\n"
     "  sp = sp.not_nil!\n"
@@ -72022,6 +72308,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  buf = IO::Memory.new\n"
     "  n = 0_i64\n"
+    "  hit = false\n"
     "  while true\n"
     "    break if limit && n >= limit.not_nil!\n"
     "    b = io.read_byte\n"
@@ -72031,26 +72318,44 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    end\n"
     "    buf.write_byte(b)\n"
     "    n += 1\n"
-    "    extra = sp_rb_utf8_extra(b)\n"
-    "    while extra > 0\n"
-    "      b2 = io.read_byte\n"
-    "      break if b2.nil?\n"
-    "      buf.write_byte(b2)\n"
+    "    need = sp_rb_utf8_need(b)\n"
+    "    pos = 1\n"
+    "    while pos < need\n"
+    "      nb = io.peek\n"
+    "      break if nb.nil? || nb.not_nil!.empty?\n"
+    "      b1 = nb.not_nil![0]\n"
+    "      break unless sp_rb_utf8_cont_ok(b, pos, b1)\n"
+    "      io.read_byte\n"
+    "      buf.write_byte(b1)\n"
     "      n += 1\n"
-    "      break unless b2 >= 0x80_u8 && b2 <= 0xBF_u8\n"
-    "      extra -= 1\n"
+    "      pos += 1\n"
     "    end\n"
     "    if sp = sep\n"
-    "      break if buf.bytesize >= sp.bytesize && buf.to_s.ends_with?(sp)\n"
+    "      if buf.bytesize >= sp.bytesize && buf.to_s.ends_with?(sp)\n"
+    "        sb = buf.to_s.byte_at(buf.bytesize - sp.bytesize)\n"
+    "        if sb < 0x80_u8 || (sb >= 0xC2_u8 && sb <= 0xF4_u8)\n"
+    "          hit = true\n"
+    "          break\n"
+    "        end\n"
+    "      end\n"
     "    end\n"
-    "  end\n"
-    "  sp_rb_io_chomp(buf.to_s, sep, chomp)\n"
+    "  end\n");
+    if (g.has_lineno_call) {
+      buf_puts(&b,
+      "  s = sp_rb_io_chomp(buf.to_s, sep, chomp, hit)\n"
+      "  io.sp_lineno += 1_i64\n"
+      "  s\n");
+    } else {
+      buf_puts(&b, "  sp_rb_io_chomp(buf.to_s, sep, chomp, hit)\n");
+    }
+    buf_puts(&b,
     "end\n"
     "def sp_rb_io_readline(io : IO, sep : String?, limit : Int?, chomp : Bool) : String\n"
     "  s = sp_rb_io_gets(io, sep, limit, chomp)\n"
     "  raise IO::EOFError.new(\"end of file reached\") if s.nil?\n"
     "  s\n"
     "end\n\n");
+  }
 
   /* Ruby's IO#each_line and IO#readlines are repeated gets reads: each_line
      yields each piece and answers the receiver (the emitter wraps a used
@@ -72078,6 +72383,118 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  out\n"
     "end\n\n");
+  /* File.readlines(path, "") is Ruby's IO paragraph read, whose pieces differ
+     from String#lines("") on leading blank lines and on CRLF runs; read the
+     file through the IO model (and close it) instead. Appended only when
+     used. */
+  if (g.uses_io_readlines_path) buf_puts(&b,
+    "def sp_rb_io_readlines_path(path : String, sep : String?, chomp : Bool) : Array(String)\n"
+    "  File.open(path) { |io| sp_rb_io_readlines(io, sep, nil, chomp) }\n"
+    "end\n\n");
+
+  /* An IO reader's positional separator/limit whose KIND the analyzer cannot
+     prove (a poly hash read, an emitted union, the mutable String). Ruby
+     classifies it at run time (probed against CRuby 4.0.9): a lone String, the
+     mutable String or nil is the separator, any other lone value is the limit
+     through to_int (a Float truncates, -Inf/Inf/NaN raise RangeError), and
+     with two positionals the first must be a String/nil ("no implicit
+     conversion of X into String") and the second a limit ("... into
+     Integer"), the first checked first. Appended only when used. */
+  if (g.uses_io_pos_args) {
+    cr_prelude_conv_name_def(&g, &b);
+    buf_puts(&b,
+    "class TypeError < Exception\n"
+    "end\n"
+    "class RangeError < Exception\n"
+    "end\n"
+    "def sp_rb_io_limit(v) : Int64?\n"
+    "  case v\n"
+    "  when Nil then nil\n"
+    "  when Int then v.to_i64\n"
+    "  when Float\n"
+    "    raise RangeError.new(\"float NaN out of range of integer\") if v.nan?\n"
+    "    raise RangeError.new(\"float Inf out of range of integer\") if v.infinite? == 1\n"
+    "    raise RangeError.new(\"float -Inf out of range of integer\") if v.infinite? == -1\n"
+    "    v.to_i64\n"
+    "  when SpValue then sp_rb_io_limit(v.raw)\n"
+    "  else\n"
+    "    raise TypeError.new(\"no implicit conversion of #{sp_conv_name(v)} into Integer\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_rb_io_sepv(v) : String?\n"
+    "  case v\n"
+    "  when String then v\n"
+    "  when SpStr then v.to_s\n"
+    "  when Nil then nil\n"
+    "  when SpValue then sp_rb_io_sepv(v.raw)\n"
+    "  else\n"
+    "    raise TypeError.new(\"no implicit conversion of #{sp_conv_name(v)} into String\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_rb_io_args1(v) : Tuple(String?, Int64?)\n"
+    "  case v\n"
+    "  when String, SpStr, Nil\n"
+    "    {sp_rb_io_sepv(v), nil}\n"
+    "  else\n"
+    "    {\"\\n\", sp_rb_io_limit(v)}\n"
+    "  end\n"
+    "end\n"
+    "def sp_rb_io_args2(a, b) : Tuple(String?, Int64?)\n"
+    "  {sp_rb_io_sepv(a), sp_rb_io_limit(b)}\n"
+    "end\n\n");
+  }
+
+  /* Ruby's IO#lineno counts the line reads a handle has served; #lineno= sets
+     the counter (through to_int), a CLOSED stream raises IOError "closed
+     stream", and rewind/pos= reset it to 0. Crystal's IO has no counter, so a
+     program that names it carries one on the reopened IO: the two reader
+     helpers increment it (a successful read only; a limit-0 answer does not
+     count, as CRuby's does not) and the arms below map the reads. Appended
+     only when the program names it (cr_scan_io_lineno). */
+  if (g.has_lineno_call) {
+    cr_prelude_conv_name_def(&g, &b);
+    buf_puts(&b,
+    "class IOError < IO::Error\n"
+    "end\n"
+    "class IO\n"
+    "  property sp_lineno : Int64 = 0_i64\n"
+    "end\n"
+    "def sp_io_lineno(io : IO) : Int64\n"
+    "  raise IOError.new(\"closed stream\") if io.closed?\n"
+    "  io.sp_lineno\n"
+    "end\n"
+    "def sp_io_lineno_arg(v) : Int64\n"
+    "  case v\n"
+    "  when Int then v.to_i64\n"
+    "  when Float\n"
+    "    raise RangeError.new(\"float NaN out of range of integer\") if v.nan?\n"
+    "    raise RangeError.new(\"float Inf out of range of integer\") if v.infinite? == 1\n"
+    "    raise RangeError.new(\"float -Inf out of range of integer\") if v.infinite? == -1\n"
+    "    v.to_i64\n"
+    "  when Nil then raise TypeError.new(\"no implicit conversion from nil to integer\")\n"
+    "  else\n"
+    "    raise TypeError.new(\"no implicit conversion of #{sp_conv_name(v)} into Integer\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_io_lineno_set(io : IO, v) : Int64\n"
+    "  raise IOError.new(\"closed stream\") if io.closed?\n"
+    "  n = sp_io_lineno_arg(v)\n"
+    "  io.sp_lineno = n\n"
+    "  n\n"
+    "end\n"
+    "def sp_io_rewind_ln(io : IO) : Int64\n"
+    "  raise IOError.new(\"closed stream\") if io.closed?\n"
+    "  io.rewind\n"
+    "  io.sp_lineno = 0_i64\n"
+    "  0_i64\n"
+    "end\n"
+    "def sp_io_pos_set_ln(io : IO, v : Int) : Int64\n"
+    "  raise IOError.new(\"closed stream\") if io.closed?\n"
+    "  io.pos = v\n"
+    "  io.sp_lineno = 0_i64\n"
+    "  v.to_i64\n"
+    "end\n\n");
+  }
 
   /* Ruby's String#sub/#gsub with a maybe-nil pattern or replacement: Crystal
      has no overload for the nil arm, and Ruby raises TypeError there. CRuby

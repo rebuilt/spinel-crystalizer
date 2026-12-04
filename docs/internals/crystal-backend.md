@@ -36147,3 +36147,48 @@ canaries (`test_boxed_file_gets_args`,
 `test_io_stdin_lines_chomp_paragraph`, `test_loop_yield_root`) hold PASS. No
 new DIFF. Counts at HEAD: **2,643 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
 REFUSED 6,335** (2,824 emitted of 9,159).
+
+### Phase n245 -- IO reader poly positionals, IO#lineno, and the IO paragraph/UTF-8 reader
+
+The IO line readers now decode a positional argument whose analyzer KIND is not
+provable (a poly hash read, an emitted union, the mutable String) at RUN time,
+as CRuby does: a lone String/nil is the separator, any other lone value is the
+limit through `to_int` (a Float truncates, Inf/NaN raise Ruby's RangeError), and
+with two positionals the first must be a String/nil (`no implicit conversion of
+X into String`, checked first) and the second a limit (`... into Integer`).
+The gated `sp_rb_io_args1`/`sp_rb_io_args2` classifiers and `sp_rb_io_limit`
+are emitted only for a program that needs them, and the call site evaluates the
+receiver first, then the arguments, exactly once.
+
+`IO#lineno`/`#lineno=` has no Crystal counterpart, so a program that names the
+method carries a counter on the reopened `IO` (a pre-emission scan sets
+`has_lineno_call`, so no other program's emission moves). The two faithful
+reader helpers increment it on a successful read (a limit-0 answer does not,
+as CRuby's does not), `rewind` and `pos=` reset it, a closed stream raises
+Ruby's `IOError`, and `lineno=` runs Ruby's `to_int` conversion.
+
+`File.readlines(path, "")` is Ruby's IO paragraph read, not `String#lines("")`:
+the class method now opens the file and reads it through `sp_rb_io_readlines`
+(the IO model skips leading blank lines and only a `\n\n` byte pair ends a
+paragraph, where the String helper keeps a leading blank paragraph and ends one
+on a `\r\n` line).
+
+`sp_rb_io_gets` now reads ONE character at a time with a UTF-8 lead/length
+validator (`sp_rb_utf8_need`/`sp_rb_utf8_cont_ok`): a limit that falls inside a
+VALID character completes it past the limit, while an invalid lead (0xC0/0xC1,
+0xF5.., a continuation byte) or a second byte the lead does not allow ends the
+read at the limit. A separator is matched only at a character boundary and only
+when its first byte can start one, and `chomp:` strips only a separator that
+actually matched (an EOF-terminated record keeps its trailing bytes). A lone
+Integer `gets(limit)` on a real receiver goes through the same reader, since
+Crystal's own `gets(limit)` splits a character; a receiverless `gets(5)` keeps
+its old path because a program may define its own top-level `gets`.
+
+`test/io_lines_chomp_paragraph` is REFUSED→PASS byte-identically to CRuby
+4.0.9. Manifest delta is exactly three programs (the target and the two other
+`sp_rb_io_gets` users, `test_boxed_file_gets_args` and
+`test_loop_yield_root`), re-run together with the target: 4 PASS, 0
+regressions, 0 new DIFF. A recorded residual: `sp_rb_io_gets` checks neither a
+closed nor a write-only stream before its limit-0 answer. Counts at HEAD:
+**2,644 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 / REFUSED 6,334**
+(2,825 emitted of 9,159).
