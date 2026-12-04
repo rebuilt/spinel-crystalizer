@@ -36,3 +36,5 @@ test_srange_step_inspect	enumerator-value	structural
 test_tap_param_unread_slot	enumerator-value	structural
 test_struct_block_anonymous_name	class-value	structural
 test_tail_iter_receiver_more	nil-extension	structural
+test_optional_class_keyword_argument_hold	nil-arg-param	structural
+test_poly_recv_two_arg_slice	poly-container	structural
