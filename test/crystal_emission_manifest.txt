@@ -808,7 +808,7 @@ efa6eb49cc741977b10d33bd2b7e738bcb0f9a3e82b4b0343853823f30832378	test_boxed_coun
 -	test_boxed_enumerator_sum
 -	test_boxed_eq_user_answer
 -	test_boxed_file_controls
--	test_boxed_file_gets_args
+b0d54987affc0173a27c023f0ff99a2c5a781ce52acace18ab83256901fb8f49	test_boxed_file_gets_args
 -	test_boxed_file_printf
 -	test_boxed_file_write_args
 -	test_boxed_flatten_depth

@@ -36045,3 +36045,40 @@ Manifest delta is exactly the five programs (2,821 emitted). All five re-ran:
 Counts at HEAD: **2,641 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
 REFUSED 6,337** (2,821 emitted of 9,159).
 
+
+## 2026-12-03 — n242: IO#gets / #readline separator, limit and `chomp:`
+
+`test/boxed_file_gets_args` refused at `a keyword-argument hash in a positional
+position` only because its handle (`def fresh(p) = [File.open(p), 0][0]`) is
+poly to the analyzer although the emitted value is a `File`; behind the refusal
+Crystal's `IO#gets` had no String-separator+limit overload, no nil separator and
+no `IO#readline` at all. A new `cr_recv_reads_io` proves the emitted value is an
+IO (stdio constants, all-IO and mixed literal elements, `IO.pipe` ends, every
+write of a local answering one, and a method tail that is the cast
+`[File.open(p), 0][0]` read), and one shared `cr_io_read_args` decode reads
+Ruby's arguments (a LONE Integer is the limit, not a separator; two positional
+arguments are separator+limit; `chomp:` is the keyword).
+
+The gated `sp_rb_io_gets` implements the probed CRuby reader: a limit is in
+bytes but never splits a UTF-8 character, a separator matched exactly at the
+limit is included, limit 0 answers `""` even at EOF, a nil separator reads the
+rest (its limit still caps), and `chomp:` strips the matched separator plus a
+preceding `"\r"` when the separator is `"\n"`. `sp_rb_io_readline` is that read
+plus Ruby's `EOFError: end of file reached`, and `sp_class_of_exc` maps
+`IO::EOFError` to `EOFError` in a program that emits it. The emitter claims only
+the shapes Crystal cannot spell (nil separator, String separator + limit, limit
++ `chomp:`); the native spellings are unchanged. The zero-argument `IO#read` arm
+also accepts `cr_recv_reads_io`, and `cr_str_value_is_fresh` learned Ruby's
+`String#*` (a fresh mutable String) so `("q" * 3000).clear` translates.
+
+Manifest delta is exactly `test_boxed_file_gets_args`, which goes
+**REFUSED→PASS** byte-identically to CRuby. A 404-program
+`.gets`/`readline`/`.read`/`.clear` subset reports 70 PASS, no PASS regression,
+no new DIFF; gate green (`agree=177 refuse=18 diverge=0`).
+
+The neighbour `test/io_lines_chomp_paragraph` still refuses on its `each_line`
+argument forms (a String receiver rung) and `test/boxed_each_line_args` on the
+boxed mutable-String `each_line`; both stay in `## NEXT`.
+
+Counts at HEAD: **2,642 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
+REFUSED 6,336** (2,822 emitted of 9,159).

@@ -1154,6 +1154,12 @@ typedef struct {
   int uses_io_gets_para; /* IO#gets with an EMPTY separator (Ruby's paragraph
                             mode, which Crystal's gets("") does not implement)
                             went through sp_rb_io_gets_para. */
+  int uses_io_gets_args; /* IO#gets/#readline with a nil separator, a String
+                            separator beside a limit, or a limit beside
+                            `chomp:` went through the Ruby-faithful
+                            sp_rb_io_gets/sp_rb_io_readline (Crystal's IO#gets
+                            has no String+limit overload and no readline at
+                            all). */
   int uses_readbyte_any; /* IO#readbyte on a poly/IO receiver went through
                             sp_readbyte_any (Ruby's EOFError at EOF; Crystal's
                             read_byte answers nil, and a program class may own
@@ -34823,6 +34829,56 @@ static int cr_kw_one(CrGen *g, int kw, const char *name) {
   return val;
 }
 
+/* Ruby's IO#gets/#readline positional arguments, decoded the way CRuby reads
+   them: a LONE Integer is the limit (the separator stays $/), so `gets(3)` and
+   `gets(3, chomp: true)` are not separator forms; with two positional
+   arguments the first is the separator and the second the limit. `sep` stays
+   -1 when the call omitted the separator (Ruby's $/ = "\n"). `bad` names a
+   shape the arms cannot claim (a splat, a third positional, another keyword). */
+typedef struct {
+  int sep;
+  int lim;
+  int ch;
+  int bad;
+} CrIoReadArgs;
+
+static int cr_io_read_args(CrGen *g, int argc, const int *argv,
+                           CrIoReadArgs *o) {
+  o->sep = -1;
+  o->lim = -1;
+  o->ch = -1;
+  o->bad = 0;
+  int pos[2];
+  int np = 0;
+  for (int a = 0; a < argc; a++) {
+    NodeKind ak = nt_kind(g->nt, argv[a]);
+    if (ak == NK_KeywordHashNode) {
+      if (o->ch >= 0) { o->bad = 1; break; }
+      int v = cr_kw_one(g, argv[a], "chomp");
+      if (v < 0) { o->bad = 1; break; }
+      o->ch = v;
+      continue;
+    }
+    if (ak == NK_SplatNode || ak == NK_BlockArgumentNode || np >= 2) {
+      o->bad = 1;
+      break;
+    }
+    pos[np++] = argv[a];
+  }
+  if (o->bad) return 0;
+  if (np == 1) {
+    if (nt_kind(g->nt, pos[0]) != NK_NilNode &&
+        comp_ntype(g->c, pos[0]) == TY_INT)
+      o->lim = pos[0];   /* Ruby reads a lone Integer as the limit */
+    else
+      o->sep = pos[0];
+  } else if (np == 2) {
+    o->sep = pos[0];
+    o->lim = pos[1];
+  }
+  return 1;
+}
+
 /* Ruby's `chomp:` is TRUTHINESS (probed: 0 and "" chomp, nil and false do
    not), while Crystal's keyword takes a Bool, so anything that is not a
    literal boolean value goes through the prelude's sp_truthy. */
@@ -40538,6 +40594,89 @@ static int cr_recv_reads_string(CrGen *g, int recv) {
   return isstr;
 }
 
+/* Is this array-literal read one the index emitter CASTS to an IO? The read
+   `[File.open(p), 0][0]` (or the same as a zero-argument method's whole body)
+   is emitted with `.as(File)` because the selected element is a call on File's
+   own constant, so its Crystal value is an IO even though the analyzer left the
+   read poly. cr_fresh_literal_elem_ty owns that decision; a read it does not
+   cast (a selected IO local) keeps its union. */
+static int cr_io_read_sel_is_io(CrGen *g, int read_id, int arr, int arg) {
+  if (arr < 0 || nt_kind(g->nt, arr) != NK_ArrayNode) return 0;
+  Buf eb;
+  memset(&eb, 0, sizeof eb);
+  int ok = cr_fresh_literal_elem_ty(g, read_id, arr, arg, &eb);
+  int isio = ok && eb.p && sp_streq(eb.p, "File");
+  free(eb.p);
+  return isio;
+}
+
+/* Is the Crystal VALUE of this call an IO? The call is the index read above,
+   or a program method whose whole body answers one (`def fresh(p) =
+   [File.open(p), 0][0]`, which is emitted with the cast inside the body). */
+static int cr_call_result_is_io(CrGen *g, int call, int depth) {
+  if (call < 0 || depth > 3 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  int argc = 0;
+  const int *av = call_args(g->nt, call, &argc);
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return 0;
+  if (sp_streq(nm, "[]") && argc == 1 && av &&
+      cr_io_read_sel_is_io(g, call, nt_ref(g->nt, call, "receiver"), av[0]))
+    return 1;
+  if (nt_ref(g->nt, call, "block") >= 0) return 0;
+  Scope *cs = cr_callee_scope_of_node(g, nm, call);
+  if (!cs || cs->body < 0) return 0;
+  int tail = cr_tail_stmt(g, cs->body);
+  if (tail < 0) return 0;
+  if (nt_kind(g->nt, tail) == NK_ReturnNode) {
+    int an = 0;
+    const int *rav = call_args(g->nt, tail, &an);
+    if (an != 1 || !rav) return 0;
+    tail = rav[0];
+  }
+  return cr_call_result_is_io(g, tail, depth + 1);
+}
+
+/* True when EVERY write of this local in its own scope answers an IO. A test
+   that re-binds one handle per block (`f = fresh(path)` eight times) has no
+   single write, so the declaration still names an IO's Crystal type. */
+static int cr_local_writes_all_io(CrGen *g, int read, int depth) {
+  if (depth > 4) return 0;
+  const char *n = nt_str(g->nt, read, "name");
+  Scope *sc = comp_scope_of(g->c, read);
+  if (!n || !sc) return 0;
+  int seen = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, x, "name");
+    if (!wn || !sp_streq(wn, n)) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    int v = nt_ref(g->nt, x, "value");
+    if (v < 0) return 0;
+    if (!cr_call_result_is_io(g, cr_peek(g, v), depth + 1)) return 0;
+    seen = 1;
+  }
+  return seen;
+}
+
+/* True when the emitted Crystal value of `recv` is an IO although the
+   analyzer's kind is poly: the kind itself, the stdio constants, an element of
+   an all-IO or mixed literal (`[io, 0][0]`), one end of an `IO.pipe` tuple, a
+   local whose every write is such a value, or a call answering one. */
+static int cr_recv_reads_io(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  if (comp_ntype(g->c, recv) == TY_IO) return 1;
+  if (cr_recv_is_io_const(g, recv) || cr_recv_is_io_elem(g, recv) ||
+      cr_recv_is_io_pipe_element(g, recv))
+    return 1;
+  if (cr_local_folded_elem_ty(g, recv) == TY_IO) return 1;
+  if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    int w = cr_local_single_write_value(g, recv);
+    if (w >= 0 && cr_call_result_is_io(g, cr_peek(g, w), 0)) return 1;
+    return cr_local_writes_all_io(g, recv, 0);
+  }
+  return cr_call_result_is_io(g, recv, 0);
+}
+
 /* A rescue-receiver expression's type names an exception (the analyzer may know
    the exact class the body raises, e.g. CodedError, while the emitted Crystal
    binding is the catch-all `Exception`). */
@@ -44579,7 +44718,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      other receiver keeps the ordinary path. */
   if (recv >= 0 && block < 0 && argc == 0 && name && sp_streq(name, "clear") &&
       comp_ntype(g->c, recv) == TY_STRING && !cr_value_is_spstr(g, recv) &&
-      cr_str_literal_value(g, recv) &&
+      (cr_str_literal_value(g, recv) || cr_str_value_is_fresh(g, recv, 0)) &&
       !cr_user_method_ok(g, name, TY_STRING, 0)) {
     buf_puts(b, "SpStr.wrap(");
     cr_emit_recv(g, recv, b);
@@ -46703,33 +46842,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   /* Ruby's IO#gets takes `chomp:` as a keyword; Crystal's IO#gets has the same
      keyword with the OPPOSITE default (Crystal chomps unless told otherwise),
      so Ruby's truthiness is passed through. Crystal spells the no-argument
-     form, a String separator and an Integer limit exactly; a nil separator
-     ("read the rest") and a String separator beside a limit have no Crystal
-     overload, and an EMPTY separator is Ruby's paragraph mode, which Crystal's
-     gets("") does not implement -- those go through sp_rb_io_gets_para (the
-     probed paragraph model) or a NAMED refusal instead of the build error the
-     generic emitter would ship. */
+     form, a String separator alone and a limit alone (with `chomp:`) exactly;
+     a nil separator ("read the rest"), a String separator beside a limit and
+     a limit beside `chomp:` have no Crystal overload, and an EMPTY separator
+     is Ruby's paragraph mode, which Crystal's gets("") does not implement --
+     those go through sp_rb_io_gets_para (the probed paragraph model) or the
+     Ruby-faithful sp_rb_io_gets instead of the build error the generic emitter
+     would ship. The receiver may be an IO the analyzer left poly: an element
+     of a mixed literal, one end of an IO.pipe tuple, or a call answering one
+     (cr_recv_reads_io). */
   if (block < 0 && argc >= 1 && sp_streq(name, "gets") &&
       !cr_recv_boxed(g, recv)) {
-    int gsep = -1, glim = -1, gkw = -1, gbad = 0;
-    for (int a = 0; a < argc; a++) {
-      NodeKind ak = nt_kind(g->nt, argv[a]);
-      if (ak == NK_KeywordHashNode) {
-        if (gkw >= 0) gbad = 1;
-        gkw = argv[a];
-        continue;
-      }
-      if (ak == NK_SplatNode || ak == NK_BlockArgumentNode) { gbad = 1; break; }
-      if (gsep < 0) gsep = argv[a];
-      else if (glim < 0) glim = argv[a];
-      else gbad = 1;
-    }
-    int gch = -1;
-    if (gkw >= 0) {
-      gch = cr_kw_one(g, gkw, "chomp");
-      if (gch < 0) gbad = 1;   /* another keyword keeps the generic refusal */
-    }
-    int ioish = recv < 0 || comp_ntype(g->c, recv) == TY_IO ||
+    CrIoReadArgs ga;
+    cr_io_read_args(g, argc, argv, &ga);
+    int gsep = ga.sep, glim = ga.lim, gch = ga.ch;
+    int ioish = recv < 0 || cr_recv_reads_io(g, recv) ||
                 (recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
                  (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
                   sp_streq(nt_str(g->nt, recv, "name"), "STDIN")));
@@ -46745,22 +46872,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                   (sk == NK_StringNode ||
                    (st == TY_STRING && !cr_value_is_spstr(g, gsep)));
     int lim_int = glim >= 0 && comp_ntype(g->c, glim) == TY_INT;
+    int helper = !sep_para && (sep_nil || (sep_str && glim >= 0) ||
+                               (gch >= 0 && glim >= 0 && gsep < 0));
     /* Without a keyword the generic emission is already Crystal's exact
        answer for a separator or a limit alone; only the shapes it cannot
        spell are claimed here. */
-    if (!gbad && ioish && (gkw >= 0 || sep_para)) {
-      if (sep_nil || (!sep_para && !sep_str && gsep >= 0) ||
-          (!sep_para && glim >= 0 && !lim_int)) {
-        cr_mark_unsupported(g, id, gsep >= 0 && sep_nil
-            ? "gets with a nil separator (Ruby reads the rest of the stream)"
-            : "gets with an argument shape Crystal's IO has no overload for");
-        buf_puts(b, "nil");
-        return 1;
-      }
-      if (!sep_para && sep_str && glim >= 0) {
-        cr_mark_unsupported(g, id, "gets with a String separator beside a limit "
-                                   "(Crystal's IO#gets takes a limit only with "
-                                   "a Char separator)");
+    if (!ga.bad && ioish &&
+        (gch >= 0 || sep_para || sep_nil || (sep_str && glim >= 0))) {
+      if ((!sep_para && !sep_nil && gsep >= 0 && !sep_str) ||
+          (glim >= 0 && !lim_int)) {
+        cr_mark_unsupported(g, id, "gets with an argument shape Crystal's IO "
+                                   "has no overload for (Ruby's separator/limit "
+                                   "kinds)");
         buf_puts(b, "nil");
         return 1;
       }
@@ -46774,6 +46897,29 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                   sp_streq(nt_str(g->nt, recv, "name"), "STDIN")))
           buf_puts(b, nt_str(g->nt, recv, "name"));
         else cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        if (glim >= 0) cr_emit_expr(g, glim, b);
+        else buf_puts(b, "nil");
+        buf_puts(b, ", ");
+        if (gch >= 0) cr_emit_chomp_bool(g, gch, b);
+        else buf_puts(b, "false");
+        buf_puts(b, ")");
+        if (!nok) buf_puts(b, ".not_nil!");
+        return 1;
+      }
+      if (helper) {
+        g->uses_io_gets_args = 1;
+        buf_puts(b, "sp_rb_io_gets(");
+        if (recv < 0) buf_puts(b, "ARGF");
+        else if (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+                 (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
+                  sp_streq(nt_str(g->nt, recv, "name"), "STDIN")))
+          buf_puts(b, nt_str(g->nt, recv, "name"));
+        else cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        if (sep_nil) buf_puts(b, "nil");
+        else if (gsep >= 0) cr_emit_expr(g, gsep, b);
+        else buf_puts(b, "\"\\n\"");
         buf_puts(b, ", ");
         if (glim >= 0) cr_emit_expr(g, glim, b);
         else buf_puts(b, "nil");
@@ -46801,6 +46947,50 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       buf_puts(b, ")");
       if (!nok) buf_puts(b, ".not_nil!");
       return 1;
+    }
+  }
+
+  /* Ruby's IO#readline takes the same separator/limit/`chomp:` arguments as
+     gets and raises EOFError at end of file; Crystal has no IO#readline at
+     all (a direct call is a build error), so every shape of a.k.a. a
+     provable IO goes through sp_rb_io_readline. A program method of the name
+     on the receiver keeps its own call. */
+  if (block < 0 && sp_streq(name, "readline") &&
+      !cr_recv_boxed(g, recv) && cr_recv_reads_io(g, recv) &&
+      !cr_user_method_ok(g, name, TY_IO, 0)) {
+    CrIoReadArgs ra;
+    if (cr_io_read_args(g, argc, argv, &ra) && !ra.bad) {
+      int rsep = ra.sep, rlim = ra.lim, rch = ra.ch;
+      int rok = 1, rnil = 0, rstr = 0, rpara = 0;
+      if (rsep >= 0) {
+        NodeKind rk = nt_kind(g->nt, rsep);
+        TyKind rt = comp_ntype(g->c, rsep);
+        rnil = rk == NK_NilNode || rt == TY_NIL;
+        rpara = rk == NK_StringNode && nt_str(g->nt, rsep, "content") &&
+                nt_str_len(g->nt, rsep, "content") == 0;
+        rstr = !rnil && !rpara &&
+               (rk == NK_StringNode ||
+                (rt == TY_STRING && !cr_value_is_spstr(g, rsep)));
+        if (!rnil && !rstr && !rpara) rok = 0;
+      }
+      if (rlim >= 0 && comp_ntype(g->c, rlim) != TY_INT) rok = 0;
+      if (rok) {
+        g->uses_io_gets_args = 1;
+        buf_puts(b, "sp_rb_io_readline(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        if (rnil) buf_puts(b, "nil");
+        else if (rsep >= 0) cr_emit_expr(g, rsep, b);
+        else buf_puts(b, "\"\\n\"");
+        buf_puts(b, ", ");
+        if (rlim >= 0) cr_emit_expr(g, rlim, b);
+        else buf_puts(b, "nil");
+        buf_puts(b, ", ");
+        if (rch >= 0) cr_emit_chomp_bool(g, rch, b);
+        else buf_puts(b, "false");
+        buf_puts(b, ")");
+        return 1;
+      }
     }
   }
 
@@ -50019,7 +50209,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
        cr_recv_is_io_elem(g, recv) ||
        cr_local_folded_elem_ty(g, recv) == TY_IO ||
-       cr_recv_is_io_pipe_element(g, recv)) &&
+       cr_recv_is_io_pipe_element(g, recv) ||
+       cr_recv_reads_io(g, recv)) &&
       !cr_user_method_ok(g, name, srt, 0)) {
     cr_emit_recv(g, recv, b);
     buf_puts(b, ".gets_to_end");
@@ -56148,6 +56339,10 @@ static int cr_str_value_is_fresh(CrGen *g, int id, int depth) {
      Crystal's String has no `<<`. */
   if (sp_streq(nm, "concat") && argc >= 1 && r >= 0 &&
       !cr_any_method_named(g, nm) && cr_str_value_is_fresh(g, r, depth + 1))
+    return 1;
+  /* Ruby's String#* allocates a NEW String, mutable like any other. */
+  if (sp_streq(nm, "*") && argc == 1 && r >= 0 &&
+      comp_ntype(g->c, r) == TY_STRING)
     return 1;
   return 0;
 }
@@ -71516,7 +71711,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
      "\n"/"\r\n" (probed over eight contents against CRuby 4.0.9). Crystal's
      gets("") reads the REST of the stream instead, so those calls come here.
      Appended only when used. */
-  if (g.uses_io_gets_para) buf_puts(&b,
+  if (g.uses_io_gets_para || g.uses_io_gets_args) buf_puts(&b,
     "def sp_rb_para_chomp(s : String) : String\n"
     "  e = s.bytesize\n"
     "  while e > 0\n"
@@ -71560,6 +71755,78 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  s = buf.to_s\n"
     "  chomp ? sp_rb_para_chomp(s) : s\n"
+    "end\n\n");
+
+  /* Ruby's IO#gets with a nil separator (read the rest), a String separator
+     beside a limit, or a limit beside `chomp:` has no Crystal overload, and
+     IO#readline does not exist at all. One Ruby-faithful reader covers every
+     shape (probed against CRuby 4.0.9): a limit is in BYTES but never splits a
+     UTF-8 character (a lead byte pulls its continuation bytes in), a limit of
+     0 answers "" even at EOF, a separator match ends the read and is INCLUDED,
+     a nil separator only ends at EOF with its limit, and `chomp:` strips a
+     matched separator (plus the "\r" of a "\r\n" when the separator is "\n")
+     -- never a byte that was not part of the separator. The paragraph model
+     above handles an empty separator. Appended only when used. */
+  if (g.uses_io_gets_args) buf_puts(&b,
+    "def sp_rb_utf8_extra(b : UInt8) : Int32\n"
+    "  return 1 if b >= 0xC0_u8 && b <= 0xDF_u8\n"
+    "  return 2 if b >= 0xE0_u8 && b <= 0xEF_u8\n"
+    "  return 3 if b >= 0xF0_u8 && b <= 0xF7_u8\n"
+    "  0\n"
+    "end\n"
+    "def sp_rb_io_chomp(s : String, sep : String?, chomp : Bool) : String\n"
+    "  return s unless chomp\n"
+    "  sp = sep\n"
+    "  return s if sp.nil? || sp.not_nil!.empty?\n"
+    "  sp = sp.not_nil!\n"
+    "  if sp == \"\\n\"\n"
+    "    if s.bytesize >= 2 && s.byte_at(s.bytesize - 2) == 13_u8 && s.byte_at(s.bytesize - 1) == 10_u8\n"
+    "      return String.new(s.to_slice[0, s.bytesize - 2])\n"
+    "    elsif s.bytesize >= 1 && s.byte_at(s.bytesize - 1) == 10_u8\n"
+    "      return String.new(s.to_slice[0, s.bytesize - 1])\n"
+    "    end\n"
+    "    return s\n"
+    "  end\n"
+    "  if s.bytesize >= sp.bytesize && s.ends_with?(sp)\n"
+    "    return String.new(s.to_slice[0, s.bytesize - sp.bytesize])\n"
+    "  end\n"
+    "  s\n"
+    "end\n"
+    "def sp_rb_io_gets(io : IO, sep : String?, limit : Int?, chomp : Bool) : String?\n"
+    "  return \"\" if limit && limit.not_nil! == 0\n"
+    "  if sep && sep.not_nil!.empty?\n"
+    "    return sp_rb_io_gets_para(io, limit, chomp)\n"
+    "  end\n"
+    "  buf = IO::Memory.new\n"
+    "  n = 0_i64\n"
+    "  while true\n"
+    "    break if limit && n >= limit.not_nil!\n"
+    "    b = io.read_byte\n"
+    "    if b.nil?\n"
+    "      return nil if n == 0\n"
+    "      break\n"
+    "    end\n"
+    "    buf.write_byte(b)\n"
+    "    n += 1\n"
+    "    extra = sp_rb_utf8_extra(b)\n"
+    "    while extra > 0\n"
+    "      b2 = io.read_byte\n"
+    "      break if b2.nil?\n"
+    "      buf.write_byte(b2)\n"
+    "      n += 1\n"
+    "      break unless b2 >= 0x80_u8 && b2 <= 0xBF_u8\n"
+    "      extra -= 1\n"
+    "    end\n"
+    "    if sp = sep\n"
+    "      break if buf.bytesize >= sp.bytesize && buf.to_s.ends_with?(sp)\n"
+    "    end\n"
+    "  end\n"
+    "  sp_rb_io_chomp(buf.to_s, sep, chomp)\n"
+    "end\n"
+    "def sp_rb_io_readline(io : IO, sep : String?, limit : Int?, chomp : Bool) : String\n"
+    "  s = sp_rb_io_gets(io, sep, limit, chomp)\n"
+    "  raise IO::EOFError.new(\"end of file reached\") if s.nil?\n"
+    "  s\n"
     "end\n\n");
 
   /* Ruby's String#sub/#gsub with a maybe-nil pattern or replacement: Crystal
@@ -72425,6 +72692,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  n = sp_demangle_class_name(sp_ruby_class_name(x))\n");
     if (g.uses_io_seek) buf_puts(&b,
       "  n = \"Errno::EINVAL\" if n == \"SpEINVAL\"\n");
+    /* IO#readline's EOFError is Crystal's IO::EOFError; Ruby names it
+       EOFError (and Ruby's IOError is its parent, which the class itself
+       already spells). */
+    if (g.uses_io_gets_args) buf_puts(&b,
+      "  n = \"EOFError\" if n == \"IO::EOFError\"\n");
     if (g.uses_file_errno) buf_puts(&b,
       "  if x.responds_to?(:message) && (fm = x.message)\n"
       "    n = \"Errno::EISDIR\" if fm.includes?(\"Is a directory\")\n"
