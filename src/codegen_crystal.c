@@ -27723,16 +27723,19 @@ static const char *cr_enum_passthrough(const char *name, TyKind recv_ty, char *r
        Hash#drop_while answers an Array of [k, v] Arrays. Only a receiver whose
        element shape the method preserves (an Array or a Range) is safe; a Hash,
        or a widened/uninferred receiver that could be one at run time, keeps the
-       refusal. */
-    if (!ty_is_array(recv_ty) && recv_ty != TY_RANGE) return NULL;
+       refusal. A monomorphic OBJECT array is a Crystal Array(T) whose elements
+       are the same objects Ruby yields, so it joins the widened set. */
+    if (!ty_is_array(recv_ty) && !ty_is_obj_array(recv_ty) && recv_ty != TY_RANGE)
+      return NULL;
     return "skip_while";
   }
   if (CR_ENUM_IS("find_index")) {
     /* Crystal's Array#index / Range#index answer Ruby's find_index (the first
        index where the block holds, or of an equal element). A Hash has no such
        form and a widened receiver could be one, so only an Array/Range receiver
-       is mapped. */
-    if (!ty_is_array(recv_ty) && recv_ty != TY_RANGE) return NULL;
+       is mapped (a monomorphic OBJECT array is still an Array). */
+    if (!ty_is_array(recv_ty) && !ty_is_obj_array(recv_ty) && recv_ty != TY_RANGE)
+      return NULL;
     return "index";
   }
   static const char *const same[] = { "each_with_object", "count", "none?" };
@@ -27761,9 +27764,11 @@ static const char *cr_enum_passthrough(const char *name, TyKind recv_ty, char *r
        Ruby's Enumerable#each_with_index for those receivers. A Hash receiver
        yields its [key, value] PAIR as an Array in Ruby and as a Tuple in
        Crystal, and a widened receiver could be one, so only Array/Range
-       receivers are mapped. The blockless form keeps its refusal at the call
+       receivers (including a monomorphic OBJECT array, still a Crystal
+       Array(T)) are mapped. The blockless form keeps its refusal at the call
        site (Ruby answers an Enumerator, Crystal an Iterator). */
-    if (!ty_is_array(recv_ty) && recv_ty != TY_RANGE) return NULL;
+    if (!ty_is_array(recv_ty) && !ty_is_obj_array(recv_ty) && recv_ty != TY_RANGE)
+      return NULL;
     return "each_with_index";
   }
   if (CR_ENUM_IS("any?") || CR_ENUM_IS("all?") || CR_ENUM_IS("one?")) {
@@ -46115,7 +46120,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      Integer#step(limit, by) and Float#step(limit, by) take a limit and a step --
      and Crystal's Int#step takes no argument at all. Dispatch in a helper that
      answers an Array (Ruby's Enumerator is only used with to_a/map here) and
-     raises Ruby's errors for step 0 and a non-numeric receiver. */
+     raises Ruby's errors for step 0 and a non-numeric receiver.
+     A program class's OWN `step` wins (Ruby's receiver method always beats the
+     builtin): the analyzer types a block parameter POLY even when the emitted
+     Crystal parameter is the element class (`bodies.each_with_index { |b, i|
+     b.step(...) }`), so without the stand-down a user `Body#step` was rewritten
+     to the Range#step helper and raised NoMethodError at run time. A top-level
+     `def step` is Object's private method and does not shadow a receiver's own
+     (see cr_any_instance_method_named). */
   /* `n.step` with NO arguments on a receiver only known at run time to be an
      Integer or a Float walks from n by 1 without end. Crystal's own zero-arg
      form answers an iterator per numeric type, so a union of Int64|Float64
@@ -46125,7 +46137,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      lazy). Ruby's `size` for this Enumerator is Infinity. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "step") &&
       (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
-      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+      !cr_user_method_ok(g, name, TY_POLY, 0) &&
+      !cr_any_instance_method_named(g, name)) {
     g->uses_step0 = 1;
     g->uses_no_method_error = 1;
     buf_puts(b, "sp_step0(");
@@ -46144,7 +46157,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   }
   if (recv >= 0 && (argc == 1 || argc == 2) && sp_streq(name, "step") &&
       (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
-      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+      !cr_user_method_ok(g, name, TY_POLY, 0) &&
+      !cr_any_instance_method_named(g, name)) {
     if (block >= 0) {
       /* The block form must stay LAZY (an endless Range cannot be
          materialized, and `break` must stop the walk): a Range iterator's

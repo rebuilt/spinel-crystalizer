@@ -36382,3 +36382,36 @@ The same turn measured and reverted the assigned frozen-mutator rung (an
 order-preserving checked mutator for impure arguments): it is correct but corpus
 neutral — 7 REFUSED -> BUILDFAIL and 0 PASS — see
 `experiments/2026-12-04-frozen-impure-arg-mutator.md` and `BLOCKERS.md`.
+
+## Phase n252 — the `__enum_*` passthrough on a monomorphic object array (2026-12-04)
+
+`cr_enum_passthrough` gates each name it maps to the Crystal stdlib form on
+the receiver kind. The quantifiers (`any?`/`all?`/`one?`) already accepted a
+monomorphic object array, but `drop_while`, `find_index` and `each_with_index`
+still went through `ty_is_array`, which excludes `TY_OBJ_ARRAY_BASE + i`. An
+object array is a Crystal `Array(T)` whose block binds the element class
+directly, so all three now take `ty_is_obj_array` as well.
+
+The widening alone changed exactly one program's verdict and it was a
+downgrade: `test/object_array_element_receiver` went REFUSED -> **DIFF**. Its
+`@bodies.each_with_index { |b, i| b.step(@bodies, ...) }` passes a block
+parameter the analyzer types POLY even though the emitted Crystal parameter is
+the `Body` element, so the `step` arm claimed the call and emitted the
+Range#step helper `sp_step2(...)`, whose generic arm raises `NoMethodError:
+undefined method 'step' for an instance of Body`. Ruby calls the program's own
+`Body#step`. Both `step` arms (zero-argument and one/two-argument) now stand
+down when a program CLASS defines an instance method of the name
+(`cr_any_instance_method_named`; a top-level `def step` is Object's private
+method and correctly does not), the same rule iteration 27 established for the
+`length`->`size` rename. Hand-patched emitted `.cr` with the plain call is
+byte-identical to CRuby.
+
+Manifest delta is exactly one program: `test_object_array_element_receiver`
+REFUSED -> **PASS** (2,830 -> 2,831 emitted). A 126-program run over every
+corpus program that calls `.step` plus every `__enum_*` candidate has 0
+baselined status changes, 0 PASS regressions, 0 new DIFF. The `drop_while` and
+`find_index` widenings are kept for consistency with the quantifiers although
+no corpus program reaches them yet (every object-array `drop_while`/
+`find_index` site refuses earlier, on `Set`, a poly ivar or `__enum_find`).
+Counts at HEAD: **2,650 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 143 /
+REFUSED 6,328** (2,831 emitted of 9,159).
