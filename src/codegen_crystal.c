@@ -1093,6 +1093,11 @@ typedef struct {
                             prefix-detecting parser is appended only then. */
   int uses_object_id;    /* Object#object_id was emitted; the per-kind id
                             helper is appended only then. */
+  int uses_symbol_object_id;  /* a `.object_id` read on a statically unknown
+                                 receiver in a program that mentions a Symbol:
+                                 Symbol itself gains an object_id (see the
+                                 prelude block), so the plain spelling compiles
+                                 where the value is a Symbol. */
   int uses_str_swapcase;  /* String#swapcase was emitted; the case-flipping
                             helper is appended only then. */
   int has_freeze_call;   /* the program calls/defines `freeze` somewhere, so an
@@ -13895,6 +13900,21 @@ static int cr_mentions_binary_io(CrGen *g, int id, int depth) {
     int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
     for (int j = 0; j < n; j++)
       if (cr_mentions_binary_io(g, a[j], depth + 1)) return 1;
+  }
+  return 0;
+}
+
+/* Does the program mention a Symbol anywhere -- a `:name` literal or a
+   `to_sym` call? A `.object_id` read whose class is not statically known can
+   then hold one, and Crystal's Symbol (a struct) has no object_id of its own,
+   so the prelude adds the one sp_object_id's Symbol arm defines. */
+static int cr_mentions_symbol(CrGen *g) {
+  for (int i = 0; i < g->nt->count; i++) {
+    NodeKind k = nt_kind(g->nt, i);
+    if (k == NK_SymbolNode) return 1;
+    if (k != NK_CallNode) continue;
+    const char *n = nt_str(g->nt, i, "name");
+    if (n && (sp_streq(n, "to_sym") || sp_streq(n, "intern"))) return 1;
   }
   return 0;
 }
@@ -59157,6 +59177,19 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       buf_puts(b, ")");
       return;
     }
+    /* A `.object_id` read on a receiver whose class is not statically known
+       keeps the plain spelling (Crystal dispatches it per runtime type), but a
+       Symbol VALUE has no object_id there -- Symbol is a struct. When the
+       program mentions a Symbol at all, Symbol gains the same id
+       sp_object_id's Symbol arm defines, so the plain spelling compiles and
+       agrees. Set here, where every claim condition is known; the default arm
+       still spells the call. */
+    if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
+        sp_streq(name, "object_id") &&
+        (comp_ntype(g->c, recv) == TY_POLY ||
+         comp_ntype(g->c, recv) == TY_UNKNOWN) &&
+        cr_mentions_symbol(g))
+      g->uses_symbol_object_id = 1;
     /* Ruby's String#oct: a lenient Integer(str, 8) parse with prefix
        auto-detection (0x/0b/0o/0d, or a leading 0 = octal), an optional sign
        before the prefix, underscore separators between digits, and 0 for no
@@ -76137,6 +76170,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_object_id(x : Float) : Int64; x.hash.to_i64!; end\n"
     "def sp_object_id(x : Symbol) : Int64; x.hash.to_i64!; end\n"
     "def sp_object_id(x) : Int64; x.object_id.to_i64; end\n\n");
+
+  /* Ruby's object_id on a receiver whose class is not statically known: the
+     scalars go through sp_object_id, but a Symbol VALUE read through the plain
+     spelling needs an object_id of its own (Symbol is a struct in Crystal, so
+     it has none), and a monomorphized parameter or a union of them resolves
+     that plain spelling rather than the helper. The same formula as
+     sp_object_id's Symbol arm is added to Symbol itself, so every spelling
+     agrees; the reopen is additive. Gated on the program mentioning a Symbol
+     anywhere, so only a program that can hold one takes it. */
+  if (g.uses_symbol_object_id) buf_puts(&b,
+    "struct Symbol\n"
+    "  def object_id : Int64\n"
+    "    hash.to_i64!\n"
+    "  end\n"
+    "end\n\n");
 
   /* Ruby's String#swapcase (see the swapcase arm). Ruby applies FULL case
      mapping (`"ß".swapcase == "SS"`, `"İ".swapcase == "i̇"`), while Crystal's

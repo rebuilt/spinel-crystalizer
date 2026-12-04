@@ -36349,3 +36349,36 @@ and `test_i918` are REFUSED -> PASS (the latter exercising FrozenError from
 BUILDFAIL exposure (it stops on an unrelated class-value union dispatch).
 Counts at HEAD: **2,648 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 144 /
 REFUSED 6,329** (2,830 emitted of 9,159).
+
+## Phase n251 — `Symbol#object_id` on a statically unknown receiver (2026-12-04)
+
+Ruby's `object_id` is universal, and the backend already answers it per kind
+through `sp_object_id` (CRuby's tagged Integer formula, the fixed ids for
+nil/true/false, `hash` for Float/Symbol, the handle's own id otherwise). A
+receiver the analyzer types POLY or UNKNOWN kept the plain Crystal spelling
+`x.object_id`, which Crystal resolves per runtime type — except for a Symbol:
+`Symbol` is a struct there and has no `object_id` at all, so
+`test/object_id_symbol_distinct.rb` (a `syms.map { |s| s.object_id }` over a
+Symbol array, plus a `boxed_id(x)` parameter and a `[:a][0].object_id` literal
+read) was a BUILDFAIL.
+
+The fix is additive and does not change any call site: a program that reads
+`object_id` on a POLY/UNKNOWN receiver *and* mentions a Symbol anywhere (a
+`:name` literal or a `to_sym`/`intern` call) gains a `struct Symbol` reopen
+whose `object_id` is `hash.to_i64!` — the exact formula `sp_object_id`'s Symbol
+arm already uses, so every spelling agrees, including a monomorphized parameter
+and a union. The gate keeps the reopen out of the programs that cannot hold a
+Symbol.
+
+Manifest delta is exactly three programs: `test_object_id_symbol_distinct` is
+BUILDFAIL -> **PASS** byte-identically, and `test_object_id_boxed_immediate`
+(BUILDFAIL) and `test_strbuf_object_id` (PASS) re-emit with the reopen and hold
+their status. A 35-program run over every corpus program mentioning `object_id`
+is 8 PASS / 26 REFUSED / 1 BUILDFAIL against 7 PASS before, 0 PASS regressions,
+0 new DIFF. Counts at HEAD: **2,649 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 143 /
+REFUSED 6,329** (2,830 emitted of 9,159).
+
+The same turn measured and reverted the assigned frozen-mutator rung (an
+order-preserving checked mutator for impure arguments): it is correct but corpus
+neutral — 7 REFUSED -> BUILDFAIL and 0 PASS — see
+`experiments/2026-12-04-frozen-impure-arg-mutator.md` and `BLOCKERS.md`.
