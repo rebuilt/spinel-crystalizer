@@ -35961,3 +35961,44 @@ REFUSED→BUILDFAIL exposures at each program's next unrelated seam. Measured in
 
 Counts at HEAD: **2,628 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
 REFUSED 6,350** (2,809 emitted of 9,159).
+
+## Phase n240 — the rounding tie-break keyword (2026-12-03)
+
+`round(half:)` is the largest single builtin family in the
+`keyword-argument hash in a positional position` bucket: the tie-break mode is a
+keyword whose value is a Symbol, a String or nil, and the emitter refused the
+whole call at the hash. The new call-site arm (`cr_emit_round_half`) consumes a
+trailing `half:` for Float, Integer and Rational `#round` with a LITERAL digit
+count, leaving every other builtin and every runtime digit count on the named
+refusal. The mode reaches the gated runtime helpers as the value it was written
+as and `sp_round_mode` reads it case-insensitively, names an unknown mode in
+CRuby's `ArgumentError`, and treats nil as the half-up default.
+
+The helpers follow `numeric.c`/`rational.c` rather than the shortest decimal:
+`sp_flt_round_half_f` scales by `10**ndigits` and rounds the PRODUCT below
+DBL_DIG (`2.345.round(2, half: :even)` is 2.35 because `2.345*100` is
+`234.50000000000003`) and rounds by an exact Int128 rational past it;
+`sp_flt_round_half_i` covers `ndigits == 0`; `sp_int_round_half` is exact
+integer ties with `:even` on the quotient; `sp_rat_round_half_*` is exact
+rational arithmetic. `floor`/`ceil`/`truncate` take no keywords at all, so the
+same arm spells CRuby's rejection of the hash (`TypeError` for Float/Integer and
+`TypeError: not an integer` for Rational, the two-argument `ArgumentError` when
+a digit count is present), after evaluating every operand.
+
+Two pre-existing divergences surfaced once the first program emitted and were
+fixed in the same rung: `sp_flt_digit` now implements numeric.c's scaled-product
+`ceil`/`floor`/`truncate` (`66471.846.ceil(3)` is 66471.847, its exact Int128
+rational past DBL_DIG, the Integer route at nd <= 0) instead of the
+shortest-decimal cut, and `SpRational#floor(nd)`/`#ceil(nd)` answer the Integer
+at `nd == 0` as CRuby does. C's `frexp` exponent arithmetic truncates toward
+zero, so the guards use `tdiv`, not Crystal's floored `//`.
+
+The emission-manifest delta is 42 programs and the whole delta re-ran: **8
+REFUSED→PASS** (7 rounding programs plus `test_truncate_module_method`),
+byte-identical to CRuby, 0 PASS regressions, 0 new DIFF, 3 pre-existing
+BUILDFAILs unchanged. Measured in
+`experiments/2026-12-03-round-half-keyword.md`. Gate green
+(`agree=177 refuse=18 diverge=0`).
+
+Counts at HEAD: **2,636 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
+REFUSED 6,342** (2,816 emitted of 9,159).

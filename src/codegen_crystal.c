@@ -1589,6 +1589,12 @@ typedef struct {
                            argument was emitted; the sp_flt_digit helper
                            (Ruby's decimal-model digit cut) is appended only
                            then. */
+  int uses_round_half;  /* a `round(half:)` call was emitted; the mode reader
+                           and the Float/Integer tie-break helpers are
+                           appended only then. */
+  int uses_round_half_rat; /* a Rational#round(half:) was emitted; the exact
+                           rational tie-break helpers are appended after the
+                           SpRational struct only then. */
   int uses_bsearch_float; /* a Float Range#bsearch was emitted; the bit-level
                            sp_bsearch_float helpers are appended only then. */
   int uses_at_exit_proc; /* Kernel#at_exit was emitted; the Proc-returning
@@ -42512,7 +42518,118 @@ static void cr_emit_member_arg(CrGen *g, int val, int mpoly, Buf *b) {
   if (boxing) buf_puts(b, ")");
 }
 
+/* Ruby's `round(half:)` family: the tie-break mode is a keyword whose value
+   is a Symbol, a String or nil, so the emitted helpers take it as a runtime
+   code (0 even, 1 up, 2 down, -1 the default). A keyword-less call keeps its
+   existing arm; this one claims only a trailing `half:` keyword (all other
+   keys/splats keep the named refusal), with a LITERAL digit count -- a runtime
+   one would pick the result class at run time, which the union spells but no
+   corpus program needs yet.
+   It also spells the rounding methods' rejection of a keyword hash at all:
+   `floor(half: :up)` is one positional Hash to CRuby's C function, so
+   Float/Integer raise TypeError ("no implicit conversion of Hash into
+   Integer"), Rational raises TypeError ("not an integer"), and a digit count
+   beside it is the two-argument ArgumentError. Every operand is still
+   evaluated first, as Ruby builds the hash before the call rejects it. */
+static int cr_emit_round_half(CrGen *g, const CrCall *c, Buf *b) {
+  const char *name = c->name;
+  int recv = c->recv, argc = c->argc;
+  const int *argv = c->argv;
+  if (!name || recv < 0 || c->block >= 0 || argc < 1) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  int is_flt = rt == TY_FLOAT, is_int = rt == TY_INT, is_rat = rt == TY_RATIONAL;
+  if (!is_flt && !is_int && !is_rat) return 0;
+  int kw = argv[argc - 1];
+  if (nt_kind(g->nt, kw) != NK_KeywordHashNode) return 0;
+  if (cr_user_method_ok(g, name, rt, 0)) return 0;
+  if (sp_streq(name, "round")) {
+    int half = cr_kw_one(g, kw, "half");
+    if (half < 0) return 0;
+    TyKind mt = comp_ntype(g->c, half);
+    NodeKind mk = nt_kind(g->nt, half);
+    if (mk != NK_NilNode && mt != TY_SYMBOL && mt != TY_STRING &&
+        mk != NK_SymbolNode && mk != NK_StringNode)
+      return 0;
+    int ndnode = argc == 2 ? argv[0] : -1;
+    int lit = ndnode >= 0 && nt_kind(g->nt, ndnode) == NK_IntegerNode;
+    if (ndnode >= 0 && !lit) return 0;
+    long long n = lit ? nt_int(g->nt, ndnode, "value", 0) : 0;
+    if (is_flt) {
+      /* ndigits < 0 first truncates the float to an Integer, and past 22 the
+         exact Int128 tie route no longer holds the scaled integer, so both
+         keep the named refusal. */
+      if (ndnode >= 0 && (n < 0 || n > 22)) return 0;
+      g->uses_round_half = 1;
+      buf_puts(b, n > 0 ? "sp_flt_round_half_f(" : "sp_flt_round_half_i(");
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ", %lld_i64, sp_round_mode(", n);
+      cr_emit_expr(g, half, b);
+      buf_puts(b, "))");
+      return 1;
+    }
+    if (is_int) {
+      /* no digit count answers the receiver without even reading the keyword,
+         and a modulus past 10**18 needs a Bignum: both keep the old path. */
+      if (ndnode < 0 || n <= -19) return 0;
+      g->uses_round_half = 1;
+      buf_puts(b, "sp_int_round_half(");
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ", %lld_i64, sp_round_mode(", n);
+      cr_emit_expr(g, half, b);
+      buf_puts(b, "))");
+      return 1;
+    }
+    if (ndnode >= 0 && (n < -18 || n > 18)) return 0;
+    g->uses_round_half = 1;
+    g->uses_round_half_rat = 1;
+    g->uses_rational = 1;
+    buf_puts(b, (ndnode >= 0 && n > 0) ? "sp_rat_round_half_r("
+                                       : "sp_rat_round_half_i(");
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, ", %lld_i64, sp_round_mode(", n);
+    cr_emit_expr(g, half, b);
+    buf_puts(b, "))");
+    return 1;
+  }
+  if (sp_streq(name, "floor") || sp_streq(name, "ceil") ||
+      sp_streq(name, "truncate")) {
+    if (argc > 2) return 0;
+    for (int i = 0; i < argc - 1; i++) {
+      NodeKind k = nt_kind(g->nt, argv[i]);
+      if (k == NK_SplatNode || k == NK_BlockArgumentNode) return 0;
+    }
+    int n = 0;
+    const int *els = nt_arr(g->nt, kw, "elements", &n);
+    for (int i = 0; i < n; i++)
+      if (nt_kind(g->nt, els[i]) != NK_AssocNode) return 0;
+    buf_puts(b, "(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, "; ");
+    for (int i = 0; i < argc - 1; i++) {
+      cr_emit_expr(g, argv[i], b);
+      buf_puts(b, "; ");
+    }
+    for (int i = 0; i < n; i++) {
+      int v = nt_ref(g->nt, els[i], "value");
+      if (v >= 0) { cr_emit_expr(g, v, b); buf_puts(b, "; "); }
+    }
+    if (argc == 2)
+      buf_puts(b, "raise ArgumentError.new(\"wrong number of arguments "
+                  "(given 2, expected 0..1)\")");
+    else if (is_rat)
+      buf_puts(b, "raise TypeError.new(\"not an integer\")");
+    else
+      buf_puts(b, "raise TypeError.new(\"no implicit conversion of Hash "
+                  "into Integer\")");
+    if (argc != 2) g->uses_class_render_type_error = 1;
+    buf_puts(b, ")");
+    return 1;
+  }
+  return 0;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;  int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  if (cr_emit_round_half(g, c, b)) return 1;
   /* Ruby's `Proc#===` IS `call` (#3818: the proc is invoked with the operand),
      and Crystal's Proc has only `==` (identity), so an explicit
      `<proc-value> === x` emits the call. The pin proves the receiver is a
@@ -72236,107 +72353,223 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "\n"
     "\n");
 
-  /* Ruby's Float#ceil / #floor / #truncate with an ndigits argument cut the
-     number's SHORTEST DECIMAL at the digit position (see the digit arm):
-     2.678.ceil(2) is 2.68 because the product 267.80000000000001 rounds AWAY
-     from zero, where a scaled Float#ceil answers 2.67.  The magnitude is
-     rendered with %.17g (that shortest decimal), the point is moved by hand,
-     and the cut adds one exactly when the mode rounds away from zero and a
-     remainder follows.  mode: 0 = round (ties up), 1 = ceil, 2 = floor,
-     3 = truncate.  ndigits <= 0 folds to an Integer when the answer still
-     fits one, which is Ruby's class rule. Appended only when used. */
+  /* Ruby's Float#ceil / #floor / #truncate with an ndigits argument are the
+     numeric.c formulas exactly: above the decimal point the value is scaled by
+     10**ndigits and the PRODUCT is rounded (66471.846*1000 is
+     66471846.00000001, so ceil answers the next integer even though the
+     shortest decimal is exact), past DBL_DIG by exact rationals; at or below
+     it the float truncates to an Integer first and the Integer rounding runs.
+     mode: 1 = ceil, 2 = floor, 3 = truncate. Appended only when used. */
   if (g.uses_flt_digit || g.uses_flt_nd) buf_puts(&b,
     "def sp_flt_digit(x : Float64, nd : Int64, mode : Int64) : Float64\n"
-    "  # An infinity or NaN answers itself (Ruby raises only the no-argument\n"
-    "  # forms), and a zero keeps its sign for ndigits > 0 and folds to 0 below.\n"
-    "  return x if !x.finite? || x == 0.0\n"
-    "  t = x.abs.to_s\n"
-    "  epos = t.index('e')\n"
-    "  mant = epos ? t[0, epos] : t\n"
-    "  dot = mant.index('.')\n"
-    "  ip = dot ? (mant[0, dot] || \"\") : mant\n"
-    "  fp = dot ? ((mant[(dot + 1)..] || \"\")) : \"\"\n"
-    "  lead = 0\n"
-    "  if ip == \"0\"\n"
-    "    k = 0\n"
-    "    while k < fp.size && fp[k] == '0'\n"
-    "      lead += 1\n"
-    "      k += 1\n"
-    "    end\n"
-    "    p = -lead\n"
-    "    sig = (fp[k..] || \"\")\n"
-    "  else\n"
-    "    p = ip.size\n"
-    "    sig = ip + fp\n"
-    "  end\n"
-    "  while sig.ends_with?(\"0\") && sig.size > 1\n"
-    "    sig = sig.rchop('0')\n"
-    "  end\n"
-    "  d = sig\n"
-    "  p = epos ? ((t[(epos + 1)..] || \"\").to_i) + 1 : p\n"
-    "  neg = (1.0 / x < 0.0)\n"
-    "  m = p + nd\n"
-    "  if m <= 0\n"
-    "    # rounding at or above the top digit: the answer is 0 or one unit at 10^-nd\n"
-    "    add = case mode\n"
-    "          when 0 then m == 0 && d[0] >= '5'\n"
-    "          when 1 then !neg\n"
-    "          when 2 then neg\n"
-    "          else        false\n"
-    "          end\n"
-    "    if add\n"
-    "      u = 10.0 ** -nd\n"
-    "      return neg ? -u : u\n"
-    "    end\n"
-    "    return 0.0\n"
-    "  end\n"
-    "  cs = d[0, m].chars\n"
-    "  # the shortest digits carry no trailing zero, so a dropped digit exists only\n"
-    "  # when m < d.size, and it is then nonzero -- that is ceil's and floor's rule\n"
-    "  add = case mode\n"
-    "        when 0 then m < d.size && d[m] >= '5'\n"
-    "        when 1 then m < d.size && !neg\n"
-    "        when 2 then m < d.size && neg\n"
-    "        else        false\n"
-    "        end\n"
-    "  if add\n"
-    "    k = cs.size - 1\n"
-    "    while k >= 0\n"
-    "      s = (cs[k].ord - '0'.ord) + 1\n"
-    "      if s >= 10\n"
-    "        cs[k] = '0'\n"
-    "        k -= 1\n"
-    "      else\n"
-    "        cs[k] = (s + '0'.ord).chr\n"
-    "        break\n"
-    "      end\n"
-    "    end\n"
-    "    if k < 0\n"
-    "      cs.unshift('1')\n"
-    "      p += 1\n"
-    "    end\n"
-    "  end\n"
-    "  while cs.size < p\n"
-    "    cs << '0'\n"
-    "  end\n"
+    "  # An infinity or NaN answers itself, and a zero keeps its sign above the\n"
+    "  # decimal point and folds to Integer 0 below.\n"
+    "  return x if !x.finite?\n"
+    "  return nd > 0 ? x : 0.0 if x == 0.0\n"
     "  if nd <= 0\n"
-    "    while cs.size > p\n"
-    "      cs.pop\n"
+    "    v = if mode == 1\n"
+    "      x.ceil.to_i64\n"
+    "    elsif mode == 2\n"
+    "      x.floor.to_i64\n"
+    "    elsif x < 0.0\n"
+    "      x.ceil.to_i64\n"
+    "    else\n"
+    "      x.floor.to_i64\n"
     "    end\n"
-    "    cs << '0' if cs.empty?\n"
+    "    return sp_int_ceil(v, nd).to_f64 if mode == 1\n"
+    "    return sp_int_floor(v, nd).to_f64 if mode == 2\n"
+    "    return sp_int_truncate(v, nd).to_f64\n"
     "  end\n"
-    "  while cs.size < p\n"
-    "    cs << '0'\n"
+    "  binexp = Math.frexp(x).last.to_i64\n"
+    "  return x if nd >= 17 - (binexp > 0 ? binexp.tdiv(4) : binexp.tdiv(3) - 1)\n"
+    "  under = nd < -(binexp > 0 ? binexp.tdiv(3) + 1 : binexp.tdiv(4))\n"
+    "  if under\n"
+    "    return 0.0 if mode == 1 && x < 0.0\n"
+    "    return 0.0 if mode == 2 && x > 0.0\n"
+    "    return 0.0 if mode == 3\n"
     "  end\n"
-    "  ip = String.build { |b| cs.each_with_index { |c, n| b << c if n < p } }\n"
-    "  ip = \"0\" if ip.empty?\n"
-    "  fp = String.build { |b| (1..(-p)).each { b << '0' } if p <= 0 }\n"
-    "  fp += String.build { |b| cs.each_with_index { |c, n| b << c if n >= p } }\n"
-    "  y = (fp.empty? ? ip : ip + \".\" + fp).to_f64\n"
-    "  y = neg ? -y : y\n"
-    "  return nd <= 0 && y.abs < 9.0e18 ? y.to_i64.to_f64 : y\n"
+    "  if nd >= 15\n"
+    "    # CRuby rounds by rationals past DBL_DIG: the exact Int128 value of\n"
+    "    # x*10**nd, cut toward the requested direction, rendered back through\n"
+    "    # the correctly-rounded decimal.\n"
+    "    neg = x < 0.0\n"
+    "    m, e = Math.frexp(x.abs)\n"
+    "    mi = (m * (2.0 ** 53)).to_i128\n"
+    "    n = mi * (5_i128 ** nd.to_i32)\n"
+    "    k = -((e.to_i64 - 53) + nd)\n"
+    "    return x if k <= 0\n"
+    "    if k >= 127\n"
+    "      q = 0_i128\n"
+    "      rem = n\n"
+    "    else\n"
+    "      q = n >> k\n"
+    "      rem = n - (q << k)\n"
+    "    end\n"
+    "    up = if mode == 1\n"
+    "      !neg\n"
+    "    elsif mode == 2\n"
+    "      neg\n"
+    "    else\n"
+    "      false\n"
+    "    end\n"
+    "    q += 1 if up && rem != 0\n"
+    "    return \"0e-#{nd}\".to_f64 if q == 0\n"
+    "    return \"#{neg ? \"-\" : \"\"}#{q}e-#{nd}\".to_f64\n"
+    "  end\n"
+    "  s = 10.0 ** nd\n"
+    "  return (x * s).ceil / s if mode == 1\n"
+    "  if mode == 2\n"
+    "    mul = (x * s).floor\n"
+    "    res = (mul + 1) / s\n"
+    "    return res > x ? mul / s : res\n"
+    "  end\n"
+    "  return (x * s).ceil / s if x < 0.0\n"
+    "  mul = (x * s).floor\n"
+    "  res = (mul + 1) / s\n"
+    "  res > x ? mul / s : res\n"
     "end\n"
     "\n");
+
+  /* Ruby's `round(half:)` tie-break mode (see cr_emit_round_half). The mode
+     arrives as the VALUE it was written as -- a Symbol, a String or nil -- and
+     rb_num_get_rounding_option reads it case-insensitively, names an unknown
+     one in its ArgumentError, and treats nil as the half-up default. Appended
+     only when used. */
+  if (g.uses_round_half) buf_puts(&b,
+    "def sp_round_mode(m : String | Symbol | Nil) : Int64\n"
+    "  return -1_i64 if m.nil?\n"
+    "  s = m.to_s\n"
+    "  d = s.downcase\n"
+    "  return 0_i64 if d == \"even\"\n"
+    "  return 1_i64 if d == \"up\"\n"
+    "  return 2_i64 if d == \"down\"\n"
+    "  raise ArgumentError.new(\"invalid rounding mode: #{s}\")\n"
+    "end\n"
+    "\n"
+    "# Float#round's ndigits == 0 tie-break is numeric.c's ROUND_CALL(x, 1.0):\n"
+    "# Crystal's plain round is the banker's one, so each mode is spelled out.\n"
+    "def sp_round_half_c(x : Float64, md : Int64) : Float64\n"
+    "  return x.round(:ties_even) if md == 0\n"
+    "  return (x >= 0.0 ? (x - 0.5).ceil : (x + 0.5).floor) if md == 2\n"
+    "  x.round(:ties_away)\n"
+    "end\n"
+    "\n"
+    "# Float#round(0 < ndigits <= 22, half:). numeric.c scales by 10**ndigits\n"
+    "# and rounds the PRODUCT (2.345*100 is 234.50000000000003, above the tie\n"
+    "# even though the shortest decimal reads 2.345), so the product's own\n"
+    "# representation error is part of the value. Past DBL_DIG the power is no\n"
+    "# longer exact and CRuby rounds by rationals: the exact Int128 form below\n"
+    "# is that answer, rendered back through the correctly-rounded decimal.\n"
+    "def sp_flt_round_half_f(x : Float64, nd : Int64, md : Int64) : Float64\n"
+    "  return x if x == 0.0 || !x.finite?\n"
+    "  binexp = Math.frexp(x).last.to_i64\n"
+    "  return x if nd >= 17 - (binexp > 0 ? binexp.tdiv(4) : binexp.tdiv(3) - 1)\n"
+    "  return 0.0 if nd < -(binexp > 0 ? binexp.tdiv(3) + 1 : binexp.tdiv(4))\n"
+    "  if nd >= 15\n"
+    "    neg = x < 0.0\n"
+    "    m, e = Math.frexp(x.abs)\n"
+    "    mi = (m * (2.0 ** 53)).to_i128\n"
+    "    n = mi * (5_i128 ** nd.to_i32)\n"
+    "    k = -((e.to_i64 - 53) + nd)\n"
+    "    return x if k <= 0\n"
+    "    return 0.0 if k >= 127\n"
+    "    q = n >> k\n"
+    "    rem = n - (q << k)\n"
+    "    half = 1_i128 << (k - 1)\n"
+    "    up = if rem > half\n"
+    "      true\n"
+    "    elsif rem < half\n"
+    "      false\n"
+    "    else\n"
+    "      md == 1 ? true : md == 2 ? false : (q % 2 != 0)\n"
+    "    end\n"
+    "    q += 1 if up\n"
+    "    return \"0e-#{nd}\".to_f64 if q == 0\n"
+    "    return \"#{neg ? \"-\" : \"\"}#{q}e-#{nd}\".to_f64\n"
+    "  end\n"
+    "  s = 10.0 ** nd\n"
+    "  xs = x * s\n"
+    "  return x if !s.finite? || !xs.finite?\n"
+    "  if md == 0\n"
+    "    u = x.trunc\n"
+    "    v = x - u\n"
+    "    us = u * s\n"
+    "    vs = v * s\n"
+    "    if x > 0.0\n"
+    "      ff = vs.floor\n"
+    "      uf = us + ff\n"
+    "      d = vs - ff\n"
+    "      if d > 0.5\n"
+    "        d = 1.0\n"
+    "      elsif d == 0.5 || (uf + 0.5) / s <= x\n"
+    "        d = uf.remainder(2.0)\n"
+    "      else\n"
+    "        d = 0.0\n"
+    "      end\n"
+    "      return (us + ff + d) / s\n"
+    "    else\n"
+    "      ff = vs.ceil\n"
+    "      uf = us + ff\n"
+    "      d = ff - vs\n"
+    "      if d > 0.5\n"
+    "        d = 1.0\n"
+    "      elsif d == 0.5 || (uf - 0.5) / s >= x\n"
+    "        d = (-uf).remainder(2.0)\n"
+    "      else\n"
+    "        d = 0.0\n"
+    "      end\n"
+    "      return (us + ff - d) / s\n"
+    "    end\n"
+    "  end\n"
+    "  f = xs.round(:ties_away)\n"
+    "  if md == 2\n"
+    "    if x > 0.0\n"
+    "      f -= 1.0 if (f - 0.5) / s >= x\n"
+    "    else\n"
+    "      f += 1.0 if (f + 0.5) / s <= x\n"
+    "    end\n"
+    "  else\n"
+    "    if x > 0.0\n"
+    "      f += 1.0 if (f + 0.5) / s <= x\n"
+    "    else\n"
+    "      f -= 1.0 if (f - 0.5) / s >= x\n"
+    "    end\n"
+    "  end\n"
+    "  f / s\n"
+    "end\n"
+    "\n"
+    "# Float#round(ndigits == 0, half:) answers an Integer.\n"
+    "def sp_flt_round_half_i(x : Float64, nd : Int64, md : Int64) : Int64\n"
+    "  return sp_round_half_c(x, md).to_i64 if nd == 0\n"
+    "  sp_int_round_half(x.to_i64, nd, md)\n"
+    "end\n"
+    "\n"
+    "# Integer#round(ndigits, half:): exact ties, `:even` on the quotient\n"
+    "# (numeric.c int_round_half_*). numeric.c validates the mode before it\n"
+    "# takes the ndigits >= 0 shortcut, so that path is here too.\n"
+    "def sp_int_round_half(v : Int64, nd : Int64, md : Int64) : Int64\n"
+    "  return v if nd >= 0\n"
+    "  p = 1_i64\n"
+    "  (-nd).times { p *= 10 }\n"
+    "  s = 1_i64\n"
+    "  a = v\n"
+    "  if a < 0\n"
+    "    s = -1_i64\n"
+    "    a = -a\n"
+    "  end\n"
+    "  q = a // p\n"
+    "  rem = a % p\n"
+    "  half = p // 2\n"
+    "  up = if rem > half\n"
+    "    true\n"
+    "  elsif rem < half\n"
+    "    false\n"
+    "  else\n"
+    "    md == 1 ? true : md == 2 ? false : (q % 2 != 0)\n"
+    "  end\n"
+    "  q += 1 if up\n"
+    "  (q * s) * p\n"
+    "end\n\n");
 
   /* A negative MatchData index reaches capture groups only (see the index
      arm). Appended only when used. */
@@ -76942,6 +77175,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "    @num // @den\n"
       "  end\n"
       "  def floor(nd : Int) : Int64 | SpRational\n"
+      "    return floor if nd == 0\n"
       "    if nd < 0\n"
       "      s = SpRational.pow10(-nd)\n"
       "      return SpRational.build(@num.to_i128, @den.to_i128 * s).floor * s\n"
@@ -76955,6 +77189,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "    q\n"
       "  end\n"
       "  def ceil(nd : Int) : Int64 | SpRational\n"
+      "    return ceil if nd == 0\n"
       "    if nd < 0\n"
       "      s = SpRational.pow10(-nd)\n"
       "      return SpRational.build(@num.to_i128, @den.to_i128 * s).ceil * s\n"
@@ -77145,6 +77380,46 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "def sp_rat_make(n : Int64, d : Int64) : SpRational\n"
       "  SpRational.build(n.to_i128, d.to_i128)\n"
       "end\n");
+    /* Ruby's Rational#round(ndigits, half:) is exact rational arithmetic
+       (rational.c nurat_round_*): the tie is the remainder against half the
+       denominator, so no floating point is involved. A positive ndigits keeps
+       a Rational, zero or negative answers an Integer, exactly as the
+       keyword-less arms choose the class. Appended only when used. */
+    if (g.uses_round_half_rat) buf_puts(&b,
+      "def sp_rat_round_i_mode(n : Int128, d : Int128, md : Int64) : Int64\n"
+      "  s = 1_i128\n"
+      "  if n < 0\n"
+      "    s = -1_i128\n"
+      "    n = -n\n"
+      "  end\n"
+      "  q = n // d\n"
+      "  r2 = 2 * (n % d)\n"
+      "  if r2 > d\n"
+      "    q += 1\n"
+      "  elsif r2 == d\n"
+      "    if md == 1\n"
+      "      q += 1\n"
+      "    elsif md == 0 && q % 2 != 0\n"
+      "      q += 1\n"
+      "    end\n"
+      "  end\n"
+      "  (q * s).to_i64\n"
+      "end\n"
+      "\n"
+      "def sp_rat_round_half_r(a : SpRational, nd : Int64, md : Int64) : SpRational\n"
+      "  m = md < 0 ? 1_i64 : md\n"
+      "  s = SpRational.pow10(nd)\n"
+      "  q = sp_rat_round_i_mode(a.num.to_i128 * s, a.den.to_i128, m)\n"
+      "  SpRational.build(q.to_i128, s.to_i128)\n"
+      "end\n"
+      "\n"
+      "def sp_rat_round_half_i(a : SpRational, nd : Int64, md : Int64) : Int64\n"
+      "  m = md < 0 ? 1_i64 : md\n"
+      "  return sp_rat_round_i_mode(a.num.to_i128, a.den.to_i128, m) if nd == 0\n"
+      "  s = SpRational.pow10(-nd)\n"
+      "  q = sp_rat_round_i_mode(a.num.to_i128, a.den.to_i128 * s, m)\n"
+      "  q * s\n"
+      "end\n\n");
     if (g.uses_time_rational) buf_puts(&b,
     "def sp_time_to_r(t : Time) : SpRational\n"
     "  sp_rat_make(t.to_unix.to_i64 * 1000000000_i64 + t.nanosecond.to_i64, 1000000000_i64)\n"
