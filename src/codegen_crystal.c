@@ -21043,6 +21043,7 @@ static int cr_builtin_ok(const char *n) {
        translated to `map!`. */
     "sort!", "uniq!", "sort_by!", "replace", "product", "reverse_each",
     "lines", "each_char", "zero?", "===", "collect", "collect!", "!~", "one?",
+    "negative?", "positive?",
   };
   for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++)
     if (sp_streq(n, ok[i])) return 1;
@@ -55567,6 +55568,43 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       buf_puts(b, "nil");
       return 1;
     }
+  }
+  /* negative?/positive? are numeric sign predicates in both languages, so the
+     concrete numeric receivers pass through to Crystal's own method (exactly
+     the zero? arm's model, including its widened-receiver acceptance). Every
+     other receiver kind is named. */
+  if (recv >= 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "negative?") || sp_streq(name, "positive?")) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind st = comp_ntype(g->c, recv);
+    if (st != TY_INT && st != TY_FLOAT && st != TY_POLY && st != TY_UNKNOWN) {
+      char why[160];
+      snprintf(why, sizeof why,
+               "Ruby's %s is numeric; this receiver has no %s", name, name);
+      cr_mark_unsupported(g, id, why);
+      buf_puts(b, "nil");
+      return 1;
+    }
+  }
+  /* Ruby's nonzero? answers the receiver itself, or nil for zero. Crystal has
+     no such method, and a user object's own nontrivially-absent one must raise
+     in Ruby, so only a DEFINITE numeric receiver is claimed here; the receiver
+     is bound once (a call receiver must not be evaluated twice). */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "nonzero?") &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) {
+    TyKind st = comp_ntype(g->c, recv);
+    if (st == TY_INT || st == TY_FLOAT) {
+      char tz[32];
+      snprintf(tz, sizeof tz, "__spnz%d", g->tmp_seq++);
+      buf_printf(b, "((%s = ", tz);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ") != 0 ? %s : nil)", tz);
+      return 1;
+    }
+    cr_mark_unsupported(g, id,
+                        "Ruby's nonzero? is numeric; this receiver has no nonzero?");
+    buf_puts(b, "nil");
+    return 1;
   }
   /* `[A.new(1), A.new(1), A.new(2)].uniq` where A overrides only `==`: Ruby's
      Object#eql? is IDENTITY for such a class, so BOTH equal-looking objects

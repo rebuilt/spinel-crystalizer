@@ -36434,3 +36434,38 @@ unrelated class-value union `.a` dispatch). No new DIFF, no inventory row owed.
 `crystal_diff_inventory.sh` rc 0. Counts at HEAD: **2,650 PASS / DIFF 37 /
 EXITDIFF 2 / BUILDFAIL 142 / REFUSED 6,328** (2,831 emitted of 9,159). Emitter
 drift is reset to zero.
+
+## Phase n254 — the numeric predicate family: `negative?` / `positive?` / `nonzero?` (2026-12-04)
+
+The three sign predicates were missing from the method allowlist (`zero?` was
+already there with a receiver-kind guard). The analyzer types every sole-
+obstacle target's receiver as a DEFINITE Integer, so `negative?`/`positive?`
+now pass through to Crystal for a `TY_INT`/`TY_FLOAT` receiver (Crystal spells
+both and agrees with CRuby, `(-0.0).negative?` included). Widened `POLY`/
+`UNKNOWN` receivers are accepted exactly as the `zero?` arm accepts them —
+that is what lets the analyzer's POLY block-parameter read reach the concrete
+Crystal parameter (`v&.positive?` over `f(5)`/`f(nil)`). Every other receiver
+kind (Bignum, String, containers, user types, nil) is a named refusal.
+
+Crystal has no `nonzero?`, and Ruby answers the receiver itself or `nil` for
+zero, so a definite `TY_INT`/`TY_FLOAT` receiver emits
+`((__spnzN = <recv>) != 0 ? __spnzN : nil)` — the receiver is bound once, so a
+call receiver is not evaluated twice. Any other receiver stays a named
+refusal: a user object with no such method must raise in Ruby, while a bare
+`!= 0` would compile and answer wrongly.
+
+The corpus harness over all 38 programs that mention one of the three names
+gives **4 REFUSED→PASS** byte-identically (`test_block_param_from_boxed_value`,
+`test_int_min_local_reads`, `test_int_opt_p_inspect`,
+`test_safe_nav_predicate`) and one REFUSED→DIFF exposure,
+`test_int_min_plain_locals`: the predicates clear its refusal and it then
+stops on an unrelated seam (`x.to_i` on the Float -2^63, where Crystal's
+`Float#to_i64` raises `OverflowError` and CRuby answers the integer); its
+inventory row (`float-math`/structural) is owed at the next adoption. The other
+33 programs hold their baseline status (2 PASS, 31 REFUSED), 0 PASS
+regressions. `test_next_in_then_block` and `test_poly_reduce_operator_symbol`
+keep their refusals at a synthesized `__enum_flat_map__0` /
+`__enum_partition__0` helper call, a separate rung. Manifest delta is exactly
+those five programs (2,831 → 2,835 emitted). Counts at HEAD: **2,654 PASS /
+DIFF 38 expected (37 baselined + 1 owed at adoption) / EXITDIFF 2 /
+BUILDFAIL 142 / REFUSED 6,323**.
