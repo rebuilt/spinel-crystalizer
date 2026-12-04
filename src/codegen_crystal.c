@@ -2099,6 +2099,7 @@ static void cr_scan_self_hold_arrays(CrGen *g);
 static void cr_scan_callee_store_widening(CrGen *g);
 static int cr_lit_push_needs_lift(CrGen *g, int recv, const int *argv, int argc);
 static int cr_node_is_pure_read(CrGen *g, int id);
+static TyKind cr_recv_ty(CrGen *g, int recv);
 static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, int call, Buf *b);
 static int cr_splat_elem_pure(CrGen *g, int id, int lits);
 static int cr_is_binop(const char *n);
@@ -10739,9 +10740,18 @@ static void cr_scan_container_freeze(CrGen *g) {
     const char *n = nt_str(nt, i, "name");
     int recv = nt_ref(nt, i, "receiver");
     if (!n) continue;
-    /* any `frozen?` read, whatever its receiver: a cloned container's bit is
-       not tracked here, so the answer could be wrong for the frozen one. */
-    if (sp_streq(n, "frozen?")) { unchecked = 1; continue; }
+    /* any `frozen?` read whose receiver this model cannot answer: a cloned
+       container's bit is not tracked here, so the answer could be wrong for the
+       frozen one. A container/object/poly receiver is answered from the SpFrz
+       registry (and clone preserves the bit), so those keep the freeze. */
+    if (sp_streq(n, "frozen?")) {
+      int frr = nt_ref(nt, i, "receiver");
+      TyKind frt = frr >= 0 ? cr_recv_ty(g, frr) : TY_UNKNOWN;
+      if (!cr_container_freeze_ty(frt) && !ty_is_object(frt) &&
+          frt != TY_POLY && frt != TY_UNKNOWN)
+        unchecked = 1;
+      continue;
+    }
     if (recv < 0) continue;
     TyKind rt = comp_ntype(g->c, recv);
     if (!cr_container_freeze_ty(rt)) continue;
@@ -10750,6 +10760,12 @@ static void cr_scan_container_freeze(CrGen *g) {
         has = 1;
     } else if (sp_streq(n, "[]=")) {
       if (!cr_frz_index_store(g, i)) unchecked = 1;
+    } else if (sp_streq(n, "clone") && cr_container_freeze_ty(rt)) {
+      /* A definite Hash/Array `clone` goes through Crystal's own copy, which
+         keeps no frozen bit; a `frozen?` read on the copy would answer false
+         where Ruby answers the original's state. Until the copy is routed, the
+         freeze keeps its refusal. */
+      unchecked = 1;
     } else if (cr_container_mutator_name(n)) {
       if (!cr_user_method_ok(g, n, rt, 0) && !cr_frz_hash_mutator(g, i) &&
           !cr_frz_static_array_mutator(g, i) && !cr_frz_checked_mutator(g, i))
@@ -59758,6 +59774,19 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
           buf_puts(b, "true");
           return;
         }
+      }
+      /* A Hash/Array receiver in a program that claims a container `freeze`:
+         the bit lives in the SpFrz identity registry (`freeze` registers the
+         value, `clone` registers the copy), so the read is the registry's
+         answer. `dup` and `clone(freeze: false)` copy nothing into it, which is
+         Ruby's answer too. */
+      if (g->uses_container_freeze && cr_container_freeze_ty(frt)) {
+        g->uses_frozen_model = 1;
+        g->uses_frozen_error = 1;
+        buf_puts(b, "SpFrz.frozen?(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ")");
+        return;
       }
       /* A String's frozen state that the emitter can PROVE (a `-@`/`freeze`
          result, a MatchData#string, a Hash key, a Dir#path, ...). Every other

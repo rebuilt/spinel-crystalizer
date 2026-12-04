@@ -36325,3 +36325,27 @@ the engine constants (`RUBY_VERSION`), or an ARGV-dependent
 `File::SEPARATOR` conditional -- each recorded as a named gap rather than
 guessed. Counts at HEAD: **2,646 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 143 /
 REFUSED 6,331** (2,827 emitted of 9,159).
+
+### Phase n250 -- container `frozen?` from the SpFrz registry
+
+A program that freezes a Hash or Array and also asks `frozen?` on a container
+used to be refused: the container-freeze scan vetoed every `frozen?` read,
+because a cloned container's bit was not tracked. The read now goes to the same
+SpFrz identity registry that the `freeze` call already fills, for the receiver
+kinds the emitter can answer (a container kind, a user object, POLY or UNKNOWN).
+A `.freeze` CALL receiver is resolved with `cr_recv_ty`, not `comp_ntype`: the
+analyzer gives the call node no type, so only the emitter's receiver resolution
+sees the container.
+
+The veto is kept where the bit is genuinely unmodelled: a definite Hash/Array
+`clone` still refuses, because Crystal's own copy carries no frozen bit (the
+object/poly clone helper `sp_clone_ic` already preserves it). A boxed container
+local (`d.frozen?` where `d = w.dup` is an SpValue) still refuses by name.
+
+Manifest delta is exactly three programs: `test_hash_dup_recursive_poly_param`
+and `test_i918` are REFUSED -> PASS (the latter exercising FrozenError from
+`<<`, `push` and `[]=` on a frozen Array/Hash), and
+`test_class_new_default_frozen_empty_hash_const` is a recorded REFUSED ->
+BUILDFAIL exposure (it stops on an unrelated class-value union dispatch).
+Counts at HEAD: **2,648 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 144 /
+REFUSED 6,329** (2,830 emitted of 9,159).
