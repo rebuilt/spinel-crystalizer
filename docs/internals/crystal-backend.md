@@ -36221,3 +36221,40 @@ canaries, the target, and the five other `sysseek`/`seek`/`pos` programs):
 regressions and no new DIFF. The IO instance readers are the next rung.
 Counts at HEAD: **2,644 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 143 /
 REFUSED 6,333** (2,826 emitted of 9,159).
+
+### Phase n247 -- IO instance readers (getc, readchar, getbyte, each_char)
+
+Crystal's `IO` has no `getc`/`readchar`, its `each_char` yields a `Char` where
+Ruby yields a one-character `String`, and it has no `getbyte`. Four gated
+helpers close the text-mode surface probed against CRuby 4.0.9:
+`sp_rb_io_getc` reads one validated UTF-8 character and answers the bytes read
+so far when a continuation is invalid or the stream ends inside it (an invalid
+continuation is peeked, never consumed; a stray continuation byte is its own
+one-byte String), nil at EOF; `sp_rb_io_readchar` adds Ruby's
+`EOFError "end of file reached"`; `sp_rb_io_getbyte` answers the raw byte as an
+Integer; `sp_rb_io_each_char` yields the getc Strings and the emitter wraps a
+used value in `tap` (a used `break` stays refused with its reason). Every arm
+checks `closed?` first and raises the reopened `class IOError < IO::Error`
+("closed stream"), and the `IO::EOFError` class-name remap now covers a
+readchar rescue too.
+
+The arms claim a definite/proven IO receiver and require
+`!cr_user_method_ok(..., TY_IO, ...)`, so `String#getbyte` and
+`String#each_char` keep their own paths. `getc` joins the emitter's
+`nil_read` hand-off; `getbyte` joins it ONLY for a definite `IO` receiver,
+because it is also a String method. A program-level pre-pass
+(`cr_mentions_binary_io`) refuses these readers by name when the program calls
+`binmode` or opens a `File`/`IO` with a binary MODE argument (argument 0 is the
+path), since a binary handle reads one byte per call and only the text mode is
+modelled; the only corpus program with both is already refused on its socket
+package.
+
+`test/io_instance_read_surface` is REFUSED→PASS byte-identically to CRuby. The
+manifest delta is exactly two programs: the target and the baselined PASS
+`test_loop_yield_root`, whose file-handle `each_char` now routes through the
+helper and still passes. An 11-program subset is 6 PASS / 5 REFUSED with 0 PASS
+regressions and 0 new DIFF. Residuals recorded: `sp_rb_io_gets` still checks
+neither a closed nor a write-only stream before its limit-0 answer, and
+`IO#readbyte` still answers Crystal's `UInt8` rather than Ruby's Integer.
+Counts at HEAD: **2,645 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 143 /
+REFUSED 6,332** (2,826 emitted of 9,159).

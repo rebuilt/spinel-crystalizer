@@ -1185,6 +1185,20 @@ typedef struct {
                             sp_readbyte_any (Ruby's EOFError at EOF; Crystal's
                             read_byte answers nil, and a program class may own
                             the name). */
+  int uses_io_getc;     /* IO#getc went through sp_rb_io_getc (one validated
+                           UTF-8 character as a String, nil at EOF; Crystal's IO
+                           has only read_byte). */
+  int uses_io_readchar; /* IO#readchar went through sp_rb_io_readchar (Ruby's
+                           EOFError "end of file reached"). */
+  int uses_io_getbyte;  /* IO#getbyte went through sp_rb_io_getbyte (one byte as
+                           an Integer, nil at EOF). */
+  int uses_io_each_char;/* IO#each_char's block form went through
+                           sp_rb_io_each_char (Ruby yields one-character
+                           Strings; Crystal's IO#each_char yields Char). */
+  int binary_io;        /* The program calls binmode or opens a stream with a
+                           binary mode string (cr_mentions_binary_io), so the
+                           IO instance readers above are refused by name
+                           instead of emitting the text-mode reading. */
   int uses_zip_any;     /* `zip` on a poly/union receiver went through
                            sp_zip_any (Array arm = zip? padding, else
                            NoMethodError). */
@@ -13825,6 +13839,50 @@ static int cr_mentions_cause(CrGen *g, int id) {
   return 0;
 }
 
+/* Does the program call `binmode` or open a stream with a BINARY mode string?
+   Ruby's getc/readchar/each_char read one byte per call on a binary handle and
+   one character on a text handle; the backend models only the text mode, so a
+   program that can produce a binary handle keeps those readers refused by name
+   instead of emitting the text reading (a latent wrong answer). */
+static int cr_mentions_binary_io(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 400) return 0;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *n = nt_str(g->nt, id, "name");
+    if (n && sp_streq(n, "binmode")) return 1;
+    if (n && (sp_streq(n, "open") || sp_streq(n, "new"))) {
+      int r = nt_ref(g->nt, id, "receiver");
+      if (r >= 0 && nt_kind(g->nt, r) == NK_ConstantReadNode) {
+        const char *rn = nt_str(g->nt, r, "name");
+        if (rn && (sp_streq(rn, "File") || sp_streq(rn, "IO"))) {
+          int args = nt_ref(g->nt, id, "arguments");
+          int an = 0;
+          const int *av = args >= 0
+              ? nt_arr(g->nt, args, "arguments", &an) : NULL;
+          /* Argument 0 is the PATH (or the descriptor); the mode is the next
+             String argument. Scanning the path too would read a 'b' in
+             "b.txt" as a binary mode. */
+          for (int i = 1; av && i < an; i++) {
+            if (nt_kind(g->nt, av[i]) != NK_StringNode) continue;
+            const char *cont = nt_str(g->nt, av[i], "content");
+            if (!cont) continue;
+            int len = nt_str_len(g->nt, av[i], "content");
+            for (int j = 0; j < len; j++)
+              if (cont[j] == 'b' || cont[j] == 'B') return 1;
+          }
+        }
+      }
+    }
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (cr_mentions_binary_io(g, nt_ref_at(g->nt, id, i), depth + 1)) return 1;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (cr_mentions_binary_io(g, a[j], depth + 1)) return 1;
+  }
+  return 0;
+}
+
 /* Does the program call `keyword_init?`? Crystal has no Struct metaclass to
    answer it, so every emitted Struct class gains a static singleton method
    (true for a keyword_init class, nil otherwise) -- only in a program that
@@ -24872,12 +24930,17 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
          Restoring it for any other call would let it reach the receiver: in
          `p(h[k] + 1)`, p's argument is the `+`, and the `+`'s receiver must not
          become a nilable read. The call emitter clears it again for its own
-         receiver, so the hand-off stops at the call it is meant for. */
+         receiver, so the hand-off stops at the call it is meant for. `getbyte`
+         is a String method too, so it rides only on a definite IO receiver. */
       const char *cnm = nt_str(g->nt, id, "name");
-      int nil_read = cnm && nt_ref(g->nt, id, "receiver") >= 0 &&
+      int cnm_recv = cnm ? nt_ref(g->nt, id, "receiver") : -1;
+      int nil_read = cnm && cnm_recv >= 0 &&
                      (sp_streq(cnm, "[]") || sp_streq(cnm, "slice") ||
                       sp_streq(cnm, "slice!") || sp_streq(cnm, "min") ||
-                      sp_streq(cnm, "max") || sp_streq(cnm, "gets"));
+                      sp_streq(cnm, "max") || sp_streq(cnm, "gets") ||
+                      sp_streq(cnm, "getc") ||
+                      (sp_streq(cnm, "getbyte") &&
+                       comp_ntype(g->c, cnm_recv) == TY_IO));
       if (nil_read) g->nil_ok = saved_nil_ok;
       cr_emit_call(g, id, b);
       g->nil_ok = 0;
@@ -44694,6 +44757,104 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, "sp_readbyte_any(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's IO#getc answers ONE CHARACTER as a one-character String, or nil at
+     EOF; Crystal's IO has only `read_byte`, and its each_char yields a Char
+     where Ruby yields that String. sp_rb_io_getc reads a validated UTF-8
+     character (the invalid/incomplete-sequence answer is the bytes read so
+     far, exactly CRuby's), sp_rb_io_readchar adds Ruby's EOFError text,
+     sp_rb_io_getbyte answers the raw byte as an Integer and
+     sp_rb_io_each_char yields the characters. A program that can produce a
+     BINARY handle reads one byte per call instead, which the backend does not
+     model: those readers stay refused by name. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "getc") &&
+      (srt == TY_IO || cr_recv_reads_io(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_IO, 0)) {
+    if (g->binary_io) {
+      cr_mark_unsupported(g, id, "IO#getc/#readchar/#each_char on a binary "
+                                 "handle (Ruby reads one byte per call there; "
+                                 "the backend models only the text mode)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    int nok = g->nil_ok;   /* cr_emit_recv clears it for the receiver */
+    g->uses_io_getc = 1;
+    buf_puts(b, "sp_rb_io_getc(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    if (!nok) buf_puts(b, ".not_nil!");
+    return 1;
+  }
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "readchar") &&
+      (srt == TY_IO || cr_recv_reads_io(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_IO, 0)) {
+    if (g->binary_io) {
+      cr_mark_unsupported(g, id, "IO#getc/#readchar/#each_char on a binary "
+                                 "handle (Ruby reads one byte per call there; "
+                                 "the backend models only the text mode)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    g->uses_io_readchar = 1;
+    buf_puts(b, "sp_rb_io_readchar(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "getbyte") &&
+      (srt == TY_IO || cr_recv_reads_io(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_IO, 0)) {
+    if (g->binary_io) {
+      cr_mark_unsupported(g, id, "IO#getc/#readchar/#each_char on a binary "
+                                 "handle (Ruby reads one byte per call there; "
+                                 "the backend models only the text mode)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    int nok = g->nil_ok || cr_in_print_context(g, id);   /* cr_emit_recv clears it */
+    g->uses_io_getbyte = 1;
+    buf_puts(b, "sp_rb_io_getbyte(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    if (!nok) buf_puts(b, ".not_nil!");
+    return 1;
+  }
+  /* Ruby's IO#each_char yields one-character Strings and answers the receiver;
+     Crystal's yields Chars, so `cs << ch` into an Array(String) would diverge
+     (or fail). A `break` in a USED each_char answers the break value, which a
+     tap wrap cannot express, so that shape stays refused by name. */
+  if (recv >= 0 && block >= 0 && argc == 0 && sp_streq(name, "each_char") &&
+      (srt == TY_IO || cr_recv_reads_io(g, recv)) &&
+      !cr_user_method_ok(g, name, TY_IO, 0)) {
+    if (g->binary_io) {
+      cr_mark_unsupported(g, id, "IO#getc/#readchar/#each_char on a binary "
+                                 "handle (Ruby reads one byte per call there; "
+                                 "the backend models only the text mode)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    int used = g->cur_ctx.value;
+    if (used && cr_node_has_kind(g->nt, block, NK_BreakNode, 0)) {
+      cr_mark_unsupported(g, block, "a break in a used IO#each_char (the tap "
+                                    "wrap would lose the break value)");
+      buf_puts(b, "nil");
+      return 1;
+    }
+    g->uses_io_each_char = 1;
+    if (used) {
+      char tmp[48];
+      snprintf(tmp, sizeof tmp, "__cr_ret%d", g->tmp_seq++);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ".tap { |%s| sp_rb_io_each_char(%s) ", tmp, tmp);
+      cr_emit_block(b, g, block, 0, recv, name);
+      buf_puts(b, " }");
+    } else {
+      buf_puts(b, "sp_rb_io_each_char(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      cr_emit_block(b, g, block, 0, recv, name);
+    }
     return 1;
   }
   /* Ruby's String#to_s answers the receiver ITSELF, and the backend's mutable
@@ -67372,6 +67533,10 @@ char *codegen_program_crystal(const NodeTable *nt) {
   g.retry_last_error_in_ensure =
       cr_mentions_last_error_in_ensure(&g, c->scopes[0].body, 0);
   g.uses_exc_cause = cr_mentions_cause(&g, c->scopes[0].body);
+  /* A binary handle (a `binmode` call or a "rb"-style open) reads one BYTE per
+     getc/readchar/each_char; only the text mode is modelled, so such a program
+     keeps those readers refused by name. */
+  g.binary_io = cr_mentions_binary_io(&g, c->scopes[0].body, 0);
   /* `keyword_init?` asks a Struct metaclass Crystal does not have; every
      emitted Struct class answers it statically when the program asks. */
   g.uses_kw_init_pred = cr_mentions_kw_init_pred(&g, c->scopes[0].body);
@@ -72579,6 +72744,77 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  x\n"
     "end\n\n");
 
+  /* Ruby's IO#getc/#readchar/#getbyte and IO#each_char in the TEXT mode
+     Ruby's default external encoding gives them: getc reads one validated
+     UTF-8 character and answers it as a String (an invalid or incomplete
+     sequence answers the bytes read so far, exactly CRuby's probe), nil at
+     EOF; readchar raises Ruby's EOFError text at EOF; getbyte answers the raw
+     byte as an Integer; each_char yields the getc Strings. Crystal's IO has
+     only `read_byte`, and its each_char yields a Char where Ruby yields a
+     String. The UTF-8 validators are shared with sp_rb_io_gets when that
+     reader is also emitted. Appended only when used. */
+  {
+    int need_getc = g.uses_io_getc || g.uses_io_readchar || g.uses_io_each_char;
+    if (need_getc && !g.uses_io_gets_args) buf_puts(&b,
+      "def sp_rb_utf8_need(lead : UInt8) : Int32\n"
+      "  return 2 if lead >= 0xC2_u8 && lead <= 0xDF_u8\n"
+      "  return 3 if lead >= 0xE0_u8 && lead <= 0xEF_u8\n"
+      "  return 4 if lead >= 0xF0_u8 && lead <= 0xF4_u8\n"
+      "  0\n"
+      "end\n"
+      "def sp_rb_utf8_cont_ok(lead : UInt8, pos : Int32, b : UInt8) : Bool\n"
+      "  lo = 0x80_u8\n"
+      "  hi = 0xBF_u8\n"
+      "  if pos == 1\n"
+      "    lo = 0xA0_u8 if lead == 0xE0_u8\n"
+      "    hi = 0x9F_u8 if lead == 0xED_u8\n"
+      "    lo = 0x90_u8 if lead == 0xF0_u8\n"
+      "    hi = 0x8F_u8 if lead == 0xF4_u8\n"
+      "  end\n"
+      "  b >= lo && b <= hi\n"
+      "end\n");
+    if (need_getc) buf_puts(&b,
+      "def sp_rb_io_getc(io : IO) : String?\n"
+      "  raise IOError.new(\"closed stream\") if io.closed?\n"
+      "  b = io.read_byte\n"
+      "  return nil if b.nil?\n"
+      "  need = sp_rb_utf8_need(b)\n"
+      "  buf = Bytes.new(need > 0 ? need : 1)\n"
+      "  buf[0] = b\n"
+      "  pos = 1\n"
+      "  while pos < need\n"
+      "    nb = io.peek\n"
+      "    return String.new(buf[0, pos]) if nb.nil? || nb.not_nil!.empty?\n"
+      "    b1 = nb.not_nil![0]\n"
+      "    return String.new(buf[0, pos]) unless sp_rb_utf8_cont_ok(b, pos, b1)\n"
+      "    io.read_byte\n"
+      "    buf[pos] = b1\n"
+      "    pos += 1\n"
+      "  end\n"
+      "  String.new(buf)\n"
+      "end\n");
+    if (g.uses_io_readchar) buf_puts(&b,
+      "def sp_rb_io_readchar(io : IO) : String\n"
+      "  s = sp_rb_io_getc(io)\n"
+      "  raise IO::EOFError.new(\"end of file reached\") if s.nil?\n"
+      "  s\n"
+      "end\n");
+    if (g.uses_io_getbyte) buf_puts(&b,
+      "def sp_rb_io_getbyte(io : IO) : Int64?\n"
+      "  raise IOError.new(\"closed stream\") if io.closed?\n"
+      "  b = io.read_byte\n"
+      "  b.nil? ? nil : b.not_nil!.to_i64\n"
+      "end\n");
+    if (g.uses_io_each_char) buf_puts(&b,
+      "def sp_rb_io_each_char(io : IO)\n"
+      "  raise IOError.new(\"closed stream\") if io.closed?\n"
+      "  while s = sp_rb_io_getc(io)\n"
+      "    yield s\n"
+      "  end\n"
+      "end\n");
+    if (need_getc || g.uses_io_getbyte) buf_puts(&b, "\n");
+  }
+
   /* IO#readpartial(length): Ruby's negative-length ArgumentError comes before
      any read or stream check, 0 answers "", and otherwise the available bytes
      (up to the length) are returned. Appended only when used. */
@@ -73413,8 +73649,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "  n = \"Errno::EINVAL\" if n == \"SpEINVAL\"\n");
     /* IO#readline's EOFError is Crystal's IO::EOFError; Ruby names it
        EOFError (and Ruby's IOError is its parent, which the class itself
-       already spells). */
-    if (g.uses_io_gets_args) buf_puts(&b,
+       already spells). IO#readchar raises the same class. */
+    if (g.uses_io_gets_args || g.uses_io_readchar) buf_puts(&b,
       "  n = \"EOFError\" if n == \"IO::EOFError\"\n");
     if (g.uses_file_errno) buf_puts(&b,
       "  if x.responds_to?(:message) && (fm = x.message)\n"
@@ -77166,7 +77402,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* IO#pid: Ruby raises IOError on a closed stream and answers nil for a
      regular file (child pids are not modelled). */
   if (g.uses_io_pid || g.uses_dir_pos_set || g.uses_dir_rb_names ||
-      g.uses_io_sysseek) buf_puts(&b,
+      g.uses_io_sysseek || g.uses_io_getc || g.uses_io_readchar ||
+      g.uses_io_each_char || g.uses_io_getbyte) buf_puts(&b,
     "# Ruby's IOError: Crystal spells the class IO::Error, which RENDERS as\n"
     "# \"IO::Error\" where Ruby prints \"IOError\" (a `$!.class` read prints the\n"
     "# Crystal name directly). A program-local subclass keeps the Ruby name.\n"
