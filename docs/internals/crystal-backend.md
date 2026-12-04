@@ -36192,3 +36192,32 @@ regressions, 0 new DIFF. A recorded residual: `sp_rb_io_gets` checks neither a
 closed nor a write-only stream before its limit-0 answer. Counts at HEAD:
 **2,644 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 / REFUSED 6,334**
 (2,825 emitted of 9,159).
+
+### Phase n246 -- IO#sysseek
+
+Ruby's `IO#sysseek(offset[, whence])` is the raw-offset seek: it seeks
+unconditionally, raises `IOError "closed stream"` on a closed handle and
+ANSWERS the new absolute position. Crystal's `seek` answers the stream and its
+`pos` is the position, so the gated `sp_io_sysseek(io, off, whence =
+IO::Seek::Set)` composes the two after a `closed?` check. The call arm claims a
+definite or proven IO receiver, an Integer offset, and either no whence or one
+of Ruby's three `SEEK_*` constants (`cr_const_remap` already spells them
+`IO::Seek::Set/Current/End`). Every other shape keeps a named refusal, and its
+text now says why (`NUM2OFFT` is not modelled) instead of claiming sysseek has
+no Crystal form at all. Probed byte-identical for the one-argument form, the
+three whence constants, and a negative offset from `SEEK_END`.
+
+Two residuals are recorded, not hidden: Crystal's `IO#pos` folds the read
+buffer into the position where Ruby raises `sysseek for buffered IO`, and a
+refused offset raises Crystal's `Errno::*` rather than Ruby's
+`Invalid argument @ rb_io_sysseek - <path>`. No corpus program reaches either.
+
+The manifest delta is exactly `test_io_instance_read_surface`, which moves
+REFUSED -> BUILDFAIL: the whys pass had named only `sysseek`, but the emitted
+program then stops on `IO#getc` (Crystal has no `getc`/`readchar`, and its
+`each_char` yields a `Char`). Measured on a 10-program subset (the four n245
+canaries, the target, and the five other `sysseek`/`seek`/`pos` programs):
+6 PASS, 1 BUILDFAIL, 3 REFUSED against 6 PASS / 4 REFUSED, i.e. 0 PASS
+regressions and no new DIFF. The IO instance readers are the next rung.
+Counts at HEAD: **2,644 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 143 /
+REFUSED 6,333** (2,826 emitted of 9,159).

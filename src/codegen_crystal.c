@@ -1430,6 +1430,9 @@ typedef struct {
                           helper is appended then. */
   int uses_io_seek;    /* IO#seek was emitted; Ruby's 0 answer and Errno::EINVAL
                           mapping are appended then. */
+  int uses_io_sysseek; /* IO#sysseek was emitted; the closed-stream-checking
+                          seek helper that ANSWERS the new position is
+                          appended then. */
   int uses_file_binwrite; /* File.binwrite was emitted; the byte-counting helper
                           is appended then (Crystal has no binwrite). */
   int uses_file_errno; /* A File read/write call was emitted; the class shim
@@ -16711,6 +16714,25 @@ static int cr_recv_is_io_const(CrGen *g, int recv) {
          sp_streq(n, "$stdout") || sp_streq(n, "$stderr") || sp_streq(n, "$stdin");
 }
 
+/* Ruby's IO::SEEK_SET/CUR/END (and the File aliases) are the only positions a
+   sysseek may name; cr_const_remap spells them Crystal's IO::Seek enumeration.
+   A literal integer outside that set would need Ruby's Errno::EINVAL text, so
+   it is not this predicate's business. */
+static int cr_io_seek_const(CrGen *g, int v) {
+  if (v < 0) return 0;
+  int id = v;
+  while (id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode)
+    id = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+  if (id < 0 || nt_kind(g->nt, id) != NK_ConstantPathNode) return 0;
+  const char *leaf = nt_str(g->nt, id, "name");
+  int par = nt_ref(g->nt, id, "parent");
+  const char *owner = par >= 0 ? nt_str(g->nt, par, "name") : NULL;
+  if (!leaf || !owner) return 0;
+  if (!sp_streq(owner, "IO") && !sp_streq(owner, "File")) return 0;
+  return sp_streq(leaf, "SEEK_SET") || sp_streq(leaf, "SEEK_CUR") ||
+         sp_streq(leaf, "SEEK_END");
+}
+
 /* An index read of an array literal whose elements are ALL the known IO
    streams (`box = [$stdout, $stderr]; box[0]`): the element's method surface
    is the IO family even where the analyzer's TyKind is poly. */
@@ -20226,11 +20248,15 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
     return "Crystal's Mutex has no locked?";
   /* Ruby's raw binary IO calls carry an outbuf protocol Crystal's IO does not
      have: sysread(len, outbuf) replaces outbuf and answers it, syswrite answers
-     the byte count, sysseek is the raw-offset form. Named rather than emitted. */
-  if (rt == TY_IO && (sp_streq(name, "sysread") || sp_streq(name, "syswrite") ||
-                      sp_streq(name, "sysseek")))
-    return "Ruby's raw binary IO (sysread/syswrite/sysseek and their outbuf "
+     the byte count. Named rather than emitted. sysseek's simple shapes are
+     claimed by cr_emit_call_special; the rest (a non-Integer offset, which Ruby
+     coerces with NUM2OFFT) keep this refusal. */
+  if (rt == TY_IO && (sp_streq(name, "sysread") || sp_streq(name, "syswrite")))
+    return "Ruby's raw binary IO (sysread/syswrite and their outbuf "
            "protocol) has no Crystal form";
+  if (rt == TY_IO && sp_streq(name, "sysseek"))
+    return "Ruby's sysseek offset conversion (NUM2OFFT) is not modelled; only "
+           "an Integer offset and an IO::SEEK_* whence are translated";
   /* Methods Crystal's Object simply has not, whatever the receiver. A concrete
      receiver is already refused by the name allowlist, but a poly/untyped one
      (a Time, a Thread, a container element) reaches dynamic dispatch and then
@@ -50687,6 +50713,32 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's IO#sysseek(offset[, whence]) is the raw-offset seek: it seeks
+     unconditionally, raises IOError "closed stream" on a closed handle and
+     ANSWERS the new absolute position. Crystal's seek answers the stream and
+     its `pos` is the position, so the helper composes the two. The offset must
+     be an Integer (Ruby's NUM2OFFT coercion is not modelled) and a whence is
+     claimed only as one of Ruby's three SEEK constants, which cr_const_remap
+     spells as Crystal's IO::Seek; the default is IO::SEEK_SET. */
+  if (recv >= 0 && (argc == 1 || argc == 2) && block < 0 &&
+      sp_streq(name, "sysseek") &&
+      (srt == TY_IO || cr_recv_is_io_const(g, recv) ||
+       cr_recv_reads_io(g, recv)) &&
+      comp_ntype(g->c, argv[0]) == TY_INT &&
+      (argc == 1 || cr_io_seek_const(g, argv[1])) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_io_sysseek = 1;
+    buf_puts(b, "sp_io_sysseek(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_expr(g, argv[0], b);
+    if (argc == 2) {
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[1], b);
+    }
+    buf_puts(b, ")");
+    return 1;
+  }
   /* Ruby's IO#pwrite writes at an offset WITHOUT moving the stream position and
      answers the byte count; Crystal's File has no pwrite. The helper saves the
      position, seeks, writes the String's BYTES (an embedded NUL is data, as
@@ -77113,12 +77165,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
   /* IO#pid: Ruby raises IOError on a closed stream and answers nil for a
      regular file (child pids are not modelled). */
-  if (g.uses_io_pid || g.uses_dir_pos_set || g.uses_dir_rb_names) buf_puts(&b,
+  if (g.uses_io_pid || g.uses_dir_pos_set || g.uses_dir_rb_names ||
+      g.uses_io_sysseek) buf_puts(&b,
     "# Ruby's IOError: Crystal spells the class IO::Error, which RENDERS as\n"
     "# \"IO::Error\" where Ruby prints \"IOError\" (a `$!.class` read prints the\n"
     "# Crystal name directly). A program-local subclass keeps the Ruby name.\n"
     "class IOError < IO::Error\n"
     "end\n");
+  /* IO#sysseek: the raw-offset seek. It raises Ruby's IOError on a closed
+     stream and answers the new position, which Crystal's `seek` (answering the
+     stream) plus `pos` compose. Crystal's IO keeps the read buffer inside `pos`
+     instead of raising Ruby's "sysseek for buffered IO", so a sysseek after a
+     buffered read that left data behind is the one shape this does not model.
+     A refused offset raises Crystal's Errno, not Ruby's Errno::EINVAL text. */
+  if (g.uses_io_sysseek) buf_puts(&b,
+    "def sp_io_sysseek(io : IO, off : Int, whence : IO::Seek = IO::Seek::Set) : Int64\n"
+    "  raise IOError.new(\"closed stream\") if io.closed?\n"
+    "  io.seek(off.to_i64, whence)\n"
+    "  io.pos.to_i64\n"
+    "end\n\n");
   if (g.uses_io_pid) buf_puts(&b,
     "def sp_io_pid(io) : Int64?\n"
     "  raise IOError.new(\"closed stream\") if io.closed?\n"
