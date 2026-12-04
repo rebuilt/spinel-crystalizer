@@ -36002,3 +36002,46 @@ BUILDFAILs unchanged. Measured in
 
 Counts at HEAD: **2,636 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
 REFUSED 6,342** (2,816 emitted of 9,159).
+
+## Phase n241 — the Kernel#warn keyword family (2026-12-03)
+
+The five `Kernel#warn` keyword programs all refused at
+`a keyword-argument hash in a positional position`. A new call-site arm
+(`cr_emit_warn_kw`) consumes a trailing keyword hash for a bare `warn` (which
+is also what `Kernel.warn` becomes once `desugar_kernel_recv` drops the
+receiver): the messages are evaluated into temps FIRST, in argument order, so a
+suppressed message still runs its side effects, and only then do the options
+decide what prints. `category:` gates the print through CRuby's four warning
+flags, `uplevel: 0` prefixes the lines with the location the call is written at
+(the parser already stamps `warn_line`/`warn_path` for the C backend), a
+forwarded `**opts` is evaluated and ignored (an inline `**{}` is not emitted at
+all: an empty hash literal has no inferable Crystal type and no side effect),
+and a splatted message, a computed category, a non-zero uplevel or a second key
+still answers 0 so the generic path refuses them by name.
+
+`Warning[]`, `Warning[]=` and `Warning.warn` get their own arm
+(`cr_emit_warning_call`, a program class named `Warning` wins): the gated
+`SpWarning` module holds CRuby's four categories with its defaults (only
+`:experimental` on), `aref`/`check` raise `ArgumentError: unknown category: x`
+and treat the name case as CRuby does, `aset` answers the assigned value and
+stores its truthiness (so `Warning[:experimental] = "yes"` reads back `true`),
+and `SpWarning.warn` writes a String with no newline of its own. The gated
+`sp_warn_at`/`sp_warn_render` pair prints the prefix by every `uplevel: 0` call
+that has a message argument — even one that renders nothing, which is what
+`warn([], uplevel: 0)` does — and a call with no message prints neither.
+
+Two exactness fixes came with the rung: a bare `warn` with no message no longer
+emits `sp_warn(nil)` (Ruby prints nothing), and the two prototypes were
+verified byte-identically against CRuby's stderr as well as stdout.
+
+Manifest delta is exactly the five programs (2,821 emitted). All five re-ran:
+**5 REFUSED→PASS** (`test/warn_category`, `test/warning_category`,
+`test/warn_double_splat`, `test/warn_uplevel_zero`,
+`test/warn_uplevel_zero_kernel`), 0 PASS regressions over the 38-program
+`Warning`/`warn` subset, 0 new DIFF. Measured in
+`experiments/2026-12-03-warn-keyword-family.md`. Gate green
+(`agree=177 refuse=18 diverge=0`).
+
+Counts at HEAD: **2,641 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
+REFUSED 6,337** (2,821 emitted of 9,159).
+

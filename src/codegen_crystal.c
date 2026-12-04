@@ -1597,6 +1597,13 @@ typedef struct {
                            SpRational struct only then. */
   int uses_bsearch_float; /* a Float Range#bsearch was emitted; the bit-level
                            sp_bsearch_float helpers are appended only then. */
+  int uses_warning;     /* Warning[] / Warning[]= / Warning.warn or a
+                           Kernel#warn `category:` gate was emitted; the
+                           SpWarning module (CRuby's four category flags, with
+                           its defaults) is appended only then. */
+  int uses_warn_at;     /* a `warn(..., uplevel: 0)` was emitted; the
+                           location-prefixed sp_warn_at renderer is appended
+                           only then. */
   int uses_at_exit_proc; /* Kernel#at_exit was emitted; the Proc-returning
                            sp_at_exit_register helper is appended only then. */
   int uses_to_h;        /* Array#to_h was emitted; the Ruby-validating
@@ -42518,6 +42525,182 @@ static void cr_emit_member_arg(CrGen *g, int val, int mpoly, Buf *b) {
   if (boxing) buf_puts(b, ")");
 }
 
+/* Kernel#warn with a trailing keyword hash: `warn(msgs..., uplevel: 0,
+   category: <sym>, **opts)`. Ruby evaluates every message first (a suppressed
+   one still runs its side effects), then the options decide whether anything
+   reaches $stderr:
+     - `category:` gates printing through the Warning flags (SpWarning, the
+       same four CRuby knows, defaults included); an unknown name is CRuby's
+       ArgumentError, raised after the messages evaluated and before anything
+       printed;
+     - `uplevel: 0` prefixes the first printed line with the location the call
+       is written at ("file:line: warning: "), which the parser stamped as
+       warn_path/warn_line -- so the prefix is exact; any other uplevel needs a
+       runtime call stack and keeps the named refusal;
+     - a forwarded `**opts` is Ruby's options bundle: its value is evaluated
+       and otherwise ignored (the empty-literal hash has neither).
+   Answers nil, after `nil`. Shapes outside this (a splatted message, a computed
+   category, a second key) answer 0 so the generic path refuses them by name. */
+static int cr_emit_warn_kw(CrGen *g, const CrCall *c, Buf *b) {
+  int id = c->id, argc = c->argc;
+  const int *argv = c->argv;
+  if (!c->name || argc < 1) return 0;
+  int kw = argv[argc - 1];
+  if (nt_kind(g->nt, kw) != NK_KeywordHashNode) return 0;
+  int nmsg = argc - 1;
+  for (int i = 0; i < nmsg; i++) {
+    NodeKind k = nt_kind(g->nt, argv[i]);
+    if (k == NK_SplatNode || k == NK_BlockArgumentNode) return 0;
+  }
+  int cat = -1, up0 = 0, nsplat = 0, splat_val[16];
+  int n = 0;
+  const int *els = nt_arr(g->nt, kw, "elements", &n);
+  for (int i = 0; i < n; i++) {
+    NodeKind ek = nt_kind(g->nt, els[i]);
+    if (ek == NK_AssocSplatNode) {
+      int v = nt_ref(g->nt, els[i], "value");
+      if (v < 0) return 0;
+      if (nsplat < 16) splat_val[nsplat++] = v;
+      continue;
+    }
+    if (ek != NK_AssocNode) return 0;
+    int key = nt_ref(g->nt, els[i], "key");
+    int val = nt_ref(g->nt, els[i], "value");
+    if (key < 0 || val < 0 || nt_kind(g->nt, key) != NK_SymbolNode) return 0;
+    const char *ks = nt_str(g->nt, key, "value");
+    if (!ks) return 0;
+    if (sp_streq(ks, "category")) {
+      /* `category: nil` is Ruby's "no category"; a Symbol (literal or typed)
+         is the gate; anything else keeps the named refusal. */
+      if (cat >= 0) return 0;
+      if (nt_kind(g->nt, val) == NK_NilNode) continue;
+      if (nt_kind(g->nt, val) != NK_SymbolNode &&
+          comp_ntype(g->c, val) != TY_SYMBOL) return 0;
+      cat = val;
+      continue;
+    }
+    if (sp_streq(ks, "uplevel")) {
+      if (up0) return 0;
+      if (nt_kind(g->nt, val) != NK_IntegerNode ||
+          nt_int(g->nt, val, "value", -1) != 0) return 0;
+      up0 = 1;
+      continue;
+    }
+    return 0;   /* an unknown keyword is Ruby's ArgumentError: refuse by name */
+  }
+  if (up0 && nt_int(g->nt, id, "warn_line", 0) <= 0) return 0;
+  if (cat < 0 && nmsg == 0 && nsplat == 0) {
+    /* `warn(uplevel: 0)` / `warn(**{})`: nothing to evaluate, nothing prints */
+    buf_puts(b, "nil");
+    return 1;
+  }
+  if (cat >= 0) g->uses_warning = 1;
+  if (up0 && nmsg > 0) g->uses_warn_at = 1;
+  /* The messages (and the forwarded options' value) are evaluated first, in
+     argument order, into rooted temps: a suppressed message still runs. */
+  int base = g->tmp_seq;
+  g->tmp_seq += nmsg;
+  buf_puts(b, "(begin\n");
+  for (int i = 0; i < nmsg; i++) {
+    buf_printf(b, "__spwm%d = ", base + i);
+    cr_emit_expr(g, argv[i], b);
+    buf_puts(b, "\n");
+  }
+  for (int i = 0; i < nsplat; i++) {
+    int v = splat_val[i];
+    /* `**{}`: an empty literal with no side effect and no inferable Crystal
+       type, so it is simply not emitted. */
+    if (nt_kind(g->nt, v) == NK_HashNode) {
+      int hn = 0;
+      nt_arr(g->nt, v, "elements", &hn);
+      if (hn == 0) continue;
+    }
+    cr_emit_expr(g, v, b);
+    buf_puts(b, "\n");
+  }
+  if (nmsg == 0) {
+    /* nothing prints; still validate a category (`warn(category: :bogus)` is
+       Ruby's ArgumentError) */
+    if (cat >= 0) {
+      buf_puts(b, "SpWarning.check(");
+      cr_emit_expr(g, cat, b);
+      buf_puts(b, ")\n");
+    }
+  } else {
+    if (cat >= 0) {
+      buf_puts(b, "if SpWarning.check(");
+      cr_emit_expr(g, cat, b);
+      buf_puts(b, ")\n");
+    }
+    if (up0) {
+      const char *fp = nt_str(g->nt, id, "warn_path");
+      if (!fp) fp = "-";
+      buf_puts(b, "sp_warn_at(\"");
+      cr_emit_escaped(b, fp, strlen(fp));
+      buf_printf(b, ":%lld: warning: \"", (long long)nt_int(g->nt, id, "warn_line", 0));
+      for (int i = 0; i < nmsg; i++) buf_printf(b, ", __spwm%d", base + i);
+      buf_puts(b, ")\n");
+    } else {
+      for (int i = 0; i < nmsg; i++)
+        buf_printf(b, "sp_warn(__spwm%d)\n", base + i);
+    }
+    if (cat >= 0) buf_puts(b, "end\n");
+  }
+  buf_puts(b, "nil\nend)");
+  return 1;
+}
+
+/* Warning[category] / Warning[category] = flag / Warning.warn(msg): CRuby's
+   category flags live in the run-time SpWarning module (appended only when
+   used), so a program can silence or re-enable a category and Kernel#warn's
+   `category:` gate reads the same flags. A program's own `Warning` class wins
+   and keeps its own methods. */
+static int cr_emit_warning_call(CrGen *g, const CrCall *c, Buf *b) {
+  int recv = c->recv, argc = c->argc;
+  const int *argv = c->argv;
+  const char *name = c->name;
+  if (!name || recv < 0 || c->block >= 0) return 0;
+  if (nt_kind(g->nt, recv) != NK_ConstantReadNode) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  if (!rn || !sp_streq(rn, "Warning")) return 0;
+  if (comp_class_index(g->c, "Warning") >= 0) return 0;
+  /* the category argument as a Symbol: a literal or a Symbol-typed expression.
+     Ruby raises TypeError for any other type, so those keep the refusal. */
+  int sym_ok = argc >= 1 && (nt_kind(g->nt, argv[0]) == NK_SymbolNode ||
+                             comp_ntype(g->c, argv[0]) == TY_SYMBOL);
+  if (sp_streq(name, "[]") && argc == 1 && sym_ok) {
+    g->uses_warning = 1;
+    buf_puts(b, "SpWarning.aref(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  if (sp_streq(name, "[]=") && argc == 2 && sym_ok) {
+    /* Ruby answers the assigned value, so it is bound once, stored as its
+       truthiness, and answered. */
+    g->uses_warning = 1;
+    int t = g->tmp_seq++;
+    buf_printf(b, "(begin\n__spwv%d = ", t);
+    cr_emit_expr(g, argv[1], b);
+    buf_printf(b, "\nSpWarning.aset(");
+    cr_emit_expr(g, argv[0], b);
+    buf_printf(b, ", __spwv%d)\n__spwv%d\nend)", t, t);
+    return 1;
+  }
+  if (sp_streq(name, "warn") && argc == 1) {
+    /* Ruby's Warning.warn takes a String (to_str) and writes it as-is, with no
+       newline of its own. */
+    TyKind mt = comp_ntype(g->c, argv[0]);
+    if (nt_kind(g->nt, argv[0]) != NK_StringNode && mt != TY_STRING) return 0;
+    g->uses_warning = 1;
+    buf_puts(b, "SpWarning.warn(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  return 0;
+}
+
 /* Ruby's `round(half:)` family: the tie-break mode is a keyword whose value
    is a Symbol, a String or nil, so the emitted helpers take it as a runtime
    code (0 even, 1 up, 2 down, -1 the default). A keyword-less call keeps its
@@ -42630,6 +42813,9 @@ static int cr_emit_round_half(CrGen *g, const CrCall *c, Buf *b) {
 
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;  int argc = c->argc; const int *argv = c->argv; int block = c->block;
   if (cr_emit_round_half(g, c, b)) return 1;
+  /* Warning[] / Warning[]= / Warning.warn: the module's category flags are
+     run-time state (SpWarning), read by Kernel#warn's `category:` gate too. */
+  if (cr_emit_warning_call(g, c, b)) return 1;
   /* Ruby's `Proc#===` IS `call` (#3818: the proc is invoked with the operand),
      and Crystal's Proc has only `==` (identity), so an explicit
      `<proc-value> === x` emits the call. The pin proves the receiver is a
@@ -49233,11 +49419,14 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
   /* Kernel#warn has no Crystal top-level method. Ruby renders each argument
      like puts, recursively flattening Arrays (an empty Array prints nothing)
      and printing nil as an empty line; sp_warn reproduces that. A user-defined
-     warn still wins. */
+     warn still wins. A trailing keyword hash (`category:`, `uplevel: 0`, a
+     forwarded `**opts`) is claimed by cr_emit_warn_kw. */
   if (recv < 0 && sp_streq(name, "warn") &&
       !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    if (cr_emit_warn_kw(g, c, b)) return 1;
     if (argc == 0) {
-      buf_puts(b, "sp_warn(nil)");
+      /* no message writes nothing */
+      buf_puts(b, "nil");
       return 1;
     }
     if (argc == 1) {
@@ -72569,6 +72758,85 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  q += 1 if up\n"
     "  (q * s) * p\n"
+    "end\n\n");
+
+  /* Ruby's Warning module: the four category flags CRuby 4.0 knows, with its
+     defaults (only :experimental on). `Warning[]` / `Warning[]=` read and set
+     them, and Kernel#warn's `category:` gate reads the same flags, so
+     `Warning[:deprecated] = true` really un-suppresses those. Ruby stores the
+     assigned VALUE and answers its truthiness on a read; the ASSIGNMENT's own
+     answer is the value, which the emitter binds. Appended only when used. */
+  if (g.uses_warning) buf_puts(&b,
+    "# Ruby truthiness of a value a Warning flag stores (`Warning[:x] = \"yes\"`\n"
+    "# reads back true, and nil/false read back false).\n"
+    "def sp_warn_truthy(v : Nil) : Bool\n"
+    "  false\n"
+    "end\n"
+    "\n"
+    "def sp_warn_truthy(v : Bool) : Bool\n"
+    "  v\n"
+    "end\n"
+    "\n"
+    "def sp_warn_truthy(v) : Bool\n"
+    "  true\n"
+    "end\n"
+    "\n"
+    "module SpWarning\n"
+    "  @@flags = {\n"
+    "    \"deprecated\" => false,\n"
+    "    \"experimental\" => true,\n"
+    "    \"performance\" => false,\n"
+    "    \"strict_unused_block\" => false,\n"
+    "  }\n"
+    "\n"
+    "  def self.aref(cat : Symbol) : Bool\n"
+    "    k = cat.to_s\n"
+    "    return @@flags[k] if @@flags.has_key?(k)\n"
+    "    raise ArgumentError.new(\"unknown category: #{k}\")\n"
+    "  end\n"
+    "\n"
+    "  # answers the assigned value, as Ruby's `Warning[]=` does\n"
+    "  def self.aset(cat : Symbol, v)\n"
+    "    k = cat.to_s\n"
+    "    raise ArgumentError.new(\"unknown category: #{k}\") unless @@flags.has_key?(k)\n"
+    "    @@flags[k] = sp_warn_truthy(v)\n"
+    "    v\n"
+    "  end\n"
+    "\n"
+    "  # Kernel#warn's `category:` gate (an unknown name is ArgumentError)\n"
+    "  def self.check(cat : Symbol) : Bool\n"
+    "    k = cat.to_s\n"
+    "    return @@flags[k] if @@flags.has_key?(k)\n"
+    "    raise ArgumentError.new(\"unknown category: #{k}\")\n"
+    "  end\n"
+    "\n"
+    "  # Warning.warn: the message as-is (no newline of its own), to stderr\n"
+    "  def self.warn(msg : String) : Nil\n"
+    "    STDERR.print(msg)\n"
+    "  end\n"
+    "end\n\n");
+
+  /* Kernel#warn(..., uplevel: 0): the printed lines are prefixed with the
+     location the call is written at. The prefix is printed by every call WITH
+     a message argument, even one that renders nothing (`warn([], uplevel: 0)`
+     prints the bare prefix), and a call with no message prints neither.
+     Appended only when used. */
+  if (g.uses_warn_at) buf_puts(&b,
+    "def sp_warn_render(io : IO, x : Nil) : Nil\n"
+    "  io.puts\n"
+    "end\n"
+    "\n"
+    "def sp_warn_render(io : IO, x : Array) : Nil\n"
+    "  x.each { |e| sp_warn_render(io, e) } unless x.empty?\n"
+    "end\n"
+    "\n"
+    "def sp_warn_render(io : IO, x) : Nil\n"
+    "  io.puts(x)\n"
+    "end\n"
+    "\n"
+    "def sp_warn_at(pre : String, *msgs) : Nil\n"
+    "  STDERR.print(pre)\n"
+    "  msgs.each { |m| sp_warn_render(STDERR, m) }\n"
     "end\n\n");
 
   /* A negative MatchData index reaches capture groups only (see the index
