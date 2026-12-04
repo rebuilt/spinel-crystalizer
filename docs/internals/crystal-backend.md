@@ -36289,3 +36289,39 @@ open except `test_io_access_mode_checks`, which is refused on 63 unrelated
 first obstacles, and Crystal's `IO` carries no open mode to dispatch on.
 Counts at HEAD: **2,645 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 143 /
 REFUSED 6,332** (2,826 emitted of 9,159).
+
+### Phase n249 -- the frozen bit of a clone whose `freeze:` flag is a literal
+
+Ruby's `frozen?` on a clone result is the call's `freeze:` flag, and the
+emitter already answered it for a literal flag at the read. Two analyzer
+rewrites hide that flag behind an IfNode: safe navigation lowers
+`y&.clone(...)` to `y.nil? ? nil : clone(...)`, and a NON-literal `freeze:`
+value is rewritten by `kwb_clone_split` into
+`__kwcvN = <value>; if __kwcvN.nil? then <bare clone>
+ elsif __kwcvN == true then <clone(freeze: true)>
+ elsif __kwcvN == false then <clone(freeze: false)> else raise`.
+A parenthesised flag (`freeze: (y = [6]; true)`) and a local holding one
+(`f = false; ... freeze: f`) both take that split, so the read is a local
+bound to a ParenthesesNode/IfNode sequence.
+
+`cr_clone_node_flag_x` now takes a `loose` mode used only by the static
+`frozen?` READ (emission keeps the strict mode, so the flag expression's side
+effects still run in Ruby's order): a parentheses resolves through its tail, a
+local through its single write, and an IfNode answers the `__kwcvN` split from
+the flag temp's literal Bool whatever arm runs. The safe-navigation wrapper
+`__kwcrN.nil? ? nil : ...` is followed only when the tested receiver is
+provably non-nil, because the nil arm answers `frozen?` true. `frozen?` on a
+receiver the emitter cannot pin keeps its refusal.
+
+`test_clone_freeze_order` is REFUSED -> PASS, byte-identical to CRuby 4.0.9;
+the manifest delta is exactly that one program. A 414-program subset (every
+`frozen?`/`clone` program under `test/`) has that as its only corpus
+transition: 0 PASS regressions, 0 new DIFF. The other twelve programs of the
+`frozen?` one-obstacle bucket were measured with a forced answer
+(`experiments/2026-12-03-frozen-producers.md`): their next seam is the emitted
+union's member dispatch (Encoding/MatchData/String receivers), the mutable
+String handle model (the `share_*` family), ENV's assoc/rassoc key semantics,
+the engine constants (`RUBY_VERSION`), or an ARGV-dependent
+`File::SEPARATOR` conditional -- each recorded as a named gap rather than
+guessed. Counts at HEAD: **2,646 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 143 /
+REFUSED 6,331** (2,827 emitted of 9,159).

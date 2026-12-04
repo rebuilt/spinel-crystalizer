@@ -42446,15 +42446,42 @@ static void cr_emit_fmt_value(CrGen *g, int id, const int *argv, int argc,
 /* The literal `freeze:` flag of a `clone` CALL node, or -1 when the shape is
    anything else. Used to answer the frozen bit of a clone result statically at
    its `frozen?` read (which is exact: the copy the emitter just spelled is a
-   fresh value whose bit is the flag). */
-static int cr_clone_node_flag(CrGen *g, int id);
+   fresh value whose bit is the flag). `cr_clone_node_flag_x` takes `loose` for
+   that read only; emission passes 0. */
+
+/* The Bool a `freeze:` value names: a literal true/false, and -- only when
+   `loose`, which is a static READ and never emission -- a parenthesised
+   sequence's tail or a local whose single write is such a value. A loose answer
+   must not drive emission: the flag expression's side effects still have to run
+   in Ruby's order (the receiver is evaluated before the flag). */
+static int cr_clone_flag_bool(CrGen *g, int v, int loose, int *val, int depth) {
+  if (v < 0 || depth > 4) return 0;
+  NodeKind k = nt_kind(g->nt, v);
+  if (k == NK_TrueNode) { *val = 1; return 1; }
+  if (k == NK_FalseNode) { *val = 0; return 1; }
+  if (!loose) return 0;
+  if (k == NK_ParenthesesNode) {
+    int body = nt_ref(g->nt, v, "body");
+    int inner = cr_single_expr(g->nt, body);
+    if (inner < 0) inner = cr_tail_stmt(g, body);
+    return cr_clone_flag_bool(g, inner, loose, val, depth + 1);
+  }
+  if (k == NK_LocalVariableReadNode) {
+    int w = cr_local_single_write_value(g, v);
+    if (w >= 0 && w != v) return cr_clone_flag_bool(g, w, loose, val, depth + 1);
+  }
+  return 0;
+}
 
 /* Ruby reads `clone`'s arguments into the single `freeze:` flag: any positional
    argument, splat, other key, repeated flag, or a flag whose value is not a
    literal true/false is something Ruby raises for the call or something the
    emitter cannot decide statically, so the call keeps its named refusal. On
-   success `*known` says whether the flag was given and `*val` is its value. */
-static int cr_clone_freeze_kw(CrGen *g, const CrCall *c, int *known, int *val) {
+   success `*known` says whether the flag was given and `*val` is its value.
+   `loose` resolves a flag this function cannot emit from (a local's single
+   write, a parenthesised tail) for a static `frozen?` READ only. */
+static int cr_clone_freeze_kw(CrGen *g, const CrCall *c, int *known, int *val,
+                              int loose) {
   const NodeTable *nt = g->nt;
   int seen = 0;
   *known = 0; *val = 0;
@@ -42471,10 +42498,9 @@ static int cr_clone_freeze_kw(CrGen *g, const CrCall *c, int *known, int *val) {
       const char *ks = nt_str(nt, key, "value");
       if (!ks || strcmp(ks, "freeze") != 0 || seen) return 0;
       int v = nt_ref(nt, el, "value");
-      NodeKind vk = v < 0 ? (NodeKind)-1 : nt_kind(nt, v);
-      if (vk == NK_TrueNode) { *known = 1; *val = 1; }
-      else if (vk == NK_FalseNode) { *known = 1; *val = 0; }
-      else return 0;
+      int bv = 0;
+      if (!cr_clone_flag_bool(g, v, loose, &bv, 0)) return 0;
+      *known = 1; *val = bv;
       seen = 1;
     }
   }
@@ -42492,20 +42518,79 @@ static int cr_clone_freeze_kw(CrGen *g, const CrCall *c, int *known, int *val) {
       const char *ks = nt_str(nt, key, "value");
       if (!ks || strcmp(ks, "freeze") != 0 || seen) return 0;
       int v = nt_ref(nt, el, "value");
-      NodeKind vk = v < 0 ? (NodeKind)-1 : nt_kind(nt, v);
-      if (vk == NK_TrueNode) { *known = 1; *val = 1; }
-      else if (vk == NK_FalseNode) { *known = 1; *val = 0; }
-      else return 0;
+      int bv = 0;
+      if (!cr_clone_flag_bool(g, v, loose, &bv, 0)) return 0;
+      *known = 1; *val = bv;
       seen = 1;
     }
   }
   return 1;
 }
 
-static int cr_clone_node_flag(CrGen *g, int id) {
-  if (id < 0) return -1;
-  if (nt_kind(g->nt, id) == NK_ParenthesesNode)
-    return cr_clone_node_flag(g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")));
+static int cr_clone_node_flag_x(CrGen *g, int id, int loose, int depth) {
+  if (id < 0 || depth > 6) return -1;
+  /* Two analyzer rewrites put a clone's frozen bit behind an IfNode: a
+     safe-navigation call `y&.clone(...)` becomes `y.nil? ? nil : clone(...)`
+     (the nil arm answers `true`, so the flag is claimed only when the tested
+     receiver is provably non-nil), and a non-literal `freeze:` value becomes
+     the kwb_clone_split sequence whose arms are clones with literal flags. */
+  if (loose && nt_kind(g->nt, id) == NK_IfNode) {
+    int pred = nt_ref(g->nt, id, "predicate");
+    int th = nt_ref(g->nt, id, "statements");
+    int el = nt_ref(g->nt, id, "subsequent");
+    int tin = th >= 0 ? cr_single_expr(g->nt, th) : -1;
+    const char *pn = pred >= 0 ? nt_str(g->nt, pred, "name") : NULL;
+    if (tin >= 0 && pred >= 0 && nt_kind(g->nt, pred) == NK_CallNode && pn &&
+        sp_streq(pn, "nil?") && nt_ref(g->nt, pred, "receiver") >= 0) {
+      int pr = nt_ref(g->nt, pred, "receiver");
+      const char *nm = pr >= 0 ? nt_str(g->nt, pr, "name") : NULL;
+      /* The analyzer's `clone(freeze: v)` split (kwb_clone_split): it binds
+         the flag to `__kwcvN` and branches on it. A literal Bool value makes
+         the copy's frozen bit that value whatever arm runs, so the read is
+         answered without modelling the arms. */
+      if (nm && strncmp(nm, "__kwcv", 6) == 0 &&
+          nt_kind(g->nt, tin) == NK_CallNode) {
+        const char *tn = nt_str(g->nt, tin, "name");
+        if (tn && sp_streq(tn, "clone")) {
+          int w = cr_local_single_write_value(g, pr);
+          int bv = 0;
+          if (w >= 0 && cr_clone_flag_bool(g, w, 1, &bv, 0)) return bv;
+        }
+        return -1;
+      }
+      /* The safe-navigation wrapper the same split emits around it:
+         `__kwcrN.nil? ? nil : <sequence>`. The nil arm answers nil, whose
+         `frozen?` is true, so the clone's bit is claimed only when the
+         tested receiver is provably non-nil. */
+      if (nm && strncmp(nm, "__kwcr", 6) == 0 &&
+          nt_kind(g->nt, tin) == NK_NilNode) {
+        TyKind pt = cr_recv_ty(g, pr);
+        if (pt != TY_NIL && pt != TY_POLY && pt != TY_UNKNOWN &&
+            !cr_recv_is_nilable(g, pr)) {
+          int st = (el >= 0 && nt_kind(g->nt, el) == NK_ElseNode)
+                     ? nt_ref(g->nt, el, "statements") : -1;
+          int inner = st >= 0 ? cr_single_expr(g->nt, st) : -1;
+          if (inner >= 0) return cr_clone_node_flag_x(g, inner, loose, depth + 1);
+        }
+      }
+    }
+    return -1;
+  }
+  if (nt_kind(g->nt, id) == NK_ParenthesesNode) {
+    int body = nt_ref(g->nt, id, "body");
+    int inner = cr_single_expr(g->nt, body);
+    if (inner < 0 && loose) inner = cr_tail_stmt(g, body);
+    return cr_clone_node_flag_x(g, inner, loose, depth + 1);
+  }
+  /* A local whose ONLY write is the clone answers that copy's flag, but a
+     `freeze` call anywhere could have set the bit afterwards, so a loose read
+     stops there (the direct-call arm keeps its own pre-existing answer). */
+  if (loose && nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+    if (g->has_freeze_call) return -1;
+    int w = cr_local_single_write_value(g, id);
+    if (w >= 0 && w != id) return cr_clone_node_flag_x(g, w, loose, depth + 1);
+    return -1;
+  }
   if (nt_kind(g->nt, id) != NK_CallNode) return -1;
   const char *n = nt_str(g->nt, id, "name");
   if (!n || !sp_streq(n, "clone")) return -1;
@@ -42532,7 +42617,7 @@ static int cr_clone_node_flag(CrGen *g, int id) {
   const int *argv = call_args(g->nt, id, &argc);
   CrCall c = { id, n, recv, argc, argv, -1 };
   int known = 0, val = 0;
-  if (!cr_clone_freeze_kw(g, &c, &known, &val)) return -1;
+  if (!cr_clone_freeze_kw(g, &c, &known, &val, loose)) return -1;
   return known ? val : -1;
 }
 
@@ -42562,7 +42647,7 @@ static int cr_emit_builtin_clone(CrGen *g, const CrCall *c, Buf *b) {
   if (cr_any_method_named(g, c->name)) return 0;
   if (cr_program_has_object_singleton(g)) return 0;
   int known = 0, val = 0;
-  if (!cr_clone_freeze_kw(g, c, &known, &val)) return 0;
+  if (!cr_clone_freeze_kw(g, c, &known, &val, 0)) return 0;
   TyKind rt = comp_ntype(g->c, c->recv);
   if (rt == TY_INT || rt == TY_BIGINT || rt == TY_FLOAT ||
       rt == TY_SYMBOL || rt == TY_BOOL) {
@@ -42623,7 +42708,7 @@ static int cr_emit_object_copy(CrGen *g, const CrCall *c, Buf *b) {
   if (cr_any_method_named(g, c->name)) return 0;
   int known = 0, val = 0;
   if (is_clone) {
-    if (!cr_clone_freeze_kw(g, c, &known, &val)) return 0;
+    if (!cr_clone_freeze_kw(g, c, &known, &val, 0)) return 0;
     if (cr_program_has_object_singleton(g)) return 0;
   } else if (!g->uses_init_copy) {
     return 0;                        /* Crystal's plain `dup` is Ruby's answer */
@@ -59651,7 +59736,7 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
          the copy itself, so nothing else can have touched it. Exact for an
          immediate, a String and a container alike. */
       {
-        int cfl = cr_clone_node_flag(g, recv);
+        int cfl = cr_clone_node_flag_x(g, recv, 1, 0);
         if (cfl >= 0) {
           buf_puts(b, cfl ? "true" : "false");
           return;
