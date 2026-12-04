@@ -36082,3 +36082,36 @@ boxed mutable-String `each_line`; both stay in `## NEXT`.
 
 Counts at HEAD: **2,642 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
 REFUSED 6,336** (2,822 emitted of 9,159).
+
+### Phase n243 -- IO#each_line and IO#readlines with separator, limit and `chomp:`
+
+`IO#each_line` now takes the same separator/limit/`chomp:` arguments as
+`gets`: `cr_io_read_args` decodes them and the call goes through the gated
+`sp_rb_io_each_line`, a loop over the Ruby-faithful `sp_rb_io_gets` (a nil
+separator reads the rest as one piece, `""` is paragraph mode, a lone Integer
+is the limit, a negative limit means no limit and limit 0 raises Ruby's
+`ArgumentError: invalid limit: 0 for each_line` before any read). The
+chomp-keyword-only shape keeps Crystal's native spelling; a used value is
+wrapped in `tap` (Ruby answers the receiver), and a used block containing
+`break` keeps its named refusal because the tap would lose the break value.
+The receiver comes from `cr_recv_reads_io`, so an IO the analyzer left poly
+works. `IO#readlines` had no argument form at all: it now goes through the
+gated `sp_rb_io_readlines` (same decode, `invalid limit: 0 for readlines`).
+The analyzer rewrites `File.foreach`/`IO.foreach` to a block-bearing
+`each_line`, so those class methods are covered too.
+
+`sp_rb_para_chomp` was wrong for a last paragraph without a blank terminator:
+CRuby's paragraph `chomp:` removes exactly the matched final `"\n\n"` pair
+(`"a\nb\n\nc\n"` answers `["a\nb", "c\n"]`), not every trailing newline, so
+the helper now checks the two final bytes instead of looping.
+
+`test/io_lines_chomp_paragraph` drops from twelve obstacles to its last one
+(the POLY separator of `gets(opts[:sep])`, where the analyzer synthesizes
+`chomp: false`), so it stays REFUSED; `test/boxed_each_line_args` (the
+mutable-String sibling) is unchanged. Manifest delta is three programs (the
+shared paragraph helper text in `test_boxed_file_gets_args`,
+`test_io_stdin_lines_chomp_paragraph`, `test_loop_yield_root`); a 19-program
+`.gets`/`readline`/`readlines`/`foreach` subset holds 11 PASS and 8 REFUSED,
+no PASS regression, no new DIFF. No status move: **0 PASS gained, 0 lost.**
+Counts at HEAD: **2,641 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
+REFUSED 6,337** (2,822 emitted of 9,159).

@@ -1160,6 +1160,14 @@ typedef struct {
                             sp_rb_io_gets/sp_rb_io_readline (Crystal's IO#gets
                             has no String+limit overload and no readline at
                             all). */
+  int uses_io_each_line; /* IO#each_line with a separator, a limit or no
+                            argument went through sp_rb_io_each_line (a loop
+                            over sp_rb_io_gets; Crystal's each_line forwards to
+                            its own gets, whose paragraph, nil and negative
+                            limit rules differ from Ruby's). */
+  int uses_io_readlines_args; /* IO#readlines with a separator, a limit or
+                                 `chomp:` went through sp_rb_io_readlines
+                                 (Crystal has no IO#readlines at all). */
   int uses_readbyte_any; /* IO#readbyte on a poly/IO receiver went through
                             sp_readbyte_any (Ruby's EOFError at EOF; Crystal's
                             read_byte answers nil, and a program class may own
@@ -46838,6 +46846,56 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ".each_line(chomp: false).to_a");
     return 1;
   }
+  /* Ruby's IO#readlines takes the same separator/limit/`chomp:` arguments as
+     gets and answers the pieces repeated `gets(sep, limit, chomp:)` calls
+     would read, as an Array (probed: a nil separator reads the rest as one
+     element, "" is paragraph mode, a negative limit means no limit, and limit
+     0 raises ArgumentError before any read). Crystal has no IO#readlines at
+     all, so every argument shape goes through sp_rb_io_readlines, a loop over
+     the Ruby-faithful sp_rb_io_gets. The receiver may be an IO the analyzer
+     left poly (cr_recv_reads_io). */
+  if (block < 0 && argc >= 1 && sp_streq(name, "readlines") && recv >= 0 &&
+      !cr_recv_boxed(g, recv) && !cr_user_method_ok(g, name, TY_IO, 0) &&
+      (comp_ntype(g->c, recv) == TY_IO || cr_recv_reads_io(g, recv) ||
+       (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+        (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
+         sp_streq(nt_str(g->nt, recv, "name"), "STDIN"))))) {
+    CrIoReadArgs ra2;
+    if (cr_io_read_args(g, argc, argv, &ra2) && !ra2.bad) {
+      int ok = 1, rnil = 0, rpara = 0;
+      if (ra2.sep >= 0) {
+        NodeKind sk2 = nt_kind(g->nt, ra2.sep);
+        TyKind st2 = comp_ntype(g->c, ra2.sep);
+        rnil = sk2 == NK_NilNode || st2 == TY_NIL;
+        rpara = sk2 == NK_StringNode && nt_str(g->nt, ra2.sep, "content") &&
+                nt_str_len(g->nt, ra2.sep, "content") == 0;
+        if (!rnil && !rpara &&
+            !(sk2 == NK_StringNode ||
+              (st2 == TY_STRING && !cr_value_is_spstr(g, ra2.sep))))
+          ok = 0;
+      }
+      if (ra2.lim >= 0 && comp_ntype(g->c, ra2.lim) != TY_INT) ok = 0;
+      if (ok) {
+        g->uses_io_readlines_args = 1;
+        g->uses_io_gets_args = 1;
+        buf_puts(b, "sp_rb_io_readlines(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ", ");
+        if (rnil) buf_puts(b, "nil");
+        else if (rpara) buf_puts(b, "\"\"");
+        else if (ra2.sep >= 0) cr_emit_expr(g, ra2.sep, b);
+        else buf_puts(b, "\"\\n\"");
+        buf_puts(b, ", ");
+        if (ra2.lim >= 0) cr_emit_expr(g, ra2.lim, b);
+        else buf_puts(b, "nil");
+        buf_puts(b, ", ");
+        if (ra2.ch >= 0) cr_emit_chomp_bool(g, ra2.ch, b);
+        else buf_puts(b, "false");
+        buf_puts(b, ")");
+        return 1;
+      }
+    }
+  }
 
   /* Ruby's IO#gets takes `chomp:` as a keyword; Crystal's IO#gets has the same
      keyword with the OPPOSITE default (Crystal chomps unless told otherwise),
@@ -54353,10 +54411,10 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      `chomp:` has to reach Ruby's falsiness, not Crystal's. */
   /* Ruby's IO#each_line takes `chomp:`; Crystal's IO#each_line has the same
      keyword AND the same default (both keep the terminator), so Ruby's
-     truthiness passes straight through. A separator, a limit or a used value
-     keeps its named refusal: Crystal's IO reader has no Ruby-faithful
-     separator/limit model (a span read, a limit that falls inside a character)
-     in this backend yet. */
+     truthiness passes straight through. A used value is Ruby's receiver,
+     which Crystal's Nil is not: `tap` keeps it, and a block that breaks keeps
+     the named refusal because Ruby answers the break value there. A
+     separator or a limit is claimed by the arm below. */
   if (recv >= 0 && block >= 0 && argc == 1 && sp_streq(name, "each_line") &&
       nt_kind(g->nt, argv[0]) == NK_KeywordHashNode &&
       !cr_recv_boxed(g, recv)) {
@@ -54368,9 +54426,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     if (ech >= 0 && eio) {
       if (cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0)) return 0;
       if (g->cur_ctx.value) {
-        cr_mark_unsupported(g, id, "a used IO#each_line (Ruby answers the "
-                                   "receiver; Crystal answers nil)");
-        buf_puts(b, "nil");
+        if (cr_node_has_kind(g->nt, block, NK_BreakNode, 0)) {
+          cr_mark_unsupported(g, block, "a break in a used IO#each_line (the "
+                                        "tap wrap would lose the break value)");
+          buf_puts(b, "nil");
+          return 1;
+        }
+        char tmp[48];
+        snprintf(tmp, sizeof tmp, "__cr_ret%d", g->tmp_seq++);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, ".tap { |%s| %s.each_line(chomp: ", tmp, tmp);
+        cr_emit_chomp_bool(g, ech, b);
+        buf_puts(b, ")");
+        cr_emit_block(b, g, block, 0, recv, name);
+        buf_puts(b, " }");
         return 1;
       }
       cr_emit_recv(g, recv, b);
@@ -54379,6 +54448,80 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       buf_puts(b, ")");
       cr_emit_block(b, g, block, 0, recv, name);
       return 1;
+    }
+  }
+
+  /* Ruby's IO#each_line accepts the same separator/limit/`chomp:` arguments
+     as gets and yields exactly the pieces repeated `gets(sep, limit,
+     chomp:)` calls answer (probed against CRuby 4.0.9: a nil separator reads
+     the rest as one piece, "" is paragraph mode, a negative limit means no
+     limit, and limit 0 raises ArgumentError before any read). Crystal's
+     each_line forwards to its own gets, whose empty/nil separator and
+     negative/zero limit rules differ, so every shape except the chomp-only
+     one above goes through sp_rb_io_each_line, a loop over the Ruby-faithful
+     sp_rb_io_gets. The receiver may be an IO the analyzer left poly
+     (cr_recv_reads_io). */
+  if (recv >= 0 && block >= 0 && sp_streq(name, "each_line") &&
+      !cr_recv_boxed(g, recv)) {
+    int eio2 = comp_ntype(g->c, recv) == TY_IO || cr_recv_reads_io(g, recv) ||
+               (nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+                (sp_streq(nt_str(g->nt, recv, "name"), "ARGF") ||
+                 sp_streq(nt_str(g->nt, recv, "name"), "STDIN")));
+    CrIoReadArgs ia;
+    if (eio2 && !cr_user_method_ok(g, name, TY_IO, 0) &&
+        cr_io_read_args(g, argc, argv, &ia) && !ia.bad) {
+      int ok = 1, isnil = 0, para = 0;
+      if (ia.sep >= 0) {
+        NodeKind sk2 = nt_kind(g->nt, ia.sep);
+        TyKind st2 = comp_ntype(g->c, ia.sep);
+        isnil = sk2 == NK_NilNode || st2 == TY_NIL;
+        para = sk2 == NK_StringNode && nt_str(g->nt, ia.sep, "content") &&
+               nt_str_len(g->nt, ia.sep, "content") == 0;
+        if (!isnil && !para &&
+            !(sk2 == NK_StringNode ||
+              (st2 == TY_STRING && !cr_value_is_spstr(g, ia.sep))))
+          ok = 0;
+      }
+      if (ia.lim >= 0 && comp_ntype(g->c, ia.lim) != TY_INT) ok = 0;
+      if (ok) {
+        int used = g->cur_ctx.value;
+        if (used && cr_node_has_kind(g->nt, block, NK_BreakNode, 0)) {
+          cr_mark_unsupported(g, block, "a break in a used IO#each_line (the "
+                                        "tap wrap would lose the break value)");
+          buf_puts(b, "nil");
+          return 1;
+        }
+        g->uses_io_each_line = 1;
+        g->uses_io_gets_args = 1;
+        if (used) {
+          char tmp[48];
+          snprintf(tmp, sizeof tmp, "__cr_ret%d", g->tmp_seq++);
+          cr_emit_recv(g, recv, b);
+          buf_printf(b, ".tap { |%s| sp_rb_io_each_line(%s, ", tmp, tmp);
+        } else {
+          buf_puts(b, "sp_rb_io_each_line(");
+          cr_emit_recv(g, recv, b);
+          buf_puts(b, ", ");
+        }
+        if (isnil) buf_puts(b, "nil");
+        else if (para) buf_puts(b, "\"\"");
+        else if (ia.sep >= 0) cr_emit_expr(g, ia.sep, b);
+        else buf_puts(b, "\"\\n\"");
+        buf_puts(b, ", ");
+        if (ia.lim >= 0) cr_emit_expr(g, ia.lim, b);
+        else buf_puts(b, "nil");
+        buf_puts(b, ", ");
+        if (ia.ch >= 0) cr_emit_chomp_bool(g, ia.ch, b);
+        else buf_puts(b, "false");
+        buf_puts(b, ")");
+        if (used) {
+          cr_emit_block(b, g, block, 0, recv, name);
+          buf_puts(b, " }");
+        } else {
+          cr_emit_block(b, g, block, 0, recv, name);
+        }
+        return 1;
+      }
     }
   }
 
@@ -71707,23 +71850,19 @@ char *codegen_program_crystal(const NodeTable *nt) {
   /* Ruby's IO#gets with an EMPTY separator is paragraph mode: leading "\n"
      bytes are skipped, the paragraph ends at two CONSECUTIVE "\n" bytes
      (yesterday's "\r\n" is content, so a whole "\r\n" file is one paragraph),
-     a limit caps its bytes, and `chomp: true` strips every trailing
-     "\n"/"\r\n" (probed over eight contents against CRuby 4.0.9). Crystal's
-     gets("") reads the REST of the stream instead, so those calls come here.
-     Appended only when used. */
+     a limit caps its bytes, and `chomp: true` removes the matched paragraph
+     terminator -- exactly the final "\n\n" pair, NOT every trailing newline
+     (probed: "a\nb\n\nc\n" answers ["a\nb", "c\n"], so a last paragraph whose
+     text ends with one newline keeps it). Crystal's gets("") reads the REST
+     of the stream instead, so those calls come here. Appended only when
+     used. */
   if (g.uses_io_gets_para || g.uses_io_gets_args) buf_puts(&b,
     "def sp_rb_para_chomp(s : String) : String\n"
     "  e = s.bytesize\n"
-    "  while e > 0\n"
-    "    if e >= 2 && s.byte_at(e - 2) == 13_u8 && s.byte_at(e - 1) == 10_u8\n"
-    "      e -= 2\n"
-    "    elsif s.byte_at(e - 1) == 10_u8\n"
-    "      e -= 1\n"
-    "    else\n"
-    "      break\n"
-    "    end\n"
+    "  if e >= 2 && s.byte_at(e - 2) == 10_u8 && s.byte_at(e - 1) == 10_u8\n"
+    "    return String.new(s.to_slice[0, e - 2])\n"
     "  end\n"
-    "  String.new(s.to_slice[0, e])\n"
+    "  s\n"
     "end\n"
     "def sp_rb_io_gets_para(io : IO, limit : Int?, chomp : Bool) : String?\n"
     "  if lim = limit\n"
@@ -71827,6 +71966,33 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  s = sp_rb_io_gets(io, sep, limit, chomp)\n"
     "  raise IO::EOFError.new(\"end of file reached\") if s.nil?\n"
     "  s\n"
+    "end\n\n");
+
+  /* Ruby's IO#each_line and IO#readlines are repeated gets reads: each_line
+     yields each piece and answers the receiver (the emitter wraps a used
+     value in tap), readlines collects them. Ruby rejects a limit of 0 with
+     ArgumentError before reading anything, and a NEGATIVE limit means no
+     limit (probed against CRuby 4.0.9), so both helpers normalise the limit
+     ahead of the loop. Appended only when used. */
+  if (g.uses_io_each_line) buf_puts(&b,
+    "def sp_rb_io_each_line(io : IO, sep : String?, limit : Int?, chomp : Bool)\n"
+    "  raise ArgumentError.new(\"invalid limit: 0 for each_line\") if limit && limit == 0\n"
+    "  lim = limit\n"
+    "  lim = nil if lim && lim < 0\n"
+    "  while s = sp_rb_io_gets(io, sep, lim, chomp)\n"
+    "    yield s\n"
+    "  end\n"
+    "end\n\n");
+  if (g.uses_io_readlines_args) buf_puts(&b,
+    "def sp_rb_io_readlines(io : IO, sep : String?, limit : Int?, chomp : Bool) : Array(String)\n"
+    "  raise ArgumentError.new(\"invalid limit: 0 for readlines\") if limit && limit == 0\n"
+    "  lim = limit\n"
+    "  lim = nil if lim && lim < 0\n"
+    "  out = [] of String\n"
+    "  while s = sp_rb_io_gets(io, sep, lim, chomp)\n"
+    "    out << s\n"
+    "  end\n"
+    "  out\n"
     "end\n\n");
 
   /* Ruby's String#sub/#gsub with a maybe-nil pattern or replacement: Crystal
