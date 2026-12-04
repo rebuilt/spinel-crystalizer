@@ -1346,6 +1346,15 @@ typedef struct {
                            one-value helper that yields THE RECEIVER itself --
                            Ruby does not split, so the block's parameter and the
                            receiver are one object -- is appended then. */
+  int uses_str_lines_sep;  /* a String#each_line separator whose KIND is not
+                              provable (poly/union/mutable) was emitted; the
+                              runtime `sp_rb_sep` kind dispatch (String, the
+                              mutable String, nil, or Ruby's TypeError) is
+                              appended then. */
+  int uses_str_lines_recv; /* a String#each_line over a poly/union receiver was
+                              emitted; the run-time normalizer that narrows to
+                              the String arm (or raises Ruby's NoMethodError
+                              naming each_line) is appended then. */
   int uses_sort_any;    /* `sort` on a poly/unknown receiver was emitted; the
                            Hash-pairs / Array dispatch is appended then. */
   int uses_mut_to_s;    /* a `to_s` handed to a `String | SpStr` parameter was
@@ -34900,6 +34909,17 @@ static void cr_emit_chomp_bool(CrGen *g, int val, Buf *b) {
   buf_puts(b, ")");
 }
 
+/* A String#each_line receiver whose analyzer kind is not String (a poly,
+   unknown or emitted-union value): the runtime normalizer narrows a String or
+   the mutable String to a String and raises Ruby's NoMethodError naming
+   each_line for anything else. A plain String receiver is emitted verbatim. */
+static void cr_emit_lines_recv(CrGen *g, int recv, int norm, Buf *b) {
+  if (!norm) { cr_emit_recv(g, recv, b); return; }
+  buf_puts(b, "sp_rb_each_line_str(");
+  cr_emit_recv(g, recv, b);
+  buf_puts(b, ")");
+}
+
 /* A literal naming the UTF-8 encoding (`encoding: 'utf-8'` / `:utf_8`). The
    backend reads the bytes as Crystal's own UTF-8 String, so accepting the
    keyword for exactly that encoding is the identity; every other encoding (and
@@ -54525,7 +54545,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     }
   }
 
-  if (recv >= 0 && comp_ntype(g->c, recv) == TY_STRING && sp_streq(name, "each_line")) {
+  /* A poly/unknown/emitted-union receiver is claimed only for the
+     separator/limit forms (argc > 0): its Crystal value is normalized at run
+     time -- String and the mutable String answer Ruby's each_line, anything
+     else raises Ruby's NoMethodError -- and only when the program defines no
+     each_line of its own, so no user method is skipped. */
+  TyKind ert = comp_ntype(g->c, recv);
+  int erpoly = recv >= 0 && ert != TY_STRING &&
+               (ert == TY_POLY || ert == TY_UNKNOWN ||
+                cr_value_emitted_union(g, recv)) &&
+               argc > 0 && !cr_any_method_named(g, "each_line");
+  if (recv >= 0 && (ert == TY_STRING || erpoly) && sp_streq(name, "each_line")) {
     if (argc > 0) {
       if (cr_user_method_ok(g, name, TY_STRING, 0)) {
         cr_mark_unsupported(g, id, "a String#each_line with a separator argument "
@@ -54533,7 +54563,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         buf_puts(b, "nil");
         return 1;
       }
-      int esep = -1, ekw = -1, ebadd = 0, echomp = 0;
+      int esep = -1, ekw = -1, ebadd = 0, echomp = -1;
       for (int a = 0; a < argc; a++) {
         NodeKind ak = nt_kind(g->nt, argv[a]);
         if (ak == NK_KeywordHashNode) {
@@ -54550,25 +54580,37 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       if (ekw >= 0) {
         int kn = 0;
         const int *kel = nt_arr(g->nt, ekw, "elements", &kn);
-        int vk = -1;
         const char *ks = NULL;
+        int val = -1;
         if (kel && kn == 1) {
           int key = nt_ref(g->nt, kel[0], "key");
           ks = (key >= 0 && nt_kind(g->nt, key) == NK_SymbolNode)
                    ? nt_str(g->nt, key, "value")
                    : NULL;
-          int val = nt_ref(g->nt, kel[0], "value");
-          if (val >= 0) vk = nt_kind(g->nt, val);
+          val = nt_ref(g->nt, kel[0], "value");
         }
-        if (ks && sp_streq(ks, "chomp") && (vk == NK_TrueNode || vk == NK_FalseNode))
-          echomp = (vk == NK_TrueNode);
+        /* Ruby's `chomp:` is TRUTHINESS: the value node is carried so a
+           computed value reaches sp_truthy (cr_emit_chomp_bool), while the
+           literal booleans keep their exact spelling. */
+        if (ks && sp_streq(ks, "chomp") && val >= 0)
+          echomp = val;
         else
           ebadd = 1;
       }
-      if (ebadd || (esep >= 0 && !(nt_kind(g->nt, esep) == NK_NilNode ||
-                                   comp_ntype(g->c, esep) == TY_NIL ||
-                                   (comp_ntype(g->c, esep) == TY_STRING &&
-                                    !cr_value_is_spstr(g, esep))))) {
+      int enil = esep >= 0 && (nt_kind(g->nt, esep) == NK_NilNode ||
+                               comp_ntype(g->c, esep) == TY_NIL);
+      TyKind est = esep >= 0 ? comp_ntype(g->c, esep) : TY_UNKNOWN;
+      int eplain = esep < 0 || enil ||
+                   (est == TY_STRING && !cr_value_is_spstr(g, esep));
+      /* A separator whose KIND is not provable: the runtime sp_rb_sep dispatch
+         keeps a String, the mutable String and nil, and raises Ruby's TypeError
+         for anything else (String#each_line takes no limit). A program that
+         defines to_str keeps its refusal, because Ruby coerces there. */
+      int egen = esep >= 0 && !eplain &&
+                 (est == TY_POLY || est == TY_UNKNOWN || est == TY_STRBUF ||
+                  cr_value_is_spstr(g, esep) || cr_value_emitted_union(g, esep)) &&
+                 !cr_any_method_named(g, "to_str");
+      if (ebadd || (esep >= 0 && !eplain && !egen)) {
         cr_mark_unsupported(g, id, "a String#each_line with a separator argument "
                                    "(Crystal's each_line has no separator form)");
         buf_puts(b, "nil");
@@ -54581,12 +54623,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         buf_puts(b, "nil");
         return 1;
       }
-      int enil = esep >= 0 && (nt_kind(g->nt, esep) == NK_NilNode ||
-                               comp_ntype(g->c, esep) == TY_NIL);
+      if (erpoly) {
+        g->uses_str_lines_recv = 1;
+        g->uses_no_method_error = 1;
+      }
+      if (egen) {
+        g->uses_str_lines_sep = 1;
+        g->uses_class_render_type_error = 1;
+      }
       if (enil && block >= 0) {
         g->uses_lines_nil = 1;
         buf_puts(b, "sp_rb_lines_each_nil(");
-        cr_emit_recv(g, recv, b);
+        cr_emit_lines_recv(g, recv, erpoly, b);
         buf_puts(b, ")");
         cr_emit_block(b, g, block, 0, recv, name);
         return 1;
@@ -54599,19 +54647,31 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       g->uses_no_method_error = 1;
       buf_printf(b, "%s(", emut ? "sp_rb_lines_each_mut"
                                 : (block >= 0 ? "sp_rb_lines_each" : "sp_rb_lines"));
-      cr_emit_recv(g, recv, b);
+      cr_emit_lines_recv(g, recv, erpoly, b);
       buf_puts(b, ", ");
       if (enil) {
         buf_puts(b, "nil"); /* Ruby's "do not split"; the piece is the receiver */
       } else if (esep >= 0) {
-        int esv = g->nil_ok;
-        g->nil_ok = 1; /* Ruby's missing separator is nil, which means "no split" */
-        cr_emit_expr(g, esep, b);
-        g->nil_ok = esv;
+        if (egen) {
+          int esv = g->nil_ok;
+          g->nil_ok = 1; /* nil is Ruby's "no split"; sp_rb_sep keeps it */
+          buf_puts(b, "sp_rb_sep(");
+          cr_emit_expr(g, esep, b);
+          buf_puts(b, ")");
+          g->nil_ok = esv;
+        } else {
+          int esv = g->nil_ok;
+          g->nil_ok = 1; /* Ruby's missing separator is nil, which means "no split" */
+          cr_emit_expr(g, esep, b);
+          g->nil_ok = esv;
+        }
       } else {
         buf_puts(b, "\"\\n\""); /* $/ is "\n"; no program in this corpus writes it */
       }
-      buf_printf(b, ", %s)", echomp ? "true" : "false");
+      buf_puts(b, ", ");
+      if (echomp >= 0) cr_emit_chomp_bool(g, echomp, b);
+      else buf_puts(b, "false");
+      buf_puts(b, ")");
       if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
       return 1;
     }
@@ -69312,6 +69372,30 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_rb_lines_each_nil(x, &)\n"
     "  yield x\n"
     "  x\n"
+    "end\n\n");
+
+  /* String#each_line's separator whose KIND is not provable (a poly, unknown
+     or emitted-union value). Ruby takes a String, the mutable String or nil;
+     anything else is Ruby's TypeError (String#each_line has no limit form, and
+     Ruby 4.0 checks that before reading). The dispatch is on the EMITTED type,
+     so a value whose Crystal type is String? costs nothing. Appended only when
+     used. */
+  if (g.uses_str_lines_sep) buf_puts(&b,
+    "def sp_rb_sep(v) : String?\n"
+    "  return v if v.is_a?(String)\n"
+    "  return v.to_s if v.is_a?(SpStr)\n"
+    "  return nil if v.nil?\n"
+    "  raise TypeError.new(\"no implicit conversion of #{sp_ruby_class_name(v)} into String\")\n"
+    "end\n\n");
+
+  /* String#each_line over a poly/unknown/emitted-union receiver, whose Crystal
+     value is normalized to the String arm; anything else raises Ruby's
+     NoMethodError naming each_line. Appended only when used. */
+  if (g.uses_str_lines_recv) buf_puts(&b,
+    "def sp_rb_each_line_str(x) : String\n"
+    "  return x if x.is_a?(String)\n"
+    "  return x.to_s if x.is_a?(SpStr)\n"
+    "  raise NoMethodError.new(\"undefined method 'each_line' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n\n");
 
   /* A case-mapping call with arguments on a poly/union receiver. Appended only

@@ -36115,3 +36115,35 @@ shared paragraph helper text in `test_boxed_file_gets_args`,
 no PASS regression, no new DIFF. No status move: **0 PASS gained, 0 lost.**
 Counts at HEAD: **2,641 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
 REFUSED 6,337** (2,822 emitted of 9,159).
+
+### Phase n244 -- String#each_line with a computed `chomp:` and a poly separator
+
+String#each_line now decodes its separator/`chomp:` arguments the way the IO
+arm already did. `chomp:` is Ruby TRUTHINESS, so the value NODE is carried and
+spelled through `cr_emit_chomp_bool` (a literal `true`/`false` keeps its exact
+spelling; anything else goes through `sp_truthy`, which the parameter
+`Bool | Nil` and the index emitter's `.as(Bool)` cast both satisfy).
+
+A separator whose analyzer kind is not provable (POLY, UNKNOWN, an emitted
+union, or a mutable String) goes through the gated `sp_rb_sep` runtime
+dispatch: a String, the mutable String and nil answer Ruby's value, and
+anything else raises Ruby's `TypeError: no implicit conversion of <Class> into
+String` (String#each_line has no limit form, so an Integer/Float/Symbol is
+exactly that error). The arm keeps its refusal when the program defines
+`to_str`, because Ruby would coerce there.
+
+A poly/unknown/emitted-union RECEIVER of the argument forms is normalized by
+the gated `sp_rb_each_line_str` (String or mutable String answer, anything else
+Ruby's `NoMethodError` naming `each_line`), gated off a program-defined
+`each_line` so no user method is skipped.
+
+`test/each_line_separator_with_chomp` (the computed `chomp: ch`,
+`[true, nil][0]` and `chomp: nil` forms) and
+`test/each_line_nil_separator_and_paragraph_chomp` (a poly `boxed(nil)`
+separator and a poly `boxed(s)` receiver) are REFUSED→PASS. Manifest delta is
+exactly those two programs; a 126-program `.each_line`/`readlines`/`.lines(`
+subset reports 34 PASS with those two the only status moves, and the n243
+canaries (`test_boxed_file_gets_args`,
+`test_io_stdin_lines_chomp_paragraph`, `test_loop_yield_root`) hold PASS. No
+new DIFF. Counts at HEAD: **2,643 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
+REFUSED 6,335** (2,824 emitted of 9,159).
