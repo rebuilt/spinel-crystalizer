@@ -36415,3 +36415,22 @@ no corpus program reaches them yet (every object-array `drop_while`/
 `find_index` site refuses earlier, on `Set`, a poly ivar or `__enum_find`).
 Counts at HEAD: **2,650 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 143 /
 REFUSED 6,328** (2,831 emitted of 9,159).
+
+## Phase n253 — adoption of run `20261204-150030` (2026-12-04)
+
+The driver's delta run `20261204-150030` (taken at the n252 HEAD `110a7fc77`,
+dirty=0) is adopted: `test/crystal_corpus_baseline.txt` is re-baselined in
+place from its `results.txt` (9,159 rows, same keys, same order), the 37 DIFF
+programs match the clean inventory (30 structural, 7 environmental), and the
+claim line now points at the run.
+
+Its 10 changed rows since the n242 adoption (2,641 PASS) are the forward steps
+recorded at phases n243–n252: eight REFUSED→PASS, one BUILDFAIL→PASS
+(`test_object_id_symbol_distinct`, n251) and one REFUSED→BUILDFAIL exposure at
+its next seam (`test_class_new_default_frozen_empty_hash_const`, n250: an
+unrelated class-value union `.a` dispatch). No new DIFF, no inventory row owed.
+
+`crystal_corpus_gate.sh` PASS (2,641 PASS baselined, 0 regressions),
+`crystal_diff_inventory.sh` rc 0. Counts at HEAD: **2,650 PASS / DIFF 37 /
+EXITDIFF 2 / BUILDFAIL 142 / REFUSED 6,328** (2,831 emitted of 9,159). Emitter
+drift is reset to zero.

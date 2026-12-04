@@ -1518,7 +1518,7 @@ REFUSED     test_class_new_arity
 REFUSED     test_class_new_block_local
 PASS        test_class_new_block_named
 REFUSED     test_class_new_class_eval_text
-REFUSED     test_class_new_default_frozen_empty_hash_const
+BUILDFAIL   test_class_new_default_frozen_empty_hash_const
 REFUSED     test_class_new_dispatch_arity
 PASS        test_class_new_factory_without_identity
 REFUSED     test_class_new_rest_block_gc_root
@@ -1650,7 +1650,7 @@ REFUSED     test_class_var_recv_reflection
 REFUSED     test_class_var_target_write
 REFUSED     test_class_writer_assign_value
 PASS        test_clock_symbol_name
-REFUSED     test_clone_freeze_order
+PASS        test_clone_freeze_order
 PASS        test_closure_capture_float
 REFUSED     test_closure_captures_class_value
 REFUSED     test_closure_captures_object_array
@@ -2244,9 +2244,9 @@ PASS        test_each_elem_into_mutated_param
 REFUSED     test_each_entry_returns_receiver
 PASS        test_each_entry_reverse_each
 PASS        test_each_index_forwarded_proc
-REFUSED     test_each_line_nil_separator_and_paragraph_chomp
+PASS        test_each_line_nil_separator_and_paragraph_chomp
 PASS        test_each_line_param_shared_handle
-REFUSED     test_each_line_separator_with_chomp
+PASS        test_each_line_separator_with_chomp
 PASS        test_each_pair_boxed_receiver_key
 DIFF        test_each_params_literal_empty_row
 PASS        test_each_return_value
@@ -3213,7 +3213,7 @@ PASS        test_hash_dig
 PASS        test_hash_dispatch_missing_cells
 PASS        test_hash_double_splat
 PASS        test_hash_double_splat_update_kinds
-REFUSED     test_hash_dup_recursive_poly_param
+PASS        test_hash_dup_recursive_poly_param
 PASS        test_hash_each_entry_literal
 REFUSED     test_hash_each_enumerator
 PASS        test_hash_each_key_value
@@ -3495,7 +3495,7 @@ REFUSED     test_i709
 REFUSED     test_i898
 PASS        test_i912
 PASS        test_i916
-REFUSED     test_i918
+PASS        test_i918
 REFUSED     test_i919
 REFUSED     test_i920
 PASS        test_i960
@@ -3954,9 +3954,9 @@ PASS        test_io_gets_long_line
 REFUSED     test_io_gets_splat_sep_and_limit
 REFUSED     test_io_gets_zero_limit
 PASS        test_io_handle_value_surface
-REFUSED     test_io_instance_read_surface
+PASS        test_io_instance_read_surface
 REFUSED     test_io_line_read_boxed_splat
-REFUSED     test_io_lines_chomp_paragraph
+PASS        test_io_lines_chomp_paragraph
 REFUSED     test_io_negative_length_nonblock_sysread
 REFUSED     test_io_nil_inspect
 PASS        test_io_nul_bytes
@@ -5486,7 +5486,7 @@ REFUSED     test_obj_class_poly_yielding_cmethod
 REFUSED     test_object_array_constant
 REFUSED     test_object_array_cross_class_return_settles
 REFUSED     test_object_array_each_param
-REFUSED     test_object_array_element_receiver
+PASS        test_object_array_element_receiver
 REFUSED     test_object_array_iterators
 BUILDFAIL   test_object_array_walk_param
 REFUSED     test_object_bool_name_builtin_kinds
@@ -5505,7 +5505,7 @@ REFUSED     test_object_identity_cluster
 PASS        test_object_identity_eq
 PASS        test_object_identity_predicates
 PASS        test_object_id_nil_true
-BUILDFAIL   test_object_id_symbol_distinct
+PASS        test_object_id_symbol_distinct
 REFUSED     test_object_local_boxed_write
 REFUSED     test_object_lowered_yield_block_arg
 REFUSED     test_object_method_builtin_hash_dispatch
