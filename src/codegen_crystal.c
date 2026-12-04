@@ -997,6 +997,8 @@ typedef struct {
                            runtime spread dispatch is appended only then. */
   int uses_truthy_pred; /* a subjectless `case`/`when` condition was emitted;
                            Ruby's truthiness predicate is appended only then. */
+  int uses_truthy_opt;  /* a condition read a NILABLE boxed ivar getter; the
+                           nil-aware truthiness helper is appended only then. */
   int uses_range_minmax; /* Range#min(n)/max(n) was emitted; the helper is
                            appended only then. */
   int uses_bsearch_range; /* Range#bsearch over an Integer range was emitted;
@@ -1542,6 +1544,8 @@ typedef struct {
                            message and Float draw) are appended only then. */
   int uses_sum_block;   /* a block (or poly-array) `sum` was folded through the
                            boxed sp_add_any; the helper is appended only then. */
+  int uses_rest_param;  /* a `def f(*rest)` was emitted: the splat Tuple ->
+                           Array materializer is appended only then. */
   int uses_regex_split; /* String#split on a REGEXP separator was emitted; the
                            CRuby-shaped helper is appended only then. */
   int uses_reduce_opt;  /* a SEEDLESS symbol fold (inject(:+)) was emitted: the
@@ -1867,6 +1871,7 @@ static int cr_str_slice_bang_nil(CrGen *g, int id);
 static int cr_slice_nil_arg(CrGen *g, int id);
 static int cr_arg_read_folds_nil(CrGen *g, int id, int depth);
 static int cr_param_forwarded_nil_ok(CrGen *g, Scope *callee, const char *pn);
+static int cr_arg_in_rest(CrGen *g, Scope *callee, int ai);
 static int cr_static_array_len(CrGen *g, int recv, int *out_len);
 static int cr_index_read_stored_through(CrGen *g, int id);
 static int cr_fold_nil_at_definite_param(CrGen *g, int id);
@@ -3889,6 +3894,48 @@ static int cr_getter_answers_boxed_ivar(CrGen *g, int recv) {
       if (!cl->ivars[i] || !sp_streq(cl->ivars[i], iv)) continue;
       if (cr_is_poly(cl->ivar_types[i]) &&
           cr_ivar_assigned_in_init(g, cl, cl->ivars[i]))
+        return 1;
+    }
+  }
+  return 0;
+}
+
+/* A getter that answers a NILABLE boxed ivar: a poly ivar (`SpValue` slot) the
+   class never assigns in an explicit `initialize`, so the declaration is
+   `SpValue?` and the synthesized initialize writes nil raw. `if getter` must
+   ask RUBY's truthiness -- nil is falsy AND a boxed false is falsy -- which
+   neither Crystal's own Bool test (any box, nil included, is truthy) nor a bare
+   `.truthy?` (Nil has none) answers. Gated helper sp_truthy_opt. */
+static int cr_getter_answers_boxed_opt_ivar(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  int r = nt_ref(g->nt, recv, "receiver");
+  if (!nm || r < 0) return 0;
+  int argc = 0; call_args(g->nt, recv, &argc);
+  if (argc != 0) return 0;
+  TyKind rt = comp_ntype(g->c, r);
+  if (!ty_is_object(rt)) return 0;
+  int cid = ty_object_class(rt);
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    ClassInfo *cl = &g->c->classes[c];
+    char ivbuf[160];
+    const char *iv = NULL;
+    for (int i = 0; i < cl->nreaders; i++)
+      if (cl->readers[i] && sp_streq(cl->readers[i], nm)) {
+        snprintf(ivbuf, sizeof ivbuf, "@%s", nm);
+        iv = ivbuf;
+        break;
+      }
+    if (!iv) {
+      Scope *gs = cr_method_scope_in_chain(g, nm, c);
+      if (gs && gs->class_id == c) iv = cr_single_ivar_body(g, gs);
+    }
+    if (!iv) continue;
+    for (int i = 0; i < cl->nivars; i++) {
+      if (!cl->ivars[i] || !sp_streq(cl->ivars[i], iv)) continue;
+      if (cr_is_poly(cl->ivar_types[i]) && !cl->is_struct &&
+          !cr_ivar_assigned_in_init(g, cl, cl->ivars[i]))
         return 1;
     }
   }
@@ -6869,6 +6916,7 @@ static LocalVar *cr_arg_param_var(CrGen *g, int id, Scope **out_callee,
   Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
   if (!callee) callee = cr_constructor_scope(g, nm, recv);
   if (!callee || !callee->pnames || ai >= callee->nparams) return NULL;
+  if (cr_arg_in_rest(g, callee, ai)) return NULL;
   const char *pn = callee->pnames[ai];
   if (!pn) return NULL;
   LocalVar *lv = scope_local(callee, pn);
@@ -6945,6 +6993,7 @@ static int cr_arg_is_spstr_array_param(CrGen *g, int id) {
   Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
   if (!callee) callee = cr_constructor_scope(g, nm, recv);
   if (!callee || !callee->pnames || ai >= callee->nparams) return 0;
+  if (cr_arg_in_rest(g, callee, ai)) return 0;
   return cr_param_is_spstr_array(g, callee, callee->pnames[ai]);
 }
 
@@ -6969,6 +7018,7 @@ static int cr_arg_is_spstr_param(CrGen *g, int id) {
   Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
   if (!callee) callee = cr_constructor_scope(g, nm, recv);
   if (!callee || !callee->pnames || ai >= callee->nparams) return 0;
+  if (cr_arg_in_rest(g, callee, ai)) return 0;
   return cr_param_is_spstr(g, callee, callee->pnames[ai]);
 }
 
@@ -8139,6 +8189,16 @@ static int cr_cond_boxed(CrGen *g, int id) {
 }
 
 static void cr_emit_cond(CrGen *g, int id, Buf *b) {
+  /* A getter answering a NILABLE boxed ivar: nil must be falsy and a boxed
+     false too, which neither Crystal's own test nor `.truthy?` can say for the
+     `SpValue?` union. */
+  if (cr_getter_answers_boxed_opt_ivar(g, id)) {
+    g->uses_truthy_opt = 1;
+    buf_puts(b, "sp_truthy_opt(");
+    cr_emit_recv(g, id, b);
+    buf_puts(b, ")");
+    return;
+  }
   /* Only a boxed SpValue needs the runtime truthiness: `if x` on a boxed poly
      local. A poly-typed `&&`/comparison emits a `Bool | Nil` union, and Crystal
      accepts that directly AS A CONDITION while narrowing its operands; boxing it
@@ -12541,6 +12601,7 @@ static int cr_arg_is_poly_array_param(CrGen *g, int id) {
   Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
   if (!callee) callee = cr_constructor_scope(g, nm, recv);
   if (!callee || !callee->pnames || ai >= callee->nparams) return 0;
+  if (cr_arg_in_rest(g, callee, ai)) return 0;
   if (cr_param_is_spstr_array(g, callee, callee->pnames[ai])) return 0;
   return cr_param_is_poly_array(g, callee, callee->pnames[ai]);
 }
@@ -12567,6 +12628,7 @@ static int cr_arg_is_gap_array_param(CrGen *g, int id) {
   TyKind rt = recv >= 0 ? comp_ntype(g->c, recv) : TY_UNKNOWN;
   Scope *callee = cr_callee_scope(g, nm, rt, recv < 0);
   if (!callee || !callee->pnames || ai >= callee->nparams) return 0;
+  if (cr_arg_in_rest(g, callee, ai)) return 0;
   return cr_param_is_gap_array(g, callee, callee->pnames[ai]);
 }
 
@@ -22853,6 +22915,27 @@ static const char *cr_scope_kwrest_name(CrGen *g, Scope *sc) {
   return (nm && nm[0]) ? nm : NULL;
 }
 
+/* The REST parameter node of a def scope's parameter list (`def f(*a)`), or
+   -1. An ANONYMOUS `def f(*)` still carries the node, with no name. */
+static int cr_scope_rest_node(CrGen *g, Scope *sc) {
+  if (!g || !sc || sc->def_node < 0) return -1;
+  int pn = nt_ref(g->nt, sc->def_node, "parameters");
+  if (pn < 0 || !sp_streq(nt_type(g->nt, pn), "ParametersNode")) return -1;
+  return nt_ref(g->nt, pn, "rest");
+}
+
+/* Is argument `ai` of a call into `callee` a GATHERED element of its rest
+   parameter rather than one of its named parameters? Ruby binds every argument
+   at/after `*rest` into the rest Array, so the callee's parameter TYPE at that
+   index says nothing about the argument: it is one element of the rest, not the
+   array itself. Every "what does the callee's signature say about this
+   argument" question must answer no here. */
+static int cr_arg_in_rest(CrGen *g, Scope *callee, int ai) {
+  if (!g || !callee) return 0;
+  return callee->rest_idx >= 0 && ai >= callee->rest_idx &&
+         cr_scope_rest_node(g, callee) >= 0;
+}
+
 /* Can a def that declares `**kwrest` be emitted as one positional
    Hash(Symbol, SpValue) parameter plus a body prologue? Every declared keyword
    is then bound out of that hash, so each one needs a Crystal unboxing form for
@@ -27581,6 +27664,9 @@ static int cr_arg_needs_nn(CrGen *g, int a, Scope *callee, int idx, int call) {
     callee = cr_callee_class_scope(g,
         call >= 0 ? nt_str(g->nt, call, "name") : NULL, call);
   if (!callee || idx < 0 || idx >= callee->nparams || !callee->pnames) return 0;
+  /* A gathered element of a rest parameter is stored into Ruby's Array as the
+     caller's value, nil included; the rest's own type says nothing about it. */
+  if (cr_arg_in_rest(g, callee, idx)) return 0;
   const char *pn = callee->pnames[idx];
   if (!pn) return 0;
   if (cr_param_is_nilable(g, callee, pn)) return 0;
@@ -27682,18 +27768,24 @@ static int cr_arg_site_is_spstr(CrGen *g, Scope *callee, int idx, int call) {
                                     nt_ref(g->nt, call, "receiver"));
   if (!ini || (callee && callee != ini)) return 0;
   if (!ini->pnames || idx >= ini->nparams) return 0;
+  if (cr_arg_in_rest(g, ini, idx)) return 0;
   const char *pn = ini->pnames[idx];
   return pn && cr_param_is_spstr(g, ini, pn);
 }
 
 static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, int call,
                          Buf *b) {
-  if (CR_POLY_BOXED && callee && cr_param_poly(callee, idx)) {
+  /* An argument gathered by a REST parameter is one element of Ruby's rest
+     Array: the callee's parameter at this index is the array, not the value, so
+     none of the per-parameter conversions below apply. */
+  int named_pos = callee && idx >= 0 && idx < callee->nparams &&
+                  !cr_arg_in_rest(g, callee, idx);
+  if (CR_POLY_BOXED && named_pos && cr_param_poly(callee, idx)) {
     cr_emit_boxed(g, a, b);
     return;
   }
-  if (callee && idx >= 0 && idx < callee->nparams &&
-      callee->pnames && cr_param_is_spstr(g, callee, callee->pnames[idx]) &&
+  if (named_pos && callee->pnames &&
+      cr_param_is_spstr(g, callee, callee->pnames[idx]) &&
       nt_kind(g->nt, a) == NK_InstanceVariableReadNode) {
     buf_puts(b, "(");
     cr_emit_expr(g, a, b);
@@ -27702,8 +27794,8 @@ static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, int call,
   }
   /* A mutable-String PARAMETER fed `x.dup`/`x.clone`: Ruby's dup is mutable and
      shares nothing with x, so pass the SpStr spelling the parameter models. */
-  if (callee && idx >= 0 && idx < callee->nparams &&
-      callee->pnames && cr_param_is_spstr(g, callee, callee->pnames[idx]) &&
+  if (named_pos && callee->pnames &&
+      cr_param_is_spstr(g, callee, callee->pnames[idx]) &&
       nt_kind(g->nt, a) == NK_CallNode) {
     const char *dn = nt_str(g->nt, a, "name");
     int dr = nt_ref(g->nt, a, "receiver");
@@ -27750,7 +27842,7 @@ static void cr_emit_arg1(CrGen *g, int a, Scope *callee, int idx, int call,
      NoMethodError at the body's use. Assert at the call, as cr_arg_needs_nn
      does for a maybe-nil call; a body that only renders the parameter or
      nil-tests it keeps its nil. */
-  if (callee && idx >= 0 && idx < callee->nparams && callee->pnames &&
+  if (named_pos && callee->pnames &&
       callee->pnames[idx] && !cr_param_is_nilable(g, callee, callee->pnames[idx]) &&
       cr_arg_is_index_read(g, a, 0)) {
     const char *pn = callee->pnames[idx];
@@ -28203,7 +28295,10 @@ static int cr_emit_kw_call_guard(CrGen *g, int id, const char *name, int recv,
      omits is not an error, which is the whole point of `def f(a = nil, k: 1)`
      reached as `f(k: 1)`). */
   int nreqpos = cr_scope_nreq_pos(g, cs);
-  if (pos_argc < nreqpos || pos_argc > npos) {
+  /* A REST parameter gathers every extra positional argument, so Ruby's upper
+     bound is unbounded (`expected 1+`) and only the required floor is static. */
+  int unbounded = cr_scope_rest_node(g, cs) >= 0;
+  if (pos_argc < nreqpos || (!unbounded && pos_argc > npos)) {
     if (!pure) {
       cr_mark_unsupported(g, id, "a call with the wrong number of positional "
                                  "arguments into a method that declares keyword "
@@ -28213,7 +28308,8 @@ static int cr_emit_kw_call_guard(CrGen *g, int id, const char *name, int recv,
     }
     buf_printf(b, "raise ArgumentError.new(\"wrong number of arguments "
                   "(given %d, expected ", pos_argc);
-    if (nreqpos == npos) buf_printf(b, "%d", npos);
+    if (unbounded) buf_printf(b, "%d+", nreqpos);
+    else if (nreqpos == npos) buf_printf(b, "%d", npos);
     else buf_printf(b, "%d..%d", nreqpos, npos);
     if (nreq > 0) {
       buf_puts(b, "; required keyword");
@@ -61933,22 +62029,37 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
      positional params have a direct Crystal form (`a : T`, `b : T = dflt`), and
      so do keyword params -- Crystal's named arguments (`k : T = dflt`, after the
      `*` that makes them keyword-only so a positional call cannot bind them).
-     A rest, post-rest or keyword-rest param still has no direct spelling
-     (Crystal's splat is a Tuple, Ruby's an Array; a double-splat has no
-     Crystal form at all), so those are a refusal. An optional that precedes a
-     required one (legal Ruby: `def f(a = 1, b)`) would be reordered by emitting
+     A plain REST parameter (`def f(a, *rest)`) is emitted as Crystal's splat
+     plus a body prologue that materializes the Ruby Array out of the Tuple (see
+     the signature writer below), so it has a direct spelling too. A post-rest
+     parameter, a keyword-rest beside a rest (the rest is positional, so the
+     kwrest hash could not be told from its elements), and a keyword-rest with
+     no usable name stay a refusal. An optional that precedes a required one
+     (legal Ruby: `def f(a = 1, b)`) would be reordered by emitting
      requireds-first, so that shape is refused too. */
   int reqn = 0, opn = 0; const int *reqs = NULL, *opts = NULL;
   int kwn = 0; const int *kws = NULL;
   const char *kwrn = cr_scope_kwrest_name(g, s);
   int params = nt_ref(g->nt, s->def_node, "parameters");
+  /* The rest parameter this def emits (its node, name and generated Crystal
+     splat parameter), or -1 / NULL when the def has none or keeps its refusal. */
+  int restn = -1;
+  const char *restnm = NULL;
+  char restsp[32];
+  restsp[0] = '\0';
   if (params >= 0 && sp_streq(nt_type(g->nt, params), "ParametersNode")) {
     reqs = nt_arr(g->nt, params, "requireds", &reqn);
     opts = nt_arr(g->nt, params, "optionals", &opn);
     kws = nt_arr(g->nt, params, "keywords", &kwn);
     int pn2 = 0;
     nt_arr(g->nt, params, "posts", &pn2);
-    if (pn2 || nt_ref(g->nt, params, "rest") >= 0 ||
+    int rn2 = nt_ref(g->nt, params, "rest");
+    if (pn2 == 0 && rn2 >= 0 && nt_ref(g->nt, params, "keyword_rest") < 0) {
+      restn = rn2;
+      restnm = nt_str(g->nt, rn2, "name");
+      if (restnm && !restnm[0]) restnm = NULL;
+    }
+    if (pn2 || (rn2 >= 0 && restn < 0) ||
         (nt_ref(g->nt, params, "keyword_rest") >= 0 && !kwrn))
       cr_mark_unsupported(g, s->def_node, "keyword/rest parameters");
     else if (kwn && !cr_kw_def_ok(g, s, kws, kwn))
@@ -62060,6 +62171,18 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
           buf_puts(b, ".to_i64");
       }
     }
+    /* A plain REST parameter: Crystal's splat, under a generated name so the
+       Ruby name can be bound to the Array the body reads. Crystal binds a
+       Tuple of the call's extra arguments; the body prologue materializes
+       Ruby's Array out of it (`rest = sp_rest(__sprN)`), which keeps the exact
+       element union each instantiation was called with. An ANONYMOUS `def f(*)`
+       binds the splat and never reads it -- Ruby's "ignore the extras". */
+    if (restn >= 0) {
+      snprintf(restsp, sizeof restsp, "__spr%d", g->tmp_seq++);
+      if (!first) buf_puts(b, ", ");
+      first = 0;
+      buf_printf(b, "*%s", restsp);
+    }
     /* A keyword-REST parameter has no Crystal named form: it is one positional
        Hash(Symbol, SpValue), defaulted empty so a call with no keywords binds
        Ruby's `{}`. Its declared-keyword siblings (if any) are bound from it by
@@ -62076,8 +62199,12 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
        `ArgumentError: missing keyword: :k` at the call when it is omitted, so
        a call site this program does not show cannot silently bind nil. */
     else if (kwn > 0) {
-      if (!first) buf_puts(b, ", ");
-      buf_puts(b, "*");
+      if (restn < 0) {
+        if (!first) buf_puts(b, ", ");
+        buf_puts(b, "*");
+      }
+      /* With a rest, the splat already makes the keywords keyword-only and
+         the loop's own separator follows it. */
       first = 0;
       for (int i = 0; i < kwn; i++) {
         const char *pn = nt_str(g->nt, kws[i], "name");
@@ -62154,6 +62281,7 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
     for (int i = 0; i < opn; i++) nameset_add(&g->locals, nt_str(g->nt, opts[i], "name"));
     for (int i = 0; i < kwn; i++) nameset_add(&g->locals, nt_str(g->nt, kws[i], "name"));
     if (kwrn) nameset_add(&g->locals, kwrn);
+    if (restn >= 0 && restnm) nameset_add(&g->locals, restnm);
     if (bp_ok) {
       /* The block parameter is a local: a read of the name answers Crystal's
          Proc, and `.call` on it is the plain Proc#call (see cr_emit_call_special). */
@@ -62173,6 +62301,15 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
     g->tail_value = cr_tail_stmt(g, s->body);
     if (kwrn && kwn > 0)
       cr_emit_kwrest_bindings(g, s, kws, kwn, kwrn, kwp, b);
+    /* Ruby's rest parameter is an Array; Crystal's splat bound a Tuple. The
+       conversion is the whole body prologue, and every read of the Ruby name
+       below resolves to this local. `sp_rest` also gives the EMPTY
+       instantiation a concrete element type (`().to_a` is `Array(NoReturn)`,
+       whose `sum` is not Ruby's 0). */
+    if (restn >= 0 && restnm) {
+      g->uses_rest_param = 1;
+      buf_printf(b, "  %s = sp_rest(%s)\n", cr_local(restnm), restsp);
+    }
     cr_emit_stmts(g, s->body, b, 1);
     g->tail_value = saved_tail;
     g->cur_meth = saved_meth;
@@ -62185,11 +62322,17 @@ static void cr_emit_method(CrGen *g, Scope *s, Buf *b) {
   }
   g->blockcopy = 0;
   /* Crystal renders an object through `to_s(io : IO)` / `inspect(io : IO)`; a
-     no-arg override (every Ruby `to_s`/`inspect` is no-arg) is what Ruby's
-     interpolation and `puts` call, but Crystal's own formatters never reach it,
-     so `puts obj` / `"#{obj}"` / `p obj` would use the default. Emit a delegating
-     IO form so the program's method is the one they actually use. */
-  if (reqn == 0 && opn == 0 && kwn == 0 && blkparam0 < 0 &&
+     Ruby `to_s`/`inspect` is what interpolation and `puts`/`p` call, but
+     Crystal's own formatters never reach it, so `puts obj` / `"#{obj}"` /
+     `p obj` would use the default. Emit a delegating IO form so the program's
+     method is the one they actually use. A method whose parameters are ALL
+     optional is called with Ruby's own defaults there (`p obj` asks `inspect`
+     with no arguments, so `def inspect(indent = 0)` IS Ruby's answer). */
+  int all_kw_optional = 1;
+  for (int i = 0; i < kwn; i++)
+    if (nt_kind(g->nt, kws[i]) == NK_RequiredKeywordParameterNode)
+      all_kw_optional = 0;
+  if (reqn == 0 && all_kw_optional && blkparam0 < 0 &&
       (sp_streq(s->name, "to_s") || sp_streq(s->name, "inspect")))
     buf_printf(b, "def %s%s(io : IO) : Nil\n  io << %s\nend\n",
                s->is_cmethod ? "self." : "", s->name, s->name);
@@ -66155,6 +66298,35 @@ static void cr_prelude_puts_recv_name(CrGen *g, Buf *b, int on,
   buf_puts(b, text);
 }
 
+/* A per-class arm for the poly `to_i` dispatch helpers: a UNION receiver may
+   hold a program class whose own `to_i` is Ruby's answer, while the builtin
+   arms (String/SpStr and a raising catch-all) would answer for it. One arm per
+   class that DEFINES `to_i` with an arity accepting the helper's form (`base`
+   is the one-argument to_i(base), `zero` the no-argument to_i). */
+static void cr_emit_to_i_class_arms(CrGen *g, Buf *b, int want_base,
+                                    int want_zero) {
+  if (!want_base && !want_zero) return;
+  for (int ci = 0; ci < g->c->nclasses; ci++) {
+    ClassInfo *cl = &g->c->classes[ci];
+    if (cl->is_native_class || cl->def_node < 0 || !cl->name) continue;
+    if (is_builtin_reopen(cl->name)) continue;
+    Scope *ts = cr_method_scope_in_chain(g, "to_i", ci);
+    if (!ts || ts->def_node < 0) continue;
+    char cname[CR_CLASSNAME_CAP];
+    if (!cr_emitted_class_name(g->c, ci, cname, sizeof cname) || !cname[0])
+      continue;
+    int restp = cr_scope_rest_node(g, ts) >= 0;
+    int can1 = restp || (ts->nrequired <= 1 && ts->nparams >= 1);
+    int can0 = ts->nrequired == 0;
+    if (want_base && can1)
+      buf_printf(b, "def sp_to_i_base(x : %s, base)\n  x.to_i(base)\nend\n",
+                 cname);
+    if (want_zero && can0)
+      buf_printf(b, "def sp_to_i_any(x : %s)\n  x.to_i\nend\n", cname);
+  }
+  buf_puts(b, "\n");
+}
+
 char *codegen_program_crystal(const NodeTable *nt) {
   Compiler *c = comp_new(nt);
   analyze_program(c);
@@ -68607,6 +68779,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_to_i_any(x)\n"
     "  raise NoMethodError.new(\"undefined method 'to_i' for #{sp_nmethod_recv_name(x)}\")\n"
     "end\n\n");
+  /* A program class's own `to_i`, which the builtin arms above would otherwise
+     answer for (a union receiver holds it). */
+  cr_emit_to_i_class_arms(&g, &b, g.uses_to_i_base, g.uses_to_i_any);
   /* Ruby's to_i/to_f on a Time are the epoch seconds (to_f keeps the
      fraction). A maybe-Time receiver reaches the poly arms above, so their
      helper needs the Time overload; gated on actual use. */
@@ -68728,6 +68903,14 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_truthy(v) : Bool\n"
     "  true\n"
+    "end\n");
+  /* Ruby's truthiness for a NILABLE boxed value: nil is falsy, and so is a box
+     wrapping false (Crystal treats every box, nil included, as truthy). Appended
+     only when a condition reads one. */
+  if (g.uses_truthy_opt) buf_puts(&b,
+    "def sp_truthy_opt(v : SpValue?) : Bool\n"
+    "  return false if v.nil?\n"
+    "  v.truthy?\n"
     "end\n");
   /* `n.step` with no arguments: one typed endless iterator for a numeric
      union, so later `.map`/`.first`/`.next` see a single type. Appended only
@@ -77844,6 +78027,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  return Float64::INFINITY if e.nil?\n"
     "  return Float64::INFINITY if e.is_a?(Float) && e.infinite?\n"
     "  r.size.to_i64\n"
+    "end\n\n");
+
+  /* Ruby's rest parameter as an Array: Crystal's splat binds a Tuple, so the
+     def's body prologue materializes the Array. The compile-time branch keeps
+     the EMPTY instantiation at a concrete element type -- `Tuple().to_a` is
+     `Array(NoReturn)`, where Crystal's `sum` is `[]` instead of Ruby's 0 --
+     while every non-empty instantiation keeps its exact element union.
+     Appended only for a program that emits one. */
+  if (g.uses_rest_param) buf_puts(&b,
+    "def sp_rest(vals : Tuple(*T)) forall T\n"
+    "  {% if T.size == 0 %}\n"
+    "    Array(Int64).new\n"
+    "  {% else %}\n"
+    "    vals.to_a\n"
+    "  {% end %}\n"
     "end\n\n");
 
   /* `sum` folded through the boxed add, for a block result (or element) that has

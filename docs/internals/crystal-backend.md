@@ -35922,3 +35922,42 @@ PASS regressions, 0 new DIFF, 0 new BUILDFAIL. Measured in
 
 Counts at HEAD: **2,607 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 128 /
 REFUSED 6,385** (2,774 emitted of 9,159).
+
+## Phase n239 — the plain REST parameter (2026-12-03)
+
+Crystal's splat binds a Tuple; Ruby's rest parameter is an Array, and the
+analyzer types it as the poly array. A def with a plain `*rest` (no post-rest
+parameter, no `**kwrest` beside it) now writes Crystal's `*__sprN` and opens its
+body with `rest = sp_rest(__sprN)`. `sp_rest` is a gated helper that branches on
+the tuple's compile-time size: the empty instantiation gets `Array(Int64)`
+(`Tuple().to_a` is `Array(NoReturn)`, whose Crystal `sum` is `[]` rather than
+Ruby's 0) and every non-empty instantiation keeps its exact element union, so a
+heterogeneous call site still typechecks per member. A rest beside declared
+keywords is emitted natively (`def f(*a, k : T = d)`), which Crystal binds
+exactly as Ruby does; an anonymous `def f(*)` binds the splat and reads nothing;
+post-rest parameters and a rest beside a kwrest stay named refusals.
+
+At every call into such a def the arguments at/after `rest_idx` are ELEMENTS of
+the rest array, not the rest parameter, so `cr_arg_in_rest` makes the
+per-parameter conversions stand down there (the nil assertion, the boxed/poly
+and mutable-String array-literal spellings, the index-read assertion). The
+keyword-argument guard's positional upper bound is unbounded for a rest callee
+and its error text is Ruby's `expected N+`.
+
+Two gaps the unblocked programs exposed were fixed with the rung: the poly
+`to_i(base)`/`to_i` helpers gained one arm per PROGRAM class that defines `to_i`
+(a union receiver reached the raising catch-all otherwise), and a condition
+reading a getter over a NILABLE boxed ivar (`@v : SpValue?` from a synthesized
+initialize) goes through the gated `sp_truthy_opt`, because Crystal treats every
+box, nil included, as truthy. The `to_s(io)`/`inspect(io)` delegation is emitted
+when every parameter is optional, so `p obj` on `def inspect(indent = 0)`
+reaches the program's method.
+
+The emission-manifest delta is 48 programs and the whole delta re-ran: **21
+REFUSED→PASS**, byte-identical to CRuby, 0 PASS regressions, 0 new DIFF, 14
+REFUSED→BUILDFAIL exposures at each program's next unrelated seam. Measured in
+`experiments/2026-12-03-rest-parameter.md`. Gate green
+(`agree=177 refuse=18 diverge=0`).
+
+Counts at HEAD: **2,628 PASS / DIFF 37 / EXITDIFF 2 / BUILDFAIL 142 /
+REFUSED 6,350** (2,809 emitted of 9,159).
