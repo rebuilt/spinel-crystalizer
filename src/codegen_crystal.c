@@ -1617,6 +1617,10 @@ typedef struct {
   int uses_box_io;     /* an IO handle (an open File) was stored into a boxed
                           carrier; the IO sp_box overload and the SpBox(File)
                           dispatch arm are appended only then. */
+  int uses_box_regex;  /* a Regexp value reached a boxed store (a Hash whose
+                          key/value slot is the SpValue carrier); `Regex` is
+                          not an SpValue::Raw member, so the sp_box overload is
+                          appended only then. */
   int uses_arr_fill;    /* Array#fill with a non-Int start (or a boxed value)
                            was emitted; the helper is appended only then. */
   int uses_lazy_window; /* a Lazy#each_cons/#each_slice stage over an ENDLESS
@@ -8368,6 +8372,12 @@ static void cr_emit_boxed(CrGen *g, int id, Buf *b) {
      methods. Noting it here covers every value the emitter boxes (a poly local
      or ivar write, a container element, a call argument). */
   if (comp_ntype(g->c, id) == TY_IO) g->uses_box_io = 1;
+  /* A Regexp is likewise not an SpValue::Raw member. A boxed HASH store is the
+     one seam whose overload set is fully instantiated at compile time (the
+     helper's Hash(SpValue, SpValue) arm calls `sp_box` on whatever key the
+     concrete instantiation passes), so the gated overload must be present
+     whenever a Regexp reaches one. */
+  if (comp_ntype(g->c, id) == TY_REGEX) g->uses_box_regex = 1;
   cr_emit_expr(g, id, b);
   buf_puts(b, ")");
 }
@@ -38524,6 +38534,7 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_local_dflt_box_hash(g, recv) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
       !cr_node_is_spvalue(g, argv[1])) {
+    if (comp_ntype(g->c, argv[1]) == TY_REGEX) g->uses_box_regex = 1;
     cr_emit_recv(g, recv, b);
     buf_puts(b, "[");
     cr_emit_expr(g, argv[0], b);
@@ -38546,6 +38557,9 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
                      nt_kind(g->nt, hw) == NK_CaseNode);
     /* An IO handle stored as the value needs the wrapper. */
     if (comp_ntype(g->c, argv[1]) == TY_IO) g->uses_box_io = 1;
+    /* A Regexp key or value needs its gated sp_box arm (see uses_box_regex). */
+    if (comp_ntype(g->c, argv[0]) == TY_REGEX ||
+        comp_ntype(g->c, argv[1]) == TY_REGEX) g->uses_box_regex = 1;
     buf_puts(b, "sp_hash_store_any(");
     if (hw) buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
@@ -38640,6 +38654,9 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       else cr_emit_expr(g, argv[0], b);
       /* An IO handle stored as the value needs the wrapper. */
       if (comp_ntype(g->c, argv[1]) == TY_IO) g->uses_box_io = 1;
+      /* A Regexp key or value needs its gated sp_box arm. */
+      if (comp_ntype(g->c, argv[1]) == TY_REGEX ||
+          (pk == 2 && comp_ntype(g->c, argv[0]) == TY_REGEX)) g->uses_box_regex = 1;
       buf_puts(b, "] = sp_box(");
       cr_emit_expr(g, argv[1], b);
       buf_puts(b, ")");
@@ -38654,6 +38671,9 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
                      nt_kind(g->nt, hw) == NK_CaseNode);
     /* An IO handle stored as the value needs the wrapper. */
     if (comp_ntype(g->c, argv[1]) == TY_IO) g->uses_box_io = 1;
+    /* A Regexp key or value needs its gated sp_box arm (see uses_box_regex). */
+    if (comp_ntype(g->c, argv[0]) == TY_REGEX ||
+        comp_ntype(g->c, argv[1]) == TY_REGEX) g->uses_box_regex = 1;
     buf_puts(b, "sp_hash_store_any(");
     if (hw) buf_puts(b, "(");
     cr_emit_recv(g, recv, b);
@@ -80031,6 +80051,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
      uses). Appended only in a program that builds an Object instance. */
   if (g.uses_object_new) buf_puts(&b,
     "def sp_box(v : SpRbObject) : SpValue\n"
+    "  SpValue.new(SpBox.new(v))\n"
+    "end\n\n");
+
+  /* A Regexp stored into the boxed Hash(SpValue, SpValue) carrier: `Regex` is
+     not an SpValue::Raw member, so the wrapper carries it. Emitted only when a
+     Regexp reached a boxed store (see uses_box_regex), so no other program's
+     runtime text moves. NOTE the box compares by identity through
+     SpValue#==; that is exact where the concrete store keeps a native
+     Hash(Regex, V) key (the corpus shape) and is the parked structural-equality
+     arm where a regex is a KEY of the boxed carrier itself. */
+  if (g.uses_box_regex) buf_puts(&b,
+    "def sp_box(v : Regex) : SpValue\n"
     "  SpValue.new(SpBox.new(v))\n"
     "end\n\n");
 

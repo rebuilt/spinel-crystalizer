@@ -37155,3 +37155,38 @@ clean. Counts expected at HEAD: **2,684 PASS / DIFF 38 / EXITDIFF 2 /
 BUILDFAIL 128 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted baseline
 is the 2,682 run `20261205-013624`; it is not re-baselined here (the driver owns
 the complete run).
+
+## n276 — the `sp_box` foreign-kind arms: a gated `Regexp` arm
+
+Five BUILD FAIL programs share the first error "expected argument #1 to
+`sp_box` … not `<KIND>`": the operand kinds are a metaclass union, `SpRational`,
+`(Char | String | Nil)`, `Exception` and `Regex`. Hand-patching each emitted
+`.cr` with the matching overload shows only `Regex` is inside this rung —
+`test_regexp_hash_flags` builds and answers CRuby byte-identically, while the
+other four move to a different rung (`SpValue#=~`, the `coerce` protocol, the
+`cause:` box, boxed class-value dispatch), so they stay refused.
+
+`CR_RUNTIME` is emitted for every program, so the overload is gated: the emitter
+notes `uses_box_regex` when a value it boxes has analyzer kind `TY_REGEX`
+(`cr_emit_boxed`) or when a Regex reaches one of the four hash-store arms whose
+runtime helper boxes both operands, and emits
+
+```crystal
+def sp_box(v : Regex) : SpValue
+  SpValue.new(SpBox.new(v))
+end
+```
+
+only then. The boxed key of the target is a native `Hash(Regex, Int64)` key (the
+generic helper's boxed arm is only compiled, not taken), so the identity
+comparison of a boxed `Regex` under `SpValue#==` does not apply; a regex KEY of
+the boxed carrier itself remains the parked structural-equality item.
+
+That is **1 BUILDFAIL→PASS**. The emission manifest delta is exactly that one
+program. A six-program subset (the five `sp_box` first-error programs plus a
+PASS canary) is 2 PASS / 4 BUILDFAIL with the target the only transition, 0 PASS
+regressions, 0 new DIFF. Gate green (agree=177), inventory clean. Counts
+expected at HEAD: **2,685 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 127 /
+REFUSED 6,307** (2,853 emitted of 9,159). The adopted baseline is the 2,682 run
+`20261205-013624`; it is not re-baselined here (the driver owns the complete
+run).
