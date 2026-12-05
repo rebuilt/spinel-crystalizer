@@ -37451,3 +37451,56 @@ here (the driver owns the complete run). Residual, recorded in
 `experiments/2026-12-05-exc-message-identity-user-equal.md`: Ruby keeps *the very
 String*, so mutating the original after the raise is still a divergence the
 snapshot model cannot see.
+
+## Phase n283 — a class method's name does not answer an instance reader (2026-12-05)
+
+Ruby looks `obj.name` up on the OBJECT. The emitter's callee resolution did not:
+`cr_callee_scope` answered a class-method scope for a call WITH a receiver when
+the receiver's class owned that name, so for
+
+```ruby
+Setup = Data.define(:reu)
+class Setup
+  def self.reu(size_kb) = ...
+end
+p read.reu.nil?
+```
+
+`read.reu` resolved to `Setup.reu(size_kb)` — whose one parameter made the
+required-arity guard the VALUE of the expression:
+`p(raise ArgumentError.new("wrong number of arguments (given 0, expected 1)"))`,
+which Crystal rejects (`expected argument #1 to 'raise' to be Exception or
+String, not Bool`) because the postfix chain attaches to `raise`'s argument. A
+class-method scope is reachable only as `Setup.reu`; the class-VALUE route
+(`A.defaults`) has its own lookup in `cr_callee_scope_of_node`, so declining the
+cmethod for a non-bare receiver costs nothing.
+
+The program then built and still answered `false` for `read.reu.nil?`. The
+emitted reader is `def reu; @reu; end` over `@reu : SpValue` — the member is a
+BOXED value, so Crystal's `.nil?` and its truthiness on the box are not Ruby's.
+The boxed seam (`.sp_nil?`, `.truthy?`) never saw it because
+`cr_getter_answers_boxed_ivar` asks `cr_ivar_assigned_in_init`, an AST walk for a
+user-written `initialize`, and a Struct/Data member is filled by the SYNTHESIZED
+constructor, which has no AST. `cr_ivar_assigned_in_init` itself is left alone —
+it also feeds the nilable-declaration decision of phase n913 — and the member
+case is settled locally: for a Struct/Data class, a name that is one of its
+members counts as assigned.
+
+That is **1 BUILDFAIL->PASS** — `test/cmethod_self_call_nullable_boxed`,
+byte-identical to live CRuby 4.0.9. The emission manifest delta is exactly 3
+programs (the target, `test_boxed_hash_local_walk_params` and
+`test_call_operand_conditional_in_order`, both reached by the callee resolution);
+all three re-run: **1 PASS / 2 BUILDFAIL** with the two others held at their next
+seams (`Hash(SpValue, SpValue) | SpValue` calling `transform_keys`, and the
+doubly emitted class) -- 0 PASS regressions, 0 new DIFF. Gate green
+(**agree=178**, refuse=18, diverge=0), inventory clean at 38 rows. Counts
+expected at HEAD: **2,694 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 119 /
+REFUSED 6,306** (2,853 emitted of 9,159); the adopted baseline is still the
+2,682 run `20261205-013624`, so it is not re-baselined here (the driver owns the
+complete run). Residuals, recorded in
+`experiments/2026-12-05-cmethod-reader-and-boxed-member.md`: the arity guard is
+still emitted unparenthesized in value position (a latent hazard this change
+makes unreachable for the target, and changing it re-emits the baselined PASS
+`test_missing_positional_arg_warns`, so it needs its own measurement), and a
+member slot spelled `Int64?` — the same Data with a concrete nilable member —
+already answers Ruby natively and is untouched.

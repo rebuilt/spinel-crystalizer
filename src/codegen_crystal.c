@@ -4037,12 +4037,20 @@ static int cr_getter_answers_boxed_ivar(CrGen *g, int recv) {
       Scope *gs = cr_method_scope_in_chain(g, nm, c);
       if (gs && gs->class_id == c) iv = cr_single_ivar_body(g, gs);
     }
+    /* A Struct or Data member reader is SYNTHESIZED, and the constructor that
+       fills the slot is the analyzer's: there is no user-written `initialize`
+       for cr_ivar_assigned_in_init to find, though every `S.new(...)` site does
+       assign the member. The member is therefore answered straight from a poly
+       slot. */
+    int synth = 0;
+    if (cl->is_struct)
+      for (int i = 0; i < cl->nivars; i++)
+        if (cl->ivars[i] && sp_streq(cl->ivars[i] + 1, nm)) synth = 1;
     if (!iv) continue;
     for (int i = 0; i < cl->nivars; i++) {
       if (!cl->ivars[i] || !sp_streq(cl->ivars[i], iv)) continue;
-      if (cr_is_poly(cl->ivar_types[i]) &&
-          cr_ivar_assigned_in_init(g, cl, cl->ivars[i]))
-        return 1;
+      if (!cr_is_poly(cl->ivar_types[i])) continue;
+      if (synth || cr_ivar_assigned_in_init(g, cl, cl->ivars[i])) return 1;
     }
   }
   return 0;
@@ -8725,7 +8733,11 @@ static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare) {
     Scope *sc = &g->c->scopes[s];
     if (!sc->name || !sp_streq(sc->name, name)) continue;
     if (bare && (sc->class_id == -1 || sc->class_id == g->cur_class)) return sc;
-    if (!bare && ty_is_object(rt) && sc->class_id == ty_object_class(rt)) return sc;
+    /* A call WITH a receiver resolves to the scope of the receiver's CLASS only:
+       a class-method scope of the same class is `Setup.reu`, reachable solely as
+       `Setup.reu`, never as `instance.reu` (whose reader takes no argument). */
+    if (!bare && ty_is_object(rt) && sc->class_id == ty_object_class(rt) &&
+        !sc->is_cmethod) return sc;
   }
   return NULL;
 }
