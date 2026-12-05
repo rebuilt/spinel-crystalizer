@@ -69328,6 +69328,30 @@ static int cr_struct_def_ci(Compiler *c, int node) {
   return cls->is_struct ? ci : -1;
 }
 
+/* True when one of `stmts` is a top-level `class Name`/`module Name` whose
+   registered class is `ci` — the same resolution the class-statement arm of
+   Pass 1 does. A `Name = Struct.new(...)`/`Data.define(...)` line and such a
+   statement declare ONE Ruby type when the program reopens the generated class,
+   and the class statement is the declaration of record: it hands its own node
+   to cr_emit_class, so the emitted header carries the written superclass and a
+   refusal names the source line. Emitting the generated type at both positions
+   writes its whole body twice; Crystal re-defines the duplicate method
+   signatures silently, but its second constant is a build error
+   (`already initialized constant Record::NAMES`) that points at the reopen. */
+static int cr_toplevel_class_stmt_for(const NodeTable *nt, const int *stmts,
+                                      int n, Compiler *c, int ci) {
+  if (ci < 0 || !stmts) return 0;
+  for (int k = 0; k < n; k++) {
+    NodeKind kk = nt_kind(nt, stmts[k]);
+    if (kk != NK_ClassNode && kk != NK_ModuleNode) continue;
+    const char *nm = NULL;
+    int cp = nt_ref(nt, stmts[k], "constant_path");
+    if (cp >= 0) nm = nt_str(nt, cp, "name");
+    if (nm && comp_class_index(c, nm) == ci) return 1;
+  }
+  return 0;
+}
+
 /* P22a: the per-class `sp_box` overload. A user object is boxed into the value
    union through SpBox rather than by the object's class inheriting SpObject
    (which widened a union of classes to `SpObject+` and erased the dispatch arms
@@ -70746,6 +70770,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
         } else if (s) cr_emit_method(&g, s, &b);
       } else if (kk == NK_ConstantWriteNode) {
         int sci = cr_struct_def_ci(c, tstmts[k]);
+        /* Ruby runs BOTH the factory line and a `class Name` reopen of the type
+           it built; the reopen is the declaration of record, so the factory
+           line writes nothing for a class a top-level class statement declares
+           (two declarations would duplicate the reopen's constant). */
+        if (sci >= 0 && cr_toplevel_class_stmt_for(nt, tstmts, tn, c, sci))
+          sci = -1;
         if (sci >= 0) {
           cr_emit_class(&g, &c->classes[sci], &b, 0, 0, -1);
           cr_emit_sp_box_overload(c, sci, &b, 0);

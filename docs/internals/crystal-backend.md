@@ -37596,3 +37596,55 @@ class-VALUE receiver, `new(reu: Setup.reu(size))`, is still a missed gain —
 that arm would have to route through `cr_callee_scope_of_node`, whose
 class-value branch also feeds the return-shape pins (measured in the same note),
 and the required-arity guard is still emitted unparenthesized in value position.
+
+## Phase n285 — a Struct/Data class with a reopen is declared once (2026-12-05)
+
+Pass 1 declares a type from two top-level statements, and for
+
+```ruby
+Record = Data.define(:first, :second)
+class Record
+  NAMES = %i[none some].freeze
+  def self.read(i) = new(first: NAMES.fetch(i), second: i)
+end
+```
+
+BOTH fired: the `NK_ClassNode` arm emitted `class Record` with the class
+statement's node, and the `NK_ConstantWriteNode` arm recognised the
+`Data.define` line through `cr_struct_def_ci` and emitted the SAME class again
+with `node = -1`. Ruby runs the factory and then the reopen, so both arms are
+right to see the type — but the two blocks were byte-identical (verified with
+`diff` on the emitted file), so the reopen's body constant was written twice and
+Crystal stopped at `already initialized constant Record::NAMES`. Duplicate
+method signatures are legal Crystal, which is why a reopen declaring only
+methods built and hid the duplication; the constant is what made it a build
+error (`experiments/2026-12-05-data-class-double-declaration.md`).
+
+The class statement now owns the declaration: `cr_toplevel_class_stmt_for`
+answers whether some top-level `class`/`module` statement resolves (through
+`comp_class_index`, the same lookup the class-statement arm uses) to the class
+the factory line names, and the factory arm writes nothing for it. The class
+statement is the better owner because it hands `cr_emit_class` its own node, so
+the emitted header carries a written superclass and a refusal names the source
+line. The guard is order-independent; Pass 2's detached class-body statements
+are keyed on the class statement (`cb_def`) and are untouched. The nested twin
+— a `Data.define` and a `class` inside one class body — emits two blocks too,
+but they are NOT identical there (the constant is written once) and the program
+builds and answers CRuby's, so it stays as it is.
+
+That is **1 BUILDFAIL->PASS** — `test/call_operand_conditional_in_order`,
+byte-identical to live CRuby 4.0.9 (its second half, the conditional among the
+`three(...)` operands, needed no further work). The emission manifest delta is
+exactly 7 programs — the target, `test_call_operand_past_eighth_in_order`, and
+the five baselined PASSes `test_cmethod_self_call_nullable_boxed`,
+`test_const_reopened_class_value`, `test_data_reopen_reader`,
+`test_kwarg_value_hoist_ordered`, `test_struct_member_from_poly_send` (every
+program with a top-level Struct/Data factory and a class statement) — all 7
+re-run through the corpus harness: **7 PASS**, 0 PASS regressions, 0 new DIFF,
+refusals unchanged at 6,306, emitted unchanged at 2,853. Gate green
+(**agree=178**, refuse=18, diverge=0), inventory clean at 38 rows. Counts
+expected at HEAD: **2,694 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 119 / REFUSED
+6,306** (2,853 emitted of 9,159); the adopted baseline is still the 2,692 run
+`20261205-124328`, so it is not re-baselined here (the driver owns the complete
+run). Residual: the same double-declaration shape nested inside a class body
+builds and answers correctly today, so it is left alone rather than guarded.
