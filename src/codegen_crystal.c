@@ -69700,6 +69700,13 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_add_any(x : SpStr, y : String) : String\n"
     "  x.to_s + y\n"
     "end\n"
+    /* Ruby's Array#+ concatenates; the generic arm below would raise. A block
+       fold over an array of arrays (`[[1], [2]].reduce { |x, y| x + y }`) is
+       typed POLY by the analyzer, so its `+` lands here. The result type is
+       Ruby's element-wise union, as Crystal's own `Array#+` answers. */
+    "def sp_add_any(x : Array(T), y : Array(U)) : Array(T | U) forall T, U\n"
+    "  x + y\n"
+    "end\n"
     "def sp_add_any(x, y)\n"
     "  sp_binop_bad(\"+\", x, y)\n"
     "end\n"

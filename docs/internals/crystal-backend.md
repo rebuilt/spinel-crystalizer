@@ -36794,3 +36794,24 @@ inventory rows are owed at the next adoption. The manifest delta is exactly the
 five programs. Gate green (agree=177). Counts expected at HEAD: **2,672 PASS /
 DIFF 39 / EXITDIFF 2 / BUILDFAIL 139 / REFUSED 6,308** (the adopted baseline is
 still 2,650).
+
+## Phase n264 — the `Array` arm on `sp_add_any` (+1 PASS)
+
+`sp_add_any` gained one restricted overload,
+`def sp_add_any(x : Array(T), y : Array(U)) : Array(T | U) forall T, U`,
+emitting Crystal's own `x + y`. Probed first: `Array#+` answers exactly Ruby's
+element-wise concatenation and `Array(T | U)` collapses to `Array(T)` for equal
+element types, so a POLY-typed block fold over `Array(Array(Int64))` satisfies
+`Enumerable#reduce`'s `T, T -> T` contract. The Int/Float/String/SpStr/SpValue
+arms are untouched, and an Array plus a non-Array still reaches `sp_binop_bad`
+with Ruby's `TypeError`.
+
+`test_reduce_no_init_hash_merge` (n263's exposure) goes **DIFF→PASS**
+byte-identically to CRuby. The emission manifest delta is every program that
+carries the helper — exactly **92 programs** — and all 92 were re-run through
+`scripts/crystal_corpus.sh`: 80 PASS / 11 BUILDFAIL / 1 DIFF (the unchanged
+`test_each_params_literal_empty_row`), with the target the **only** status
+transition and **0 PASS regressions**. Gate green (agree=177). Counts expected
+at HEAD: **2,673 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 139 / REFUSED 6,307**
+(2,852 emitted of 9,159); the adopted baseline is still 2,672/39 and the
+`test_reduce_no_init_hash_merge` inventory row drops at that adoption.
