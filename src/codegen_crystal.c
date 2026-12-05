@@ -12272,6 +12272,53 @@ static int cr_maybe_missing(CrGen *g, int id) {
   return 0;
 }
 
+static int cr_all_reads_nil_safe(NilUseTally *t, const char *name);
+
+/* Is this call's VALUE used in a position that tolerates Ruby's nil? `find` /
+   `detect` answer the winning element or nil, so Crystal's `Array#find` /
+   `Range#find` answer `T?` -- a use that calls a method on the value (or hands
+   it to a callee that does) would not compile where the analyzer typed the
+   result concretely. A discarded statement, a print argument, a nil TEST and a
+   local whose every read tolerates nil are the positions where the nullary
+   answer is legal; everything else keeps the refusal. */
+static int cr_find_result_nil_safe(CrGen *g, int id) {
+  int cur = id;
+  for (int hop = 0; hop < 8; hop++) {
+    int par = g->parent ? g->parent[cur] : -1;
+    if (par < 0) return 1;            /* the program tail: rendered or dropped */
+    NodeKind pk = nt_kind(g->nt, par);
+    if (pk == NK_ParenthesesNode) { cur = par; continue; }
+    if (pk == NK_StatementsNode) {
+      int n = 0; const int *b = nt_arr(g->nt, par, "body", &n);
+      if (n > 0 && b[n - 1] == cur) { cur = par; continue; }
+      return 1;                       /* a statement whose value is discarded */
+    }
+    if (pk == NK_LocalVariableWriteNode) {
+      const char *nm = nt_str(g->nt, par, "name");
+      /* The slot is `T?` implicitly, so every later read has to accept nil. */
+      return nm && cr_all_reads_nil_safe(&g->nil_uses, nm);
+    }
+    if (pk == NK_IfNode || pk == NK_UnlessNode)
+      return nt_ref(g->nt, par, "predicate") == cur;
+    if (pk != NK_CallNode) return 0;
+    const char *nm = nt_str(g->nt, par, "name");
+    if (!nm) return 0;
+    if ((sp_streq(nm, "nil?") || sp_streq(nm, "inspect") ||
+         sp_streq(nm, "to_s") || sp_streq(nm, "to_a")) &&
+        nt_ref(g->nt, par, "receiver") == cur)
+      return 1;
+    if ((sp_streq(nm, "p") || sp_streq(nm, "puts") ||
+         sp_streq(nm, "print") || sp_streq(nm, "pp")) &&
+        nt_ref(g->nt, par, "receiver") < 0) {
+      int ac = 0;
+      const int *av = call_args(g->nt, par, &ac);
+      for (int i = 0; i < ac; i++) if (av[i] == cur) return 1;
+    }
+    return 0;
+  }
+  return 0;
+}
+
 /* Is this receiver a DEFINITE String whose frozen state the emitter can PROVE:
    an inline `<string>.freeze`, or a local whose only write in its own scope is
    one? Ruby raises FrozenError on any mutation of such a String, while the
@@ -27888,6 +27935,20 @@ static const char *cr_enum_passthrough(const char *name, TyKind recv_ty, char *r
     if (!ty_is_array(recv_ty) && !ty_is_obj_array(recv_ty) && recv_ty != TY_RANGE)
       return NULL;
     return "partition";
+  }
+  if (CR_ENUM_IS("find") || CR_ENUM_IS("detect")) {
+    /* Crystal's Array#find / Range#find answer Ruby's Enumerable#find for the
+       BLOCK form (the first element whose block is truthy, else nil); Crystal
+       has no `detect`, so it maps to `find`. A Hash receiver yields pair
+       Tuples in Crystal where Ruby yields pair Arrays and has its own
+       pair-materializing arm at the call site, so it stays out, and a widened
+       receiver could be one. A blockless find answers an Enumerator in Ruby
+       and an Iterator in Crystal, and a positional argument is a callable
+       ifnone in Ruby (Crystal compares with `==`), so the call site keeps the
+       refusal for both. */
+    if (!ty_is_array(recv_ty) && !ty_is_obj_array(recv_ty) && recv_ty != TY_RANGE)
+      return NULL;
+    return "find";
   }
   if (CR_ENUM_IS("tally")) {
     /* Crystal's Array#tally answers a native Hash keyed by the element with an
@@ -59301,12 +59362,18 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       /* Ruby's tally never yields, so a block on it is ignored; Crystal's
          tally takes none, so a block form keeps the refusal. */
       int tally_block = real && sp_streq(real, "tally") && block >= 0;
+      /* Ruby's blockless find answers an Enumerator (Crystal an Iterator), and
+         a positional argument is Ruby's callable ifnone (Crystal's find takes
+         an element compared with `==`), so both shapes keep the refusal. */
+      int find_shape = real && sp_streq(real, "find") &&
+                       (block < 0 || argc != 1 ||
+                        !cr_find_result_nil_safe(g, id));
       /* Ruby's partition answers the block's BREAK value when the block breaks
          (Crystal's would too), and `.to_a` below would then be applied to that
          value, so a breaking block keeps the refusal. */
       int part_brk = real && sp_streq(real, "partition") && block >= 0 &&
                      cr_subtree_has_kind(g, block, NK_BreakNode);
-      if (real && !ewi_noblock && !tally_block && !part_brk &&
+      if (real && !ewi_noblock && !tally_block && !part_brk && !find_shape &&
           !(sym_op && sp_streq(real, "reduce")) && recv < 0 && argc >= 1) {
         /* Ruby's each_with_index answers its RECEIVER (as `each` does), while
            Crystal's answers nil, so a value-position use keeps the receiver in

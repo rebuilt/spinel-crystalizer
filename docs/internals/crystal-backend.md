@@ -36733,3 +36733,31 @@ Over the 175 programs that mention one of the four names: **8 REFUSED→PASS**
 those eight plus the canary. Gate green (agree=177). Counts expected at HEAD:
 **2,668 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 138 / REFUSED 6,313** (the
 driver's next run confirms; the adopted baseline is still 2,650).
+
+## Phase n262 — `find`/`detect` on a concrete Array or Range, gated on a nil-safe result use (2026-12-04)
+
+`cr_enum_passthrough` now maps `__enum_find__`/`__enum_detect__` to Crystal's
+`find` for a block form (`detect` has no Crystal spelling) on an Array or
+Range receiver (`ty_is_array`/`ty_is_obj_array`/`TY_RANGE`; a Hash receiver
+keeps its existing pair-materializing arm and a widened one stays out). A
+blockless `find` (Ruby answers an Enumerator, Crystal an Iterator) and a
+positional argument (Ruby's callable ifnone, Crystal's `==` element) are
+refused by name at the call site.
+
+Because Crystal's `find` is `T?` while the analyzer types the result
+concretely, the call is claimed only when its value sits in a position that
+tolerates nil: a discarded statement, a `p`/`puts`/`print`/`pp` argument, a
+`nil?`/`inspect`/`to_s`/`to_a` receiver, an `if`/`unless` predicate, or a
+local every read of which is already nil-safe (`cr_find_result_nil_safe`).
+That gate is what keeps the five sole-obstacle programs the handoff named at
+their honest refusals instead of exposing an unrelated gap (a `r.node` read on
+a nilable find result, a boxed/union element read, an out-of-range `a[5]`).
+
+Measured over all 139 corpus programs that mention `.find`/`.detect`:
+**1 REFUSED→PASS** (`test_block_return_in_spliced_iterator_slot`, where the
+find value is a discarded statement), 0 PASS regressions, 0 new DIFF, 0 new
+BUILDFAIL. The manifest delta is exactly that one program (a `-` refused row
+becomes a hash). The eleven `__enum_*`/gsub canaries including
+`test_poly_reduce_operator_symbol` re-ran PASS. Gate green (agree=177).
+Counts expected at HEAD: **2,669 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 138 /
+REFUSED 6,312** (the adopted baseline is still 2,650).
