@@ -954,6 +954,11 @@ typedef struct {
                            gsub requires a block or a replacement (for the
                            String AND the Regex pattern form). Appended only
                            when such a call was emitted. */
+  int uses_gsub_iter;   /* a gsub/sub (or a bang) whose PATTERN is only known at
+                           run time (a splat element's Regex|String union, a
+                           maybe-union parameter): the run-time kind dispatch
+                           helpers and the Ruby-labelled Enumerator value are
+                           appended only then. */
   int uses_spstr_bang_more; /* chop!/squeeze!/lstrip!/rstrip!/delete!/
                            delete_prefix!/delete_suffix! on a mutable SpStr:
                            Crystal's String has none of them, so the gated
@@ -17430,12 +17435,43 @@ static int cr_blockless_enum_idx(CrGen *g, int call, const char **mode) {
    splat-expanded call, carrying the original method name in `splat_dispatch`:
    its value is the UNION of one arm per argument count. A method chained on it
    (`a.index(*xs).to_a`) must therefore dispatch at run time. */
-static int cr_is_splat_dispatch(CrGen *g, int id) {
-  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+static const char *cr_splat_dispatch_name(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return NULL;
   const char *nm = nt_str(g->nt, id, "name");
-  if (!nm || !sp_streq(nm, "itself")) return 0;
+  if (!nm || !sp_streq(nm, "itself")) return NULL;
   const char *sd = nt_str(g->nt, id, "splat_dispatch");
-  return sd && (sp_streq(sd, "index") || sp_streq(sd, "rindex"));
+  if (!sd) return NULL;
+  if (sp_streq(sd, "index") || sp_streq(sd, "rindex") ||
+      sp_streq(sd, "gsub") || sp_streq(sd, "gsub!") ||
+      sp_streq(sd, "sub") || sp_streq(sd, "sub!"))
+    return sd;
+  return NULL;
+}
+
+/* A local whose only write is such an alias (its own parentheses peeled). */
+static const char *cr_local_splat_dispatch_name(CrGen *g, int id, int depth) {
+  if (depth > 4) return NULL;
+  while (id >= 0 && nt_kind(g->nt, id) == NK_ParenthesesNode)
+    id = cr_tail_stmt(g, nt_ref(g->nt, id, "body"));
+  if (id < 0) return NULL;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *sd = cr_splat_dispatch_name(g, id);
+    if (sd) return sd;
+  }
+  if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) return NULL;
+  const char *rn = nt_str(g->nt, id, "name");
+  Scope *sc = comp_scope_of(g->c, id);
+  if (!rn || !sc) return NULL;
+  int w = -1, nw = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    if (comp_scope_of(g->c, x) != sc) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, rn)) continue;
+    w = x; nw++;
+  }
+  if (nw != 1 || w < 0) return NULL;
+  return cr_local_splat_dispatch_name(g, nt_ref(g->nt, w, "value"), depth + 1);
 }
 
 /* A local whose single write (in this scope) is such a call. */
@@ -43399,7 +43435,113 @@ static int cr_emit_round_half(CrGen *g, const CrCall *c, Buf *b) {
   return 0;
 }
 
+/* Ruby's `sub`/`gsub` (and their bangs) with a PATTERN whose kind is only known
+   at run time -- a splat element of a `[/re/, "str"]` array (whose emitted
+   Crystal type is that union, which neither `String#sub` nor `String#gsub`
+   accepts) or a maybe-union parameter. Dispatch on the run-time kind: a String
+   or a mutable String is the String pattern Ruby converts, a Regexp matches as
+   itself, anything else raises Ruby's `wrong argument type X (expected Regexp)`.
+   The helpers keep Ruby's order (a replacement converts BEFORE the pattern is
+   checked) and its rules: a one-argument blockless gsub answers the matches'
+   Enumerator (with Ruby's `#<Enumerator: "s":gsub(/re/)>` label), a block
+   receives each match, and a bang on a mutable SpStr mutates in place. Appended
+   only when such a call is emitted. */
+static int cr_emit_gsub_kind_dispatch(CrGen *g, const CrCall *c, Buf *b) {
+  int id = c->id; const char *name = c->name; int recv = c->recv;
+  int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  (void)id;
+  if (recv < 0 || !name || argc < 1 || argc > 2) return 0;
+  int gsub = sp_streq(name, "gsub") || sp_streq(name, "gsub!");
+  int bang = sp_streq(name, "gsub!") || sp_streq(name, "sub!");
+  if (!gsub && !sp_streq(name, "sub") && !bang) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  int rsp = rt == TY_STRBUF || cr_value_is_spstr(g, recv) || cr_read_is_spstr(g, recv);
+  int rstr = rt == TY_STRING && !rsp;
+  if (!rstr && !rsp) return 0;
+  /* an in-place bang needs the mutable buffer; a plain String stays refused */
+  if (bang && !rsp) return 0;
+  if (cr_user_method_ok(g, name, rt, 0)) return 0;
+  if (rstr && cr_class_reopened_method(g, "String", name)) return 0;
+  TyKind pty = comp_ntype(g->c, argv[0]);
+  int pdef = pty == TY_STRING || pty == TY_REGEX;
+  TyKind rty = argc == 2 ? comp_ntype(g->c, argv[1]) : TY_STRING;
+  int rdef = argc < 2 || rty == TY_STRING;
+  /* a definite pair already takes Crystal's own spelling */
+  if (pdef && rdef) return 0;
+  /* a Hash replacement keeps the Ruby key-miss-is-"" arm */
+  if (argc == 2 &&
+      (cr_str_keyed_hash(rty) || nt_kind(g->nt, argv[1]) == NK_HashNode))
+    return 0;
+  g->uses_gsub_iter = 1;
+  g->uses_class_render_type_error = 1;
+  if (argc == 1) {
+    if (block >= 0) {
+      /* a NON-bang substitution on a mutable String answers a NEW String;
+         the existing SpStr arm keeps that spelling */
+      if (rsp && !bang) return 0;
+      if (bang) {
+        /* SpStr's bang takes a CAPTURED block, and Crystal forbids `yield`
+           inside a block handed to a capturing method, so the run-time kind
+           dispatch (and the user's block) is spelled inline, once per arm. The
+           receiver and the pattern are bound once, in Ruby's order. */
+        int t = g->tmp_seq++;
+        buf_printf(b, "(begin __spgs%d = ", t);
+        cr_emit_recv(g, recv, b);
+        buf_printf(b, "; __spgp%d = ", t);
+        cr_emit_expr(g, argv[0], b);
+        buf_printf(b, "; case __spgp%d\n", t);
+        for (int k = 0; k < 3; k++) {
+          buf_printf(b, "when %s then __spgs%d.%s(__spgp%d%s)",
+                     k == 0 ? "String" : k == 1 ? "Regex" : "SpStr",
+                     t, name, t, k == 2 ? ".to_s" : "");
+          cr_emit_block(b, g, block, 0, recv, name);
+        }
+        buf_puts(b, "else raise TypeError.new(sp_gsub_pat_err(__spgp");
+        buf_printf(b, "%d))\nend end)", t);
+        return 1;
+      }
+      buf_puts(b, "sp_gsub_blk(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, ", %s)", gsub ? "true" : "false");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
+    /* a blockless sub/sub! takes two arguments; only gsub/gsub! answer here */
+    if (!gsub) return 0;
+    if (bang) {
+      /* the receiver is evaluated once and handed to the Enumerator's edit */
+      int t = g->tmp_seq++;
+      buf_printf(b, "(begin __spgsub%d = ", t);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, "; sp_gsub_iter(__spgsub%d.to_s, ", t);
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, ", \"%s\", __spgsub%d) end)", name, t);
+    } else {
+      buf_puts(b, "sp_gsub_iter(");
+      cr_emit_recv(g, recv, b);
+      if (rsp) buf_puts(b, ".to_s");
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_printf(b, ", \"%s\", nil)", name);
+    }
+    return 1;
+  }
+  /* two arguments: the replacement form (a block is ignored by Ruby here) */
+  if (rsp && !bang) return 0;
+  buf_puts(b, bang ? "sp_spstr_gsub_rep(" : "sp_gsub_rep(");
+  cr_emit_recv(g, recv, b);
+  buf_puts(b, ", ");
+  cr_emit_expr(g, argv[0], b);
+  buf_puts(b, ", ");
+  cr_emit_expr(g, argv[1], b);
+  buf_printf(b, ", %s)", gsub ? "true" : "false");
+  return 1;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;  int argc = c->argc; const int *argv = c->argv; int block = c->block;
+  if (cr_emit_gsub_kind_dispatch(g, c, b)) return 1;
   if (cr_emit_round_half(g, c, b)) return 1;
   /* Warning[] / Warning[]= / Warning.warn: the module's category flags are
      run-time state (SpWarning), read by Kernel#warn's `category:` gate too. */
@@ -43805,14 +43947,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
      Crystal `to_a`. Ruby's per-member answers: the wrapper's element runs,
      nil's empty Array (NilClass#to_a), and a NoMethodError for an Integer. */
   if (recv >= 0 && block < 0 && argc == 0 && name &&
-      (sp_streq(name, "to_a") || sp_streq(name, "entries")) &&
-      cr_is_splat_dispatch(g, recv)) {
-    g->uses_idx_to_a = 1;
-    g->uses_nomethod_union = 1;
-    buf_puts(b, "sp_idx_to_a(");
-    cr_emit_recv(g, recv, b);
-    buf_puts(b, ")");
-    return 1;
+      (sp_streq(name, "to_a") || sp_streq(name, "entries"))) {
+    const char *sdn = cr_splat_dispatch_name(g, recv);
+    if (!sdn) sdn = cr_local_splat_dispatch_name(g, recv, 0);
+    if (sdn) {
+      int idx = sp_streq(sdn, "index") || sp_streq(sdn, "rindex");
+      if (idx) g->uses_idx_to_a = 1;
+      else g->uses_gsub_iter = 1;
+      g->uses_nomethod_union = 1;
+      buf_puts(b, idx ? "sp_idx_to_a(" : "sp_gsubenum_to_a(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")");
+      return 1;
+    }
   }
   /* Ruby's `index`/`rindex` arity is PER RECEIVER KIND: a String takes one or
      two arguments (a pattern, optionally an offset) and an Array none or one
@@ -73464,6 +73611,167 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  ms = [] of String\n"
     "  s.gsub(pat) { |m| ms << m; m }\n"
     "  Enumerator.new(ms)\n"
+    "end\n\n");
+
+  /* Ruby's sub/gsub with a pattern whose kind only the run time knows (a splat
+     element of a `[/re/, "str"]` array, a maybe-union parameter). Crystal
+     accepts one pattern type at compile time, so each helper dispatches on the
+     value's kind; a String pattern is what Ruby escapes, a Regexp matches as
+     itself, a mutable String is its text, and every other kind raises Ruby's
+     `wrong argument type X (expected Regexp)`. A replacement converts BEFORE the
+     pattern is checked (`"x".gsub(1, 2)` names the replacement), and a
+     replacement that is not a String raises `no implicit conversion of X into
+     String`. The blockless gsub answers Ruby's Enumerator value: its inspect is
+     `#<Enumerator: "s":gsub(/re/)>`, its to_a collects the matches (a BANG
+     enumerator's to_a edits its receiver with the empty replacement, exactly as
+     CRuby's does), its each is the edit, and its size is nil. Appended only when
+     such a call was emitted. */
+  if (g.uses_gsub_iter) buf_puts(&b,
+    "def sp_gsub_cn(v) : String\n"
+    "  case v\n"
+    "  when Nil then \"nil\"\n"
+    "  when Bool then v ? \"true\" : \"false\"\n"
+    "  when Regex then \"Regexp\"\n"
+    "  else sp_ruby_class_name(v)\n"
+    "  end\n"
+    "end\n"
+    "def sp_gsub_repstr(v) : String\n"
+    "  case v\n"
+    "  when String then v\n"
+    "  when SpStr then v.to_s\n"
+    "  else raise TypeError.new(\"no implicit conversion of #{sp_gsub_cn(v)} into String\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_gsub_pat_err(v) : String\n"
+    "  \"wrong argument type #{sp_gsub_cn(v)} (expected Regexp)\"\n"
+    "end\n"
+    "class SpGsubIterator(P)\n"
+    "  def initialize(@src : String, @pat : P, @mname : String, @bang : SpStr?)\n"
+    "  end\n"
+    "  def pat_inspect : String\n"
+    "    case p = @pat\n"
+    "    when SpStr then p.to_s.inspect\n"
+    "    else p.inspect\n"
+    "    end\n"
+    "  end\n"
+    "  # Every match, in order, without touching the receiver: the substitution\n"
+    "  # answers its block the match itself, which changes nothing.\n"
+    "  def matches : Array(String)\n"
+    "    ms = [] of String\n"
+    "    case p = @pat\n"
+    "    when String then @src.gsub(p) { |m| ms << m; m }\n"
+    "    when Regex then @src.gsub(p) { |m| ms << m; m }\n"
+    "    when SpStr then @src.gsub(p.to_s) { |m| ms << m; m }\n"
+    "    else raise TypeError.new(sp_gsub_pat_err(p))\n"
+    "    end\n"
+    "    ms\n"
+    "  end\n"
+    "  # The substitution with `rep` answering each match.\n"
+    "  def render(rep : String -> String) : String\n"
+    "    case p = @pat\n"
+    "    when String then @src.gsub(p) { |m| rep.call(m) }\n"
+    "    when Regex then @src.gsub(p) { |m| rep.call(m) }\n"
+    "    when SpStr then @src.gsub(p.to_s) { |m| rep.call(m) }\n"
+    "    else raise TypeError.new(sp_gsub_pat_err(p))\n"
+    "    end\n"
+    "  end\n"
+    "  # Ruby's Enumerator#to_a collects the matches; on a BANG enumerator the\n"
+    "  # walk is a real substitution whose block answers nil, so the receiver is\n"
+    "  # left with the empty replacement (CRuby-probed).\n"
+    "  def to_a : Array(String)\n"
+    "    ms = matches\n"
+    "    if b = @bang\n"
+    "      b.replace(render(->(m : String) { \"\" }))\n"
+    "    end\n"
+    "    ms\n"
+    "  end\n"
+    "  def entries : Array(String)\n"
+    "    to_a\n"
+    "  end\n"
+    "  def each(& : String -> String) : String\n"
+    "    reps = matches.map { |m| yield m }\n"
+    "    i = 0\n"
+    "    n = render(->(m : String) { r = reps[i]; i += 1; r })\n"
+    "    if b = @bang\n"
+    "      b.replace(n)\n"
+    "    end\n"
+    "    n\n"
+    "  end\n"
+    "  def map(& : String -> U) : Array(U) forall U\n"
+    "    reps = matches.map { |m| yield m }\n"
+    "    if b = @bang\n"
+    "      b.replace(render(->(m : String) { \"\" }))\n"
+    "    end\n"
+    "    reps\n"
+    "  end\n"
+    "  def select(& : String -> Bool) : Array(String)\n"
+    "    ms = [] of String\n"
+    "    matches.each { |m| ms << m if yield m }\n"
+    "    if b = @bang\n"
+    "      b.replace(render(->(m : String) { \"\" }))\n"
+    "    end\n"
+    "    ms\n"
+    "  end\n"
+    "  def size : Nil\n"
+    "    nil\n"
+    "  end\n"
+    "  def length : Nil\n"
+    "    nil\n"
+    "  end\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    src = @bang ? @bang.not_nil!.to_s : @src\n"
+    "    io << \"#<Enumerator: \" << src.inspect << ':' << @mname << '(' << pat_inspect << \")>\"\n"
+    "  end\n"
+    "  def to_s(io : IO) : Nil\n"
+    "    inspect(io)\n"
+    "  end\n"
+    "end\n"
+    "def sp_gsub_iter(s : String, pat, mname : String, bang : SpStr?)\n"
+    "  SpGsubIterator.new(s, pat, mname, bang)\n"
+    "end\n"
+    "def sp_gsub_blk(s : String, pat, gs : Bool, & : String -> String) : String\n"
+    "  case p = pat\n"
+    "  when String then gs ? s.gsub(p) { |m| yield m } : s.sub(p) { |m| yield m }\n"
+    "  when Regex then gs ? s.gsub(p) { |m| yield m } : s.sub(p) { |m| yield m }\n"
+    "  when SpStr then gs ? s.gsub(p.to_s) { |m| yield m } : s.sub(p.to_s) { |m| yield m }\n"
+    "  else raise TypeError.new(sp_gsub_pat_err(p))\n"
+    "  end\n"
+    "end\n"
+    "def sp_gsub_rep(s : String, pat, rep, gs : Bool) : String\n"
+    "  r = sp_gsub_repstr(rep)\n"
+    "  case p = pat\n"
+    "  when String then gs ? s.gsub(p, r) : s.sub(p, r)\n"
+    "  when Regex then gs ? s.gsub(p, r) : s.sub(p, r)\n"
+    "  when SpStr then gs ? s.gsub(p.to_s, r) : s.sub(p.to_s, r)\n"
+    "  else raise TypeError.new(sp_gsub_pat_err(p))\n"
+    "  end\n"
+    "end\n"
+    "def sp_spstr_gsub_rep(s : SpStr, pat, rep, gs : Bool) : SpStr?\n"
+    "  r = sp_gsub_repstr(rep)\n"
+    "  case p = pat\n"
+    "  when String then gs ? s.gsub!(p, r) : s.sub!(p, r)\n"
+    "  when Regex then gs ? s.gsub!(p, r) : s.sub!(p, r)\n"
+    "  when SpStr then gs ? s.gsub!(p.to_s, r) : s.sub!(p.to_s, r)\n"
+    "  else raise TypeError.new(sp_gsub_pat_err(p))\n"
+    "  end\n"
+    "end\n"
+    "def sp_gsubenum_to_a(x : SpGsubIterator(P)) : Array(String) forall P\n"
+    "  x.to_a\n"
+    "end\n"
+    "def sp_gsubenum_to_a(x : Iterator(T)) : Array(T) forall T\n"
+    "  x.to_a\n"
+    "end\n"
+    "def sp_gsubenum_to_a(x : Enumerator(T)) : Array(T) forall T\n"
+    "  x.to_a\n"
+    "end\n"
+    "def sp_gsubenum_to_a(x : Nil) : Array(Int32)\n"
+    "  [] of Int32\n"
+    "end\n"
+    "def sp_gsubenum_to_a(x : String) : NoReturn\n"
+    "  sp_nomethod_union(\"to_a\", x)\n"
+    "end\n"
+    "def sp_gsubenum_to_a(x : SpStr) : NoReturn\n"
+    "  sp_nomethod_union(\"to_a\", x)\n"
     "end\n\n");
 
   /* Ruby's remaining in-place String mutators on a MUTABLE SpStr. Crystal's

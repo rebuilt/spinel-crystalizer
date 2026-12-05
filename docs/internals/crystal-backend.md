@@ -36610,3 +36610,53 @@ DIFF; the blockless-enum and predicate-family canaries hold. Gate green
 (agree=177). `make test` (forced by the analyzer edit) has only the pre-existing
 environment failures (libcrypt, spawn/pty), confirmed identical at HEAD.
 Counts at HEAD: **2,657 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 139 / REFUSED 6,323**.
+
+## Phase n259 — the splatted `gsub`/`sub` pattern dispatch and the blockless Enumerator (2026-12-04)
+
+`test_splat_gsub_runtime_length` is n258's sibling in the same ladder. Its len-1
+arm reads an element of `[/b/, "X"]`, so the emitted Crystal value is
+`Regex | String`; Crystal's `String#gsub`/`#sub` accept one pattern kind at
+compile time, and a blockless one-argument `gsub` answers Ruby's Enumerator,
+which Crystal's two-argument-only `gsub` does not model. The bang forms add the
+mutable `SpStr`, where a one-argument blockless `gsub!` is Ruby's Enumerator and
+a two-argument form does not exist.
+
+- `cr_emit_gsub_kind_dispatch` claims `sub`/`sub!`/`gsub`/`gsub!` on a definite
+  String or mutable `SpStr` receiver when the pattern or the replacement is not
+  statically a String/Regexp (`pdef && rdef` keeps Crystal's own spelling for
+  every definite call, so the manifest delta is one program);
+- the gated helpers dispatch on the run-time kind: String/SpStr is the pattern
+  Ruby converts, Regexp matches as itself, anything else raises Ruby's
+  `wrong argument type X (expected Regexp)` through `sp_gsub_pat_err`. A
+  replacement converts BEFORE the pattern is checked (`"x".gsub(1, 2)` names the
+  replacement), through `sp_gsub_repstr`'s `no implicit conversion of X into
+  String`; `sp_gsub_cn` spells nil/true/false as literals and a Regex as
+  `Regexp`;
+- the blockless `gsub`/`gsub!` answers `SpGsubIterator(P)`: its inspect is
+  Ruby's `#<Enumerator: "s":gsub(/re/)>`, it is lazy about the pattern
+  (`"x".gsub(1)` returns the Enumerator, its `to_a` raises), its `to_a`
+  collects the matches, its `each`/`map`/`select` are the substitution (a BANG
+  enumerator edits its receiver: `to_a` installs the empty replacement, `each`
+  the caller's answers), and its `size` is nil;
+- `.to_a`/`.entries` on a splat-dispatch value (or a local bound to one) takes
+  `sp_gsubenum_to_a`, whose overloads cover the value, Crystal's
+  `Iterator`/`Enumerator`, nil, and the raising String kinds.
+
+Crystal forbids `yield` inside a block passed to a method that CAPTURES its
+block, and the emitted `SpStr#gsub!` captures (`&block`), so the bang block form
+is emitted INLINE with one copy of the user's block per kind arm, receiver and
+pattern bound once; the enumerator computes the matches first and applies the
+caller's answers through a `String -> String` Proc, so no `yield` crosses a
+captured block.
+
+The emission manifest delta is exactly one program,
+`test_splat_gsub_runtime_length`, BUILDFAIL→PASS byte-identically to CRuby (all
+18 lines). An 18-program gsub/sub/bang/splat family run holds its five baselined
+PASSes with the target the only forward transition and 0 PASS regressions; a
+CRuby-vs-emitted probe of the error surface (`gsub(*[1])` then its `to_a`,
+`gsub(*[1, "x"])`, `gsub(*[/b/, 1])`, `gsub(*[nil]).to_a`) is byte-identical.
+Gate green (agree=177), inventory clean. The sibling
+`test_gsub_bang_blockless_enum` stays REFUSED (its `e.each` on the stored ladder
+needs an `.each` dispatch over the same arm union, and its definite-pattern
+`gsub` still takes the old `sp_gsub_enum`), as measured in the baseline.
+Counts at HEAD: **2,658 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 138 / REFUSED 6,323**.
