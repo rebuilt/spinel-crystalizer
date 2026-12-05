@@ -37065,3 +37065,28 @@ regressions, 0 new DIFF. Gate green (agree=177), inventory clean. Counts
 expected at HEAD: **2,681 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 131 / REFUSED
 6,307** (2,852 emitted of 9,159). The adopted baseline is still 2,672/39; the
 two stale `fixable` rows and n265's owed row stay owed to the next adoption.
+
+## n273 — a push into a `.tap` block parameter bound to the boxed empty array
+
+`test/issue_3200` taps a fresh `[]` and pushes a String into the parameter
+(`[].tap { |result| result << values.map { _1 }.join(", ") }`). The emitter
+spells the empty literal `Array(SpValue).new`, so the parameter IS that carrier,
+but `cr_recv_pin_kind` did not recognise it and the push emitted a raw
+`result.<<(<String>)`, which Crystal rejects (`expected argument #1 to
+'Array(SpValue)#<<' to be SpValue, not String`).
+
+`cr_recv_is_tap_boxed_param` now recognises a read of the `.tap` block's first
+parameter when the tap receiver is an empty array literal the emitter spells in
+the boxed carrier (no concrete analyzer type, the same test the push arm already
+applies to a direct empty literal) or a local already pinned into
+`poly_arrays`. `cr_recv_pin_kind` returns 1 for it, so the existing push arm
+boxes the pushed value exactly as it does for a pinned local.
+
+That is **1 BUILDFAIL→PASS** byte-identically to CRuby. The emission manifest
+delta is exactly that one program, so no other verdict can move; a 69-program
+targeted run over every `test/*.rb` that mentions `.tap` plus the target has the
+target as the only transition, 0 PASS regressions, 0 new DIFF. Gate green
+(agree=177), inventory clean. Counts expected at HEAD: **2,682 PASS / DIFF 38 /
+EXITDIFF 2 / BUILDFAIL 130 / REFUSED 6,307** (2,852 emitted of 9,159). The
+adopted baseline is still 2,672/39; the two stale `fixable` rows and n265's owed
+row stay owed to the next adoption.

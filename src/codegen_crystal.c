@@ -11545,6 +11545,50 @@ static int cr_const_aset_widens(CrGen *g, const char *leaf, int init) {
   return 0;
 }
 
+/* A `.tap` block parameter is bound to the tap receiver. When that receiver is
+   an empty array literal the emitter spells `Array(SpValue).new` (no pin gave
+   it a concrete element type), so the parameter IS the boxed carrier: a push
+   into it must box the value (`[].tap { |a| a << "x" }`). A tap over a pinned
+   boxed local takes the same route. */
+static int cr_recv_is_tap_boxed_param(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  if (!rn) return 0;
+  int blk = cr_nearest_block_of(g, recv);
+  if (blk < 0 || nt_kind(g->nt, blk) != NK_BlockNode) return 0;
+  int params = nt_ref(g->nt, blk, "parameters");
+  if (params < 0 || !sp_streq(nt_type(g->nt, params), "BlockParametersNode"))
+    return 0;
+  int inner = nt_ref(g->nt, params, "parameters");
+  if (inner < 0) return 0;
+  int pn = 0;
+  const int *preqs = nt_arr(g->nt, inner, "requireds", &pn);
+  if (!preqs || pn < 1) return 0;
+  const char *p0 = nt_str(g->nt, preqs[0], "name");
+  if (!p0 || !sp_streq(p0, rn)) return 0;
+  int call = g->parent ? g->parent[blk] : -1;
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  const char *cn = nt_str(g->nt, call, "name");
+  if (!cn || !sp_streq(cn, "tap")) return 0;
+  if (nt_ref(g->nt, call, "block") != blk) return 0;
+  int trecv = nt_ref(g->nt, call, "receiver");
+  if (trecv < 0) return 0;
+  if (nt_kind(g->nt, trecv) == NK_ArrayNode) {
+    int en = 0;
+    nt_arr(g->nt, trecv, "elements", &en);
+    if (en != 0) return 0;
+    Buf probe; memset(&probe, 0, sizeof probe);
+    int concrete = cr_map_type(g, comp_ntype(g->c, trecv), &probe);
+    free(probe.p);
+    return !concrete;
+  }
+  if (nt_kind(g->nt, trecv) == NK_LocalVariableReadNode) {
+    const char *tn = nt_str(g->nt, trecv, "name");
+    return tn && cr_pin_has(g, &g->poly_arrays, trecv, tn);
+  }
+  return 0;
+}
+
 static int cr_recv_pin_kind(CrGen *g, int recv) {
   if (recv < 0) return 0;
   NodeKind k = nt_kind(g->nt, recv);
@@ -11554,6 +11598,8 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
     if (cr_pin_has(g, &g->poly_arrays, recv, rn)) return 1;
     if (cr_pin_has(g, &g->poly_hashes, recv, rn)) return 2;
     if (nameset_has(&g->spstr_hashes, rn)) return 3;
+    /* A `.tap` block parameter over the boxed empty literal IS that carrier. */
+    if (cr_recv_is_tap_boxed_param(g, recv)) return 1;
     /* The analyzer widened this slot to the general Array (#4480). */
     {
       Scope *sc0 = comp_scope_of(g->c, recv);
