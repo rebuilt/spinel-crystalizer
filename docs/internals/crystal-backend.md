@@ -36469,3 +36469,35 @@ keep their refusals at a synthesized `__enum_flat_map__0` /
 those five programs (2,831 → 2,835 emitted). Counts at HEAD: **2,654 PASS /
 DIFF 38 expected (37 baselined + 1 owed at adoption) / EXITDIFF 2 /
 BUILDFAIL 142 / REFUSED 6,323**.
+
+## Phase n255 — Time's remaining calendar readers, `Time.new(year)`, and `p <time>` (2026-12-04)
+
+The assigned `Hash#key?`-on-a-boxed-hash item was measured and PARKED: the
+twelve sole-obstacle programs are all the parked nil-flow read (`b =
+ints[<dynamic index>]`), and the `key?` arm alone measured 0 PASS for
+3 REFUSED→DIFF + 8 REFUSED→BUILDFAIL (`experiments/2026-12-04-boxed-hash-keyp.md`,
+`BLOCKERS.md`). What landed instead is the next bounded BUILDFAIL singleton,
+`test_bundle_misc_c_33`, whose only compiler error was `wday`:
+
+- `Time#wday` → `(recv).day_of_week.value.to_i64 % 7` (Crystal's enum is ISO
+  Monday=1..Sunday=7; Ruby's `wday` is Sunday=0);
+- `Time#yday` → `(recv).day_of_year.to_i64`;
+- `Time#isdst`/`#dst?` → `(recv).zone.dst?` (Crystal's `Time` has no `dst?`;
+  its `Time::Location::Zone` does);
+- `Time.new(<single integer>)` → `sp_time_local(<year>, 1)` — Crystal's
+  one-argument overload is a `LibC::Timespec`, so the raw call did not compile.
+  A single STRING argument parses the text in Ruby and keeps its old path;
+- a `p`/`pp` argument typed `TY_TIME` sets `uses_time_inspect`, whose helper
+  block now also emits `struct Time; def inspect(io); io << sp_time_inspect(self);
+  end; end` — Crystal's own inspect writes `…Z` for UTC and ` -07:00` for a
+  local instant where Ruby writes ` UTC` / ` -0700`.
+
+`test_bundle_misc_c_33` is BUILDFAIL→**PASS**, byte-identical to its
+`.expected`. The manifest delta is exactly four programs (the target plus
+`test_time_operand_type_errors` PASS-held, `test_time_year_zero_padded`
+DIFF-held, `test_time_new_year_string` BUILDFAIL-held at its String-argument
+seam). A 240-program targeted run (every `*time*`/`*date*` file, every
+`.wday`/`.yday`/`.isdst`/`.dst?`/`Time.new` user) has exactly one transition,
+the target's, and no PASS regression. Counts at HEAD: **2,655 PASS / DIFF 38
+expected (37 baselined + 1 owed) / EXITDIFF 2 / BUILDFAIL 141 / REFUSED
+6,323**.

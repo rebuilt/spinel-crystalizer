@@ -45568,6 +45568,30 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       buf_puts(b, ").second.to_i64");
       return 1;
     }
+    /* Ruby's Time#wday is 0..6 with Sunday 0; Crystal's `day_of_week` is the ISO
+       enum Monday=1..Sunday=7, so `value % 7` is Ruby's numbering. #yday is
+       1..366, Crystal's `day_of_year`. Ruby's `isdst` (no underscore) is the
+       zone's daylight-saving bit; Crystal's Time has no `dst?` but the zone it
+       reports does. All three answer Ruby Integers/Bools, so the to_i64 keeps
+       a later arithmetic/`p` agreeing. */
+    if (argc == 0 && sp_streq(name, "wday")) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").day_of_week.value.to_i64 % 7");
+      return 1;
+    }
+    if (argc == 0 && sp_streq(name, "yday")) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").day_of_year.to_i64");
+      return 1;
+    }
+    if (argc == 0 && (sp_streq(name, "isdst") || sp_streq(name, "dst?"))) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ").zone.dst?");
+      return 1;
+    }
     if (argc == 0 && (sp_streq(name, "round") || sp_streq(name, "floor") ||
                       sp_streq(name, "ceil"))) {
       g->uses_time_surface = 1;
@@ -51344,6 +51368,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's Time.new(y) with a single INTEGER argument is the year alone (Jan 1
+     00:00:00 local); a single STRING argument instead PARSES the text, which
+     the constructor helper below does not model, so only the integer form is
+     claimed. Crystal's own `Time.new(2026_i64)` matches no field overload (its
+     single-argument overload is a LibC::Timespec) and would not compile. */
+  if (recv >= 0 && block < 0 && argc == 1 && sp_streq(name, "new") &&
+      nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+      sp_streq(nt_str(g->nt, recv, "name"), "Time") &&
+      comp_ntype(g->c, argv[0]) == TY_INT) {
+    g->uses_time_ctor = 1;
+    buf_puts(b, "sp_time_local(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ", 1)");
     return 1;
   }
   /* Ruby's Time.utc / Time.local / Time.new validate their fields: an
@@ -60555,6 +60594,12 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
     if (prt) {
       g->nil_ok = 1;
       g->ctx.class_render = 1;
+      /* `p`/`pp` render a Time with inspect, whose Crystal spelling differs from
+         Ruby's; the program-level reopen answers Ruby's form (see the
+         sp_time_inspect prelude). A TIME DEFINITE argument is enough to ask. */
+      if ((sp_streq(name, "p") || sp_streq(name, "pp")) &&
+          comp_ntype(g->c, argv[i]) == TY_TIME)
+        g->uses_time_inspect = 1;
     }
     cr_emit_arg1(g, argv[i], callee, i, id, b);
   }
@@ -78746,6 +78791,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    s += \" \" + (off < 0 ? \"-\" : \"+\") + (a // 3600).to_s.rjust(2, '0') + ((a % 3600) // 60).to_s.rjust(2, '0')\n"
     "  end\n"
     "  s\n"
+    "end\n"
+    /* `p <time>` asks Time#inspect, and Crystal's own spelling differs from
+       Ruby's in the same two places the helper fixes ("…Z" for a UTC instant,
+       " -07:00" for a local one); the reopen makes the plain `p` agree too.
+       Only programs that need the Ruby form emit it. */
+    "struct Time\n"
+    "  def inspect(io : IO) : Nil\n"
+    "    io << sp_time_inspect(self)\n"
+    "  end\n"
     "end\n\n");
 
   /* CRuby's Time#to_r / #subsec answer a Rational, which Crystal has no type
