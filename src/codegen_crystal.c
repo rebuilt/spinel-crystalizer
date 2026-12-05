@@ -8742,6 +8742,24 @@ static Scope *cr_callee_scope(CrGen *g, const char *name, TyKind rt, int bare) {
   return NULL;
 }
 
+/* The scope of `name` declared ON class `cid` (no chain walk), whose method KIND
+   matches the caller's: a class method answers a bare call from `def self.m`
+   (self IS the class there) and an instance method one from `def m`. A whole-table
+   scan that resolves a receiverless call uses this, because cr_callee_scope's
+   bare arm answers from g->cur_class, which names a class only while that class's
+   own method bodies are being emitted. */
+static Scope *cr_callee_scope_of_class(CrGen *g, const char *name, int cid,
+                                       int from_cmethod) {
+  if (!name || cid < 0) return NULL;
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->class_id == cid && sc->is_cmethod == (from_cmethod ? 1 : 0) &&
+        sc->name && sp_streq(sc->name, name))
+      return sc;
+  }
+  return NULL;
+}
+
 /* Main's own singleton method of `name`, when it has one (Scope.main_n): a
    top-level `def self.k` beside a top-level `def k`. */
 static Scope *cr_main_scope_named(CrGen *g, const char *name) {
@@ -66315,6 +66333,17 @@ static int cr_value_may_nil_arg2(CrGen *g, int id, int call, Scope *callee,
     int rrecv = nt_ref(g->nt, id, "receiver");
     TyKind rrt = rrecv >= 0 ? comp_ntype(g->c, rrecv) : TY_UNKNOWN;
     Scope *cs = cr_callee_scope(g, nm, rrt, rrecv < 0);
+    if (!cs && rrecv < 0) {
+      /* A receiverless call resolves against the CLASS OF THE SCOPE it sits in:
+         `def self.read; new(reu: reu(size)); end` calls `Setup.reu`. The scan
+         above answers a bare call from g->cur_class, which names that class only
+         while its own bodies are emitted, so a whole-table question
+         (cr_member_arg_may_nil) is settled here, where the CALLING scope is
+         known and the answer does not depend on the emission context. */
+      Scope *enc = comp_scope_of(g->c, id);
+      if (enc && enc->class_id >= 0)
+        cs = cr_callee_scope_of_class(g, nm, enc->class_id, enc->is_cmethod);
+    }
     if (!cs) cs = cr_main_scope_named(g, nm);
     if (!cs || cs->body < 0) return 0;
     int tail = cr_tail_stmt(g, cs->body);

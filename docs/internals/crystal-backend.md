@@ -37539,3 +37539,60 @@ n274 and n282:
 (2,853 emitted of 9,159). The DIFF set matches the 38-row inventory, 0
 fixable. HEAD equals the adopted run — no emitter commit has landed since it
 was measured.
+
+## Phase n284 — a bare call resolves against the calling scope, not `g->cur_class` (2026-12-05)
+
+The nil-extension of a Struct/Data member asks every constructor site whether the
+value it hands the member may be nil (`cr_member_arg_may_nil` ->
+`cr_value_may_nil_arg`). For
+
+```ruby
+Setup = Data.define(:reu)
+class Setup
+  def self.reu(size) = size.zero? ? nil : size
+  def self.read(size) = new(reu: reu(size))
+end
+```
+
+it answered "no", so the keyword constructor kept `reu : Int64` and Crystal
+rejected the call: `expected argument 'reu' to 'Setup.new' to be Int64, not
+(Int64 | Nil)`. The constructor site was recognized (the receiverless `new`
+inside the class's own class method) and the read gate accepted it; the bare
+call `reu(size)` was the gap. `cr_value_may_nil_arg2`'s CallNode arm resolves a
+receiverless call through `cr_callee_scope(name, rt, bare=1)`, whose bare arm
+matches a scope on `class_id == -1 || class_id == g->cur_class` — and
+`g->cur_class` names a class only while that class's own METHOD BODIES are
+emitted. The declaration, the constructor, the `Enumerable` union,
+`deconstruct_keys` and `with` each ask the question from elsewhere, so a class
+method's bare callee was invisible.
+
+The discriminating programs (`experiments/2026-12-05-bare-call-in-class-method-nil.md`)
+differ only in WHERE the callee lives: the same Data with a top-level
+`def reu_fn` emits `def initialize(*, @reu : Int64?)` and runs byte-identical to
+CRuby, while the class-method callee keeps the concrete slot. The answer also
+must not depend on the emission context, because it is cached per class and
+member (`member_nil_yes`/`member_nil_no`).
+
+The fix resolves the call where the analysis can name its context — the scope
+the CALL NODE lives in (`comp_scope_of`) — through a new
+`cr_callee_scope_of_class(name, cid, from_cmethod)` that matches a scope
+declared on that class whose method KIND matches the caller's: a class method
+answers a bare call from `def self.m` (self IS the class there), an instance
+method one from `def m`. That is a missed-gain-only analysis, so a callee it
+cannot name leaves the slot concrete, which is a build error elsewhere, never a
+wrong answer.
+
+That is **1 BUILDFAIL->PASS** — `test/call_operand_past_eighth_in_order`,
+byte-identical to live CRuby 4.0.9. The emission manifest delta is exactly 2
+programs (the target and `test_call_operand_conditional_in_order`, reached by
+the same resolution); both re-run: **1 PASS / 1 BUILDFAIL** held at its next
+seam (the doubly emitted class) — 0 PASS regressions, 0 new DIFF, and the
+refusal count is unchanged at 6,306. Gate green (**agree=178**, refuse=18,
+diverge=0), inventory clean at 38 rows. Counts expected at HEAD: **2,693 PASS /
+DIFF 38 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED 6,306** (2,853 emitted of
+9,159); the adopted baseline is still the 2,692 run `20261205-124328`, so it is
+not re-baselined here (the driver owns the complete run). Residual: the explicit
+class-VALUE receiver, `new(reu: Setup.reu(size))`, is still a missed gain —
+that arm would have to route through `cr_callee_scope_of_node`, whose
+class-value branch also feeds the return-shape pins (measured in the same note),
+and the required-arity guard is still emitted unparenthesized in value position.
