@@ -328,15 +328,25 @@ loop_pids() {
 
 loop_list=$(loop_pids); loop_rc=$?
 if [ -f .agent-loop/STOP ]; then
-  stop_note=' -- .agent-loop/STOP present: the driver finishes the step in flight, then exits'
+  stop_present=1
 else
-  stop_note=''
+  stop_present=0
 fi
 if [ "$loop_rc" = 2 ]; then
   info 'crystalizer loop: unknown (no /proc or pgrep on this host; cannot identify the writer)'
 elif [ -n "$loop_list" ]; then
+  if [ "$stop_present" = 1 ]; then
+    stop_note=' -- .agent-loop/STOP present: it finishes the step in flight, then exits'
+  else
+    stop_note=''
+  fi
   info "crystalizer loop: RUNNING for this tree (pid $(printf '%s' "$loop_list" | tr '\n' ',' | sed 's/,$//'))${stop_note}"
 else
+  if [ "$stop_present" = 1 ]; then
+    stop_note=' -- .agent-loop/STOP is present, so a newly started driver would exit instead of working'
+  else
+    stop_note=''
+  fi
   info "crystalizer loop: stopped (no driver writing this tree)${stop_note}"
 fi
 

@@ -83,7 +83,9 @@ directory it `chdir`'d to is this repo (the driver cds to the root itself) and
 `agent_loop.sh` is its own argv element; a `bash -c '… agent_loop.sh …'`
 launcher whose command string merely contains the name does not count, and
 another project's loop is excluded by the cwd test. When `.agent-loop/STOP`
-exists the line appends that the driver is finishing its step and will exit.
+exists the line appends what that means for the state it just reported: a
+running driver finishes the step in flight and exits, and a stopped loop notes
+that a newly started driver would exit instead of working.
 
 The claim line is the other half of the same fix. The tool used to read the
 "expected at HEAD" sentence with a regex, and that regex stopped matching when
