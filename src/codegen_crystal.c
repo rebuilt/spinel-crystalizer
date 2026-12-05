@@ -778,6 +778,9 @@ typedef struct {
   int uses_env_store;   /* an ENV store went through sp_env_store, which keeps
                            Ruby's answer (the VALUE object) and its copy of the
                            string; appended only then. */
+  int uses_env_assoc;   /* ENV.assoc(k) went through sp_env_assoc, which keeps
+                           the ARGUMENT object as the pair's key; appended only
+                           then. */
   int uses_key_error_key; /* a one-argument Hash#fetch was emitted through
                              sp_hash_fetch, which carries Ruby's KeyError#key;
                              the KeyError reopen is appended only then. */
@@ -5828,6 +5831,17 @@ static int cr_value_or_scan_is_spstr(CrGen *g, int id) {
      value shape is the emitter's own (no general pre-pass fallback here, which
      would reclassify unrelated literals). */
   return cr_ivar_read_is_spstr(g, id);
+}
+
+/* May an ENV key expression hold the mutable String handle? Ruby's ENV copies
+   the key into the environment, so every access hands the handle over as its
+   content (`sp_env_str`); the emitter's own emission-order facts answer a
+   literal-built local, and the pre-pass answers a marked parameter and a def
+   body's local. */
+static int cr_env_key_may_spstr(CrGen *g, int id) {
+  if (id < 0) return 0;
+  return cr_value_or_scan_is_spstr(g, id) || cr_read_may_spstr(g, id) ||
+         cr_scan_is_spstr(g, id, &g->spstr_pre_locals);
 }
 
 /* Ruby's `chomp!` separator and `scrub!` replacement are converted with
@@ -17448,6 +17462,10 @@ static int cr_value_maybe_nil(CrGen *g, int id) {
   if (k != NK_CallNode) return 0;
   if (nt_ref(g->nt, id, "block") >= 0) return 0;   /* the block's value answers */
   const char *nm = nt_str(g->nt, id, "name");
+  /* Ruby's ENV.assoc answers nil on a miss (the emitted sp_env_assoc is
+     `Array(SpStr)?`), so a receiver read of the pair asserts. */
+  if (nm && sp_streq(nm, "assoc") && nt_int(g->nt, id, "env_snapshot", 0))
+    return 1;
   return nm && (sp_streq(nm, "match") || sp_streq(nm, "gets") ||
                 sp_streq(nm, "fetch") || sp_streq(nm, "index") ||
                 sp_streq(nm, "rindex") || sp_streq(nm, "find_index") ||
@@ -38454,12 +38472,15 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     return 1;
   }
 
-  /* An ENV store whose value may hold the mutable-String handle: Crystal's
-     `ENV.[]=` takes only a String and answers its own copy, where Ruby answers
-     the object it was given. The helper does the conversion and keeps Ruby's
+  /* An ENV store whose key or value may hold the mutable-String handle:
+     Crystal's `ENV.[]=` takes only a String and answers its own copy, where
+     Ruby converts the key (a copy into the environment) and answers the VALUE
+     object it was given. The helper does the conversion and keeps Ruby's
      answer; the value is bound once in Ruby's order (key first, then value). */
   if (recv >= 0 && sp_streq(name, "[]=") && argc == 2 && block < 0 &&
-      cr_recv_is_env_const(g, recv) && cr_value_or_scan_is_spstr(g, argv[1])) {
+      cr_recv_is_env_const(g, recv) &&
+      (cr_value_or_scan_is_spstr(g, argv[1]) ||
+       cr_env_key_may_spstr(g, argv[0]))) {
     g->uses_env_store = 1;
     g->uses_named_error = 1;
     buf_puts(b, "sp_env_store(");
@@ -50653,6 +50674,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     }
     buf_puts(b, ")");
     if (block >= 0) cr_emit_block(b, g, block, 0, recv, name);
+    return 1;
+  }
+
+  /* Ruby's ENV.assoc(k) hands back `[k, ENV[k]]`: the ARGUMENT object is the
+     pair's key, so `pair[0] << "!"` mutates the caller's String, while the
+     value is the environment's copy. Crystal's ENV has no assoc at all and the
+     analyzer routes ENV's query surface through a `to_h` snapshot
+     (env_snapshot), whose pair search answers fresh Strings for both. Claimed
+     only for a key that may hold the shared handle; a plain-String key keeps
+     the snapshot's spelling (its mutation is a Ruby FrozenError the model does
+     not carry). */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "assoc") &&
+      nt_int(g->nt, id, "env_snapshot", 0) && !cr_user_method_ok(g, name, srt, 0) &&
+      cr_env_key_may_spstr(g, argv[0])) {
+    g->uses_env_assoc = 1;
+    g->uses_env_store = 1;   /* sp_env_str, the environment's key conversion */
+    g->uses_named_error = 1; /* sp_env_str's TypeError */
+    buf_puts(b, "sp_env_assoc(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
     return 1;
   }
 
@@ -71922,6 +71963,18 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  else raise SpNamedError.new(\"TypeError\", \"no implicit conversion of \" +\n"
     "    \"#{sp_ruby_class_name(v)} into String\")\n"
     "  end\n"
+    "end\n\n");
+
+  /* Ruby's ENV.assoc(k) hands back `[k, ENV[k]]` with the ARGUMENT object as
+     the pair's key (mutating it changes the caller's String) and the
+     environment's own copy as the value; a miss answers nil. Crystal's ENV has
+     no assoc and the analyzer's snapshot pair search copies both. Appended only
+     when used. */
+  if (g.uses_env_assoc) buf_puts(&b,
+    "def sp_env_assoc(k) : Array(SpStr)?\n"
+    "  v = ENV[sp_env_str(k)]?\n"
+    "  return nil if v.nil?\n"
+    "  [SpStr.wrap(k), SpStr.wrap(v)]\n"
     "end\n\n");
 
   /* Ruby's Hash#fetch(key, default) for a key a typed Crystal Hash rejects at

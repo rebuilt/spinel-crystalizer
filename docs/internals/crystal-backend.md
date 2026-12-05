@@ -37090,3 +37090,38 @@ target as the only transition, 0 PASS regressions, 0 new DIFF. Gate green
 EXITDIFF 2 / BUILDFAIL 130 / REFUSED 6,307** (2,852 emitted of 9,159). The
 adopted baseline is still 2,672/39; the two stale `fixable` rows and n265's owed
 row stay owed to the next adoption.
+
+## n274 — ENV's mutable-String key surface
+
+`test/env_assoc_argument` creates a mutable String (`key = +"..."`) and uses it
+as an ENV key: `ENV[key] = "value"`, then `pair = ENV.assoc(key)` and
+`pair[0] << "!"`. CRuby copies the key into the environment but `ENV.assoc`
+hands back the ARGUMENT object as the pair's key, so the append is visible
+through `key`. The emitted program instead stored the `SpStr` through
+`sp_hash_store_any(ENV, ...)` (Crystal's `ENV.[]=` takes only a String) and the
+analyzer's ENV snapshot answered a fresh pair with a copied key.
+
+Two pieces, both gated on the mutable handle:
+
+* the ENV `[]=` arm claims a store whose KEY may hold the handle
+  (`cr_env_key_may_spstr`: the emitter's own ordering facts, a `String | SpStr`
+  parameter, and the pre-pass local facts) and routes both operands through
+  `sp_env_store`, which converts them as Ruby does and answers the given VALUE;
+* `ENV.assoc(k)` on the analyzer's `env_snapshot` call emits `sp_env_assoc(k)`,
+  which reads `ENV[sp_env_str(k)]?` and answers `[SpStr.wrap(k),
+  SpStr.wrap(v)]` — `SpStr.wrap(SpStr)` is the same object, so the pair's key
+  IS the argument — with nil on a miss. `cr_value_maybe_nil` marks that call
+  nilable, so a receiver read of the pair narrows through `sp_nil_recv`.
+
+A plain-String key keeps the snapshot's spelling (its mutation would be a Ruby
+FrozenError the model does not carry), and `rassoc` keeps its BUILDFAIL.
+
+That is **1 BUILDFAIL→PASS** byte-identically to CRuby. The emission manifest
+delta is exactly that one program, so no other verdict can move. A 29-program
+ENV / `issue_3000` / `hash_nul_comparisons` run has the target as the only
+transition (`test_env_as_value` and `test_env_rassoc_argument` hold their
+BUILDFAIL), 0 PASS regressions, 0 new DIFF. Gate green (agree=177), inventory
+clean. Counts expected at HEAD: **2,683 PASS / DIFF 38 / EXITDIFF 2 /
+BUILDFAIL 129 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted baseline
+is the 2,682 run `20261205-013624`; it is not re-baselined here (the driver owns
+the complete run).
