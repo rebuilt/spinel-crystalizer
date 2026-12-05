@@ -29,6 +29,9 @@
 #                     also asserts FRESHNESS: the newest run's age, the number
 #                     of emitter commits since it, the newest run's own DIFF
 #                     inventory, and that STATE.md's claim line parses.
+#                     It also reports, informationally, whether a driver is
+#                     writing THIS checkout (a stopped loop is legitimate and
+#                     never changes the exit status).
 #   --baseline FILE   verdict ledger to report (default:
 #                     test/crystal_corpus_baseline.txt)
 #
@@ -297,10 +300,45 @@ fi
 rc=0
 ok()   { printf '  ok    %s\n' "$*"; }
 fail() { printf '  FAIL  %s\n' "$*"; rc=1; }
+info() { printf '  info  %s\n' "$*"; }
 
 printf 'crystal-status --check:\n'
 [ -f "$STATE" ] && ok "STATE.md present (claim parsed: PASS ${CLAIM_PASS:-?})" \
                 || printf '  warn  no %s (claim unavailable)\n' "$STATE"
+
+# Is a driver writing THIS checkout? Informational, never a defect: a stopped
+# loop is a legitimate state. Several unrelated loops can run on one host, so a
+# process counts only when the directory it chdir'd to is this repo (the driver
+# cds there itself) AND `agent_loop.sh` is its own argv element -- the argv test
+# rejects a `bash -c '... agent_loop.sh ...'` launcher whose command STRING
+# merely contains the name.
+loop_pids() {
+  local p cwd
+  [ -d /proc ] || return 2
+  command -v pgrep >/dev/null 2>&1 || return 2
+  for p in $(pgrep -f 'agent_loop\.sh' 2>/dev/null); do
+    [ "$p" = "$$" ] && continue
+    cwd=$(readlink "/proc/$p/cwd" 2>/dev/null) || continue
+    [ "$cwd" = "$REPO" ] || continue
+    tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null |
+      grep -qxE '([^[:space:]]*/)?agent_loop\.sh' || continue
+    printf '%s\n' "$p"
+  done
+}
+
+loop_list=$(loop_pids); loop_rc=$?
+if [ -f .agent-loop/STOP ]; then
+  stop_note=' -- .agent-loop/STOP present: the driver finishes the step in flight, then exits'
+else
+  stop_note=''
+fi
+if [ "$loop_rc" = 2 ]; then
+  info 'crystalizer loop: unknown (no /proc or pgrep on this host; cannot identify the writer)'
+elif [ -n "$loop_list" ]; then
+  info "crystalizer loop: RUNNING for this tree (pid $(printf '%s' "$loop_list" | tr '\n' ',' | sed 's/,$//'))${stop_note}"
+else
+  info "crystalizer loop: stopped (no driver writing this tree)${stop_note}"
+fi
 
 list=$(bash scripts/crystal_corpus_list.sh 2>/dev/null) || list=""
 if [ -n "$list" ]; then

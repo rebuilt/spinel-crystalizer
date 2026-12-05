@@ -70,6 +70,21 @@ self-consistent, five-day-old ledger that passed every shape check):
   `inventory rc 1` unnoticed); the newest `kind=full` run is no older than
   `CRYSTAL_STATUS_FULL_MAX_AGE_H` (168); and STATE.md's `claim:` line parses.
 
+It also prints one **informational** line — never an assertion, so it cannot
+change the exit status — saying whether a driver is writing *this* checkout:
+
+```
+  info  crystalizer loop: RUNNING for this tree (pid 441331)
+  info  crystalizer loop: stopped (no driver writing this tree)
+```
+
+Several unrelated loops can run on one host, so a process counts only when the
+directory it `chdir`'d to is this repo (the driver cds to the root itself) and
+`agent_loop.sh` is its own argv element; a `bash -c '… agent_loop.sh …'`
+launcher whose command string merely contains the name does not count, and
+another project's loop is excluded by the cwd test. When `.agent-loop/STOP`
+exists the line appends that the driver is finishing its step and will exit.
+
 The claim line is the other half of the same fix. The tool used to read the
 "expected at HEAD" sentence with a regex, and that regex stopped matching when
 the header's prose style changed — so the "claim exceeds the measured run" warning
