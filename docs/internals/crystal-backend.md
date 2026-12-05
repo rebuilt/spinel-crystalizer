@@ -37224,3 +37224,31 @@ clean. Counts expected at HEAD: **2,686 PASS / DIFF 38 / EXITDIFF 2 /
 BUILDFAIL 126 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted baseline
 is the 2,682 run `20261205-013624`; it is not re-baselined here (the driver owns
 the complete run).
+
+## Phase n278 — `min` on a union Time slot and the hash-pair extrema (2026-12-05)
+
+`test/time_min_poly_slot` reads `min` and `hour` through a mixed array's
+element (`box = [Time.at(...).utc, "x"]; box[0].min`) plus a Hash min whose
+pairs are `Int64 | Symbol`. Three seams, all measured against CRuby first.
+
+A mixed-literal read that selects a Time-typed expression now carries the
+`.as(Time)` cast when it is a call receiver, and `cr_expr_is_time_elem` asks
+that same decision (it no longer returns early on a mixed literal), so the Time
+name translations fire on the read (`min` → `minute`, `to_i` → `to_unix`). The
+Time cast type is stated in `cr_fresh_literal_elem_ty` because `cr_map_type`
+has no TY_TIME case. `cr_lit_hash_ty` also accepts a Symbol value, so a
+selected `{2 => :b}` read is cast to `Hash(Int64, Symbol)`.
+
+The hashish `min`/`max` arm now emits `sp_sort_any(recv).first?` / `.last?`
+instead of `.to_a.map { [k, v] }.min?`: Crystal's `Array#min?` needs natively
+comparable elements, which a pair union never has, while Ruby compares the
+pairs with `<=>` and `sp_sort_any` is exactly that comparator. The pair answer
+and the empty-hash nil are unchanged.
+
+That is **1 BUILDFAIL→PASS**, byte-identical to CRuby. The emission manifest
+delta is exactly two programs (`test_time_min_poly_slot` and the hash-min
+canary `test_issue_2935`); both re-run PASS. Gate green (agree=177), inventory
+clean, no new DIFF. Counts expected at HEAD: **2,687 PASS / DIFF 38 / EXITDIFF
+2 / BUILDFAIL 125 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted
+baseline is still the 2,682 run `20261205-013624`; it is not re-baselined here
+(the driver owns the complete run).

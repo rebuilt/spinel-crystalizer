@@ -1921,6 +1921,7 @@ static int cr_cn_overflow;
 
 /* ---- forward declarations ---- */
 static void cr_emit_expr(CrGen *g, int id, Buf *b);
+static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Buf *out);
 
 /* A call with a block is emitted as `f(...) do ... end`, and Crystal cannot
    parse a binary operator after that `end` inside the same parentheses
@@ -17245,10 +17246,25 @@ static int cr_expr_is_time_elem(CrGen *g, int id) {
   int r = nt_ref(g->nt, id, "receiver");
   if (r < 0) return 0;
   int lit = cr_array_literal_of(g, r);
-  if (lit >= 0) return cr_time_lit_all(g, lit, 0);
-  if (nt_kind(g->nt, r) == NK_HashNode) return cr_time_lit_all(g, r, 1);
+  if (lit >= 0 && cr_time_lit_all(g, lit, 0)) return 1;
+  if (nt_kind(g->nt, r) == NK_HashNode && cr_time_lit_all(g, r, 1)) return 1;
   lit = cr_local_hash_literal(g, r);
-  if (lit >= 0) return cr_time_lit_all(g, lit, 1);
+  if (lit >= 0 && cr_time_lit_all(g, lit, 1)) return 1;
+  /* A MIXED literal read at a constant index that selects a Time-typed CALL
+     (`[Time.at(...).utc, "x"][0]`) is emitted with the `.as(Time)` cast the
+     index emitter appends (cr_fresh_literal_elem_ty's call-receiver rule), so
+     its Crystal value IS that Time even though the analyzer left the read
+     poly. The same decision that spells the cast answers here. */
+  {
+    int ac = 0; const int *av = call_args(g->nt, id, &ac);
+    if (ac == 1 && av) {
+      Buf eb; memset(&eb, 0, sizeof eb);
+      int ok = cr_fresh_literal_elem_ty(g, id, r, av[0], &eb);
+      int is_time = ok && eb.p && sp_streq(eb.p, "Time");
+      free(eb.p);
+      if (is_time) return 1;
+    }
+  }
   return 0;
 }
 
@@ -36633,14 +36649,15 @@ static int cr_lit_hash_ty(CrGen *g, int id, Buf *out) {
     int kc = (kk == NK_IntegerNode) ? 1 : (kk == NK_StringNode) ? 2 :
              (kk == NK_SymbolNode) ? 3 : 0;
     int vc = (vk == NK_IntegerNode) ? 1 : (vk == NK_FloatNode) ? 2 :
-             (vk == NK_StringNode) ? 3 : 0;
+             (vk == NK_StringNode) ? 3 : (vk == NK_SymbolNode) ? 4 : 0;
     if (!kc || !vc) return 0;
     if (i == 0) { kf = kc; vf = vc; }
     else if (kc != kf || vc != vf) return 0;
   }
   if (!n) return 0;
   const char *ks = kf == 1 ? "Int64" : kf == 2 ? "String" : "Symbol";
-  const char *vs = vf == 1 ? "Int64" : vf == 2 ? "Float64" : "String";
+  const char *vs = vf == 1 ? "Int64" : vf == 2 ? "Float64" :
+                   vf == 3 ? "String" : "Symbol";
   buf_printf(out, "Hash(%s, %s)", ks, vs);
   return 1;
 }
@@ -37086,7 +37103,13 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
                    cr_local_never_escapes(g, recv);
   int call_recv = g->parent && g->parent[read_id] >= 0 &&
                   nt_kind(g->nt, g->parent[read_id]) == NK_CallNode &&
-                  cr_elem_literal_node(g, els[vi]);
+                  (cr_elem_literal_node(g, els[vi]) ||
+                   /* A Time-typed CALL emits a Time (there is no nil-valued
+                      Time expression), so a read that selects one and is used
+                      as a call's receiver is exactly that Time — the Time
+                      field/accessor methods need the concrete receiver
+                      (`[Time.at(t).utc, "x"][0].hour`). */
+                   et == TY_TIME);
   if (from_local && !ty_is_object(et) && !argpos && !hash_local && !call_recv)
     return 0;
   /* A mutable-string element is emitted as SpStr, not the String cr_map_type
@@ -37135,6 +37158,12 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
     }
     return 0;
   }
+  /* Time has no cr_map_type spelling (Crystal's typed Time slots are written
+     by the Time helpers, not by the type mapper), so state the cast here: a
+     mixed-literal read that selects a Time-typed expression answers exactly
+     that Time. Reached only where the gates above allowed the read (a call
+     receiver, an argument, or an inline literal). */
+  if (et == TY_TIME) { buf_puts(out, "Time"); return 1; }
   /* A user-object element is cast the same way: the index is in range, so the
      read answers exactly that element, and the cast gives the receiver the
      concrete class its later index/setter calls need (a fresh
@@ -50999,6 +51028,21 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
                    : sp_streq(name, "sort_by"))) {
       char tz[32];
       snprintf(tz, sizeof tz, "__spkv%d", g->tmp_seq++);
+      /* Ruby's Hash#min/#max compare the [k, v] PAIRS with `<=>`, while
+         Crystal's Array#min? requires every element to be natively
+         comparable: a Hash whose keys and values differ in kind
+         (`{2 => :b}.min`) can never satisfy that, and even a
+         Hash(String, Int64) pair array is the union String | Int64. The
+         comparator sort is Ruby's own pair order and answers the same pair
+         (Hash keys are unique), nil on an empty hash. */
+      if (sp_streq(name, "min") || sp_streq(name, "max")) {
+        g->uses_sort_any = 1;
+        g->uses_cmp_any = 1;
+        buf_puts(b, "sp_sort_any(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, sp_streq(name, "min") ? ").first?" : ").last?");
+        return 1;
+      }
       /* A MIXED array key (`[-n, w]`) has no single Crystal `<=>`, so the pair
          array goes through Ruby's stable Schwartzian instead of `sort_by!`. */
       int mixk = sp_streq(name, "sort_by") ? cr_block_key_mixes_kinds(g, block) : 0;
@@ -51013,9 +51057,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         return 1;
       }
       buf_printf(b, ").to_a.map { |%s| [%s[0], %s[1]] }", tz, tz, tz);
-      if (sp_streq(name, "min")) buf_puts(b, ".min?");
-      else if (sp_streq(name, "max")) buf_puts(b, ".max?");
-      else buf_puts(b, ".sort");
+      buf_puts(b, ".sort");
       return 1;
     }
   }
