@@ -36533,3 +36533,36 @@ PASSes whose helper text changed, `test_object_id_symbol_distinct` and
 HEAD: **2,656 PASS / DIFF 38 expected (37 baselined + 1 owed from n254) /
 EXITDIFF 2 / BUILDFAIL 140 / REFUSED 6,323**. See
 `experiments/2026-12-04-object-id-poly.md`.
+
+## Phase n257 — `Exception#message` on a POLY/union receiver (2026-12-04)
+
+The BUILDFAIL survey over run `20261204-150030` named
+`test_exc_message_identity_user_equal` at `p(sp_ident(z, x.message()))`, where
+`x = n == 0 ? e : 3` is the union `Exception | Int64`. A definite
+`TY_EXCEPTION` receiver already takes the class-name fallback and a
+begin/rescue VALUE takes `sp_exc_message_any`, but a POLY/UNKNOWN receiver kept
+the plain spelling, so Crystal had to find `message` on every union member.
+
+- a zero-argument `message` read whose receiver kind is `TY_POLY`/`TY_UNKNOWN`
+  and where the program defines no method of the name now emits the gated
+  `sp_exc_message_any_union(recv)`. The typed helper cannot be reused: Crystal
+  selects an UNRESTRICTED overload for a union argument, so
+  `sp_exc_message_any(union)` would visit the generic raising arm even when the
+  runtime value is an Exception;
+- the helper is an unrestricted parameter with a run-time
+  `case x when Exception then x.message else raise NoMethodError…` using
+  `sp_nmethod_recv_name` for Ruby's receiver text. Its return type is left
+  inferred because a program's own exception class may override `message` with
+  a non-String (Ruby's `Exception#message` is a user method too);
+- the begin/rescue VALUE arm, the definite `TY_EXCEPTION` arm and every
+  definite receiver are unchanged.
+
+The emission manifest changed exactly the 7 programs that reach the arm. A
+targeted corpus run over those 7 is 4 PASS / 3 BUILDFAIL against the same
+4 PASS / 3 BUILDFAIL in the baseline: 0 PASS regressions, 0 new DIFF, 0 status
+changes. The assigned target moves from BUILDFAIL at `x.message` to its next
+seam (a user exception class constructed from a mutable String), and its two
+further seams (`Exception#to_s` identity and a union `equal?` dispatch that
+honours a program class's own `equal?`) are recorded in
+`experiments/2026-12-04-exc-message-union.md`. Gate green (agree=177). Counts
+at HEAD: **2,656 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 140 / REFUSED 6,323**.

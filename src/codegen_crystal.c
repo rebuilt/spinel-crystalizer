@@ -783,6 +783,11 @@ typedef struct {
                              through a per-name dispatch helper: a non-exception
                              member has no such Crystal method, and Ruby raises
                              NoMethodError at run time. */
+  int uses_exc_message_union; /* Exception#message on a POLY/union receiver went
+                             through sp_exc_message_any_union, a run-time
+                             dispatch: Crystal picks the UNRESTRICTED overload
+                             for a union argument, so reusing the typed helper
+                             would raise even for the Exception member. */
   int uses_masgn_at;    /* a non-literal multiple-assignment RHS was split at
                            run time; sp_masgn_at is appended only then. */
   int uses_arr_gap;     /* a nil-gap array store was emitted; the
@@ -48424,6 +48429,26 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Exception#message on a POLY/union receiver (`x = n == 0 ? e : 3`):
+     the Exception member answers and any other member raises Ruby's
+     NoMethodError where Crystal refuses the call outright. Reusing
+     sp_exc_message_any would not work: Crystal selects its UNRESTRICTED
+     overload for a union argument, so the run-time Exception would raise too.
+     The union helper dispatches on the runtime class instead. Restricted to a
+     program that defines no method of the name, because such a value may also
+     be a user object whose own `message` Ruby would call. */
+  if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "message") &&
+      (comp_ntype(g->c, recv) == TY_POLY ||
+       comp_ntype(g->c, recv) == TY_UNKNOWN) &&
+      !cr_any_method_named(g, name) &&
+      !cr_user_method_ok(g, name, TY_POLY, 0)) {
+    g->uses_exc_message_union = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_exc_message_any_union(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
   if (recv >= 0 && argc == 0 && block < 0 &&
       (sp_streq(name, "to_s") || sp_streq(name, "message"))) {
     int arg = cr_exception_local_msg_spstr(g, recv);
@@ -70507,6 +70532,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_receiver_any(x)\n"
     "  raise NoMethodError.new(\"undefined method 'receiver' for #{sp_nmethod_recv_name(x)}\")\n"
+    "end\n\n");
+  /* Ruby's Exception#message on a POLY/union receiver. A union argument
+     selects the UNRESTRICTED overload when the typed one exists, so this has
+     to dispatch on the runtime class itself: the Exception member answers its
+     message, any other member raises Ruby's NoMethodError. The return type is
+     left inferred because a program's own exception class may override
+     `message` with a non-String (Ruby's Exception#message is a user method
+     too). Appended only when used. */
+  cr_prelude_puts_recv_name(&g, &b, g.uses_exc_message_union,
+    "def sp_exc_message_any_union(x)\n"
+    "  case x\n"
+    "  when Exception\n"
+    "    x.message\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'message' for #{sp_nmethod_recv_name(x)}\")\n"
+    "  end\n"
     "end\n\n");
   /* Ruby's Hash key protocol for a key that is not the receiver's own key type
      (nil, a narrower integer, a mixed literal's element): Ruby compares the
