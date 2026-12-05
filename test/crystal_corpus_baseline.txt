@@ -141,7 +141,7 @@ PASS        test_array_concat_typed_nil_operand
 REFUSED     test_array_conditional_alias_widening
 PASS        test_array_conformance_batch5
 REFUSED     test_array_conformance_batch
-BUILDFAIL   test_array_const_aset_reaches_no_user_aset
+PASS        test_array_const_aset_reaches_no_user_aset
 REFUSED     test_array_constructor_splat
 REFUSED     test_array_cycle_bounded
 PASS        test_array_cycle_enumerator
@@ -3191,7 +3191,7 @@ PASS        test_hash_const_into_defaulted_param
 REFUSED     test_hash_constructor_splat
 REFUSED     test_hash_ctor_merge_clone_transform
 REFUSED     test_hash_default_array_fetch_concat_wave9
-BUILDFAIL   test_hash_default_block_string_mutated
+PASS        test_hash_default_block_string_mutated
 PASS        test_hash_default_block_valued_next
 REFUSED     test_hash_default_other_class
 REFUSED     test_hash_default_proc_assign
@@ -3346,7 +3346,7 @@ REFUSED     test_hash_nil_value_walks
 REFUSED     test_hash_nul_comparisons
 REFUSED     test_hash_numeric_wave11
 PASS        test_hash_one_class_values_bounds
-BUILDFAIL   test_hash_one_class_values_param
+PASS        test_hash_one_class_values_param
 PASS        test_hash_one_class_values
 PASS        test_hash_one_class_value_unbox
 REFUSED     test_hash_opassign_missing_key_nil
@@ -3814,7 +3814,7 @@ REFUSED     test_integer_bit_read_never_nil
 REFUSED     test_integer_chr_char_table
 REFUSED     test_integer_chr_encoding
 REFUSED     test_integer_clamp_float_bound
-BUILDFAIL   test_integer_conversion_of_nilable
+DIFF        test_integer_conversion_of_nilable
 REFUSED     test_integer_digits_base
 REFUSED     test_integer_digits_invalid_radix
 REFUSED     test_integer_div_by_zero
@@ -3886,7 +3886,7 @@ REFUSED     test_int_min_min_sum_compact_pack
 PASS        test_int_min_nullable_slot_holds
 REFUSED     test_int_min_overflow_raises
 REFUSED     test_int_min_param_return
-DIFF        test_int_min_plain_locals
+PASS        test_int_min_plain_locals
 REFUSED     test_int_min_produced_forms
 PASS        test_int_min_range_begin
 PASS        test_int_min_range_iteration
@@ -4368,7 +4368,7 @@ PASS        test_issue_3196
 PASS        test_issue_3197
 PASS        test_issue_3198
 PASS        test_issue_3199
-BUILDFAIL   test_issue_3200
+PASS        test_issue_3200
 PASS        test_issue_3201
 PASS        test_issue_3204
 PASS        test_issue_3205
@@ -5703,7 +5703,7 @@ PASS        test_poly_all_class_root
 REFUSED     test_poly_any_builtin_fallback
 PASS        test_poly_append_reader_no_args
 REFUSED     test_poly_aref_class_method_block
-BUILDFAIL   test_poly_aref_class_method_not_held
+PASS        test_poly_aref_class_method_not_held
 PASS        test_poly_aref_hash_default
 REFUSED     test_poly_aref_proc_and_class_method
 BUILDFAIL   test_poly_aref_struct_class_beside_instance_new
@@ -6301,7 +6301,7 @@ PASS        test_poly_user_relop_object_result
 REFUSED     test_poly_user_two_arg_aref
 PASS        test_poly_user_void_arm_nil
 PASS        test_poly_value_dig_recv_hold
-BUILDFAIL   test_poly_value_into_str_str_hash
+PASS        test_poly_value_into_str_str_hash
 REFUSED     test_poly_values_at_range
 PASS        test_poly_walk_array_kinds
 PASS        test_poly_when_user_case_eq
@@ -6819,7 +6819,7 @@ PASS        test_reduce_acc_shadow
 PASS        test_reduce_array_accumulator
 PASS        test_reduce_array_set_ops
 REFUSED     test_reduce_nil_seed
-DIFF        test_reduce_no_init_hash_merge
+PASS        test_reduce_no_init_hash_merge
 PASS        test_reduce_numeric_promotion
 REFUSED     test_reduce_root
 REFUSED     test_reduce_seed_bitop_bignum
@@ -7174,7 +7174,7 @@ PASS        test_safe_nav_iter_stmt
 REFUSED     test_safe_nav_no_c_nil_result
 PASS        test_safe_nav_or_nil
 REFUSED     test_safe_nav_poly_builtin_surface
-BUILDFAIL   test_safe_nav_poly_dispatch
+PASS        test_safe_nav_poly_dispatch
 REFUSED     test_safe_nav_poly_each_nil_class
 PASS        test_safe_nav_predicate
 BUILDFAIL   test_safe_nav_push_nil_array
@@ -7788,7 +7788,7 @@ PASS        test_string_append_through_new
 REFUSED     test_string_append_through_proc_keyword
 PASS        test_string_aref_regexp_value
 REFUSED     test_string_arg_conformance
-BUILDFAIL   test_string_arg_sequence_bang
+PASS        test_string_arg_sequence_bang
 PASS        test_string_array_append_value
 PASS        test_string_array_chained_push
 PASS        test_string_array_global_push

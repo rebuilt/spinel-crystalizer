@@ -32,11 +32,10 @@ test_comparator_block_arity	sort-order	structural
 test_each_params_literal_empty_row	nil-extension	structural
 test_int_float_exact_compare	float-math	structural
 test_issue_3148	nil-extension	structural
+test_integer_conversion_of_nilable	nil-extension	structural
 test_srange_step_inspect	enumerator-value	structural
 test_tap_param_unread_slot	enumerator-value	structural
 test_struct_block_anonymous_name	class-value	structural
 test_tail_iter_receiver_more	nil-extension	structural
 test_optional_class_keyword_argument_hold	nil-arg-param	structural
 test_poly_recv_two_arg_slice	poly-container	structural
-test_int_min_plain_locals	int-range	fixable
-test_reduce_no_init_hash_merge	poly-arith	fixable
