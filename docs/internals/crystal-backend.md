@@ -37382,3 +37382,72 @@ clean. Counts expected at HEAD: **2,690 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL
 123 / REFUSED 6,306** (2,853 emitted of 9,159). The adopted baseline is still the
 2,682 run `20261205-013624`; it is not re-baselined here (the driver owns the
 complete run).
+
+## Phase n282 — exception message identity and the receiver-defined `equal?` (2026-12-05)
+
+`test/exc_message_identity_user_equal` asks four things of one program: that
+`e.message.equal?(m)` holds for a user exception class raised with a *mutable*
+String (`raise C, m`, `m = "boom".dup`), the same for a builtin (`raise
+ArgumentError, m`), that `52.equal?("52")` is false, and that a user class's own
+`equal?` runs when the receiver may be that class (`v = [Point.new(1), 2][0];
+v.equal?(p1)`).
+
+The message identity was a BUILDFAIL for two separate reasons, both now closed:
+
+- **The constructor.** A user exception class with no `initialize` of its own is
+  emitted with Crystal's `Exception` base, whose `new(message : String | Nil)`
+  refuses the `SpStr`, so `AppErr.new(m)` did not build. `cr_exc_user_new_spstr`
+  recognises that shape (the receiver names a user exception subclass, the class
+  defines no `initialize` of its own — a user-written parameter type is the user's
+  business — and the one argument renders as the mutable String) and the `new`
+  call arm emits `Cls.new((<arg>).to_s)`: the *snapshot*, the same model the
+  builtin path (`cr_exc_new_spstr`) has always used.
+- **The reads.** The identity then rests on the reads answering *the object
+  Crystal stored*. The synthesized `def message` for a user exception class with
+  no `to_s` of its own returned `sp_exc_msg_default(self)`, which renders the
+  class name and ignored `@message`; it now answers
+  `m = @message; m.nil? ? sp_ruby_class_name(self) : m`, so two `message` reads
+  are one object (Ruby's `Exception#message` IS `#to_s`), and a class that DOES
+  define `to_s` keeps iteration 559's `def message; to_s; end`. The gated
+  `SpNamedError` gained the matching `def to_s : String` — Crystal's inherited
+  `to_s` renders through `to_s(io)` and builds a fresh String per call (probed:
+  `Exception.new("boom").to_s.same?(e.message)` is false), which is exactly what
+  `z.equal?(e.to_s)` observes — and answers Ruby's class name, not
+  `SpNamedError`, for a message-less instance.
+
+`equal?` had no dispatch at all: the generic arm answered object identity, so a
+program's `def equal?(other)` on a *union* receiver (`v = n == 0 ? W.new : 3`)
+was never asked. The arm — claimed for a POLY/UNKNOWN or emitted-union receiver
+that is not itself a boxed value, with one argument, no block, and no name claim
+from the ordinary user-method seam — binds the receiver and then the argument
+(Ruby's order) and emits an `if`/`elsif` chain of `is_a?(K)` tests, one arm per
+program class that OWNS an `equal?` through the new `cr_class_own_defines` (the
+class's own def, or one from an emitted ancestor), with `sp_ident` as the else
+arm — Ruby's answer for every value whose class defines no `equal?` of its own,
+and exactly what the emitter shipped before, which is why the 266 other programs
+the delta touches keep their verdicts. A `case` is not usable: Crystal cannot
+narrow a `Bool` subject through `when`. The chain is capped at 24 owning classes
+(a program with more declines the arm rather than emitting a giant dispatch).
+
+That is **1 BUILDFAIL->PASS** from this step -- `test/exc_message_identity_user_equal`,
+byte-identical to CRuby. The emission manifest delta is 269 programs (the
+`SpNamedError#to_s` line reaches every program that emits `SpNamedError`, the
+user-exception `def message` reaches every program with a user exception class,
+and the `equal?` chain reaches a program that defines `equal?` and has a
+poly/union `equal?` receiver); all 269 were re-run through the corpus harness:
+**250 PASS / 1 DIFF / 18 BUILDFAIL** against 247 / 1 / 21 -- 0 PASS regressions,
+0 new DIFF (the one DIFF is the already-inventoried
+`test_case_when_matcher_any_subject`). Two of the three forward rows are NOT this
+step's: `test_env_assoc_argument` and `test_env_rassoc_argument` also build and
+answer CRuby with the new `to_s` line removed from their emission (measured, and
+both programs emit no user class and no `equal?`), so they were already fixed at
+HEAD by the earlier ENV/mutable-String phases and move here only because the
+adopted baseline predates those. Gate green (**agree=178**, refuse=18,
+diverge=0), inventory clean. Counts expected at HEAD: **2,693 PASS / DIFF 38 /
+EXITDIFF 2 / BUILDFAIL 120 / REFUSED 6,306** (2,854 emitted of 9,159) -- 2,690
+predicted at n281, +1 this step, +2 the measured-but-unclaimed ENV pair. The
+adopted baseline is still the 2,682 run `20261205-013624`; it is not re-baselined
+here (the driver owns the complete run). Residual, recorded in
+`experiments/2026-12-05-exc-message-identity-user-equal.md`: Ruby keeps *the very
+String*, so mutating the original after the raise is still a divergence the
+snapshot model cannot see.

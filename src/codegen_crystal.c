@@ -1973,6 +1973,8 @@ static int cr_enc_utf8_literal(CrGen *g, int val);
    Shared by the String.new emission arm and the mutable-String scan. */
 static int cr_str_new_kw_hints(CrGen *g, int kw);
 static const char *cr_nilint_op_name(const char *n);
+/* Does the class `ci` (or an emitted ancestor) DEFINE `name` as its own method? */
+static int cr_class_own_defines(CrGen *g, int ci, const char *name);
 static int cr_read_is_gap_elem(CrGen *g, int id);
 static int cr_nilint_operand_call(CrGen *g, const int *par, int read);
 static int cr_emit_gap_literal(CrGen *g, int val, TyKind hint, Buf *b);
@@ -19406,6 +19408,32 @@ static int cr_exc_new_alias_arg(CrGen *g, int new_id) {
   if (r < 0) return -1;
   int a2 = cr_exception_local_msg_spstr(g, r);
   return a2 == arg ? arg : -1;
+}
+
+/* `id` is `Cls.new(arg)` for a USER exception class that carries no constructor
+   of its own, with `arg` the expression the emitter renders as the mutable
+   String. Such a class is emitted with Crystal's Exception base, whose
+   `new(message : String | Nil)` refuses the SpStr, so the site passes the
+   snapshot; the message reads then answer the object Crystal stored. Ruby hands
+   back the very object it was given, so a mutation seen through the original
+   String stays the recorded residual of the copy (the builtin path of
+   cr_exc_new_spstr is the same model). A class with its own `initialize` is
+   excluded: its parameter type is user code. */
+static int cr_exc_user_new_spstr(CrGen *g, int id, int *arg) {
+  if (!g->parent || id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "new")) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_ConstantReadNode) return 0;
+  const char *rn = nt_str(g->nt, recv, "name");
+  if (!rn) return 0;
+  int cls = comp_class_index(g->c, rn);
+  if (cls < 0 || !class_is_exc_subclass(g->c, cls)) return 0;
+  if (cr_class_own_defines(g, cls, "initialize")) return 0;
+  int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+  if (argc != 1 || !cr_value_is_spstr(g, argv[0])) return 0;
+  *arg = argv[0];
+  return 1;
 }
 
 /* The Crystal superclass to write for a user EXCEPTION class whose Ruby base has
@@ -46826,6 +46854,51 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ")");
     return 1;
   }
+  /* A receiver whose value may be an instance of a class that defines `equal?`
+     of its own, with no static kind to name it (`v = n == 0 ? W.new : 3` is a
+     union): the helper arms below answer Ruby's IDENTITY where Ruby calls
+     W#equal?. Dispatch on the run-time class through a checked cast, one arm per
+     program class that owns the method, and fall back to sp_ident -- Ruby's
+     answer for every value whose class defines no `equal?` of its own. The
+     argument is bound once, after the receiver, as Ruby evaluates them. */
+  if (recv >= 0 && sp_streq(name, "equal?") && argc == 1 && block < 0 &&
+      (srt == TY_POLY || srt == TY_UNKNOWN || cr_value_emitted_union(g, recv)) &&
+      !cr_node_is_spvalue(g, recv) && !cr_recv_boxed(g, recv) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    char cnames[24][CR_CLASSNAME_CAP];
+    int ncols = 0, toofar = 0;
+    for (int ci = 0; ci < g->c->nclasses && !toofar; ci++) {
+      ClassInfo *cl = &g->c->classes[ci];
+      if (cl->def_node < 0 || cl->is_native_class ||
+          comp_class_is_module(g->c, cl))
+        continue;
+      if (!cr_class_own_defines(g, ci, "equal?")) continue;
+      char cb[CR_CLASSNAME_CAP];
+      cr_emitted_class_name(g->c, ci, cb, sizeof cb);
+      if (!cb[0]) continue; /* a name that does not fit is refused elsewhere */
+      if (ncols >= 24) { toofar = 1; break; }
+      snprintf(cnames[ncols], CR_CLASSNAME_CAP, "%s", cb);
+      ncols++;
+    }
+    if (toofar) ncols = 0; /* an unbounded chain is not this arm's job */
+    if (ncols > 0) {
+      int t = g->tmp_seq++;
+      g->uses_ident = 1;
+      buf_puts(b, "(begin\n");
+      buf_printf(b, "__speq%d = ", t);
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, "\n__spea%d = ", t);
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "\n");
+      for (int k = 0; k < ncols; k++) {
+        buf_puts(b, k == 0 ? "if " : "elsif ");
+        buf_printf(b, "__speq%d.is_a?(%s)\n  __speq%d.equal?(__spea%d)\n",
+                   t, cnames[k], t, t);
+      }
+      buf_printf(b, "else\n  sp_ident(__speq%d, __spea%d)\nend\nend)", t, t);
+      return 1;
+    }
+  }
   /* A NILABLE receiver (`IO | Nil`, a `wait_readable` answer): Ruby's `eql?`
      answers false against nil and `equal?` is identity, and both helpers take
      the nil through their generic `==`/`same?` path, so the nil arm is an
@@ -49358,6 +49431,20 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         buf_puts(b, ".to_s)");
         return 1;
       }
+    }
+  }
+  /* A USER exception class with no constructor of its own, built with a
+     Ruby-mutable message: Crystal's inherited `Exception.new` takes a String,
+     so the site passes the snapshot (and the message reads answer the object it
+     stored, which is what makes `a.message.equal?(a.message)` hold). */
+  if (recv >= 0 && block < 0 && sp_streq(name, "new")) {
+    int arg = -1;
+    if (cr_exc_user_new_spstr(g, id, &arg)) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".new((");
+      cr_emit_expr(g, arg, b);
+      buf_puts(b, ").to_s)");
+      return 1;
     }
   }
   /* Ruby's `StandardError.new(msg)` -- the base exception class Crystal has no
@@ -68012,7 +68099,19 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
   if (!is_module && !ci->is_struct && !ci->is_data &&
       (int)(ci - g->c->classes) >= 0 && cr_exception_superclass(g, ci) != NULL &&
       !cr_method_scope_in_chain(g, "message", (int)(ci - g->c->classes))) {
-    buf_puts(b, "  def message\n    to_s\n  end\n");
+    /* With no `to_s` of its own the class's answer is the internal field, and
+       the SPELLING matters for identity: Ruby's #message hands back the very
+       String the exception was constructed with, so two reads of it are
+       identical, while `to_s` builds a fresh String from the buffer on every
+       call. Answer the field itself, with the Ruby class name for a
+       message-less `raise E`. */
+    if (cr_method_scope_in_chain(g, "to_s", (int)(ci - g->c->classes)))
+      buf_puts(b, "  def message\n    to_s\n  end\n");
+    else
+      buf_puts(b, "  def message : String\n"
+                  "    m = @message\n"
+                  "    m.nil? ? sp_ruby_class_name(self) : m\n"
+                  "  end\n");
   }
   /* instance_variable_get by name. Crystal's ivars are private, so the class
      answers its own (and its non-Struct ancestors') ivars; a Struct's members
@@ -76585,6 +76684,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  def inspect(io : IO) : Nil\n"
     "    io << \"#<\" << @rname << \": \" << (message || @rname) << \">\"\n"
+    "  end\n"
+    /* Ruby's Exception#to_s IS the message OBJECT (`rb_exc_to_s` returns it), so
+       two reads of it -- or a message read and a to_s read -- are identical
+       values. Crystal's inherited `to_s` renders through `to_s(io)` and builds a
+       fresh String each call, which an `equal?` observes; and a message-less
+       instance answers Ruby's name, not `SpNamedError`. */
+    "  def to_s : String\n"
+    "    m = @message\n"
+    "    m.nil? ? @rname : m\n"
     "  end\n"
     "end\n"
     "def sp_exc_name(e) : String\n"
