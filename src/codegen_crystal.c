@@ -1093,6 +1093,9 @@ typedef struct {
                             prefix-detecting parser is appended only then. */
   int uses_object_id;    /* Object#object_id was emitted; the per-kind id
                             helper is appended only then. */
+  int uses_object_id_any; /* `.object_id` was emitted on a POLY/UNKNOWN or
+                             emitted-union receiver; the run-time kind
+                             dispatcher is appended only then. */
   int uses_symbol_object_id;  /* a `.object_id` read on a statically unknown
                                  receiver in a program that mentions a Symbol:
                                  Symbol itself gains an object_id (see the
@@ -18052,6 +18055,18 @@ static void cr_emit_recv(CrGen *g, int recv, Buf *b) {
   if (cr_recv_lazy_window(g, recv)) buf_puts(b, ".to_a");
   if (rn_name) buf_printf(b, ", \"%s\")", rn_name);
   else if (assert_nil) buf_puts(b, ".not_nil!");
+}
+
+/* Emit a receiver WITHOUT cr_emit_recv's nil assertion. Ruby's NilClass
+   answers `object_id` (4), so a nilable receiver there is legal and must not
+   be narrowed through sp_nil_recv; the ambient nil_ok stays untouched, so a
+   nested index read keeps its own spelling. */
+static void cr_emit_recv_nil_answer(CrGen *g, int recv, Buf *b) {
+  int paren = cr_needs_parens(g, recv);
+  if (paren) buf_puts(b, "(");
+  cr_emit_expr(g, recv, b);
+  if (paren) buf_puts(b, ")");
+  if (cr_recv_lazy_window(g, recv)) buf_puts(b, ".to_a");
 }
 
 /* Does a Ruby format string use a named reference ("%<name>spec" or "%{name}")?
@@ -59258,13 +59273,29 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       buf_puts(b, ")");
       return;
     }
+    /* A receiver whose class is not statically known (a POLY/UNKNOWN or an
+       emitted union) may hold any kind at run time, and Crystal's scalars
+       (Bool, Int, Float, Symbol, Nil) have no `object_id`; route it through
+       the run-time kind dispatcher. A restricted overload set cannot be
+       selected by Crystal for a union argument (it picks the generic one and
+       the scalars fail to compile), and Ruby's nil must answer 4 rather than
+       raise, so the receiver is emitted without the nil assertion. */
     if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
         sp_streq(name, "object_id") &&
-        !(comp_ntype(g->c, recv) == TY_POLY ||
-          comp_ntype(g->c, recv) == TY_UNKNOWN)) {
+        (comp_ntype(g->c, recv) == TY_POLY ||
+         comp_ntype(g->c, recv) == TY_UNKNOWN)) {
+      g->uses_object_id = 1;
+      g->uses_object_id_any = 1;
+      buf_puts(b, "sp_object_id_any(");
+      cr_emit_recv_nil_answer(g, recv, b);
+      buf_puts(b, ")");
+      return;
+    }
+    if (block < 0 && argc == 0 && recv >= 0 && !user_meth &&
+        sp_streq(name, "object_id")) {
       g->uses_object_id = 1;
       buf_puts(b, "sp_object_id(");
-      cr_emit_recv(g, recv, b);
+      cr_emit_recv_nil_answer(g, recv, b);
       buf_puts(b, ")");
       return;
     }
@@ -76257,7 +76288,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  case r\n"
     "  when SpStr then r.object_id.to_i64\n"
     "  when SpBox then r.val.object_id.to_i64\n"
-    "  else sp_object_id(r)\n"
+    "  else sp_object_id_any(r)\n"
     "  end\n"
     "end\n\n");
   if (g.uses_object_id) buf_puts(&b,
@@ -76267,6 +76298,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_object_id(x : Float) : Int64; x.hash.to_i64!; end\n"
     "def sp_object_id(x : Symbol) : Int64; x.hash.to_i64!; end\n"
     "def sp_object_id(x) : Int64; x.object_id.to_i64; end\n\n");
+  /* The same ids on a receiver whose class is not statically known: a union
+     argument matches no single restricted overload, so dispatch on the
+     run-time kind here and leave the reference/container/user-object shapes
+     to the generic arm (a program's own object_id override still answers). */
+  if (g.uses_object_id_any || g.uses_object_id_boxed) buf_puts(&b,
+    "def sp_object_id_any(x) : Int64\n"
+    "  case x\n"
+    "  when Nil then 4_i64\n"
+    "  when Bool then x ? 20_i64 : 0_i64\n"
+    "  when Int then 2_i64 * x.to_i64 + 1_i64\n"
+    "  when Float then x.hash.to_i64!\n"
+    "  when Symbol then x.hash.to_i64!\n"
+    "  else x.object_id.to_i64\n"
+    "  end\n"
+    "end\n\n");
 
   /* Ruby's object_id on a receiver whose class is not statically known: the
      scalars go through sp_object_id, but a Symbol VALUE read through the plain

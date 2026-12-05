@@ -36501,3 +36501,35 @@ seam). A 240-program targeted run (every `*time*`/`*date*` file, every
 the target's, and no PASS regression. Counts at HEAD: **2,655 PASS / DIFF 38
 expected (37 baselined + 1 owed) / EXITDIFF 2 / BUILDFAIL 141 / REFUSED
 6,323**.
+
+## Phase n256 — `.object_id` on a POLY/union receiver (2026-12-04)
+
+The BUILDFAIL survey over run `20261204-150030` named
+`test_object_id_boxed_immediate`: a mixed literal (`[:sym, 7, 2.5, true,
+false, nil]`) read through `each` / `each_with_index` is an emitted union, and
+the plain `.object_id` spelling fails (`undefined method 'object_id' for
+Bool`). The prelude already carried the Ruby-faithful `sp_object_id` overloads,
+but only a statically known receiver kind used it.
+
+- a POLY/UNKNOWN receiver's zero-argument `object_id` now goes through the new
+  `sp_object_id_any`, an unrestricted parameter with a run-time
+  `case x when Nil/Bool/Int/Float/Symbol` (the same formulas as
+  `sp_object_id`) and `else x.object_id`. Reusing `sp_object_id` itself did NOT
+  compile: for a union argument Crystal selects the unrestricted generic arm
+  rather than splitting the overloads, and `Bool#object_id` does not exist;
+- `sp_object_id_boxed(SpValue)`'s `else` arm uses the same dispatcher (its
+  `raw` is a union too);
+- Ruby's `nil.object_id` is 4, so the `object_id` arms emit their receiver
+  through `cr_emit_recv_nil_answer` (cr_emit_recv without the `sp_nil_recv`
+  narrowing); the ambient `nil_ok` is not touched, which a probe showed would
+  leak into nested index reads (`[1][0]` became `[1][0]?`).
+
+`test_object_id_boxed_immediate` is BUILDFAIL→**PASS**, byte-identical to
+CRuby. Measured over all 35 corpus programs that mention `object_id`: 9 PASS /
+26 REFUSED / 0 BUILDFAIL against 8 / 26 / 1, 0 PASS regressions and 0 new DIFF.
+The manifest delta is exactly three programs (the target plus the two baselined
+PASSes whose helper text changed, `test_object_id_symbol_distinct` and
+`test_strbuf_object_id`, both re-run PASS). Gate green (agree=177). Counts at
+HEAD: **2,656 PASS / DIFF 38 expected (37 baselined + 1 owed from n254) /
+EXITDIFF 2 / BUILDFAIL 140 / REFUSED 6,323**. See
+`experiments/2026-12-04-object-id-poly.md`.
