@@ -37037,3 +37037,31 @@ DIFF. Counts expected at HEAD: **2,680 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL
 132 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted baseline is still
 2,672/39; the two stale `fixable` rows and n265's owed row stay owed to the next
 adoption.
+
+## n272 — a String-valued hash slot that receives a maybe-nil value
+
+`test/poly_value_into_str_str_hash` emits `@h : Hash(String, String)` for `Bag`
+(`@h = {}` then `@h["k"] = "v"`) and stores `c.loc` — an attr_reader over
+`@loc = nil`, so `String?` — through `b.h["k2"] = ...`. Crystal rejects the
+store: `expected argument #2 to 'Hash(String, String)#[]=' to be String, not
+(String | Nil)`. Ruby's hash holds that nil by design.
+
+`cr_ivar_hash_nilval` now widens the slot to `Hash(K, V?)` when every write is
+the bare empty literal, some `[]=`/`store` on the slot (directly or through the
+ivar's zero-argument reader, `cr_hash_slot_recv`/`cr_reader_call_reads_ivar`)
+hands it a value the emitter already treats as nilable
+(`cr_call_reads_nilable_ivar` resolves a reader over a nilable ivar without the
+emission-order-dependent `nilable_ivars` set), and every value-yielding read of
+the slot tolerates nil (`cr_hash_val_nil_ok`) with no value/iterator form
+(`values`, `each`) that the widening would expose. The declaration carries the
+`V?` and `cr_empty_hash_literal_nilval` gained the ivar arm so the synthesized
+constructor spells `Hash(K, V?).new` too.
+
+That is **1 BUILDFAIL→PASS** byte-identically to CRuby. The emission manifest
+delta is exactly that one program, so no other verdict can move; a 7-program
+targeted run is 6 PASS / 1 BUILDFAIL (the boxed-container chain
+`test_hash_store_boxed_returns`), the target the only transition, 0
+regressions, 0 new DIFF. Gate green (agree=177), inventory clean. Counts
+expected at HEAD: **2,681 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 131 / REFUSED
+6,307** (2,852 emitted of 9,159). The adopted baseline is still 2,672/39; the
+two stale `fixable` rows and n265's owed row stay owed to the next adoption.

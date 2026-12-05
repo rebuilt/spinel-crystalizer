@@ -3876,6 +3876,7 @@ static int cr_ivar_assigned_in_init(CrGen *g, ClassInfo *ci, const char *name);
 static int cr_value_may_nil_static(CrGen *g, int id, int depth);
 static int cr_local_hash_nilval(CrGen *g, const char *name, Scope *sc);
 static int cr_empty_hash_literal_nilval(CrGen *g, int id);
+static int cr_ivar_hash_nilval(CrGen *g, ClassInfo *ci, const char *name);
 
 static int cr_recv_boxed(CrGen *g, int recv) {
   if (recv < 0) return 0;
@@ -65934,6 +65935,287 @@ static int cr_member_arg_may_nil(CrGen *g, ClassInfo *ci, int m) {
   return 0;
 }
 
+/* True when class `cid` is `base` or an emitted descendant of it. */
+static int cr_class_at_or_under(CrGen *g, int cid, int base) {
+  if (cid < 0 || base < 0) return 0;
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c]))
+    if (c == base) return 1;
+  return 0;
+}
+
+/* `ivname` (WITH the `@`) of the ivar a zero-argument reader CALL answers on
+   the class its receiver statically has: a generated attr_reader or a
+   hand-written method whose whole body is that one ivar read. Returns 1 and
+   fills `owner_cid` when it matches `ivname`. */
+static int cr_reader_call_reads_ivar(CrGen *g, int call, const char *ivname,
+                                     int *owner_cid) {
+  if (call < 0 || !ivname || ivname[0] != '@') return 0;
+  if (nt_kind(g->nt, call) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, call, "block") >= 0) return 0;
+  int argc = 0;
+  call_args(g->nt, call, &argc);
+  if (argc != 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return 0;
+  int r = nt_ref(g->nt, call, "receiver");
+  int cid;
+  if (r >= 0) {
+    TyKind rt = comp_ntype(g->c, r);
+    if (!ty_is_object(rt)) return 0;
+    cid = ty_object_class(rt);
+  } else {
+    cid = g->cur_class;
+  }
+  if (cid < 0 || cid >= g->c->nclasses) return 0;
+  char gen[160];
+  snprintf(gen, sizeof gen, "@%s", nm);
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    ClassInfo *cl = &g->c->classes[c];
+    const char *iv = NULL;
+    for (int i = 0; i < cl->nreaders; i++)
+      if (cl->readers[i] && sp_streq(cl->readers[i], nm)) { iv = gen; break; }
+    if (!iv) {
+      Scope *gs = cr_method_scope_in_chain(g, nm, c);
+      if (gs && gs->class_id == c) iv = cr_single_ivar_body(g, gs);
+    }
+    if (!iv) continue;
+    if (!sp_streq(iv, ivname)) return 0;
+    if (owner_cid) *owner_cid = c;
+    return 1;
+  }
+  return 0;
+}
+
+/* The zero-argument reader call `call` answers a declared ivar whose slot
+   carries the nil arm (`@loc = nil` in `initialize`, a nil-valued parameter),
+   so the emitted Crystal value is `T?` even when the analyzer typed it
+   concretely (`c.loc`). Asked without the emission-order-dependent
+   `nilable_ivars` set so the answer is the same for every class order. */
+static int cr_call_reads_nilable_ivar(CrGen *g, int call) {
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, call, "block") >= 0) return 0;
+  int argc = 0;
+  call_args(g->nt, call, &argc);
+  if (argc != 0) return 0;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return 0;
+  int r = nt_ref(g->nt, call, "receiver");
+  int cid;
+  if (r >= 0) {
+    TyKind rt = comp_ntype(g->c, r);
+    if (!ty_is_object(rt)) return 0;
+    cid = ty_object_class(rt);
+  } else {
+    cid = g->cur_class;
+  }
+  if (cid < 0 || cid >= g->c->nclasses) return 0;
+  char gen[160];
+  snprintf(gen, sizeof gen, "@%s", nm);
+  for (int c = cid; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    ClassInfo *cl = &g->c->classes[c];
+    const char *iv = NULL;
+    for (int i = 0; i < cl->nreaders; i++)
+      if (cl->readers[i] && sp_streq(cl->readers[i], nm)) { iv = gen; break; }
+    if (!iv) {
+      Scope *gs = cr_method_scope_in_chain(g, nm, c);
+      if (gs && gs->class_id == c) iv = cr_single_ivar_body(g, gs);
+    }
+    if (!iv) continue;
+    for (int i = 0; i < cl->nivars; i++)
+      if (cl->ivars[i] && sp_streq(cl->ivars[i], iv))
+        return cr_ivar_decl_nilable(g, cl, i, 0);
+    return 0;
+  }
+  return 0;
+}
+
+/* The value a `[]=`/`store` hands a String-valued hash slot: a nil Ruby's hash
+   would hold, which makes the emitted Crystal value nilable. */
+static int cr_hash_store_value_may_nil(CrGen *g, int val) {
+  if (val < 0) return 0;
+  if (cr_value_may_nil_static(g, val, 0)) return 1;
+  if (cr_arg_may_emit_nil(g, val)) return 1;
+  if (cr_call_may_nil(g, val)) return 1;
+  if (cr_call_reads_nilable_ivar(g, val)) return 1;
+  if (cr_recv_nilable_reader(g, val)) return 1;
+  return 0;
+}
+
+/* Does the index read `id` sit where Ruby's nil is accepted: a print
+   argument, a nil/equality test, an if/unless predicate, or a discarded
+   statement? Anything else would stop compiling once the value slot is `T?`. */
+static int cr_hash_val_nil_ok(CrGen *g, int id) {
+  if (cr_in_print_context(g, id)) return 1;
+  int cur = id;
+  for (int hop = 0; hop < 8; hop++) {
+    int par = g->parent ? g->parent[cur] : -1;
+    if (par < 0) return 0;
+    NodeKind pk = nt_kind(g->nt, par);
+    if (pk == NK_ParenthesesNode || pk == NK_ArgumentsNode) { cur = par; continue; }
+    if (pk == NK_StatementsNode) {
+      int n = 0;
+      const int *b = nt_arr(g->nt, par, "body", &n);
+      return n > 0 && b[n - 1] != cur;   /* a discarded statement tolerates nil */
+    }
+    if (pk == NK_IfNode || pk == NK_UnlessNode)
+      return nt_ref(g->nt, par, "predicate") == cur;
+    if (pk != NK_CallNode) return 0;
+    const char *nm = nt_str(g->nt, par, "name");
+    if (!nm) return 0;
+    if ((sp_streq(nm, "nil?") || sp_streq(nm, "==") || sp_streq(nm, "!=") ||
+         sp_streq(nm, "equal?") || sp_streq(nm, "eql?") ||
+         sp_streq(nm, "inspect") || sp_streq(nm, "to_s")) &&
+        nt_ref(g->nt, par, "receiver") == cur)
+      return 1;
+    if ((sp_streq(nm, "p") || sp_streq(nm, "puts") || sp_streq(nm, "print") ||
+         sp_streq(nm, "pp") || sp_streq(nm, "warn")) &&
+        nt_ref(g->nt, par, "receiver") < 0) {
+      int ac = 0;
+      const int *av = call_args(g->nt, par, &ac);
+      for (int i = 0; i < ac; i++)
+        if (av[i] == cur) return 1;
+    }
+    return 0;
+  }
+  return 0;
+}
+
+/* The ivar receiver `recv` is the hash slot `@name` of class `base`: a direct
+   ivar read inside the class chain, or a zero-argument call to its reader on a
+   receiver statically typed as the class or a descendant. */
+static int cr_hash_slot_recv(CrGen *g, int recv, int base, const char *ivname) {
+  if (recv < 0 || base < 0) return 0;
+  if (nt_kind(g->nt, recv) == NK_InstanceVariableReadNode) {
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, ivname)) return 0;
+    Scope *sc = comp_scope_of(g->c, recv);
+    int cid = (sc && sc->class_id >= 0) ? sc->class_id : g->cur_class;
+    return cr_class_at_or_under(g, cid, base);
+  }
+  int owner = -1;
+  if (!cr_reader_call_reads_ivar(g, recv, ivname, &owner)) return 0;
+  return cr_class_at_or_under(g, owner, base);
+}
+
+/* `@h = {}` whose `@h[...]=v` (or the same through a reader, `b.h[...]=v`)
+   stores a value that may be nil. Ruby's hash holds the nil, so the declaration
+   and the synthesized empty-literal constructor must both spell
+   `Hash(K, V?)`; Crystal's `Hash(String, String)` rejects the store outright.
+   Claimed only when every write is the bare empty literal (so the constructor
+   spelling agrees), every VALUE-yielding read tolerates nil, and no
+   value/iterator form the widening would expose (`values`, `each`, ...) is
+   used. */
+static int cr_ivar_hash_nilval(CrGen *g, ClassInfo *ci, const char *name) {
+  if (!ci || !name) return 0;
+  int cidx = (int)(ci - g->c->classes);
+  if (cidx < 0 || cidx >= g->c->nclasses) return 0;
+  TyKind ht = TY_UNKNOWN;
+  for (int i = 0; i < ci->nivars; i++)
+    if (ci->ivars[i] && sp_streq(ci->ivars[i], name)) { ht = ci->ivar_types[i]; break; }
+  TyKind hk, hv;
+  if (!cr_hash_kv(ht, &hk, &hv)) return 0;
+  Buf vb; memset(&vb, 0, sizeof vb);
+  int vmaps = cr_map_type(g, hv, &vb);
+  free(vb.p);
+  if (!vmaps) return 0;
+  const char *ivname = name;   /* declared ivar names carry the '@' */
+  int writes = 0;
+  for (int w = 0; w < g->nt->count; w++) {
+    if (nt_kind(g->nt, w) != NK_InstanceVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, w, "name");
+    if (!wn || !sp_streq(wn, name)) continue;
+    Scope *sc = comp_scope_of(g->c, w);
+    int cid = (sc && sc->class_id >= 0) ? sc->class_id : g->cur_class;
+    if (!cr_class_at_or_under(g, cid, cidx)) continue;
+    writes++;
+    int v = nt_ref(g->nt, w, "value");
+    for (int hp = 0; hp < 6 && v >= 0 &&
+                     nt_kind(g->nt, v) == NK_ParenthesesNode; hp++)
+      v = cr_single_expr(g->nt, nt_ref(g->nt, v, "body"));
+    int en = 0;
+    if (v < 0 || nt_kind(g->nt, v) != NK_HashNode) return 0;
+    nt_arr(g->nt, v, "elements", &en);
+    if (en != 0) return 0;
+  }
+  if (writes == 0) return 0;
+  int stored_nil = 0;
+  for (int c = 0; c < g->nt->count && !stored_nil; c++) {
+    if (nt_kind(g->nt, c) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, c, "name");
+    if (!cn || !(sp_streq(cn, "[]=") || sp_streq(cn, "store"))) continue;
+    int ac = 0;
+    const int *av = call_args(g->nt, c, &ac);
+    if (ac != 2 || !av) continue;
+    if (!cr_hash_slot_recv(g, nt_ref(g->nt, c, "receiver"), cidx, ivname))
+      continue;
+    if (cr_hash_store_value_may_nil(g, av[1])) stored_nil = 1;
+  }
+  if (!stored_nil) return 0;
+  for (int c = 0; c < g->nt->count; c++) {
+    if (nt_kind(g->nt, c) != NK_CallNode) continue;
+    int recv = nt_ref(g->nt, c, "receiver");
+    if (!cr_hash_slot_recv(g, recv, cidx, ivname)) continue;
+    const char *cn = nt_str(g->nt, c, "name");
+    if (!cn) continue;
+    int ac = 0;
+    call_args(g->nt, c, &ac);
+    if ((sp_streq(cn, "[]") || sp_streq(cn, "slice")) && ac == 1 && recv >= 0) {
+      if (!cr_hash_val_nil_ok(g, c)) return 0;
+      continue;
+    }
+    if (sp_streq(cn, "[]=") || sp_streq(cn, "store") || sp_streq(cn, "key?") ||
+        sp_streq(cn, "has_key?") || sp_streq(cn, "include?") ||
+        sp_streq(cn, "member?") || sp_streq(cn, "size") ||
+        sp_streq(cn, "length") || sp_streq(cn, "empty?") ||
+        sp_streq(cn, "keys") || sp_streq(cn, "clear") || sp_streq(cn, "delete") ||
+        sp_streq(cn, "fetch") || sp_streq(cn, "default") ||
+        sp_streq(cn, "inspect"))
+      continue;
+    return 0;
+  }
+  /* Every reader call for this slot must itself be one of those checked uses:
+     a reader handed to a callee as a `Hash(String, String)` would not accept
+     the widened value type. */
+  for (int c = 0; c < g->nt->count; c++) {
+    if (nt_kind(g->nt, c) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, c, "name");
+    if (!cn || sp_streq(cn, "[]") || sp_streq(cn, "[]=") || sp_streq(cn, "store") ||
+        sp_streq(cn, "slice") || sp_streq(cn, "key?") || sp_streq(cn, "has_key?") ||
+        sp_streq(cn, "include?") || sp_streq(cn, "member?") ||
+        sp_streq(cn, "size") || sp_streq(cn, "length") || sp_streq(cn, "empty?") ||
+        sp_streq(cn, "keys") || sp_streq(cn, "clear") || sp_streq(cn, "delete") ||
+        sp_streq(cn, "fetch") || sp_streq(cn, "default") ||
+        sp_streq(cn, "inspect"))
+      continue;
+    int owner = -1;
+    if (!cr_reader_call_reads_ivar(g, c, ivname, &owner)) continue;
+    if (!cr_class_at_or_under(g, owner, cidx)) continue;
+    /* The reader call may stand only as the receiver of one of the checked
+       uses above; anything else hands a `Hash(String, String?)` where the
+       earlier concrete spelling was expected. */
+    int par = g->parent ? g->parent[c] : -1;
+    if (par >= 0 && nt_kind(g->nt, par) == NK_CallNode &&
+        nt_ref(g->nt, par, "receiver") == c) {
+      const char *pn = nt_str(g->nt, par, "name");
+      if (pn && (sp_streq(pn, "[]") || sp_streq(pn, "[]=") ||
+                 sp_streq(pn, "store") || sp_streq(pn, "slice") ||
+                 sp_streq(pn, "key?") || sp_streq(pn, "has_key?") ||
+                 sp_streq(pn, "include?") || sp_streq(pn, "member?") ||
+                 sp_streq(pn, "size") || sp_streq(pn, "length") ||
+                 sp_streq(pn, "empty?") || sp_streq(pn, "keys") ||
+                 sp_streq(pn, "clear") || sp_streq(pn, "delete") ||
+                 sp_streq(pn, "fetch") || sp_streq(pn, "default") ||
+                 sp_streq(pn, "inspect")))
+        continue;
+    }
+    return 0;
+  }
+  return 1;
+}
+
 /* `h = {}` whose later `[]=`/`store` writes a value that may be nil. Ruby's
    hash holds that nil, so the constructor has to spell `Hash(K, V?)`; Crystal's
    `Hash(String, String)` rejects the store outright. Claimed only for a
@@ -65976,6 +66258,19 @@ static int cr_empty_hash_literal_nilval(CrGen *g, int id) {
     const char *nm = nt_str(nt, w, "name");
     if (!nm) continue;
     if (cr_local_hash_nilval(g, nm, comp_scope_of(g->c, w))) return 1;
+  }
+  /* The ivar twin: `@h = {}` whose slot receives a nilable `[]=` value, so the
+     synthesized constructor must spell `Hash(K, V?)` exactly as the
+     declaration does (cr_ivar_hash_nilval). */
+  for (int w = 0; w < nt->count; w++) {
+    if (nt_kind(nt, w) != NK_InstanceVariableWriteNode) continue;
+    if (nt_ref(nt, w, "value") != id) continue;
+    const char *nm = nt_str(nt, w, "name");
+    if (!nm) continue;
+    Scope *sc = comp_scope_of(g->c, w);
+    int cid = (sc && sc->class_id >= 0) ? sc->class_id : g->cur_class;
+    if (cid < 0 || cid >= g->c->nclasses) continue;
+    if (cr_ivar_hash_nilval(g, &g->c->classes[cid], nm)) return 1;
   }
   return 0;
 }
@@ -67116,6 +67411,25 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
         /* A nil-gap array ivar: the declaration carries the nil arm its widened
            initialize literal and sp_arr_gap_store agree on. */
         free(tmp.p);
+      } else if (cr_ivar_hash_nilval(g, ci, ci->ivars[i])) {
+        /* A String-valued hash slot that a `[]=` hands a maybe-nil value:
+           Ruby's hash holds the nil, so the value slot is `V?` (the empty
+           literal constructor takes the same spelling). */
+        TyKind hk = TY_UNKNOWN, hv = TY_UNKNOWN;
+        Buf kb; memset(&kb, 0, sizeof kb);
+        if (!cr_hash_kv(ci->ivar_types[i], &hk, &hv) ||
+            !cr_map_type(g, hk, &kb) || !cr_map_type(g, hv, &tmp)) {
+          free(kb.p); free(tmp.p);
+          all_ivars_typed = 0;
+          cr_mark_unsupported(g, ci->def_node,
+                              "an instance variable with a poly/unknown type: Crystal "
+                              "requires a declared ivar type and has no untyped type");
+          continue;
+        }
+        if (inherited) { free(kb.p); free(tmp.p); continue; }
+        buf_printf(b, "  %s : Hash(%s, %s?)%s\n", ci->ivars[i], kb.p, tmp.p,
+                   nilable ? "?" : "");
+        free(kb.p); free(tmp.p);
       } else if (cr_map_type(g, ci->ivar_types[i], &tmp)) {
         if (inherited) continue;   /* the superclass already declares it */
         buf_printf(b, "  %s : %s%s\n", ci->ivars[i], tmp.p, nilable ? "?" : "");
