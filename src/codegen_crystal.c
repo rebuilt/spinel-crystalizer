@@ -1641,6 +1641,8 @@ typedef struct {
                            (unbox_s), 4 = Float64 (unbox_f). */
   int uses_arr_delete;  /* Array#delete with a not-found block was emitted; the
                            helper is appended only then. */
+  int uses_arr_delete_s; /* the same block given a String literal it mutates: the
+                           argument keeps its mutable handle, that helper only. */
   int uses_range_size;  /* Range#size was emitted; the infinite/endless-end
                            helper is appended only then. */
   int uses_range_error; /* a one-sided Range query was emitted; RangeError (and
@@ -3281,6 +3283,9 @@ static int cr_boxable_elem(TyKind t) {
 static int cr_value_is_spstr(CrGen *g, int id);
 static int cr_seq_local_read(CrGen *g, int id);
 static int cr_subtree_mutates_recv(CrGen *g, int id, const char *nm, int is_ivar);
+static int cr_delete_arg_keeps_handle(CrGen *g, int block, int arg, int recv);
+static int cr_node_file_freezes_lits(CrGen *g, int id);
+static int cr_block_single_required_param(CrGen *g, int block);
 static int cr_is_render_param(CrGen *g, int id);
 static int cr_read_is_spstr(CrGen *g, int recv);
 
@@ -35092,7 +35097,27 @@ static int cr_emit_poly_call(CrGen *g, const CrCall *c, Buf *b) {
       (ty_is_array(comp_ntype(g->c, recv)) || ty_is_obj_array(comp_ntype(g->c, recv)) ||
        cr_recv_pin_kind(g, recv) == 1) &&
       !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 1)) {
+    /* Ruby hands the not-found block the ARGUMENT OBJECT, so a block that
+       mutates its parameter mutates that String. For a String LITERAL argument —
+       an object nothing else can hold, since Ruby builds a fresh one per
+       evaluation — the call keeps the mutable handle: `SpStr.wrap` of the
+       literal is the only value whose `<<` compiles, and the helper compares it
+       to an element by CONTENT, which is Ruby's `element == argument` for a
+       String. Any other argument (a local, a call) would become a COPY and lose
+       the mutation the caller sees through its own binding, so it stays on the
+       plain spelling. */
+    if (cr_delete_arg_keeps_handle(g, block, argv[0], recv)) {
+      g->uses_arr_delete_s = 1;
+      buf_puts(b, "sp_arr_delete_s(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", SpStr.wrap(");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "))");
+      cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
     g->uses_arr_delete = 1;
+
     buf_puts(b, "sp_arr_delete(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
@@ -36358,6 +36383,82 @@ static int cr_subtree_mutates_recv(CrGen *g, int id, const char *nm, int is_ivar
       if (cr_subtree_mutates_recv(g, a[j], nm, is_ivar)) return 1;
   }
   return 0;
+}
+
+/* Names a mutable String mutates through: every one is a method the runtime
+   `SpStr` defines, so a block that calls only these on its parameter still
+   type-checks when the parameter is that handle. `swapcase!`, `slice!`, `tr!`
+   and the rest of Ruby's bang set are NOT here — `SpStr` has no such method, and
+   wrapping the argument would move the build error, not remove it. */
+static int cr_spstr_mut_name(const char *nm) {
+  if (!nm) return 0;
+  return sp_streq(nm, "<<") || sp_streq(nm, "concat") || sp_streq(nm, "prepend") ||
+         sp_streq(nm, "insert") || sp_streq(nm, "clear") || sp_streq(nm, "replace") ||
+         sp_streq(nm, "[]=") || sp_streq(nm, "succ!") ||
+         sp_streq(nm, "upcase!") || sp_streq(nm, "downcase!") ||
+         sp_streq(nm, "capitalize!") || sp_streq(nm, "strip!") ||
+         sp_streq(nm, "chomp!") || sp_streq(nm, "reverse!") ||
+         sp_streq(nm, "sub!") || sp_streq(nm, "gsub!");
+}
+
+/* Counts into `total` the calls in this subtree that take the local `nm` as
+   their receiver, and into `hits` those whose method a mutable String mutates
+   through. */
+static void cr_param_mut_walk(CrGen *g, int id, const char *nm,
+                              int *total, int *hits) {
+  if (id < 0 || !nm) return;
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *cn = nt_str(g->nt, id, "name");
+    int r = nt_ref(g->nt, id, "receiver");
+    if (cn && r >= 0 && cr_reads_name(g, r, nm, 0)) {
+      (*total)++;
+      if (cr_spstr_mut_name(cn)) (*hits)++;
+    }
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    cr_param_mut_walk(g, nt_ref_at(g->nt, id, i), nm, total, hits);
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      cr_param_mut_walk(g, a[j], nm, total, hits);
+  }
+}
+
+/* True when `Array#delete(literal) { |x| }` should hand the block the mutable
+   handle of its String argument: the argument is a plain String literal, the
+   block takes exactly the one parameter, the block mutates that parameter
+   through a method a mutable String answers (and calls nothing else on it, so
+   the body still type-checks against the handle), and the array's own elements
+   are Strings — Ruby compares an element to the argument with `element ==
+   argument`, which for Strings is content and is what the helper does. */
+static int cr_delete_arg_keeps_handle(CrGen *g, int block, int arg, int recv) {
+  if (block < 0 || arg < 0 || nt_kind(g->nt, arg) != NK_StringNode) return 0;
+  /* A literal whose FILE carries `# frozen_string_literal: true` would raise
+     FrozenError in Ruby's block; handing the block a mutable buffer would answer
+     instead of raising, so that file keeps the plain spelling. (The `fzl` flag is
+     Spinel's own always-frozen policy, not the pragma — the corpus oracle runs
+     CRuby without it, where a literal is mutable.) */
+  if (cr_node_file_freezes_lits(g, arg)) return 0;
+  if (!cr_block_single_required_param(g, block)) return 0;
+  int params = nt_ref(g->nt, block, "parameters");
+  int inner = params;
+  const char *pty = params >= 0 ? nt_type(g->nt, params) : NULL;
+  if (pty && sp_streq(pty, "BlockParametersNode"))
+    inner = nt_ref(g->nt, params, "parameters");
+  if (inner < 0) return 0;
+  int pn = 0;
+  const int *preqs = nt_arr(g->nt, inner, "requireds", &pn);
+  if (pn != 1 || !preqs) return 0;
+  const char *nm = nt_str(g->nt, preqs[0], "name");
+  int total = 0, hits = 0;
+  cr_param_mut_walk(g, nt_ref(g->nt, block, "body"), nm, &total, &hits);
+  if (total == 0 || total != hits) return 0;
+  Buf el;
+  memset(&el, 0, sizeof el);
+  int str_elems = cr_array_elem_type(g, comp_ntype(g->c, recv), &el) &&
+                  (sp_streq(el.p, "String") || sp_streq(el.p, "SpStr"));
+  free(el.p);
+  return str_elems;
 }
 
 static int cr_subtree_has_kind(CrGen *g, int id, NodeKind k) {
@@ -82078,6 +82179,35 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  while i < a.size\n"
     "    if a[i] == obj\n"
     "      last = a[i]\n"
+    "      found = true\n"
+    "      a.delete_at(i)\n"
+    "    else\n"
+    "      i += 1\n"
+    "    end\n"
+    "  end\n"
+    "  found ? last : yield obj\n"
+    "end\n\n");
+
+  /* The same helper for the block that MUTATES its parameter (see
+     cr_delete_arg_keeps_handle): the argument arrives as the mutable `SpStr`
+     handle, so an element is compared to it BY CONTENT — Ruby's `element ==
+     argument` for a String — and a miss hands the block the very object the
+     caller passed. */
+  if (g.uses_arr_delete_s) buf_puts(&b,
+    "def sp_arr_delete_s(a : Array, obj : SpStr)\n"
+    "  last = nil\n"
+    "  found = false\n"
+    "  i = 0\n"
+    "  while i < a.size\n"
+    "    e = a[i]\n"
+    "    hit = false\n"
+    "    if e.is_a?(SpStr)\n"
+    "      hit = obj == e\n"
+    "    elsif e.is_a?(String)\n"
+    "      hit = obj == e\n"
+    "    end\n"
+    "    if hit\n"
+    "      last = e\n"
     "      found = true\n"
     "      a.delete_at(i)\n"
     "    else\n"

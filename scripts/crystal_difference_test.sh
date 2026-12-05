@@ -1830,6 +1830,18 @@ expect_agree "mutable_string_array_value" 'a = [+"q"]
 a.each { |x| x << "z" }
 p a'
 
+# Ruby's `Array#delete(obj) { |x| }` hands the not-found block the ARGUMENT
+# object, so a block that mutates its parameter mutates that String. The emitted
+# call keeps the mutable handle (`SpStr.wrap` of the literal -- the one argument
+# shape nothing else can hold) and the helper compares an element to it BY
+# CONTENT, Ruby's `element == argument` for a String. A hit never runs the block.
+expect_agree "delete_block_gets_argument" 'a = ["x"]
+p a.delete("q") { |v| v << "!" }
+p a
+b = %w[ann bob]
+p b.delete("bob") { |n| n << "?" }
+p b' 'sp_arr_delete_s|SpStr.wrap'
+
 expect_agree "mutable_string_render" 'p +"x"
 puts +"x"
 p "#{+"y"}"'

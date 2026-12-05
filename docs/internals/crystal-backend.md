@@ -37325,3 +37325,60 @@ inventory clean. Counts expected at HEAD: **2,689 PASS / DIFF 38 / EXITDIFF 2 /
 BUILDFAIL 124 / REFUSED 6,306** (2,853 emitted of 9,159). The adopted baseline
 is still the 2,682 run `20261205-013624`; it is not re-baselined here (the
 driver owns the complete run).
+
+## Phase n281 — `Array#delete`'s not-found block gets the argument's mutable handle (2026-12-05)
+
+`test/fallback_block_gets_the_missing_key` was the frontier's one BUILDFAIL
+whose single Crystal error was `undefined method '<<' for String`:
+
+```ruby
+names = %w[ann bob]
+p names.delete("bob") { |n| n << "?" }
+```
+
+Ruby's `Array#delete(obj) { |x| }` runs its block only on a MISS and hands it
+`obj` itself, so the block's `<<` mutates the ARGUMENT object. The emitter
+already yields the argument, but for a String argument that value is Crystal's
+immutable `String`, which has no `<<`.
+
+The rung is the shared-handle model (n474/n881/n918) on that one argument shape.
+`cr_delete_arg_keeps_handle` claims the call when:
+
+- the argument is a plain `NK_StringNode` whose FILE does not carry
+  `# frozen_string_literal: true` (`cr_node_file_freezes_lits`). A literal is
+  the only argument nothing else can hold — Ruby builds a fresh one per
+  evaluation — so the `SpStr` the block receives IS the caller's object. A local
+  or a call would become a copy and lose the mutation its caller sees, and a
+  frozen-literal file must raise `FrozenError` where a buffer would answer
+  (measured: `fzl` is Spinel's own always-frozen policy, not the pragma, so the
+  per-file fact is the one that guards this arm);
+- the block takes exactly one required parameter and EVERY call on it is a
+  method the runtime `SpStr` mutates through (`<<`, `concat`, `prepend`,
+  `insert`, `clear`, `replace`, `[]=`, `succ!`, `upcase!`, `downcase!`,
+  `capitalize!`, `strip!`, `chomp!`, `reverse!`, `sub!`, `gsub!`), so the body
+  type-checks against the handle. Ruby's other bang mutators (`swapcase!`,
+  `slice!`, `tr!`, …) have no `SpStr` method and keep the plain spelling:
+  wrapping there would only move the build error;
+- the array's element type spells `String` or `SpStr`, since the helper compares
+  an element to the argument BY CONTENT, which is Ruby's `element == argument`
+  for a String. The comparison cannot be `a[i] == obj`: Crystal's `String#==`
+  refuses an `SpStr`, every element would miss, and a HIT would answer the
+  block's value (`"bob?"`) where Ruby answers the element (`"bob"`).
+
+`sp_arr_delete_s` — appended only when the arm fires — tests the element with
+`is_a?(SpStr)`/`is_a?(String)` and compares through the handle, so a non-String
+element simply misses, as it does in Ruby.
+
+That is **1 BUILDFAIL->PASS**, byte-identical to CRuby. The emission manifest
+delta is exactly that one program (all 9,159 checked). A 50-program subset —
+every `delete`-with-block program, the `share_strings`/`handle_shape`/
+`hash_default_block_string_mutated` canaries and the `bsearch` set — is 12 PASS /
+38 REFUSED with this gain and n280's as its only moves (0 PASS regressions, 0
+new DIFF). The miss case, which no corpus program covers (in the target the
+element is present, so the block never runs), is pinned by the new
+`delete_block_gets_argument` ledger case: `a.delete("q") { |v| v << "!" }`
+answers `"q!"`. Gate green (**agree=178**, refuse=18, diverge=0), inventory
+clean. Counts expected at HEAD: **2,690 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL
+123 / REFUSED 6,306** (2,853 emitted of 9,159). The adopted baseline is still the
+2,682 run `20261205-013624`; it is not re-baselined here (the driver owns the
+complete run).
