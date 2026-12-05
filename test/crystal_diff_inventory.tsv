@@ -38,3 +38,5 @@ test_struct_block_anonymous_name	class-value	structural
 test_tail_iter_receiver_more	nil-extension	structural
 test_optional_class_keyword_argument_hold	nil-arg-param	structural
 test_poly_recv_two_arg_slice	poly-container	structural
+test_int_min_plain_locals	int-range	fixable
+test_reduce_no_init_hash_merge	poly-arith	fixable
