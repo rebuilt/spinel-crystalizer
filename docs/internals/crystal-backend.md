@@ -36695,3 +36695,41 @@ regressions, 0 new DIFF**: the target REFUSED→PASS and
 n259's `test_splat_gsub_runtime_length` confirmed. Gate green (agree=177),
 inventory clean. Counts expected at HEAD: **2,660 PASS / DIFF 38 / EXITDIFF 2 /
 BUILDFAIL 138 / REFUSED 6,321**.
+
+## Phase n261 — the remaining `__enum_*` passthrough names: filter_map, flat_map, partition (2026-12-04)
+
+The analyzer rewrites `recv.m { }` for a method defined in
+`builtins/enumerable.rb` into a bare helper call `__enum_m__N(recv) { }`.
+`cr_enum_passthrough` already mapped `partition` (Array/Range) and `tally`
+(Array) and had a `filter_map` arm gated to a `TY_POLY_ARRAY` literal, but the
+concrete-array shapes still refused. Three pieces close 8 programs:
+
+- `filter_map` now claims a DIRECT array literal of any element kind (and an
+  integer `Range` through `.to_a`), and its generic helper types the
+  accumulator `typeof((yield Enumerable.element_type(a)).not_nil!)` the way
+  Crystal's own `compact_map` does — a plain `[] of U` typed a conditional
+  tail `Array(T | Nil)`, so a later `.sum` did not compile.
+- a new `flat_map` arm claims a direct array literal or a statically-known
+  Range only when the block's TAIL is a concrete Array and every `next VALUE`
+  is one too (`cr_block_nexts_are_arrays`); Crystal's native `flat_map`
+  requires an Enumerable answer, while Ruby appends a scalar.
+- a monomorphic OBJECT array joins `partition`'s Array/Range gate (still
+  probes `__enum_partition__`, `.to_a` restores the outer Array).
+
+The gate is deliberately narrow: a call/local receiver, a literal with a
+nil-sentinel element, and a Hash receiver all keep their refusal, because the
+corpus programs behind each stop at an unrelated gap (a nil-extension store, a
+two-argument String slice's nil boundary, an `&:sum` auto-splat, a tuple-blind
+`sp_to_h`) that was simply hidden behind the refusal. `tally` is unchanged
+(the Array shape already emitted; the one Hash receiver would print pair
+Tuples where Ruby prints pair Arrays). `test_and_short_circuit_nil` is a
+baselined PASS whose helper text changed and which re-ran PASS.
+
+Over the 175 programs that mention one of the four names: **8 REFUSED→PASS**
+(`filter_map`, `filter_map_next_guard_conditional_tail`,
+`nested_array_inspect`, `range_comparable_wave8`, `next_value_flat_map`,
+`range_flat_map`, `empty_block_param_shadow`, `poly_reduce_operator_symbol`),
+0 PASS regressions, 0 new DIFF, 0 new BUILDFAIL. The manifest delta is exactly
+those eight plus the canary. Gate green (agree=177). Counts expected at HEAD:
+**2,668 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 138 / REFUSED 6,313** (the
+driver's next run confirms; the adopted baseline is still 2,650).

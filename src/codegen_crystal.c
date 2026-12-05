@@ -3088,6 +3088,20 @@ static int cr_node_maybe_nil(CrGen *g, int node) {
   return lv && lv->nullable_int;
 }
 
+/* An array LITERAL with an element the emitter types nilable (a nil-sentinel
+   local from an index read, or a literal nil). A filter_map over it IS a
+   correct Ruby answer, but the corpus programs that carry one hide an
+   unrelated downstream gap (a nil-extension store, a two-argument String
+   slice's nil boundary), so the claim stays conservative and keeps the named
+   refusal. */
+static int cr_lit_has_maybe_nil_elem(CrGen *g, int node) {
+  if (node < 0 || nt_kind(g->nt, node) != NK_ArrayNode) return 0;
+  int n = 0; const int *a = nt_arr(g->nt, node, "elements", &n);
+  for (int i = 0; i < n; i++)
+    if (cr_node_maybe_nil(g, a[i])) return 1;
+  return 0;
+}
+
 /* The ELEMENT Crystal type of an array kind (for empty array literals).
    Returns 1 when the result is a CONCRETE Crystal type, 0 when there is no
    Crystal spelling. A poly element has NO spelling here: P21 widens only a
@@ -12900,6 +12914,33 @@ static int cr_block_tail_array_ty(CrGen *g, int block, TyKind *out) {
   TyKind t = comp_ntype(g->c, last);
   if (!ty_is_array(t) && !ty_is_obj_array(t)) return 0;
   *out = t;
+  return 1;
+}
+
+/* Every `next VALUE` in a block answers a concrete Array. Crystal's native
+   `flat_map` calls `.each` on every block value, so a valueless `next` (nil)
+   or a scalar answer would not build; the emitter claims a flat_map block only
+   when this holds together with cr_block_tail_array_ty (a valued `next [..]`
+   is Ruby's flatten of that value too). */
+static int cr_block_nexts_are_arrays(CrGen *g, int id) {
+  if (id < 0) return 1;
+  if (nt_kind(g->nt, id) == NK_NextNode) {
+    int args = nt_ref(g->nt, id, "arguments");
+    if (args < 0) return 0;
+    const char *aty = nt_type(g->nt, args);
+    if (!aty || !sp_streq(aty, "ArgumentsNode")) return 0;
+    int n = 0; const int *av = nt_arr(g->nt, args, "arguments", &n);
+    if (!av || n != 1) return 0;
+    TyKind vt = comp_ntype(g->c, av[0]);
+    if (!ty_is_array(vt) && !ty_is_obj_array(vt)) return 0;
+  }
+  for (int i = 0; i < nt_num_refs(g->nt, id); i++)
+    if (!cr_block_nexts_are_arrays(g, nt_ref_at(g->nt, id, i))) return 0;
+  for (int i = 0; i < nt_num_arrs(g->nt, id); i++) {
+    int n = 0; const int *a = nt_arr_at(g->nt, id, i, &n);
+    for (int j = 0; j < n; j++)
+      if (!cr_block_nexts_are_arrays(g, a[j])) return 0;
+  }
   return 1;
 }
 
@@ -27839,10 +27880,13 @@ static const char *cr_enum_passthrough(const char *name, TyKind recv_ty, char *r
   if (CR_ENUM_IS("partition")) {
     /* Ruby's block partition answers a TWO-element Array; Crystal's answers a
        Tuple of Arrays, so the caller appends the `.to_a` that restores Ruby's
-       container. Only an Array or an integer Range receiver is mapped: a Hash
-       receiver yields pair Tuples where Ruby yields pair Arrays (and answers a
-       Tuple of pair Arrays, not a pair of Hashes). */
-    if (!ty_is_array(recv_ty) && recv_ty != TY_RANGE) return NULL;
+       container. An Array or an integer Range receiver is mapped, including a
+       monomorphic OBJECT array (still a Crystal Array(T) whose elements Ruby
+       yields unchanged). A Hash receiver yields pair Tuples where Ruby yields
+       pair Arrays and its pairs then reach a `.to_h` the emitter's tuple-blind
+       helper cannot read, so it keeps the refusal. */
+    if (!ty_is_array(recv_ty) && !ty_is_obj_array(recv_ty) && recv_ty != TY_RANGE)
+      return NULL;
     return "partition";
   }
   if (CR_ENUM_IS("tally")) {
@@ -59184,26 +59228,56 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       }
       /* Ruby's filter_map drops nil AND false; Crystal offers only compact_map
          (nil alone) and has no filter_map at all, so the call goes through the
-         gated sp_filter_map helpers. Claimed only for the receiver shape the
-         helper was measured on: a POLY-element array LITERAL, whose emitted
-         container is Crystal's own element union (Ruby's nil stays nil) and
-         whose block the analyzer types element-wise. Every other shape's
-         corpus program reaches an unrelated unsupported construct downstream
-         (a concrete-element literal a String slice, a chained receiver an
-         auto-splat nil fill, a local receiver an index pad store), so the
-         refusal stays until those are closed. A Hash receiver yields pair
-         Tuples in Crystal where Ruby yields pair Arrays, and a blockless
-         filter_map answers an Enumerator in Ruby, so both keep the refusal. */
+         gated sp_filter_map helpers. Claimed for a DIRECT array literal (every
+         element type: the poly literal keeps Ruby's nil in its element union, a
+         monomorphic object array binds the class directly) and for an integer
+         Range, whose `.to_a` is the same element sequence Ruby walks. A
+         receiver that is a call/local result is deliberately NOT claimed: the
+         corpus programs that reach one hide an unrelated downstream gap (a
+         chunk's `&:sum` auto-splat, a nil-extension index store), so the
+         refusal stays until those are modelled. A literal carrying a
+         nil-sentinel element (an index read's nil kept in an Integer slot) is
+         left out for the same reason. A Hash receiver yields pair Tuples in
+         Crystal where Ruby yields pair Arrays, and a blockless filter_map
+         answers an Enumerator in Ruby, so both keep the refusal. */
       if (recv < 0 && block >= 0 && argc == 1 &&
           strncmp(name, "__enum_filter_map__", 19) == 0 &&
-          nt_kind(g->nt, argv[0]) == NK_ArrayNode &&
-          comp_ntype(g->c, argv[0]) == TY_POLY_ARRAY) {
+          ((nt_kind(g->nt, argv[0]) == NK_ArrayNode &&
+            !cr_lit_has_maybe_nil_elem(g, argv[0])) ||
+           erty == TY_RANGE)) {
         g->uses_filter_map = 1;
-        buf_puts(b, "sp_filter_map(");
-        cr_emit_recv(g, argv[0], b);
-        buf_puts(b, ")");
+        if (erty == TY_RANGE) {
+          buf_puts(b, "sp_filter_map((");
+          cr_emit_recv(g, argv[0], b);
+          buf_puts(b, ").to_a)");
+        } else {
+          buf_puts(b, "sp_filter_map(");
+          cr_emit_recv(g, argv[0], b);
+          buf_puts(b, ")");
+        }
         cr_emit_block(b, g, block, 0, argv[0], "filter_map");
         return;
+      }
+      /* Ruby's flat_map appends a non-Array block value; Crystal's flat_map
+         requires every value to be Enumerable, so it is claimed only when the
+         block's TAIL type is a concrete Array and every `next VALUE` is one too
+         (a valueless `next` answers nil and would break the build). The
+         receiver is a DIRECT array literal or a statically-known Range: a
+         call/local receiver's programs stop at an unrelated seam the same way
+         filter_map's do. A Hash receiver yields pair Tuples in Crystal where
+         Ruby yields pair Arrays, and a blockless flat_map answers an Enumerator
+         in Ruby, so both keep the refusal. */
+      if (recv < 0 && block >= 0 && argc == 1 &&
+          strncmp(name, "__enum_flat_map__", 17) == 0 &&
+          (nt_kind(g->nt, argv[0]) == NK_ArrayNode || erty == TY_RANGE)) {
+        TyKind ft;
+        if (cr_block_tail_array_ty(g, block, &ft) &&
+            cr_block_nexts_are_arrays(g, block)) {
+          cr_emit_recv(g, argv[0], b);
+          buf_puts(b, ".flat_map");
+          cr_emit_block(b, g, block, 0, argv[0], "flat_map");
+          return;
+        }
       }
       const char *real = cr_enum_passthrough(name, erty, ruby, sizeof ruby);
       /* A `count` on a blockless pair Enumerator answers through the runtime
@@ -81033,7 +81107,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
      the unboxed raw. Appended only when used. */
   if (g.uses_filter_map) buf_puts(&b,
     "def sp_filter_map(a : Array(T), &block : T -> U) forall T, U\n"
-    "  r = [] of U\n"
+    "  # Ruby's answer never holds nil (nor false for a Bool tail), so the\n"
+    "  # accumulator strips Nil the way Crystal's own compact_map does -- a\n"
+    "  # plain `[] of U` would type a conditional tail `Array(T | Nil)` and a\n"
+    "  # later `.sum` would not compile.\n"
+    "  r = [] of typeof((yield Enumerable.element_type(a)).not_nil!)\n"
     "  a.each do |x|\n"
     "    v = yield x\n"
     "    r << v unless v.nil? || (v.is_a?(Bool) && v == false)\n"
