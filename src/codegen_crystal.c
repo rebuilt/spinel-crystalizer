@@ -36552,6 +36552,21 @@ static int cr_local_never_escapes(CrGen *g, int recv) {
   return 1;
 }
 
+/* An element whose emitted Crystal value is exactly the kind the analyzer gave
+   it: a literal node. A CALL element's analyzer type can be wider than the
+   value it emits (`defined?(x)` is typed String but answers nil), so only a
+   literal takes the call-receiver cast. */
+static int cr_elem_literal_node(CrGen *g, int id) {
+  if (id < 0) return 0;
+  switch (nt_kind(g->nt, id)) {
+    case NK_StringNode: case NK_IntegerNode: case NK_FloatNode:
+    case NK_SymbolNode: case NK_ArrayNode: case NK_HashNode:
+    case NK_RangeNode: case NK_NilNode: case NK_TrueNode: case NK_FalseNode:
+      return 1;
+    default: return 0;
+  }
+}
+
 static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Buf *out) {
   if (recv < 0 || arg < 0) return 0;
   int arr = -1;
@@ -36595,11 +36610,14 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
   /* A local's literal is read later, when a caller could have replaced the
      element through another name: cast only a user-object element, whose
      later method surface is what made the read untypeable. */
-  /* A local's literal read may select an ARRAY element: the read is in range
-     and the selected literal is exactly that array, but only when the read is
-     used as a CALL's receiver (the same gate the inline arm uses -- a local
-     bound to the read keeps the union, or the combination/permutation value
-     position would DIFF). */
+  /* A local's literal read is exact when it is used IMMEDIATELY as a CALL's
+     receiver, whatever the selected element's kind: the read is in range and
+     answers exactly that element, so the call resolves on the concrete kind
+     instead of the literal's element union (`rows[2][1, 2]` on the String
+     element of `[[10], {"a" => 1}, "abc"]` otherwise dispatches through the
+     Hash member, whose `[]` takes one argument). A local bound to the read
+     keeps the union; the selected ARRAY element keeps its extra
+     combination/permutation exclusion below. */
   /* A read handed to a CALL as an ARGUMENT is also exact: the local's only
      write is the literal and no direct mutator touches it, so an in-range
      constant index answers exactly that element, and casting it lets the
@@ -36626,10 +36644,10 @@ static int cr_fresh_literal_elem_ty(CrGen *g, int read_id, int recv, int arg, Bu
      element, so a `keys` read is a union of arrays no store can type. */
   int hash_local = from_local && nt_kind(g->nt, els[vi]) == NK_HashNode &&
                    cr_local_never_escapes(g, recv);
-  if (from_local && !ty_is_object(et) && !argpos && !hash_local &&
-      !(nt_kind(g->nt, els[vi]) == NK_ArrayNode &&
-        g->parent && g->parent[read_id] >= 0 &&
-        nt_kind(g->nt, g->parent[read_id]) == NK_CallNode))
+  int call_recv = g->parent && g->parent[read_id] >= 0 &&
+                  nt_kind(g->nt, g->parent[read_id]) == NK_CallNode &&
+                  cr_elem_literal_node(g, els[vi]);
+  if (from_local && !ty_is_object(et) && !argpos && !hash_local && !call_recv)
     return 0;
   /* A mutable-string element is emitted as SpStr, not the String cr_map_type
      spells for TY_STRBUF: leave that read to its union. */

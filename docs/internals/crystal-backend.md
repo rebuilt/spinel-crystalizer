@@ -36868,3 +36868,35 @@ DIFF. Gate green (agree=177). Counts expected at HEAD: **2,675 PASS / DIFF 38 /
 EXITDIFF 2 / BUILDFAIL 137 / REFUSED 6,307** (2,852 emitted of 9,159). No
 inventory row changes; n265's `test_integer_conversion_of_nilable` row and the
 two stale `fixable` removals stay owed to the next adoption.
+
+## Phase n267 — mixed-literal element read in call-receiver position (2026-12-04)
+
+`cr_fresh_literal_elem_ty` decides whether a local's literal element read
+(`rows[2]` for `rows = [[10, 20, 30], {"a" => 1}, "abc"]`) is cast to the
+selected element's type instead of the literal's element union. Its `from_local`
+gate allowed a non-object element only when the selected element was an
+`ArrayNode` AND the read was a call's receiver, so `rows[2][1, 2]` stayed the
+union and Crystal dispatched `[]` on the Hash member
+(`wrong number of arguments for 'Hash(String, Int64)#[]' (given 2, expected 1)`).
+
+The call-receiver exemption now covers every element kind whose emitted Crystal
+value is exactly the analyzer kind — the new `cr_elem_literal_node` accepts a
+`StringNode`/`IntegerNode`/`FloatNode`/`SymbolNode`/`ArrayNode`/`HashNode`/
+`RangeNode`/`NilNode`/`TrueNode`/`FalseNode`. A CALL element is deliberately
+excluded: the first, broad version (any `NK_CallNode` parent) regressed the
+baselined PASS `test_boxed_nil_string_identity`, whose `arr = [defined?(nope),
+1]` element is typed String but emits nil, so the cast could not compile. The
+`argpos`/`hash_local`/object arms, the SpStr exclusion and the selected-Array
+`combination`/`permutation` exclusion are unchanged.
+
+`test_poly_aref_class_method_not_held` goes **BUILDFAIL→PASS** byte-identically.
+The manifest delta is 11 programs; all 11 were re-run, 10 hold PASS (including
+n266's `test_safe_nav_poly_dispatch`) and the target is the only transition,
+**0 PASS regressions**, 0 new DIFF. Canaries hold:
+`test_boxed_range_iterators`, `test_poly_walk_array_kinds`,
+`test_user_join_on_block_param`, `test_exception_accessor_dispatch_same_name`;
+`test_combination_each_spread_value` keeps its baselined BUILDFAIL. Gate green
+(agree=177). Counts expected at HEAD: **2,676 PASS / DIFF 38 / EXITDIFF 2 /
+BUILDFAIL 136 / REFUSED 6,307** (2,852 emitted of 9,159). No inventory row
+changes; n265's owed row and the two stale `fixable` removals stay owed to the
+next adoption.
