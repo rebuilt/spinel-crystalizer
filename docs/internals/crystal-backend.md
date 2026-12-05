@@ -36934,3 +36934,41 @@ BUILDFAIL 135 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted baseline
 is still 2,672/39; the two stale `fixable` rows and n265's owed row stay owed to
 the next adoption. The HASH twin of the predicate is corpus-dead today (no "not
 SpStr" build log is a constant-hash store), so it was measured and not landed.
+
+## Phase n269 — a default-block Hash's String value slot holds the shared mutable handle (2026-12-04)
+
+`test_hash_default_block_string_mutated` builds five block-form default hashes
+whose block stores or returns a Ruby String. The declaration typed the value
+slot `String`, so the block's store (`k.to_s * 2`, an interpolation) went in as
+Crystal's immutable String and every append through a missing-key read
+(`h[:q] << "!"`, which Ruby applies to the very String the hash holds) was
+either a build error (`SpStr` store into `Hash(K, String)`) or, once the slot
+was widened, a copy.
+
+The local wedge now spells such a slot `String | SpStr` (only when the value
+comes from the BLOCK and its type maps to String), records the local and the
+block's hash-parameter name, and the `sp_hash_store_any` arms wrap a plain
+String store value in `SpStr.wrap` so the hash holds the mutable handle. A
+missing-key read of such a hash is recognised (`cr_read_is_dflt_spstr`) and its
+`<<`/`concat` goes through the existing `sp_str_shovel` `String | SpStr`
+overload; the bang mutators ride the same declaration through the existing
+may-SpStr dispatch.
+
+That exposed two boxed-hash seams of the same program, both fixed where the
+emitter already models a default: a `Hash.new(d)` local's boxed value slot
+(`dv[:q] << "!"` mutates the shared default object) now reaches
+`sp_shovel_boxed` through `cr_local_dflt_box_hash`, and a boxed
+`Hash.new { ... }` local or IVAR answers a miss through its BLOCK, so its read
+is `[]` rather than `[]?` (`cr_recv_block_dflt_hash`; Crystal's `[]?` bypasses
+the block and answers nil).
+
+That is **1 BUILDFAIL→PASS** byte-identically. The emission manifest delta is
+exactly three programs (the target and the two baselined PASSes whose block
+value slot widened, `test_hash_default_proc` and
+`test_hash_new_default_block_assign`, both re-run and still PASS), so no other
+verdict can move. All **153** programs that mention `Hash.new` were re-run:
+33 PASS / 4 BUILDFAIL / 116 REFUSED, the target the only transition,
+**0 PASS regressions**, 0 new DIFF. Gate green (agree=177). Counts expected at
+HEAD: **2,678 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 134 / REFUSED 6,307**
+(2,852 emitted of 9,159). The adopted baseline is still 2,672/39; the two stale
+`fixable` rows and n265's owed row stay owed to the next adoption.

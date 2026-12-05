@@ -397,6 +397,13 @@ typedef struct {
   NameSet dflt_box_hashes; /* locals the defaulted `Hash.new(d)` wedge declared
                               with a BOXED value slot (`Hash(Symbol, SpValue)`):
                               their stores box the value. */
+  NameSet dflt_spstr_hashes; /* block-form `Hash.new { ... }` locals whose block
+                                stores or returns a Ruby String: their value slot
+                                is `String | SpStr`, so a read answers the shared
+                                mutable handle and an append mutates it. */
+  NameSet dflt_spstr_params; /* the hash parameters of those blocks: a store
+                                through one wraps the value in SpStr so the hash
+                                holds the mutable handle Ruby's String is. */
   NameSet default_hashes;/* locals created by `Hash.new { ... }` with a default
                          block: a missing key must run the block, so an index
                          read emits Crystal's `[]`, not the nil-answering
@@ -4702,6 +4709,40 @@ static int cr_value_is_spstr(CrGen *g, int id) {
   return 0;
 }
 
+/* The hash parameter of a block-form `Hash.new { ... }` whose value slot the
+   declaration widened to `String | SpStr` (see the local wedge). A store through
+   it holds Ruby's mutable String, so its plain-String value is wrapped. */
+static int cr_recv_is_dflt_spstr_param(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  const char *n = nt_str(g->nt, recv, "name");
+  return n && nameset_has(&g->dflt_spstr_params, n);
+}
+
+/* A missing-key read of such a hash answers the value slot, so its emitted type
+   is `String | SpStr` and an append/bang mutator needs the shared-handle
+   dispatch rather than Crystal's `String`-only spelling. */
+static int cr_read_is_dflt_spstr(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int r = nt_ref(g->nt, recv, "receiver");
+  if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, r, "name");
+  return rn && nameset_has(&g->dflt_spstr_hashes, rn);
+}
+
+/* Emit a store's VALUE for the widened slot: a plain String becomes the shared
+   mutable handle; an SpStr (or any other kind) is already right. */
+static void cr_emit_dflt_spstr_store_val(CrGen *g, int recv, int val, Buf *b) {
+  int wrap = cr_recv_is_dflt_spstr_param(g, recv) && val >= 0 &&
+             !cr_value_is_spstr(g, val) &&
+             (comp_ntype(g->c, val) == TY_STRING ||
+              comp_ntype(g->c, val) == TY_STRBUF);
+  if (wrap) buf_puts(b, "SpStr.wrap(");
+  cr_emit_expr(g, val, b);
+  if (wrap) buf_puts(b, ")");
+}
+
 /* Is this local read a parameter whose String|SpStr mark was dropped in favour
    of per-call-site monomorphization (see cr_param_rendered_only)? Its `puts`
    must ask sp_puts_val so the SpStr instantiation keeps Ruby's newline rule. */
@@ -5234,6 +5275,55 @@ static int cr_local_default_hash(CrGen *g, int recv) {
      tail `Hash.new(d)`): the value carries the default across the call. */
   int w = cr_local_single_write_value(g, recv);
   return w >= 0 && cr_call_returns_dflt_hash(g, w);
+}
+
+/* True when a `Hash.new { ... }` call carries a default BLOCK: a missing key
+   runs the block and answers its value, so a boxed Hash slot storing such a
+   call must READ with `[]` (Crystal's `[]?` bypasses the block and answers
+   nil, where Ruby runs it). */
+static int cr_value_is_block_hash_new(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  int r = nt_ref(g->nt, id, "receiver");
+  return nm && sp_streq(nm, "new") && nt_ref(g->nt, id, "block") >= 0 &&
+         r >= 0 && nt_kind(g->nt, r) == NK_ConstantReadNode &&
+         sp_streq(nt_str(g->nt, r, "name") ? nt_str(g->nt, r, "name") : "", "Hash");
+}
+
+/* An IVAR slot assigned by such a call in the receiver's class chain. */
+static int cr_ivar_block_dflt_hash(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_InstanceVariableReadNode) return 0;
+  const char *iv = nt_str(g->nt, recv, "name");
+  Scope *sc = comp_scope_of(g->c, recv);
+  if (!iv || !sc || sc->class_id < 0 || sc->class_id >= g->c->nclasses)
+    return 0;
+  for (int c = sc->class_id; c >= 0 && c < g->c->nclasses;
+       c = cr_emitted_parent(g, &g->c->classes[c])) {
+    int found = 0, dflt = 0;
+    for (int id = 0; id < g->nt->count; id++) {
+      if (nt_kind(g->nt, id) != NK_InstanceVariableWriteNode) continue;
+      const char *wn = nt_str(g->nt, id, "name");
+      if (!wn || !sp_streq(wn, iv)) continue;
+      Scope *wsc = comp_scope_of(g->c, id);
+      if (!wsc || wsc->class_id != c) continue;
+      found = 1;
+      if (cr_value_is_block_hash_new(g, nt_ref(g->nt, id, "value"))) dflt = 1;
+    }
+    if (found) return dflt;   /* the declaring class owns the slot */
+  }
+  return 0;
+}
+
+/* A receiver whose index read answers a DEFAULT rather than raising/nil: a
+   block-form `Hash.new { ... }` local or ivar. */
+static int cr_recv_block_dflt_hash(CrGen *g, int recv) {
+  if (recv < 0) return 0;
+  if (nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+    if (cr_local_default_hash(g, recv)) return 1;
+    int w = cr_local_single_write_value(g, recv);
+    return w >= 0 && cr_value_is_block_hash_new(g, w);
+  }
+  return cr_ivar_block_dflt_hash(g, recv);
 }
 
 /* True when the read is a local whose only write (in its own scope) is a bare
@@ -21742,7 +21832,9 @@ static int cr_shovel_recv_boxed_hash_elem(CrGen *g, int recv) {
   const int *argv = call_args(g->nt, recv, &argc);
   if (argc != 1 || !argv) return 0;
   int r = cr_peek(g, nt_ref(g->nt, recv, "receiver"));
-  if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
+  if (r < 0) return 0;
+  if (cr_local_dflt_box_hash(g, r)) return 1;
+  if (nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
   return cr_recv_pin_kind(g, r) == 2;
 }
 
@@ -27080,6 +27172,22 @@ static const char *cr_block_only_param(CrGen *g, int block) {
   if (pn != 1 || on > 0 || post > 0 || nt_ref(g->nt, inner, "rest") >= 0)
     return NULL;
   return nt_str(g->nt, preqs[0], "name");
+}
+
+/* The name of a block's idx-th positional parameter, or NULL when it has fewer
+   (or a non-block-parameters shape). A `Hash.new { |h, k| ... }` block's FIRST
+   parameter is the hash its store writes through. */
+static const char *cr_block_param_name(CrGen *g, int block, int idx) {
+  if (block < 0 || idx < 0) return NULL;
+  int params = nt_ref(g->nt, block, "parameters");
+  if (params < 0) return NULL;
+  const char *pty = nt_type(g->nt, params);
+  if (!pty || !sp_streq(pty, "BlockParametersNode")) return NULL;
+  int inner = nt_ref(g->nt, params, "parameters");
+  if (inner < 0) return NULL;
+  int pn = 0; const int *preqs = nt_arr(g->nt, inner, "requireds", &pn);
+  if (idx >= pn || !preqs) return NULL;
+  return nt_str(g->nt, preqs[idx], "name");
 }
 
 /* True when no local assignment in the program writes `name`, so the name is
@@ -38055,7 +38163,12 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
        not take a nilable answer -- still has to answer Ruby's nil rather than
        Crystal's raising `[]`: coalesce the miss to the BOXED nil. The result
        stays SpValue, so no downstream type widens. */
-    int nilmiss = box_key && !nilable;
+    /* A block-form default hash ANSWERS a missing key through its block, so the
+       read is `[]` (Crystal's `[]?` bypasses the block and answers nil), and no
+       boxed-nil miss coalescing applies. */
+    int dflt_block_hash = box_key && cr_recv_block_dflt_hash(g, recv);
+    if (dflt_block_hash) nilable = 0;
+    int nilmiss = box_key && !nilable && !dflt_block_hash;
     /* A `do ... end` block call used as the index receiver would emit
        `... end[0]`, which Crystal cannot parse. Parenthesizing parses but was
        measured to BUILD programs whose answer then diverges
@@ -38248,7 +38361,7 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ", ");
-    cr_emit_expr(g, argv[1], b);
+    cr_emit_dflt_spstr_store_val(g, recv, argv[1], b);
     buf_puts(b, ")");
     return 1;
   }
@@ -38356,7 +38469,7 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ", ");
-    cr_emit_expr(g, argv[1], b);
+    cr_emit_dflt_spstr_store_val(g, recv, argv[1], b);
     buf_puts(b, ")");
     return 1;
   }
@@ -50078,10 +50191,27 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       return 1;
     }
   }
+  /* A missing-key read of a block-form default hash answers its value slot: a
+     Ruby String, and the declaration widened that slot to `String | SpStr`
+     because the block's own store holds the mutable handle. An append then
+     mutates the String the hash holds (Ruby's String is one object), so it goes
+     through the shared-handle shovel rather than Crystal's absent `<<`. */
+  if (recv >= 0 && argc == 1 && block < 0 &&
+      (sp_streq(name, "<<") || sp_streq(name, "concat")) &&
+      cr_read_is_dflt_spstr(g, recv) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    buf_puts(b, g->has_freeze_call ? "sp_str_shovel_frz(" : "sp_str_shovel(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ", ");
+    cr_emit_str_append_arg(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
   /* A value that may be an SpStr in a mixed union needs runtime dispatch for
      these mutators; a plain array/poly receiver must not take this path. */
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
       (cr_read_may_spstr(g, recv) || cr_value_may_spstr(g, recv) ||
+       cr_read_is_dflt_spstr(g, recv) ||
        cr_call_may_spstr_value(g, recv))) {
     if (sp_streq(name, "<<") && argc == 1 && block < 0) {
       buf_puts(b, g->has_freeze_call ? "sp_mut_shovel_frz(" : "sp_mut_shovel(");
@@ -62782,6 +62912,20 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
         } else {
           vok = cr_map_type(g, vt, &vb);
         }
+        /* A default block whose value is a Ruby String stores a MUTABLE String:
+           every read answers the same object Ruby's hash holds, so an append
+           through a missing-key read is seen by the hash (`p h` shows it). The
+           emitter's model for that identity is the shared `SpStr` handle, so the
+           slot is spelled `String | SpStr` (a plain String store still fits) and
+           the block's own store wraps its value. */
+        int dflt_spstr = 0;
+        if (hblock >= 0 && hdefarg < 0 && from_block && vok &&
+            (vt == TY_STRING || vt == TY_STRBUF)) {
+          free(vb.p);
+          memset(&vb, 0, sizeof vb);
+          buf_puts(&vb, "String | SpStr");
+          dflt_spstr = 1;
+        }
         if (wedge_ok && have_kv &&
             cr_map_type(g, kt, &kb) && vok) {
           cr_indent(b, indent);
@@ -62797,6 +62941,11 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
           nameset_add(&g->locals, name);
           if (hblock >= 0) {
             nameset_add(&g->default_hashes, name);
+            if (dflt_spstr) {
+              nameset_add(&g->dflt_spstr_hashes, name);
+              const char *hp = cr_block_param_name(g, hblock, 0);
+              if (hp) nameset_add(&g->dflt_spstr_params, hp);
+            }
             cr_emit_block(b, g, hblock, 0, val, "new");
           }
           buf_puts(b, "\n");
@@ -81556,6 +81705,8 @@ char *codegen_program_crystal(const NodeTable *nt) {
   free(g.spstr_hashes.names);
   free(g.default_hashes.names);
   free(g.dflt_box_hashes.names);
+  free(g.dflt_spstr_hashes.names);
+  free(g.dflt_spstr_params.names);
   free(g.spstr_params.names);
   free(g.spstr_returns.names);
   free(g.poly_array_params.names);
