@@ -36761,3 +36761,36 @@ becomes a hash). The eleven `__enum_*`/gsub canaries including
 `test_poly_reduce_operator_symbol` re-ran PASS. Gate green (agree=177).
 Counts expected at HEAD: **2,669 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 138 /
 REFUSED 6,312** (the adopted baseline is still 2,650).
+
+## Phase n263 — `reduce` with a block through `cr_enum_passthrough` (2026-12-04)
+
+`cr_enum_passthrough` mapped `__enum_inject__` to Crystal's `reduce` but not
+`__enum_reduce__`, so the analyzer's desugared block form
+(`orders.reduce(&:plus)` becomes `__enum_reduce__N(orders) { … }`) fell through
+to the named refusal at the synthesized helper call. The name is now mapped for
+an Array or Range receiver (`ty_is_array`/`ty_is_obj_array`/`TY_RANGE`); a Hash
+receiver folds pair Tuples in Crystal where Ruby folds `[k, v]` Arrays and a
+widened receiver could be one, so both keep the refusal, the same rule
+`drop_while`/`partition`/`find`/`each_with_index` follow.
+
+The call site refuses a BLOCKLESS `reduce` by name, gated on the
+`__enum_reduce__` prefix so a blockless `inject` keeps its old path: Ruby raises
+LocalJumpError and Crystal's `reduce` has no blockless form. The `sym_op`
+argument refusal (`reduce(:+)`, the dedicated typed-fold arm) and the `sym_block`
+arm (`&:op`) are untouched.
+
+Measured over the 302 corpus programs that name `.reduce`/`.inject` or
+`.find`/`.detect`: **5 REFUSED→PASS and two exposures** — three of the five
+gains are this change's (`test_symbol_reduce_user_method`,
+`test_enum_index_reduce`, `test_reduce_array_set_ops`), the other two are n261's
+and n262's already-emitted gains against the older adopted baseline — with 0
+PASS regressions and 0 PASS-level surprises. `test_fold_literal_table_empty_row`
+moves REFUSED→BUILDFAIL (a `(Array(Int64) | Array(SpValue))` accumulation, the
+boxed-container model) and `test_reduce_no_init_hash_merge` moves
+REFUSED→DIFF: its `[[1], [2], [3]].reduce { |x, y| x + y }` types the block
+parameters POLY, so `+` reaches `sp_add_any`, whose arm set has no Array
+concatenation; a gated `Array(T)` arm on `sp_add_any` is the unblock, and both
+inventory rows are owed at the next adoption. The manifest delta is exactly the
+five programs. Gate green (agree=177). Counts expected at HEAD: **2,672 PASS /
+DIFF 39 / EXITDIFF 2 / BUILDFAIL 139 / REFUSED 6,308** (the adopted baseline is
+still 2,650).

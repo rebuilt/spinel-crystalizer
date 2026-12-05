@@ -27901,6 +27901,18 @@ static const char *cr_enum_passthrough(const char *name, TyKind recv_ty, char *r
      which is already a documented DIFF on the native path, so it is not gated
      here -- the mapping is exactly as safe as the native call it mirrors. */
   if (CR_ENUM_IS("inject"))     return "reduce";
+  if (CR_ENUM_IS("reduce")) {
+    /* Crystal's reduce answers Ruby's BLOCK reduce on an Array or a Range for
+       the same call shapes. A Hash receiver folds pair Tuples in Crystal where
+       Ruby folds [k, v] Arrays, and a widened receiver could be one, so only
+       Array/Range receivers are mapped (a monomorphic OBJECT array is still a
+       Crystal Array(T) whose elements Ruby yields unchanged). A blockless
+       reduce raises LocalJumpError in Ruby and has no Crystal form at all, so
+       the call site keeps that refusal. */
+    if (!ty_is_array(recv_ty) && !ty_is_obj_array(recv_ty) && recv_ty != TY_RANGE)
+      return NULL;
+    return "reduce";
+  }
   if (CR_ENUM_IS("drop_while")) {
     /* Crystal's Hash#skip_while answers an Array of Tuples where Ruby's
        Hash#drop_while answers an Array of [k, v] Arrays. Only a receiver whose
@@ -59373,7 +59385,12 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
          value, so a breaking block keeps the refusal. */
       int part_brk = real && sp_streq(real, "partition") && block >= 0 &&
                      cr_subtree_has_kind(g, block, NK_BreakNode);
+      /* Ruby's blockless reduce raises LocalJumpError, and Crystal has no
+         blockless reduce at all, so that shape keeps the named refusal. */
+      int reduce_noblock = real && sp_streq(real, "reduce") && block < 0 &&
+                           strncmp(name, "__enum_reduce__", 15) == 0;
       if (real && !ewi_noblock && !tally_block && !part_brk && !find_shape &&
+          !reduce_noblock &&
           !(sym_op && sp_streq(real, "reduce")) && recv < 0 && argc >= 1) {
         /* Ruby's each_with_index answers its RECEIVER (as `each` does), while
            Crystal's answers nil, so a value-position use keeps the receiver in
