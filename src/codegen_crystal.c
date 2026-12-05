@@ -781,6 +781,9 @@ typedef struct {
   int uses_env_assoc;   /* ENV.assoc(k) went through sp_env_assoc, which keeps
                            the ARGUMENT object as the pair's key; appended only
                            then. */
+  int uses_env_rassoc;  /* ENV.rassoc(v) went through sp_env_rassoc, which keeps
+                           the ARGUMENT object as the pair's value; appended
+                           only then. */
   int uses_key_error_key; /* a one-argument Hash#fetch was emitted through
                              sp_hash_fetch, which carries Ruby's KeyError#key;
                              the KeyError reopen is appended only then. */
@@ -17463,8 +17466,10 @@ static int cr_value_maybe_nil(CrGen *g, int id) {
   if (nt_ref(g->nt, id, "block") >= 0) return 0;   /* the block's value answers */
   const char *nm = nt_str(g->nt, id, "name");
   /* Ruby's ENV.assoc answers nil on a miss (the emitted sp_env_assoc is
-     `Array(SpStr)?`), so a receiver read of the pair asserts. */
-  if (nm && sp_streq(nm, "assoc") && nt_int(g->nt, id, "env_snapshot", 0))
+     `Array(SpStr)?`), so a receiver read of the pair asserts; its rassoc twin
+     is `Array(SpStr)?` for the same reason. */
+  if (nm && (sp_streq(nm, "assoc") || sp_streq(nm, "rassoc")) &&
+      nt_int(g->nt, id, "env_snapshot", 0))
     return 1;
   return nm && (sp_streq(nm, "match") || sp_streq(nm, "gets") ||
                 sp_streq(nm, "fetch") || sp_streq(nm, "index") ||
@@ -50697,6 +50702,25 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
 
+  /* Ruby's ENV.rassoc(v) hands back `[env_key, v]`: the ARGUMENT object is the
+     pair's value, so `pair[1] << "!"` mutates the caller's String, while the
+     key is the environment's own copy. Crystal's ENV has no rassoc at all and
+     the analyzer routes ENV's query surface through a `to_h` snapshot
+     (env_snapshot), whose pair search answers fresh Strings for both. Claimed
+     only for a value that may hold the shared handle; a plain-String value
+     keeps the snapshot's spelling. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "rassoc") &&
+      nt_int(g->nt, id, "env_snapshot", 0) && !cr_user_method_ok(g, name, srt, 0) &&
+      cr_env_key_may_spstr(g, argv[0])) {
+    g->uses_env_rassoc = 1;
+    g->uses_env_store = 1;   /* sp_env_str, the value comparison */
+    g->uses_named_error = 1; /* sp_env_str's TypeError */
+    buf_puts(b, "sp_env_rassoc(");
+    cr_emit_expr(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* Array#assoc/#rassoc: Crystal has no pair search, so the emitted helper
      walks the receiver and compares the first/second element of every pair
      (a non-Array element is Ruby's nil, which the helper answers directly).
@@ -71975,6 +71999,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  v = ENV[sp_env_str(k)]?\n"
     "  return nil if v.nil?\n"
     "  [SpStr.wrap(k), SpStr.wrap(v)]\n"
+    "end\n\n");
+
+  /* Ruby's ENV.rassoc(v) hands back `[env_key, v]` with the ARGUMENT object as
+     the pair's value (mutating it changes the caller's String) and the
+     environment's own key as the first element; a miss answers nil. Crystal's
+     ENV has no rassoc and the analyzer's snapshot pair search copies both.
+     Appended only when used. */
+  if (g.uses_env_rassoc) buf_puts(&b,
+    "def sp_env_rassoc(v) : Array(SpStr)?\n"
+    "  s = sp_env_str(v)\n"
+    "  ENV.each do |k, val|\n"
+    "    if val == s\n"
+    "      return [SpStr.wrap(k), SpStr.wrap(v)]\n"
+    "    end\n"
+    "  end\n"
+    "  nil\n"
     "end\n\n");
 
   /* Ruby's Hash#fetch(key, default) for a key a typed Crystal Hash rejects at

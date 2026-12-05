@@ -37125,3 +37125,33 @@ clean. Counts expected at HEAD: **2,683 PASS / DIFF 38 / EXITDIFF 2 /
 BUILDFAIL 129 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted baseline
 is the 2,682 run `20261205-013624`; it is not re-baselined here (the driver owns
 the complete run).
+
+## n275 — ENV's mutable-String value surface
+
+`test/env_rassoc_argument` mirrors n274's assoc program with the roles swapped:
+it stores a `+"..."` value and reads it back with `ENV.rassoc(value)`, then
+appends to `pair[1]`. CRuby searches the environment by value but hands the
+ARGUMENT object back as the pair's value, so the append is visible through
+`value`. The emitted program instead used the analyzer's `to_h` snapshot pair
+search, which copies both elements (`Array(String) | Nil`, with no index read).
+
+One gated arm beside the assoc one: `ENV.rassoc(v)` on the analyzer's
+`env_snapshot` call, with a value that may hold the mutable handle
+(`cr_env_key_may_spstr`), emits `sp_env_rassoc(v)`, which walks `ENV.each`
+comparing each entry's value with `sp_env_str(v)` and answers
+`[SpStr.wrap(k), SpStr.wrap(v)]` — `SpStr.wrap(SpStr)` is the same object, so
+the pair's value IS the argument — with nil on a miss. `cr_value_maybe_nil`
+marks that call nilable (the same pin the assoc arm has), so a receiver read of
+the pair narrows through `sp_nil_recv`. A plain-String value keeps the
+snapshot's spelling.
+
+That is **1 BUILDFAIL→PASS** byte-identically to CRuby. The emission manifest
+delta is exactly that one program, so no other verdict can move. A 90-program
+ENV subset is 13 PASS / 1 BUILDFAIL / 76 REFUSED against the baseline's
+11 / 3 / 76: the only two moves are the target and n274's
+`test_env_assoc_argument`, both BUILDFAIL→PASS; `test_env_as_value` holds its
+BUILDFAIL, 0 PASS regressions, 0 new DIFF. Gate green (agree=177), inventory
+clean. Counts expected at HEAD: **2,684 PASS / DIFF 38 / EXITDIFF 2 /
+BUILDFAIL 128 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted baseline
+is the 2,682 run `20261205-013624`; it is not re-baselined here (the driver owns
+the complete run).
