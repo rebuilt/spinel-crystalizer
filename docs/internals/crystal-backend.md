@@ -36838,3 +36838,33 @@ mention `.to_i` were re-run: 53 PASS / 3 BUILDFAIL / 2 DIFF / 144 REFUSED with
 those two transitions and **0 PASS regressions**. Gate green (agree=177).
 Counts expected at HEAD: **2,674 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 138 /
 REFUSED 6,307** (2,852 emitted of 9,159).
+
+## Phase n266 — safe-navigated `size`/`length` on a union receiver (2026-12-04)
+
+The union `size`/`length` arm of `cr_emit_call_special` emits `sp_len_any`, but
+it refuses every SAFE-NAV call (`!nt_safe_nav`), and the safe-nav branch of
+`cr_emit_call_inner` spells its inner call directly
+(`tmp.mname(args)`). A `p arr[3]&.length` over a mixed literal therefore emitted
+`arr[3_i64]?.try { |__cr_sn2| __cr_sn2.size() }`, whose block parameter is the
+literal's union (`Object | String | Int64`); `Int64` has no `size`, so the whole
+program failed to build even though the nil arm never runs.
+
+The safe-nav branch now selects `sp_len_any(tmp, "<ruby name>")` as the block
+body when the name is `size`/`length` with no arguments and no block and the
+receiver is the same union/poly set the non-safe-nav arm accepts
+(`cr_value_emitted_union`, `cr_mixed_literal_elem`, `cr_local_is_splat_param`,
+`cr_value_maybe_nil`, `cr_call_returns_begin_union`, a maybe-nil call), with the
+same two `cr_user_method_ok` stand-downs. A definite String/Array/Hash receiver
+keeps the direct `.size`.
+
+`test_safe_nav_poly_dispatch` goes **BUILDFAIL→PASS** byte-identically to CRuby.
+The manifest delta is exactly two programs: the target, and the baselined PASS
+`test_safe_navigation_returns_nil` (its `maybe_hash(true)&.length` is a
+maybe-nil call receiver; its Hash arm answers the same count and it holds PASS).
+A 76-program subset (every file with `&.` plus `.size`/`.length`, and every
+`test/safe_nav*` file) is 18 PASS / 2 BUILDFAIL / 56 REFUSED against 17 / 3 / 56
+in the baseline: the target the only transition, **0 PASS regressions**, 0 new
+DIFF. Gate green (agree=177). Counts expected at HEAD: **2,675 PASS / DIFF 38 /
+EXITDIFF 2 / BUILDFAIL 137 / REFUSED 6,307** (2,852 emitted of 9,159). No
+inventory row changes; n265's `test_integer_conversion_of_nilable` row and the
+two stale `fixable` removals stay owed to the next adoption.

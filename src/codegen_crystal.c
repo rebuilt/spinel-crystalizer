@@ -61034,6 +61034,26 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
          receiver never reaches it, and the helper answers the receiver, so the
          `tap` the self-returning iterators need is not needed here. */
       int eppair = cr_each_pair_dispatch(g, recv, name, block, argc);
+      /* `x&.size` / `x&.length` on a receiver whose emitted Crystal type is a
+         UNION (a mixed-literal element, a destructured block parameter, a
+         maybe-nil or begin-union call result): Crystal's `.size` exists on only
+         some members, so the whole instantiation fails to build even though the
+         nil arm never runs. `sp_len_any` answers Ruby's count per kind (and
+         NoMethodError for the kinds that have none); it sits inside the `try`,
+         where the block parameter is non-nil. A definite builtin receiver keeps
+         the direct `.size`, and a program method of the name keeps its own
+         dispatch. This is the safe-nav twin of the union arm in
+         cr_emit_call_special (which excludes safe-nav). */
+      int lenany = block < 0 && argc == 0 &&
+                   (sp_streq(name, "size") || sp_streq(name, "length")) &&
+                   (cr_value_emitted_union(g, recv) ||
+                    cr_mixed_literal_elem(g, recv) ||
+                    cr_local_is_splat_param(g, recv) ||
+                    cr_value_maybe_nil(g, recv) ||
+                    cr_call_returns_begin_union(g, recv) ||
+                    (nt_kind(g->nt, recv) == NK_CallNode && cr_call_may_nil(g, recv))) &&
+                   !cr_user_method_ok(g, name, TY_POLY, 0) &&
+                   !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0);
       char srtmp[48];
       srtmp[0] = '\0';
       buf_printf(b, ".try { |%s| ", tmp);
@@ -61047,10 +61067,13 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       } else if (selfenum) {
         g->uses_enum_self = 1;
         buf_printf(b, "sp_enum_self(%s)", tmp);
+      } else if (lenany) {
+        g->uses_len_any = 1;
+        buf_printf(b, "sp_len_any(%s, \"%s\")", tmp, name);
       } else {
         buf_printf(b, "%s.%s(", tmp, mname);
       }
-      if (!selfenum && !eppair) {
+      if (!selfenum && !eppair && !lenany) {
         int sav2 = g->nil_ok;
         int savcr = g->ctx.class_render;
         if (sp_streq(name, "p") || sp_streq(name, "puts") || sp_streq(name, "print") ||
