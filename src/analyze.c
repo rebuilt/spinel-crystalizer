@@ -42440,6 +42440,10 @@ static int splat_dispatch_on_length(Compiler *c, int id, const int *argv, int ar
       nt_node_set_arr(nt, an, "arguments", args, m);
     }
     nt_node_set_ref(nt, cl, "arguments", an);
+    /* one arm of the splat dispatch: its arguments are ELEMENT READS of the
+       collected array, whose Crystal type is that array's whole element union,
+       so an emitter may need the receiver-kind dispatch */
+    nt_node_set_int(nt, cl, "splat_arm", 1);
     /* the block's arm is the call the site's copy of the Enumerable method
        serves (desugar_builtin_enum_calls ran before this) */
     if (vob && m == 0 && nt_int(nt, id, "enum_copy", -1) >= 0) {
@@ -42508,8 +42512,14 @@ static int splat_dispatch_on_length(Compiler *c, int id, const int *argv, int ar
   nt_node_set_arr(nt, stmts, "body", pre, npre);
   int paren = nt_new_node(nt, "ParenthesesNode");
   nt_node_set_ref(nt, paren, "body", stmts);
-  /* the call becomes a transparent alias of the dispatch's value */
+  /* the call becomes a transparent alias of the dispatch's value; the
+     original name is kept so an emitter can recognize the shape (the Crystal
+     backend dispatches a chained `to_a` over the ladder's arm union). `cnm`
+     points into the node table, which the write below may reallocate. */
+  char dname[64];
+  snprintf(dname, sizeof dname, "%s", cnm);
   nt_node_set_str(nt, id, "name", "itself");
+  nt_node_set_str(nt, id, "splat_dispatch", dname);
   nt_node_set_ref(nt, id, "receiver", paren);
   nt_node_set_ref(nt, id, "block", -1);
   nt_node_set_ref(nt, id, "arguments", -1);

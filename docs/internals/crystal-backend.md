@@ -36566,3 +36566,47 @@ further seams (`Exception#to_s` identity and a union `equal?` dispatch that
 honours a program class's own `equal?`) are recorded in
 `experiments/2026-12-04-exc-message-union.md`. Gate green (agree=177). Counts
 at HEAD: **2,656 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 140 / REFUSED 6,323**.
+
+## Phase n258 — the splatted `index`/`rindex` dispatch (2026-12-04)
+
+The BUILDFAIL survey over run `20261204-150030` named
+`test_splat_index_runtime_length` at `wrong number of arguments for
+'String#index'`. The analyzer's `expand_static_splat_args` already lowered the
+splat into a count ladder (0/1/2 arms plus an `ArgumentError` else), and the C
+backend agrees because every arm reaches a runtime function that checks its own
+count. The Crystal emitter took each arm as a native call, which fails three
+ways: an Array given two arguments and a String given none match no Crystal
+overload, the splat element read has the argument array's whole element union as
+its Crystal type (so even the valid arms do not type), and `.to_a` on the
+ladder's union (`Int32 | SpIndexEnum | Nil`) has no member that answers it.
+
+- the analyzer now tags each arm CallNode (`splat_arm = 1`) and keeps the
+  original method name on the `itself(<paren>)` alias (`splat_dispatch`). The
+  fields are metadata: no C-path decision reads them;
+- an arm outside the receiver kind's own range — a String takes 1..2, an Array
+  0..1 — emits Ruby's `ArgumentError` after evaluating the receiver and each
+  argument in order;
+- an in-range arm whose pattern/offset/value is a splat element read goes
+  through the gated helpers: `sp_str_index{1,2}` / `sp_str_rindex{1,2}` follow
+  Ruby's pattern conversion (String/Regexp, else `sp_conv_name`'s TypeError) and
+  convert a two-argument offset FIRST (Ruby's NUM2LONG order; nil answers
+  `no implicit conversion from nil to integer`, Float truncates, Int32-clamped),
+  while `sp_arr_index1` / `sp_arr_rindex1` compare with `sp_val_eq` (Ruby's
+  `==`, rb_equal, not eql?);
+- `.to_a`/`.entries` on the marked dispatch takes `sp_idx_to_a`: the blockless
+  `SpIndexEnum` answers its runs, nil answers `[]`, an Integer raises Ruby's
+  NoMethodError.
+
+Gating on the argument's TY_POLY alone was measured and rejected: it regressed
+`test_range_local_passed_to_call` (a PASS) because `[1, s].index(s)` with a
+Range element was routed through `sp_val_eq`, which had no Range arm. Gating on
+`__spls`-named element reads was also rejected: a splat of a local (the loop's
+`a.index(*x)`) reads the operand local `x__bpN` directly.
+
+The emission manifest delta is exactly one program, `test_splat_index_runtime_length`,
+which is BUILDFAIL→PASS byte-identically to CRuby. The 176-program `.index`/
+`.rindex` family has exactly that one transition, 0 PASS regressions and 0 new
+DIFF; the blockless-enum and predicate-family canaries hold. Gate green
+(agree=177). `make test` (forced by the analyzer edit) has only the pre-existing
+environment failures (libcrypt, spawn/pty), confirmed identical at HEAD.
+Counts at HEAD: **2,657 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 139 / REFUSED 6,323**.

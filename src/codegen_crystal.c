@@ -1304,6 +1304,13 @@ typedef struct {
                            appended only then. */
   int uses_index_enum;  /* a blockless Array#index/#rindex/#find_index was
                            emitted; the small Enumerator wrapper is appended. */
+  int uses_idx_any;     /* a String index/rindex with a splat element whose
+                           static type is unfixed was emitted; the Ruby-faithful
+                           pattern/offset dispatch helpers are appended. */
+  int uses_idx_arr;     /* an Array index/rindex with such an element was
+                           emitted; its `==`-based helpers are appended. */
+  int uses_idx_to_a;    /* `.to_a` on a splat-dispatch value (an Integer, the
+                           blockless Enumerator, or nil) was emitted. */
   int uses_time_cmp;    /* a Time comparison with a non-Time operand was
                            emitted; the comparison helpers are appended. */
   int uses_time_ctor;   /* Time.utc/local/new with numeric fields was emitted;
@@ -17417,6 +17424,18 @@ static int cr_blockless_enum_idx(CrGen *g, int call, const char **mode) {
   if (cr_user_method_ok(g, nm, rt, 0)) return 0;
   if (mode) *mode = nm;
   return 1;
+}
+
+/* The `itself(<paren>)` alias `expand_static_splat_args` leaves in place of a
+   splat-expanded call, carrying the original method name in `splat_dispatch`:
+   its value is the UNION of one arm per argument count. A method chained on it
+   (`a.index(*xs).to_a`) must therefore dispatch at run time. */
+static int cr_is_splat_dispatch(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "itself")) return 0;
+  const char *sd = nt_str(g->nt, id, "splat_dispatch");
+  return sd && (sp_streq(sd, "index") || sp_streq(sd, "rindex"));
 }
 
 /* A local whose single write (in this scope) is such a call. */
@@ -43779,6 +43798,104 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     cr_emit_expr(g, argv[0], b);
     buf_puts(b, ")");
     return 1;
+  }
+  /* `.to_a` on a splat dispatch (`a.rindex(*xs).to_a`): the ladder's value is
+     the union of its arms -- an Integer for the value form, the blockless
+     Enumerator wrapper for none, nil for a miss -- and only the wrapper has a
+     Crystal `to_a`. Ruby's per-member answers: the wrapper's element runs,
+     nil's empty Array (NilClass#to_a), and a NoMethodError for an Integer. */
+  if (recv >= 0 && block < 0 && argc == 0 && name &&
+      (sp_streq(name, "to_a") || sp_streq(name, "entries")) &&
+      cr_is_splat_dispatch(g, recv)) {
+    g->uses_idx_to_a = 1;
+    g->uses_nomethod_union = 1;
+    buf_puts(b, "sp_idx_to_a(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
+    return 1;
+  }
+  /* Ruby's `index`/`rindex` arity is PER RECEIVER KIND: a String takes one or
+     two arguments (a pattern, optionally an offset) and an Array none or one
+     (none is the blockless Enumerator). A splat whose length only the run time
+     knows emits one arm per count, so an arm outside the receiver's own range
+     reaches here -- and Crystal refuses that call at COMPILE time (`"ab".index()`
+     and `[1].index(x, y)` match no overload) where Ruby raises ArgumentError.
+     Emit Ruby's raise after evaluating the receiver and the arguments in order
+     (a literal block has no side effects; a `&expr` is evaluated too), the same
+     sequence shape the round/floor arm uses. A receiver whose kind is not
+     decided keeps its existing path. */
+  if (recv >= 0 && name && (sp_streq(name, "index") || sp_streq(name, "rindex")) &&
+      nt_int(g->nt, id, "splat_arm", 0)) {
+    TyKind irt = comp_ntype(g->c, recv);
+    int is_str = irt == TY_STRING || irt == TY_STRBUF;
+    int is_arr = ty_is_array(irt) || ty_is_obj_array(irt);
+    int ilo = is_str ? 1 : 0, ihi = is_str ? 2 : 1;
+    if ((is_str || is_arr) && (argc < ilo || argc > ihi) &&
+        !cr_user_method_ok(g, name, irt, 0)) {
+      int bexpr = -1;
+      if (block >= 0) {
+        NodeKind bk = nt_kind(g->nt, block);
+        if (bk == NK_BlockArgumentNode) bexpr = nt_ref(g->nt, block, "expression");
+        else if (bk != NK_BlockNode) return 0;
+      }
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      for (int i = 0; i < argc; i++) {
+        buf_puts(b, "; ");
+        cr_emit_expr(g, argv[i], b);
+      }
+      if (bexpr >= 0) { buf_puts(b, "; "); cr_emit_expr(g, bexpr, b); }
+      buf_printf(b, "; raise ArgumentError.new(\"wrong number of arguments "
+                    "(given %d, expected %d..%d)\"))", argc, ilo, ihi);
+      return 1;
+    }
+  }
+  /* A splat ELEMENT read has no static element type: the analyzer types it
+     TY_POLY even where the emitted Crystal value is a concrete Int64 or String,
+     so a native `s.index(pat, offset)` / `a.index(v)` stops compiling as soon as
+     the splat's elements disagree (`args("l", 3)` is `Array(String | Int64)`).
+     Route such a call through the gated helpers, which follow Ruby's
+     String#index pattern/offset conversions and Array#index's `==`. A definite
+     argument keeps the native spelling, and an `index(obj)` block is ignored as
+     Ruby's is (a `&expr` is left to the existing path). */
+  if (recv >= 0 && name && (argc == 1 || argc == 2) && block < 0 &&
+      (sp_streq(name, "index") || sp_streq(name, "rindex")) &&
+      nt_int(g->nt, id, "splat_arm", 0)) {
+    TyKind irt = comp_ntype(g->c, recv);
+    int rindex = sp_streq(name, "rindex");
+    if (irt == TY_STRING && !cr_user_method_ok(g, name, irt, 0)) {
+      TyKind pty = comp_ntype(g->c, argv[0]);
+      int pat_ok = pty == TY_STRING || pty == TY_REGEX ||
+                   nt_kind(g->nt, argv[0]) == NK_StringNode ||
+                   nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode;
+      int off_ok = 1;
+      if (argc == 2)
+        off_ok = comp_ntype(g->c, argv[1]) == TY_INT ||
+                 nt_kind(g->nt, argv[1]) == NK_IntegerNode;
+      if (!pat_ok || !off_ok) {
+        g->uses_idx_any = 1;
+        buf_puts(b, rindex ? (argc == 2 ? "sp_str_rindex2(" : "sp_str_rindex1(")
+                           : (argc == 2 ? "sp_str_index2(" : "sp_str_index1("));
+        cr_emit_recv(g, recv, b);
+        for (int i = 0; i < argc; i++) {
+          buf_puts(b, ", ");
+          cr_emit_expr(g, argv[i], b);
+        }
+        buf_puts(b, ")");
+        return 1;
+      }
+    }
+    if (argc == 1 && (ty_is_array(irt) || ty_is_obj_array(irt)) &&
+        !cr_user_method_ok(g, name, irt, 0)) {
+      g->uses_idx_arr = 1;
+      g->uses_val_eq = 1;
+      buf_puts(b, rindex ? "sp_arr_rindex1(" : "sp_arr_index1(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+      return 1;
+    }
   }
   /* A blockless `index`/`rindex`/`find_index` on an Array or Range answers
      Ruby's Enumerator: its `each` walks the receiver's elements (in reverse
@@ -78947,6 +79064,101 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    inspect(io)\n"
     "  end\n"
     "end\n\n");
+
+  /* Ruby's index/rindex pattern and offset conversions, for a call whose
+     pattern or offset is a splat element (see cr_emit_call_special). A String
+     pattern is a String or a Regexp (anything else is Ruby's TypeError), a
+     MUTABLE String is its text, and a two-argument call converts the offset
+     FIRST -- Ruby's rb_str_index calls NUM2LONG before checking the pattern --
+     through Integer/Float truncation or Ruby's two conversion errors. An
+     Array#index(obj)/rindex(obj) compares with `==` (rb_equal), not eql?, so a
+     foreign value simply misses. Appended only when used. */
+  if (g.uses_idx_any) {
+    cr_prelude_conv_name_def(&g, &b);
+    buf_puts(&b,
+      "def sp_idx_off(v) : Int32\n"
+      "  case v\n"
+      "  when Int\n"
+      "    return Int32::MAX if v > Int32::MAX\n"
+      "    return Int32::MIN if v < Int32::MIN\n"
+      "    v.to_i32\n"
+      "  when Float\n"
+      "    return Int32::MAX if v > Int32::MAX.to_f\n"
+      "    return Int32::MIN if v < Int32::MIN.to_f\n"
+      "    v.to_i32\n"
+      "  when Nil\n"
+      "    raise TypeError.new(\"no implicit conversion from nil to integer\")\n"
+      "  else\n"
+      "    raise TypeError.new(\"no implicit conversion of #{sp_conv_name(v)} into Integer\")\n"
+      "  end\n"
+      "end\n"
+      "def sp_str_index1(s : String, pat) : Int32?\n"
+      "  case pat\n"
+      "  when String then s.index(pat)\n"
+      "  when Regex then s.index(pat)\n"
+      "  when SpStr then s.index(pat.to_s)\n"
+      "  else raise TypeError.new(\"no implicit conversion of #{sp_conv_name(pat)} into String\")\n"
+      "  end\n"
+      "end\n"
+      "def sp_str_index2(s : String, pat, off) : Int32?\n"
+      "  pos = sp_idx_off(off)\n"
+      "  case pat\n"
+      "  when String then s.index(pat, pos)\n"
+      "  when Regex then s.index(pat, pos)\n"
+      "  when SpStr then s.index(pat.to_s, pos)\n"
+      "  else raise TypeError.new(\"no implicit conversion of #{sp_conv_name(pat)} into String\")\n"
+      "  end\n"
+      "end\n"
+      "def sp_str_rindex1(s : String, pat) : Int32?\n"
+      "  case pat\n"
+      "  when String then s.rindex(pat)\n"
+      "  when Regex then s.rindex(pat)\n"
+      "  when SpStr then s.rindex(pat.to_s)\n"
+      "  else raise TypeError.new(\"no implicit conversion of #{sp_conv_name(pat)} into String\")\n"
+      "  end\n"
+      "end\n"
+      "def sp_str_rindex2(s : String, pat, off) : Int32?\n"
+      "  pos = sp_idx_off(off)\n"
+      "  case pat\n"
+      "  when String then s.rindex(pat, pos)\n"
+      "  when Regex then s.rindex(pat, pos)\n"
+      "  when SpStr then s.rindex(pat.to_s, pos)\n"
+      "  else raise TypeError.new(\"no implicit conversion of #{sp_conv_name(pat)} into String\")\n"
+      "  end\n"
+      "end\n\n");
+  }
+  if (g.uses_idx_arr) buf_puts(&b,
+      "def sp_arr_index1(a : Array, v) : Int32?\n"
+      "  a.index { |e| sp_val_eq(e, v) }\n"
+      "end\n"
+      "def sp_arr_rindex1(a : Array, v) : Int32?\n"
+      "  i = a.size - 1\n"
+      "  while i >= 0\n"
+      "    return i if sp_val_eq(a[i], v)\n"
+      "    i -= 1\n"
+      "  end\n"
+      "  nil\n"
+      "end\n\n");
+  /* `.to_a` on the UNION a splat dispatch produces (see cr_emit_call_special):
+     the blockless Enumerator wrapper answers its runs, nil answers Ruby's empty
+     Array, and an Integer has no to_a (Ruby's NoMethodError). The wrapper arm
+     is emitted only when the wrapper itself is. */
+  if (g.uses_idx_to_a) {
+    if (g.uses_index_enum) buf_puts(&b,
+      "def sp_idx_to_a(x : SpIndexEnum(T)) : Array(T) forall T\n"
+      "  x.to_a\n"
+      "end\n");
+    buf_puts(&b,
+      "def sp_idx_to_a(x : Nil) : Array(Int32)\n"
+      "  [] of Int32\n"
+      "end\n"
+      "def sp_idx_to_a(x : Int) : NoReturn\n"
+      "  sp_nomethod_union(\"to_a\", x)\n"
+      "end\n"
+      "def sp_idx_to_a(x) : NoReturn\n"
+      "  sp_nomethod_union(\"to_a\", x)\n"
+      "end\n\n");
+  }
 
   /* Ruby's Rational value. The analyzer types it TY_RATIONAL and the emitter
      spells it as this Int64 num/den pair, kept reduced with a positive
