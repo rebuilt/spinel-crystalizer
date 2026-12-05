@@ -37252,3 +37252,32 @@ clean, no new DIFF. Counts expected at HEAD: **2,687 PASS / DIFF 38 / EXITDIFF
 2 / BUILDFAIL 125 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted
 baseline is still the 2,682 run `20261205-013624`; it is not re-baselined here
 (the driver owns the complete run).
+
+## Phase n279 — `Hash#sort` as Ruby's pair comparator (2026-12-05)
+
+`test/hash_sort_pairs` sorts a `Symbol`-, `String`- and `Integer`-keyed hash
+from a monomorphic method parameter. The program refused at the explicit
+`Hash#sort` arm: "Crystal's Hash has no sort; its pairs are Tuples, not Ruby's
+Arrays". A hash LOCAL instead crossed the analyzer's Enumerable-via-`to_a`
+desugar (`h.sort` -> `h.to_a.sort`) and the poly-array sort arm sorted
+Crystal's `{k, v}` Tuples with `sp_cmp_any`, so a pair whose key and value kinds
+differ raised `comparison of Tuple with Tuple failed` at run time instead of
+answering Ruby's sorted `[k, v]` pair Arrays.
+
+`sp_sort_any(x : Hash)` (Ruby's pair array, sorted with the `sp_cmp_any`
+comparator) is already the faithful answer, so three spellings now route
+through it: the `Hash#sort` refusal emits `sp_sort_any(recv)`; the hashish
+block's `sort` branch does the same (as its `min`/`max` already did); and the
+poly-array sort arm detects the desugar hop (a `made_to_a` `to_a` call over a
+hash-typed expression) and reads the inner hash. An incomparable pair raises
+Ruby's ArgumentError text; the empty hash answers `[]`.
+
+That is **1 REFUSED->PASS**, byte-identical to CRuby. The emission manifest
+delta is exactly that one program (all 9,159 checked), and a 7-program targeted
+run has the target as its only status change (0 PASS regressions, 0 new DIFF;
+the hash-min canaries `test_issue_2935` and `test_time_min_poly_slot` hold
+PASS). Gate green (agree=177), inventory clean. Counts expected at HEAD:
+**2,688 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 125 / REFUSED 6,306**
+(2,853 emitted of 9,159). The adopted baseline is still the 2,682 run
+`20261205-013624`; it is not re-baselined here (the driver owns the complete
+run).

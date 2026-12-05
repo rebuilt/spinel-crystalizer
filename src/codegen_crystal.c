@@ -50955,11 +50955,19 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ")");
     return 1;
   }
+  /* Ruby's Hash#sort answers the hash's `[key, value]` PAIRS sorted by
+     `Array#<=>` (key first, then value). Crystal's Hash has no `sort` and its
+     `to_a` yields `{key, value}` Tuples, whose element-wise `<=>` raises on a
+     hash whose key and value kinds differ. sp_sort_any's Hash arm is Ruby's
+     pair sort (the pair Arrays compared with sp_cmp_any), so an incomparable
+     pair raises Ruby's ArgumentError text. */
   if (recv >= 0 && !cr_user_method_ok(g, name, srt, 0) &&
       ty_is_hash(srt) && sp_streq(name, "sort")) {
-    cr_mark_unsupported(g, id,
-      "Hash#sort (Crystal's Hash has no sort; its pairs are Tuples, not Ruby's Arrays)");
-    buf_puts(b, "nil");
+    g->uses_sort_any = 1;
+    g->uses_cmp_any = 1;
+    buf_puts(b, "sp_sort_any(");
+    cr_emit_recv(g, recv, b);
+    buf_puts(b, ")");
     return 1;
   }
   /* Ruby's Range#include?/#member? on a STRING range is the succ walk, not
@@ -51043,6 +51051,17 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         buf_puts(b, sp_streq(name, "min") ? ").first?" : ").last?");
         return 1;
       }
+      /* Ruby's Hash#sort sorts the `[key, value]` pair Arrays; a pair whose
+         key and value kinds differ has no single Crystal `<=>`, so the pair
+         array goes through the Ruby comparator. */
+      if (sp_streq(name, "sort")) {
+        g->uses_sort_any = 1;
+        g->uses_cmp_any = 1;
+        buf_puts(b, "sp_sort_any(");
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ")");
+        return 1;
+      }
       /* A MIXED array key (`[-n, w]`) has no single Crystal `<=>`, so the pair
          array goes through Ruby's stable Schwartzian instead of `sort_by!`. */
       int mixk = sp_streq(name, "sort_by") ? cr_block_key_mixes_kinds(g, block) : 0;
@@ -51056,8 +51075,8 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         if (mixk) g->uses_sort_by_any = g->uses_cmp_any = 1;
         return 1;
       }
-      buf_printf(b, ").to_a.map { |%s| [%s[0], %s[1]] }", tz, tz, tz);
-      buf_puts(b, ".sort");
+      /* (block < 0 reaches only sort/min/max, all answered above.) */
+      buf_puts(b, "nil");
       return 1;
     }
   }
@@ -51537,6 +51556,31 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
 
+  /* The analyzer's Enumerable-via-to_a desugar rewrites a Hash's blockless
+     `sort` into `h.to_a.sort` (a Hash has no Crystal `sort`, and the hop's
+     element is a `{k, v}` Tuple). Crystal compares Tuples element-wise, so a
+     hash whose key and value kinds differ, or whose pairs are not natively
+     comparable, raises where Ruby's Hash#sort -- which sorts the `[k, v]` pair
+     Arrays with `<=>` -- answers the sorted pairs. sp_sort_any's Hash arm IS
+     Ruby's pair sort, so read the hash the hop materialized. */
+  if (recv >= 0 && block < 0 && argc == 0 && sp_streq(name, "sort") &&
+      nt_kind(g->nt, recv) == NK_CallNode &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    const char *hpn = nt_str(g->nt, recv, "name");
+    int hinner = hpn ? nt_ref(g->nt, recv, "receiver") : -1;
+    if (hpn && sp_streq(hpn, "to_a") &&
+        nt_ref(g->nt, recv, "arguments") < 0 &&
+        nt_ref(g->nt, recv, "block") < 0 && hinner >= 0 &&
+        nt_int(g->nt, recv, "made_to_a", 0) &&
+        ty_is_hash(comp_ntype(g->c, hinner))) {
+      g->uses_sort_any = 1;
+      g->uses_cmp_any = 1;
+      buf_puts(b, "sp_sort_any(");
+      cr_emit_recv(g, hinner, b);
+      buf_puts(b, ")");
+      return 1;
+    }
+  }
   /* sort / sort! over a POLY array: its element type is a union (or the boxed
      SpValue), so Crystal's `<=>` has no single definition and `sort` does not
      compile. A mixed String/SpStr literal (a shared-mutable element next to a
