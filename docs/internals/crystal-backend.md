@@ -37190,3 +37190,37 @@ expected at HEAD: **2,685 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 127 /
 REFUSED 6,307** (2,853 emitted of 9,159). The adopted baseline is the 2,682 run
 `20261205-013624`; it is not re-baselined here (the driver owns the complete
 run).
+
+## Phase n277 — the boxed-value `=~` seam and the `Char` box arm (2026-12-05)
+
+`test/issue_3187` tokenizes with a capture-group `scan` and then matches each
+token with `t =~ /\A\d/` over a boxed `Array(SpValue)`. Two gated pieces land.
+
+First, `cr_may_char_box` sets `uses_box_char` when `cr_emit_boxed` boxes an index
+read (`[]`/`at`) of a capture-scan block's required parameter: the runtime scan
+helper's block parameter is `String | Array(String?)`, so `m[0]` is Crystal's
+`Char | String | Nil` where Ruby's answer is the one-character String, and the
+gated `sp_box(v : Char)` arm boxes `v.to_s`.
+
+Second, a `=~` with a Regexp literal operand and a receiver `cr_recv_boxed`
+proves is boxed — or the new `cr_read_is_boxed_elem_param`, a block parameter of
+an iterator over a `TY_POLY_ARRAY` carrier whose unchecked `widen_block` binding
+makes it the SpValue itself — takes the gated
+`sp_box_match_index(v : SpValue, re : Regex)`, which unboxes the Raw (a nested
+SpValue recurses, an SpStr uses `.to_s`, a String uses Crystal's `=~`, every
+other kind answers nil as Ruby's `Object#=~`). A program that also reads a
+backref gets a gated `SpLM.eq(v : SpValue, re : Regex)` overload so `$~`/`$1`
+are recorded.
+
+A general `poly_elems` registration for `TY_POLY_ARRAY` receivers was measured
+first and reverted: it changed 72 programs, because every call on such a
+parameter would move to the dispatch seam.
+
+That is **1 BUILDFAIL→PASS**, byte-identical to CRuby. The emission manifest
+delta is exactly that one program (all 9,159 checked), so no other verdict can
+move, and a 247-program `=~`/`scan` subset carries the target as its only
+transition (0 PASS regressions, 0 new DIFF). Gate green (agree=177), inventory
+clean. Counts expected at HEAD: **2,686 PASS / DIFF 38 / EXITDIFF 2 /
+BUILDFAIL 126 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted baseline
+is the 2,682 run `20261205-013624`; it is not re-baselined here (the driver owns
+the complete run).

@@ -1566,6 +1566,10 @@ typedef struct {
   int uses_str_match_index; /* `=~` on a `String | SpStr` receiver (a borrowed
                           handle) was emitted; the index-answering helper is
                           appended then (Crystal's Object#=~ answers nil). */
+  int uses_box_match_index; /* `=~` on a BOXED value was emitted; the unboxing
+                          index helper is appended then (Crystal's Object#=~
+                          answers nil for the wrapper, so a boxed String would
+                          never match). */
   int uses_match_pos;  /* String#match/Regexp#match with a POSITION argument was
                           emitted; the character-index offset helper (Ruby's
                           negative-from-end rule) is appended then. */
@@ -1620,6 +1624,11 @@ typedef struct {
   int uses_box_regex;  /* a Regexp value reached a boxed store (a Hash whose
                           key/value slot is the SpValue carrier); `Regex` is
                           not an SpValue::Raw member, so the sp_box overload is
+                          appended only then. */
+  int uses_box_char;   /* a CHARACTER reached a boxed store: an index read of a
+                          capture-scan block's parameter is Crystal's
+                          `Char | String | Nil`, where Ruby's answer is the
+                          one-character String. The sp_box overload is
                           appended only then. */
   int uses_arr_fill;    /* Array#fill with a non-Int start (or a boxed value)
                            was emitted; the helper is appended only then. */
@@ -2130,6 +2139,7 @@ static int cr_ie_ivar_writes_ok(CrGen *g, int id, int cid, int depth);
 static int cr_ivar_reads_accept_nil(CrGen *g, ClassInfo *ci, const char *name);
 static int cr_ivar_read_slot_is_hash(CrGen *g, int recv);
 static void cr_scan_random(CrGen *g);
+static int cr_scan_nocap_pattern(CrGen *g, int id);
 static void cr_scan_argf(CrGen *g);
 static void cr_scan_io_lineno(CrGen *g);
 static void cr_scan_openstruct(CrGen *g);
@@ -8320,6 +8330,95 @@ static const char *cr_rb_bang_suffix(const char *n) {
   return NULL;
 }
 
+/* True when `id` is a CHARACTER read in the place Crystal gives one: an index
+   read (`m[0]`) of a String#scan block's parameter where the scan pattern has
+   a CAPTURE group. Ruby hands the block the captured String itself (or the
+   Array of captures for two or more), so `m[0]` is Ruby's one-character
+   String, while the runtime helper's return type is `String | Array(String?)`
+   and Crystal's `[]` answers `Char | String | Nil`. A Char reaching a boxed
+   store therefore needs the gated `sp_box(v : Char)` arm (which boxes
+   `v.to_s`, exactly Ruby's answer). */
+static int cr_may_char_box(CrGen *g, int id) {
+  if (id < 0 || !g->parent) return 0;
+  int v = id;
+  for (int guard = 0; guard < 8; guard++) {
+    if (nt_kind(g->nt, v) != NK_ParenthesesNode) break;
+    int inner = nt_ref(g->nt, v, "body");
+    if (inner < 0) return 0;
+    v = inner;
+  }
+  if (nt_kind(g->nt, v) != NK_CallNode) return 0;
+  const char *vn = nt_str(g->nt, v, "name");
+  if (!vn || !(sp_streq(vn, "[]") || sp_streq(vn, "at"))) return 0;
+  int rcv = nt_ref(g->nt, v, "receiver");
+  if (rcv < 0 || nt_kind(g->nt, rcv) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, rcv, "name");
+  if (!rn) return 0;
+  int p = g->parent[v];
+  int blk = -1;
+  for (int guard = 0; guard < 256 && p >= 0; guard++) {
+    if (nt_kind(g->nt, p) == NK_BlockNode) { blk = p; break; }
+    p = g->parent[p];
+  }
+  if (blk < 0) return 0;
+  int call = g->parent[blk];
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  const char *cn = nt_str(g->nt, call, "name");
+  if (!cn || !sp_streq(cn, "scan")) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, call, &argc);
+  if (!argv || argc != 1 || comp_ntype(g->c, argv[0]) != TY_REGEX) return 0;
+  if (cr_scan_nocap_pattern(g, argv[0])) return 0;
+  int bps = nt_ref(g->nt, blk, "parameters");
+  int inner = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+  int pn = 0;
+  const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+  for (int i = 0; preq && i < pn; i++) {
+    const char *nm = nt_str(g->nt, preq[i], "name");
+    if (nm && sp_streq(nm, rn)) return 1;
+  }
+  return 0;
+}
+
+/* True when `id` is a block's required parameter where the block is an
+   iterator over a container the emitter spells `Array(SpValue)` (the analyzer's
+   TY_POLY_ARRAY: a local bound to a call whose answer is the boxed carrier).
+   The parameter then holds the SpValue itself (`toks.map { |t| ... }`), which is
+   what the unchecked `widen_block` binding emits. */
+static int cr_read_is_boxed_elem_param(CrGen *g, int id) {
+  if (id < 0 || !g->parent) return 0;
+  if (nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, id, "name");
+  if (!rn) return 0;
+  int p = g->parent[id];
+  int blk = -1;
+  for (int guard = 0; guard < 256 && p >= 0; guard++) {
+    if (nt_kind(g->nt, p) == NK_BlockNode) { blk = p; break; }
+    p = g->parent[p];
+  }
+  if (blk < 0) return 0;
+  int call = g->parent[blk];
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return 0;
+  const char *meth = nt_str(g->nt, call, "name");
+  int cr = nt_ref(g->nt, call, "receiver");
+  if (!meth || cr < 0) return 0;
+  if (!(sp_streq(meth, "map") || sp_streq(meth, "collect") || sp_streq(meth, "each") ||
+        sp_streq(meth, "select") || sp_streq(meth, "filter") ||
+        sp_streq(meth, "reject") || sp_streq(meth, "filter_map") ||
+        sp_streq(meth, "each_with_index")))
+    return 0;
+  if (comp_ntype(g->c, cr) != TY_POLY_ARRAY || cr_recv_pin_kind(g, cr)) return 0;
+  int bps = nt_ref(g->nt, blk, "parameters");
+  int inner = bps >= 0 ? nt_ref(g->nt, bps, "parameters") : -1;
+  int pn = 0;
+  const int *preq = inner >= 0 ? nt_arr(g->nt, inner, "requireds", &pn) : NULL;
+  for (int i = 0; preq && i < pn; i++) {
+    const char *nm = nt_str(g->nt, preq[i], "name");
+    if (nm && sp_streq(nm, rn)) return 1;
+  }
+  return 0;
+}
+
 /* Emit `id` as an SpValue, always through `sp_box`. The overloads make this
    correct for every case: a value that is ALREADY an SpValue (a boxed local
    read, a `sp_send` result) hits the identity overload, a scalar or a Crystal
@@ -8378,6 +8477,7 @@ static void cr_emit_boxed(CrGen *g, int id, Buf *b) {
      concrete instantiation passes), so the gated overload must be present
      whenever a Regexp reaches one. */
   if (comp_ntype(g->c, id) == TY_REGEX) g->uses_box_regex = 1;
+  if (cr_may_char_box(g, id)) g->uses_box_char = 1;
   cr_emit_expr(g, id, b);
   buf_puts(b, ")");
 }
@@ -49972,6 +50072,34 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
 
+  /* Ruby's `String#=~` on a BOXED value (an element of a pinned container, a
+     poly slot): Crystal's Object#=~ answers nil for every receiver, so a boxed
+     String would never match. The helper unboxes the Raw and compares as
+     Ruby's Object#=~ does (nil for any non-String). Only a Regexp pattern is
+     claimed: Ruby's String pattern is a TypeError, and the boxed spelling
+     would silently answer nil. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "=~") &&
+      nt_kind(g->nt, argv[0]) == NK_RegularExpressionNode &&
+      (cr_recv_boxed(g, recv) || cr_read_is_boxed_elem_param(g, recv)) &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    g->uses_box_match_index = 1;
+    if (g->uses_last_match) {
+      /* Ruby records the match for `$~`/`$1`; SpLM keeps one slot per scope,
+         and its SpValue overload unboxes like the plain helper. */
+      buf_printf(b, "(begin SpLM.at(%d); SpLM.eq(", cr_sp_sid(g, id));
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ") end)");
+    } else {
+      buf_puts(b, "sp_box_match_index(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ", ");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, ")");
+    }
+    return 1;
+  }
   /* Ruby's `String#=~` answers the match's INDEX. A receiver whose emitted
      type is the `String | SpStr` union (a borrowed mutable handle) has no
      Crystal `=~` -- Object#=~ answers nil -- so the gated helper dispatches per
@@ -78598,6 +78726,24 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  s.to_s =~ re\n"
     "end\n\n");
 
+  /* Ruby's `String#=~` on a BOXED value (see the arm that sets the flag). The
+     wrapper's own `=~` is Object's, which answers nil, so the Raw is unboxed
+     and compared as Ruby's Object#=~ does: the index for a String (or the
+     mutable handle), nil for every other kind. */
+  if (g.uses_box_match_index) buf_puts(&b,
+    "def sp_box_match_index(v : SpValue, re : Regex) : Int32?\n"
+    "  r = v.raw\n"
+    "  if r.is_a?(SpValue)\n"
+    "    sp_box_match_index(r, re)\n"
+    "  elsif r.is_a?(SpStr)\n"
+    "    r.to_s =~ re\n"
+    "  elsif r.is_a?(String)\n"
+    "    r =~ re\n"
+    "  else\n"
+    "    nil\n"
+    "  end\n"
+    "end\n\n");
+
   if (g.uses_rb_bang_mut) {
     /* Ruby's bang mutators on a `String | SpStr` slot (see the arm that sets
        the flag). The SpStr arm mutates the buffer in place and answers Ruby's
@@ -80064,6 +80210,15 @@ char *codegen_program_crystal(const NodeTable *nt) {
   if (g.uses_box_regex) buf_puts(&b,
     "def sp_box(v : Regex) : SpValue\n"
     "  SpValue.new(SpBox.new(v))\n"
+    "end\n\n");
+
+  /* A CHARACTER reaching a boxed store (see cr_may_char_box): Ruby's answer at
+     a capture-scan block's `m[0]` is a one-character String, so boxing the
+     character as `v.to_s` is exactly Ruby's value. Emitted only when such a
+     read is boxed, so no other program's runtime text moves. */
+  if (g.uses_box_char) buf_puts(&b,
+    "def sp_box(v : Char) : SpValue\n"
+    "  SpValue.new(v.to_s)\n"
     "end\n\n");
 
   /* An open IO handle held in a poly container (a Hash of open files, an array
@@ -81904,6 +82059,25 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "      end\n"
     "    end\n"
     "    io << '>'\n"
+    "  end\n"
+    "end\n\n");
+
+  /* A BOXED `=~` records its match for `$~`/`$1` too (see the call arm that
+     sets uses_box_match_index): the wrapper's Raw is unboxed and compared
+     exactly as the plain helper does. Emitted only when BOTH features meet, so
+     no other program's SpLM text moves. */
+  if (g.uses_last_match && g.uses_box_match_index) buf_puts(&b,
+    "module SpLM\n"
+    "  def self.eq(v : SpValue, re : Regex) : Int32?\n"
+    "    r = v.raw\n"
+    "    if r.is_a?(SpValue)\n"
+    "      eq(r, re)\n"
+    "    elsif r.is_a?(SpStr) || r.is_a?(String)\n"
+    "      eq(r, re)\n"
+    "    else\n"
+    "      @@slots[@@cur] = nil\n"
+    "      nil\n"
+    "    end\n"
     "  end\n"
     "end\n\n");
 
