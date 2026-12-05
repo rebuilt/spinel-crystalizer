@@ -5363,6 +5363,27 @@ static int cr_tail_dup_is_registered_spstr(CrGen *g, int id) {
 }
 
 /* Does this hash local get a value-mutating block (`h.each_value { |x| x << ... }`)? */
+/* Is the read `r` an ALIAS of local `name` -- a local whose only write in its
+   own scope is a read of `name`? The analyzer's stored-enumerator rewrite
+   spells `e = s.gsub!(/b/)` as `(__enum_src_N = s; __enum_src_N.gsub!(/b/))`,
+   so the mutation the program makes is on the synthetic alias; Ruby's object
+   is still `s`, which is what the caller mutates. A chain is followed (up to
+   eight hops), and only same-scope single writes count -- an alias read
+   through a block or a second name keeps the conservative answer. */
+static int cr_read_is_alias_of(CrGen *g, int r, const char *name, int depth) {
+  if (r < 0 || !name || depth > 8) return 0;
+  if (nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
+  const char *rn = nt_str(g->nt, r, "name");
+  if (!rn) return 0;
+  if (sp_streq(rn, name)) return 1;
+  int v = cr_local_single_write_value(g, r);
+  for (int h = 0; h < 8 && v >= 0 &&
+       nt_kind(g->nt, v) == NK_ParenthesesNode; h++)
+    v = cr_tail_stmt(g, nt_ref(g->nt, v, "body"));
+  if (v < 0 || nt_kind(g->nt, v) != NK_LocalVariableReadNode) return 0;
+  return cr_read_is_alias_of(g, v, name, depth + 1);
+}
+
 /* True when the local `name` in scope `sc` is the receiver of a String MUTATOR
    somewhere in that scope: the shape whose copy must be the shared-mutable
    buffer rather than Crystal's immutable String. */
@@ -5375,10 +5396,8 @@ static int cr_local_mutated_string(CrGen *g, Scope *sc, const char *name) {
       continue;
     int r = nt_ref(g->nt, id, "receiver");
     if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) continue;
-    const char *rn = nt_str(g->nt, r, "name");
-    if (!rn || !sp_streq(rn, name)) continue;
     if (comp_scope_of(g->c, r) != sc) continue;
-    return 1;
+    if (cr_read_is_alias_of(g, r, name, 0)) return 1;
   }
   return 0;
 }
@@ -43466,8 +43485,11 @@ static int cr_emit_gsub_kind_dispatch(CrGen *g, const CrCall *c, Buf *b) {
   int pdef = pty == TY_STRING || pty == TY_REGEX;
   TyKind rty = argc == 2 ? comp_ntype(g->c, argv[1]) : TY_STRING;
   int rdef = argc < 2 || rty == TY_STRING;
-  /* a definite pair already takes Crystal's own spelling */
-  if (pdef && rdef) return 0;
+  /* a definite pair already takes Crystal's own spelling -- except a
+     DEFINITE-pattern BLOCKLESS bang gsub, which answers Ruby's Enumerator and
+     has no one-argument form on the buffer (see below) */
+  int def_blockless_bang = argc == 1 && block < 0 && bang && gsub && pdef;
+  if (pdef && rdef && !def_blockless_bang) return 0;
   /* a Hash replacement keeps the Ruby key-miss-is-"" arm */
   if (argc == 2 &&
       (cr_str_keyed_hash(rty) || nt_kind(g->nt, argv[1]) == NK_HashNode))
@@ -54466,12 +54488,18 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       (comp_ntype(g->c, argv[0]) == TY_REGEX ||
        comp_ntype(g->c, argv[0]) == TY_STRING) &&
       !cr_class_reopened_method(g, "String", "gsub")) {
-    g->uses_gsub_enum = 1;
-    buf_puts(b, "sp_gsub_enum(");
+    /* Ruby's Enumerator value carries its own inspect label
+       (`#<Enumerator: "abcb":gsub(/b/)>`), a nil size, and a lazy to_a; the
+       runtime materialized Enumerator this arm used to build printed
+       Crystal's `#<Enumerator(String):0x...>` instead. The same value model
+       the splat-dispatch arm uses answers all of it. */
+    g->uses_gsub_iter = 1;
+    g->uses_class_render_type_error = 1;
+    buf_puts(b, "sp_gsub_iter(");
     cr_emit_recv(g, recv, b);
     buf_puts(b, ", ");
     cr_emit_expr(g, argv[0], b);
-    buf_puts(b, ")");
+    buf_puts(b, ", \"gsub\", nil)");
     return 1;
   }
 

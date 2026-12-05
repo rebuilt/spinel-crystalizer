@@ -36660,3 +36660,38 @@ Gate green (agree=177), inventory clean. The sibling
 needs an `.each` dispatch over the same arm union, and its definite-pattern
 `gsub` still takes the old `sp_gsub_enum`), as measured in the baseline.
 Counts at HEAD: **2,658 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 138 / REFUSED 6,323**.
+
+## Phase n260 — the blockless `gsub`/`gsub!` Enumerator on definite patterns, and aliased mutation tracking (2026-12-04)
+
+`test/gsub_bang_blockless_enum` was REFUSED at four `gsub!` sites on a mutable
+String. Three measured pieces close it:
+
+- `cr_read_is_alias_of` makes the mutable-String pre-pass follow an ALIAS: a
+  mutator call whose receiver is a local whose only same-scope write is a read
+  of the name counts as a mutation of that name. This is Ruby's own aliasing
+  (`t = s; t << "b"` mutates `s`) and, in particular, follows the analyzer's
+  stored-enumerator rewrite, which puts a blockless `gsub!`'s receiver into a
+  synthetic `__enum_src_N` local (`e = s.gsub!(/b/)` becomes
+  `(__enum_src_N = s; __enum_src_N.gsub!(/b/))`, and `e.each { }` becomes the
+  direct substitution with the user's block). Before this, `s = "abcb".dup`
+  stayed an immutable Crystal String once `e.each` existed, so every `gsub!`
+  hit the allowlist refusal.
+- `cr_emit_gsub_kind_dispatch` claims a DEFINITE-pattern blockless `gsub!`
+  through the n259 `sp_gsub_iter(s.to_s, pat, "gsub!", s)` value: the call is
+  lazy (the buffer is edited only when the enumerator is walked) and its
+  inspect is Ruby's `#<Enumerator: "s":gsub!(/re/)>`.
+- the definite-pattern blockless `gsub` on a String receiver switched from
+  `sp_gsub_enum` (`Enumerator(String)`, whose inspect was
+  `#<Enumerator(String):0x...>` and whose size was Crystal's) to the same
+  `sp_gsub_iter` value, so its label and nil size agree with CRuby.
+
+The emission manifest delta is exactly five programs: the target (NEW-EMIT),
+`test_hash_local_not_a_strbuf` (NEW-EMIT, the alias rule), and
+`test_string_enum_arg_forms` / `test_srange_step_enum_roots` /
+`test_splat_gsub_runtime_length` (CHANGED). A 368-program targeted run over
+every gsub/sub and mutable-String program is **3 transitions, 0 PASS
+regressions, 0 new DIFF**: the target REFUSED→PASS and
+`test_hash_local_not_a_strbuf` REFUSED→PASS byte-identically to CRuby, plus
+n259's `test_splat_gsub_runtime_length` confirmed. Gate green (agree=177),
+inventory clean. Counts expected at HEAD: **2,660 PASS / DIFF 38 / EXITDIFF 2 /
+BUILDFAIL 138 / REFUSED 6,321**.
