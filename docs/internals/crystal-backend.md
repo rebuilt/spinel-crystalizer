@@ -36900,3 +36900,37 @@ n266's `test_safe_nav_poly_dispatch`) and the target is the only transition,
 BUILDFAIL 136 / REFUSED 6,307** (2,852 emitted of 9,159). No inventory row
 changes; n265's owed row and the two stale `fixable` removals stay owed to the
 next adoption.
+
+## Phase n268 — a container value slot that receives a mutable-String handle: the Array CONSTANT slice (2026-12-04)
+
+The assigned item — a Hash's value slot that receives an `SpStr` handle — was
+hand-patched with the handoff's two spellings (`@h : Hash(String, String | SpStr)`
+and `Hash(String, String | SpStr).new`) and measured: the program then stops on
+three unrelated seams, all of them the parked emitted-union member model. The
+`sp_hash_store_any` generic `else` arm is instantiated with the union member
+`Hash(String, Array(SpValue))` and rejects the `SpStr`; the read
+`other["x"].<<("c")` selects `Array(SpValue)#<<` for a String argument; and
+`other.h` on `Flashy | Hash(...)` has no per-member dispatch. `other = fetch_any(0)`
+is statically the hash arm's union even though the literal argument always
+selects `Flashy`, so no single slot widening reaches it. It is parked in
+`BLOCKERS.md` with the emitted-union member list as the unblock.
+
+What landed is the same root at a single seam. `test_array_const_aset_reaches_no_user_aset`
+emits `LAST = [""]` as `Array(String)` while `LAST[0] = s` receives
+`String | SpStr` from `remember(s)`: Ruby stores the shared handle, and Crystal's
+concrete `Array(String)` rejects it. A new `cr_const_aset_widens` (beside
+`cr_const_push_widens`) scans a CONSTANT array literal's `[]=` stores for a value
+`cr_scan_is_spstr`/`cr_value_is_spstr` answers for, and `cr_recv_pin_kind`
+reports the constant as the boxed carrier — the const declaration emits
+`[sp_box(e0), ...] of SpValue`, the store takes
+`sp_arr_idx_store(..., sp_box(s))` and the element read keeps the handle.
+
+That is **1 BUILDFAIL→PASS** byte-identically. The emission manifest delta is
+exactly that one program (the other 9,158 emission hashes are unchanged), so no
+other verdict can move. A 7-program const-array subset is 2 PASS / 5 REFUSED,
+the target the only transition, **0 PASS regressions**, 0 new DIFF. Gate green
+(agree=177). Counts expected at HEAD: **2,677 PASS / DIFF 38 / EXITDIFF 2 /
+BUILDFAIL 135 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted baseline
+is still 2,672/39; the two stale `fixable` rows and n265's owed row stay owed to
+the next adoption. The HASH twin of the predicate is corpus-dead today (no "not
+SpStr" build log is a constant-hash store), so it was measured and not landed.

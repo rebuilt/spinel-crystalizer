@@ -11303,6 +11303,38 @@ static int cr_const_hash_widens(CrGen *g, const char *leaf, int init) {
   return 0;
 }
 
+/* A CONSTANT array whose `[]=` store carries a mutable-String handle
+   (`LAST = [""]; LAST[0] = s` with `s : String | SpStr`): Ruby stores the same
+   String object, and Crystal's concrete Array(String) rejects the SpStr. The
+   literal becomes the boxed carrier (like a pushed foreign element), so the
+   store boxes and the read unboxes; the identity the program relies on
+   survives, unlike a String copy. */
+static int cr_const_aset_widens(CrGen *g, const char *leaf, int init) {
+  if (!leaf || init < 0 || nt_kind(g->nt, init) != NK_ArrayNode) return 0;
+  int en = 0; const int *els = nt_arr(g->nt, init, "elements", &en);
+  if (en <= 0) return 0;
+  for (int i = 0; i < en; i++)
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *nm = nt_str(g->nt, id, "name");
+    if (!nm || !sp_streq(nm, "[]=")) continue;
+    int recv = nt_ref(g->nt, id, "receiver");
+    if (recv < 0) continue;
+    NodeKind rk = nt_kind(g->nt, recv);
+    if (rk != NK_ConstantReadNode && rk != NK_ConstantPathNode) continue;
+    const char *rn = nt_str(g->nt, recv, "name");
+    if (!rn || !sp_streq(rn, leaf)) continue;
+    int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+    if (argc != 2) continue;
+    NameSet locals; memset(&locals, 0, sizeof locals);
+    if (cr_scan_is_spstr(g, argv[1], &locals) ||
+        cr_value_is_spstr(g, argv[1]))
+      return 1;
+  }
+  return 0;
+}
+
 static int cr_recv_pin_kind(CrGen *g, int recv) {
   if (recv < 0) return 0;
   NodeKind k = nt_kind(g->nt, recv);
@@ -11362,6 +11394,7 @@ static int cr_recv_pin_kind(CrGen *g, int recv) {
       int cv = cr_const_init_value(g, cn);
       if (cr_const_hash_widens(g, cn, cv)) return 2;
       if (cr_const_push_widens(g, cn, cv)) return 1;
+      if (cr_const_aset_widens(g, cn, cv)) return 1;
       /* A constant whose initializer literal an element store widened
          (`CONST = [[1], [2]]; CONST[0] << "q"`, see
          cr_scan_elem_literal_boxing) is emitted as the boxed carrier too, so
@@ -61844,7 +61877,8 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
          store fails with no sp_store_any overload. The elements are boxed
          explicitly; Crystal constants take no annotation. */
       if (name && val >= 0 && nt_kind(g->nt, val) == NK_ArrayNode &&
-          cr_const_push_widens(g, name, val)) {
+          (cr_const_push_widens(g, name, val) ||
+           cr_const_aset_widens(g, name, val))) {
         int en = 0; const int *els = nt_arr(g->nt, val, "elements", &en);
         buf_printf(b, "%s = [", emit_name);
         for (int i = 0; i < en; i++) {
