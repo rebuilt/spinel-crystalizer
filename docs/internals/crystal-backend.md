@@ -37504,3 +37504,38 @@ makes unreachable for the target, and changing it re-emits the baselined PASS
 `test_missing_positional_arg_warns`, so it needs its own measurement), and a
 member slot spelled `Int64?` — the same Data with a concrete nilable member —
 already answers Ruby natively and is untouched.
+
+## Adoption: corpus run 20261205-124328 (2,692 PASS, 2026-12-05)
+
+`.agent-loop/ADOPT` named the loop-owned run `20261205-124328` (`kind=delta`,
+measured at the n283 HEAD `40fa6e995`, dirty=0, Crystal 1.19.1 against the
+CRuby 4.0.9 oracle; its cache key carries the toolchain fingerprint, so every
+reused verdict was measured by the same compiler). Its recorded corpus gate
+reads `PASS (2682 PASS baselined, 0 regressions)` and its inventory check is
+clean, so the adoption moves no new seam into the ledger.
+
+Ten status rows moved against the 2,682 baseline, all forward — the credited
+gains of phases n276–n283 plus the two ENV programs whose fix landed between
+n274 and n282:
+
+- **9** BUILDFAIL→PASS: `test_regexp_hash_flags` (n276, the gated `Regexp`
+  `sp_box` arm), `test_issue_3187` (n277, the boxed-value `=~` seam and the
+  `Char` box arm), `test_time_min_poly_slot` (n278, hashish `min`/`max`
+  through `sp_sort_any`), `test_string_range_overlap_bsearch` (n280, String
+  range `bsearch` raising Ruby's TypeError),
+  `test_fallback_block_gets_the_missing_key` (n281, the `delete` block's
+  argument handle), `test_exc_message_identity_user_equal` (n282, exception
+  message identity), `test_cmethod_self_call_nullable_boxed` (n283, the class
+  method's name not answering an instance reader), and
+  `test_env_assoc_argument`/`test_env_rassoc_argument` (the ENV
+  mutable-String key surface of n274, whose BUILDFAIL exposures were closed
+  by the intervening phases).
+- **1** REFUSED→PASS: `test_hash_sort_pairs` (n279, `Hash#sort` as Ruby's
+  pair comparator).
+
+`test/crystal_corpus_baseline.txt` is re-baselined in place from the run's
+`results.txt` (9,159 rows, key order identical to the replaced file's):
+**PASS 2,692 / DIFF 38 / EXITDIFF 2 / BUILDFAIL 121 / REFUSED 6,306**
+(2,853 emitted of 9,159). The DIFF set matches the 38-row inventory, 0
+fixable. HEAD equals the adopted run — no emitter commit has landed since it
+was measured.
