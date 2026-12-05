@@ -37281,3 +37281,47 @@ PASS). Gate green (agree=177), inventory clean. Counts expected at HEAD:
 (2,853 emitted of 9,159). The adopted baseline is still the 2,682 run
 `20261205-013624`; it is not re-baselined here (the driver owns the complete
 run).
+
+## Phase n280 — `Range#bsearch` on a String range raises Ruby's TypeError (2026-12-05)
+
+`test/string_range_overlap_bsearch` ends with `bsearch` calls on a
+`Range(String, String)`: a closed range, an endless one, a beginless one, and
+`boxed[0]` where `boxed = [sr, 1]` makes the receiver the union
+`Int64 | Range(String, String)`. The emitter spelled each as Crystal's
+`.bsearch`, whose numeric implementation refuses the String endpoints at
+compile time (`undefined method '-' for String`), so the program did not build.
+CRuby only binary-searches a NUMERIC range: every shape above raises
+`TypeError` from `rb_range_bsearch` before the block runs — `can't do binary
+search for String` for a String begin and `can't do binary search for NilClass`
+for the beginless `(.."e")` form (measured on the 4.0.9 oracle).
+
+Two arms in `cr_emit_call_special`, directly after the Float `bsearch` arm:
+
+- a `TY_STR_RANGE` receiver with a block and no arguments emits a
+  single-evaluation `(tmp = <recv>; raise(TypeError.new("can't do binary search
+  for " + (tmp.begin.is_a?(String) ? "String" : "NilClass"))))`. The analyzer
+  types both `("a"..)` and `(.."e")` as a String range with a NULL endpoint, so
+  the begin's class decides the two texts, and the block never runs — exactly
+  CRuby's order.
+- the mixed-literal receiver (`cr_mixed_literal_str_range`, built on
+  `cr_mixed_literal_elem`) emits one `case`: a `Range` arm raises by its
+  begin's class, and every other arm raises Ruby's `NoMethodError` naming the
+  value (`1.bsearch { }` has no method). The helper accepts a literal only when
+  it holds a String range and every other element is a kind Ruby answers
+  `bsearch` with `NoMethodError` (`cr_bsearch_nomethod_kind`), so a numeric
+  Range, an Array or another Enumerable keeps the old path.
+
+A program class of its own named `TypeError` keeps the old path, as does a
+user-defined `bsearch`.
+
+That is **1 BUILDFAIL->PASS**, byte-identical to CRuby. The emission manifest
+delta is exactly that one program (all 9,159 checked; the working tree the
+phase was finished from carried two stale manifest rows from an interrupted
+generation, discarded on regeneration). A 33-program `bsearch` subset is
+8 PASS / 25 REFUSED, with the target its only transition: every Int-range and
+Float-range `bsearch` program, including `test_range_local_passed_to_call`,
+still PASSes (0 PASS regressions, 0 new DIFF). Gate green (agree=177),
+inventory clean. Counts expected at HEAD: **2,689 PASS / DIFF 38 / EXITDIFF 2 /
+BUILDFAIL 124 / REFUSED 6,306** (2,853 emitted of 9,159). The adopted baseline
+is still the 2,682 run `20261205-013624`; it is not re-baselined here (the
+driver owns the complete run).

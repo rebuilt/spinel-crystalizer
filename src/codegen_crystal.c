@@ -17286,6 +17286,43 @@ static int cr_expr_is_time_elem(CrGen *g, int id) {
   return 0;
 }
 
+/* Does Ruby answer `bsearch` on a value of this kind? Only a Range searches
+   (and an Enumerable does, through Enumerable#bsearch: Array, Hash, Set, an
+   Enumerator). Every kind listed here answers Ruby's NoMethodError instead, so a
+   mixed literal that holds only these beside a String range can be spelled as
+   one run-time `case`: the Range arm raises the String-range TypeError, every
+   other arm Ruby's NoMethodError. A numeric Range, an Array or any other
+   Enumerable member is deliberately absent, so such a literal keeps the old
+   path. */
+static int cr_bsearch_nomethod_kind(TyKind t) {
+  switch (t) {
+    case TY_INT: case TY_BIGINT: case TY_FLOAT: case TY_STRING: case TY_STRBUF:
+    case TY_SYMBOL: case TY_BOOL: case TY_NIL: case TY_TIME: case TY_REGEX:
+    case TY_RATIONAL: case TY_PROC: case TY_EXCEPTION: case TY_MATCHDATA:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+/* A mixed array-literal element read whose union holds a STRING range and
+   otherwise only kinds Ruby answers `bsearch` with NoMethodError (see above).
+   The Range arm narrows to the String range Crystal emitted, whose `.begin` is a
+   String or nil. */
+static int cr_mixed_literal_str_range(CrGen *g, int id) {
+  if (!cr_mixed_literal_elem(g, id)) return 0;
+  int arr = cr_array_literal_of(g, nt_ref(g->nt, id, "receiver"));
+  if (arr < 0) return 0;
+  int n = 0; const int *els = nt_arr(g->nt, arr, "elements", &n);
+  int has_str_range = 0;
+  for (int i = 0; i < n; i++) {
+    TyKind t = comp_ntype(g->c, els[i]);
+    if (t == TY_STR_RANGE) { has_str_range = 1; continue; }
+    if (!cr_bsearch_nomethod_kind(t)) return 0;
+  }
+  return has_str_range;
+}
+
 /* True when the array literal behind `id` mixes a plain String element with a
    shared-mutable (TY_STRBUF, emitted SpStr) one: Crystal's `<=>` then has no
    overload taking the element union, so `sort`/`min`/`max` need the helper
@@ -54986,6 +55023,46 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     cr_emit_block(b, g, block, 0, recv, "bsearch");
     buf_puts(b, ")");
     g->uses_bsearch_float = 1;
+    return 1;
+  }
+
+  /* Ruby's Range#bsearch on a STRING range: only a numeric range can be
+     searched, so CRuby raises TypeError naming the BEGIN's class before the
+     block runs -- "String" for a String begin, "NilClass" for the beginless
+     `(.."e")` form (measured). Crystal's Range#bsearch bisects numbers and
+     refuses the String endpoints at compile time (`undefined method '-' for
+     String`), so the whole receiver is evaluated and the raise takes its place;
+     the block never runs, exactly as in CRuby. */
+  if (recv >= 0 && block >= 0 && argc == 0 && sp_streq(name, "bsearch") &&
+      srt == TY_STR_RANGE &&
+      comp_class_index(g->c, "TypeError") < 0 &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    int pt = g->tmp_seq++;
+    g->rb_exc_type = 1;
+    buf_printf(b, "(__spbsr%d = ", pt);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\nraise(TypeError.new(\"can't do binary search for \" + "
+                  "(__spbsr%d.begin.is_a?(String) ? \"String\" : \"NilClass\"))))", pt);
+    return 1;
+  }
+  /* The same answer through a MIXED literal element (`[sr, 1]` read at 0 is a
+     `Range(String, String) | Int64`): one run-time `case` on the receiver, the
+     Range arm raising by its begin's class, every other arm Ruby's
+     NoMethodError naming the value's class (`1.bsearch { }` is NoMethodError). */
+  if (recv >= 0 && block >= 0 && argc == 0 && sp_streq(name, "bsearch") &&
+      cr_mixed_literal_str_range(g, recv) &&
+      comp_class_index(g->c, "TypeError") < 0 &&
+      !cr_user_method_ok(g, name, srt, 0)) {
+    int pt = g->tmp_seq++;
+    g->rb_exc_type = 1;
+    g->rb_exc_no_method = 1;
+    g->uses_nmethod_recv_name = 1;
+    buf_printf(b, "(case __spbsu%d = ", pt);
+    cr_emit_recv(g, recv, b);
+    buf_printf(b, "\nwhen Range then raise(TypeError.new(\"can't do binary search "
+                  "for \" + (__spbsu%d.begin.is_a?(String) ? \"String\" : \"NilClass\")))\n"
+                  "else raise(NoMethodError.new(\"undefined method 'bsearch' for \" + "
+                  "sp_nmethod_recv_name(__spbsu%d)))\nend)", pt, pt);
     return 1;
   }
 
