@@ -36972,3 +36972,35 @@ verdict can move. All **153** programs that mention `Hash.new` were re-run:
 HEAD: **2,678 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 134 / REFUSED 6,307**
 (2,852 emitted of 9,159). The adopted baseline is still 2,672/39; the two stale
 `fixable` rows and n265's owed row stay owed to the next adoption.
+
+## Phase n270 — an append on a `SpStr?` element read of a REST parameter (2026-12-04)
+
+A rest parameter is emitted as Crystal's splat under a generated name, and the
+body prologue materializes Ruby's Array out of it (`t = sp_rest(__spr0)`), which
+keeps the exact element union each instantiation was called with. When a call
+site passes a bang String mutator's answer (`(k; a.upcase!)`), that union is
+`SpStr?` — the receiver when the mutator changed something, nil when it did not
+— and `t[0] << "!"` then had no Crystal `<<`.
+
+The `<<` arm beside `cr_local_binds_bang_answer` (the local bound to a bang
+answer) now also claims an ELEMENT read of the enclosing top-level def's REST
+parameter when every call site that resolves to that def
+(`cr_callee_scope`) puts a handle-or-nil value in the rest slot. The value test
+peels a parenthesised sequence to its last statement, and a bang mutator's
+answer is recognized against the PRE-PASS local fixpoint: `cr_scan_spstr_params`
+already computes which locals hold the mutable handle, but it freed the set and
+the emitter's own `spstr_locals` is filled in EMISSION ORDER — and a def body is
+emitted before the top-level statement that binds the local. The fixpoint is now
+kept on `CrGen.spstr_pre_locals`.
+
+The read is narrowed through `sp_nil_recv` (Ruby's `NoMethodError` for the nil)
+and emitted nil-tolerantly (`t[0]?`), so an out-of-range index answers Ruby's
+nil rather than Crystal's `IndexError`, and the append goes through
+`sp_str_shovel`.
+
+That is **1 BUILDFAIL→PASS** byte-identically to CRuby. The emission manifest
+delta is exactly that one program, so no other verdict can move. Gate green
+(agree=177), inventory clean, 0 new DIFF. Counts expected at HEAD: **2,679 PASS
+/ DIFF 38 / EXITDIFF 2 / BUILDFAIL 133 / REFUSED 6,307** (2,852 emitted of
+9,159). The adopted baseline is still 2,672/39; the two stale `fixable` rows and
+n265's owed row stay owed to the next adoption.

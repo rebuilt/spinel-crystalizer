@@ -381,6 +381,11 @@ typedef struct {
                           one, or a block parameter bound to an SpStr element.
                           Mutating methods on such a read bypass the String
                           immutable refusals. */
+  NameSet spstr_pre_locals; /* the same fact as spstr_locals, but from the
+                          PRE-PASS fixpoint (scope+name keys): the emitter's
+                          spstr_locals is filled in emission order, so a def
+                          emitted before a top-level `a = +"a"` could not ask
+                          it about `a`. */
   NameSet spstr_arrays;/* locals whose array elements are SpStr (an array
                           literal of `+"..."` values). */
   NameSet spstr_hashes;
@@ -7081,6 +7086,10 @@ static void cr_scan_spstr_params(CrGen *g) {
   /* Any mark whose call sites disagree with the annotation is dropped HERE,
      after every marking source has run. */
   cr_spstr_param_prune(g);
+  /* Keep the fixpoint's local facts for the EMITTER: a def body can be emitted
+     before the top-level statement that binds the local, so spstr_locals (filled
+     in emission order) cannot answer then. */
+  for (int i = 0; i < locals.n; i++) cr_ns_add_key(&g->spstr_pre_locals, locals.names[i], NULL);
   for (int i = 0; i < locals.n; i++) free(locals.names[i]);
   free(locals.names);
 }
@@ -8040,6 +8049,111 @@ static int cr_local_binds_bang_answer(CrGen *g, int recv) {
   if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
   int w = cr_local_single_write_value(g, recv);
   return w >= 0 && cr_spstr_bang_answer(g, w);
+}
+
+/* A value a REST parameter's array may collect that is the shared mutable
+   String handle, or nil: Ruby's bang String mutator answers its receiver when it
+   changed something and nil when it did not, and a splat keeps those answers
+   as-is (so the element's emitted type is `SpStr?`). A parenthesised sequence
+   answers its last statement and a binding answers its value -- the same peel
+   cr_scan_is_spstr_d does. The PRE-PASS local facts are consulted first: the
+   def is emitted before the top-level statement that binds the local. */
+static int cr_arg_bang_answer_spstr(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !(sp_streq(nm, "upcase!") || sp_streq(nm, "downcase!") ||
+               sp_streq(nm, "capitalize!") || sp_streq(nm, "strip!") ||
+               sp_streq(nm, "chomp!") || sp_streq(nm, "reverse!")))
+    return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (argc != 0 || nt_ref(g->nt, id, "block") >= 0) return 0;
+  if (cr_any_method_named(g, nm)) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  return recv >= 0 && (cr_scan_is_spstr(g, recv, &g->spstr_pre_locals) ||
+                       cr_value_is_spstr(g, recv) ||
+                       cr_read_is_spstr(g, recv) ||
+                       cr_value_may_spstr(g, recv) ||
+                       cr_read_may_spstr(g, recv));
+}
+
+static int cr_arg_handle_or_nil(CrGen *g, int id) {
+  for (int d = 0; d < 8 && id >= 0; d++) {
+    NodeKind k = nt_kind(g->nt, id);
+    if (k == NK_ParenthesesNode) { id = nt_ref(g->nt, id, "body"); continue; }
+    if (k == NK_StatementsNode) {
+      int n = 0; const int *b = nt_arr(g->nt, id, "body", &n);
+      if (n <= 0) return 0;
+      id = b[n - 1];
+      continue;
+    }
+    if (k == NK_LocalVariableWriteNode) { id = nt_ref(g->nt, id, "value"); continue; }
+    break;
+  }
+  if (id < 0) return 0;
+  if (nt_kind(g->nt, id) == NK_NilNode) return 1;
+  if (cr_scan_is_spstr(g, id, &g->spstr_pre_locals) ||
+      cr_value_is_spstr(g, id) || cr_read_is_spstr(g, id) ||
+      cr_value_may_spstr(g, id) || cr_read_may_spstr(g, id)) return 1;
+  return cr_arg_bang_answer_spstr(g, id) || cr_local_binds_bang_answer(g, id);
+}
+
+/* `t[0]` over a REST parameter `t` whose collected values are the shared mutable
+   handle or nil (`def m2(*t) = t[0] << "!"` reached with `(k; a.upcase!)`): the
+   element's emitted type is `SpStr?`, which has no Crystal `<<`, while Ruby
+   appends through the handle and raises NoMethodError for the nil. Claimed only
+   when every call site of THIS method puts such a value in the rest slot, so no
+   other instantiation types the element as a kind whose `<<` is a shift or a
+   build error. */
+static int cr_recv_is_rest_handle_elem(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm || !sp_streq(nm, "[]")) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, recv, &argc);
+  if (argc != 1 || !argv) return 0;
+  int arr = nt_ref(g->nt, recv, "receiver");
+  if (arr < 0 || nt_kind(g->nt, arr) != NK_LocalVariableReadNode) return 0;
+  Scope *meth = g->cur_meth;
+  if (!meth || !meth->name || meth->def_node < 0 || meth->class_id >= 0) return 0;
+  Scope *sc = comp_scope_of(g->c, arr);
+  if (!sc || sc != meth) return 0;
+  const char *an = nt_str(g->nt, arr, "name");
+  int params = nt_ref(g->nt, meth->def_node, "parameters");
+  if (params < 0) return 0;
+  int n = 0;
+  nt_arr(g->nt, params, "requireds", &n);
+  int reqn = n;
+  nt_arr(g->nt, params, "optionals", &n);
+  if (n > 0) return 0;
+  nt_arr(g->nt, params, "posts", &n);
+  if (n > 0) return 0;
+  nt_arr(g->nt, params, "keywords", &n);
+  if (n > 0) return 0;
+  if (nt_ref(g->nt, params, "keyword_rest") >= 0) return 0;
+  int rest = nt_ref(g->nt, params, "rest");
+  const char *rn = rest >= 0 ? nt_str(g->nt, rest, "name") : NULL;
+  if (!an || !rn || !sp_streq(an, rn)) return 0;
+  int seen = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, id, "name");
+    if (!cn || !sp_streq(cn, meth->name)) continue;
+    int cr = nt_ref(g->nt, id, "receiver");
+    int bare = cr < 0 || nt_kind(g->nt, cr) == NK_SelfNode;
+    TyKind rt = bare ? TY_UNKNOWN : comp_ntype(g->c, cr);
+    if (cr_callee_scope(g, cn, rt, bare) != meth) continue;   /* another method */
+    int ac = 0;
+    const int *av = call_args(g->nt, id, &ac);
+    for (int a = reqn; a < ac; a++) {
+      if (!av) return 0;
+      NodeKind ak = nt_kind(g->nt, av[a]);
+      if (ak == NK_SplatNode || ak == NK_ForwardingArgumentsNode) return 0;
+      if (!cr_arg_handle_or_nil(g, av[a])) return 0;
+      seen = 1;
+    }
+  }
+  return seen;
 }
 
 /* A bare constant read whose program declaration is a value the emitter spells
@@ -49828,6 +49942,24 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
 
+  /* `t[0] << x` where `t` is a REST parameter whose array collected bang
+     mutator answers (`def m2(*t) = t[0] << "!"`, called with `(k; a.upcase!)`):
+     the element's emitted type is `SpStr?`, so the read is narrowed through
+     sp_nil_recv (Ruby's NoMethodError for the nil) and the shovel is the
+     handle's. */
+  if (recv >= 0 && argc == 1 && block < 0 && sp_streq(name, "<<") &&
+      !cr_user_method_ok(g, name, srt, 0) &&
+      cr_recv_is_rest_handle_elem(g, recv)) {
+    g->uses_nil_recv = 1;
+    g->uses_no_method_error = 1;
+    buf_puts(b, "sp_str_shovel(sp_nil_recv(");
+    cr_emit_recv_nilok(g, recv, b);
+    buf_puts(b, ", \"<<\"), ");
+    cr_emit_str_append_arg(g, argv[0], b);
+    buf_puts(b, ")");
+    return 1;
+  }
+
   /* `a << b << c` (or `a.concat(b).concat(c)`): the outer append's receiver is
      the inner append's ANSWER, which the emitter spells `sp_mut_shovel`/
      `sp_mut_concat` and Crystal types `SpStr?` -- so the read is narrowed
@@ -81712,6 +81844,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   free(g.poly_array_params.names);
   free(g.poly_hash_params.names);
   free(g.spstr_maybe.names);
+  free(g.spstr_pre_locals.names);
   free(g.spstr_ivars.names);
   free(g.ostruct_mnames.names);
   free(g.ostruct_locals.names);
