@@ -36815,3 +36815,26 @@ transition and **0 PASS regressions**. Gate green (agree=177). Counts expected
 at HEAD: **2,673 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 139 / REFUSED 6,307**
 (2,852 emitted of 9,159); the adopted baseline is still 2,672/39 and the
 `test_reduce_no_init_hash_merge` inventory row drops at that adoption.
+
+## Phase n265 — `Integer#to_i` is the identity (2026-12-04)
+
+Ruby's `Integer#to_i` answers the receiver, while Crystal's `Int#to_i` converts
+to **Int32** and raises `Arithmetic overflow (OverflowError)` past that range,
+so the `-2**63` operand of `test_int_min_plain_locals` crashed. A new arm beside
+the existing `TY_FLOAT#to_i` one emits the receiver itself for a definite
+`TY_INT`/`TY_BIGINT`; a **nilable** `TY_INT` (a real `Int64 | Nil` in this
+backend) emits `(recv || 0_i64)`, because Ruby's `nil.to_i` is `0`; a nilable
+`TY_BIGINT` keeps the old path (its union has no `0` spelling). A
+program-defined `to_i` and a reopened builtin keep their own dispatch.
+
+`test_int_min_plain_locals` goes **DIFF→PASS** byte-identically to CRuby. One
+exposure: `test_integer_conversion_of_nilable` **BUILDFAIL→DIFF** — the nilable
+`to_i` now translates and the program then stops on its next seam, Ruby's
+`[4][ARGV.size + 1]` being `nil` where the emitted literal-array read is
+Crystal's raising `[]` (the parked nil-extension read model); its inventory row
+is owed at the next adoption, as are the removals of the two stale `fixable`
+rows. The manifest delta is exactly 4 programs and all 202 programs that
+mention `.to_i` were re-run: 53 PASS / 3 BUILDFAIL / 2 DIFF / 144 REFUSED with
+those two transitions and **0 PASS regressions**. Gate green (agree=177).
+Counts expected at HEAD: **2,674 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 138 /
+REFUSED 6,307** (2,852 emitted of 9,159).

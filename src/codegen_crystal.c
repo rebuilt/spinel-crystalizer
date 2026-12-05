@@ -53281,6 +53281,33 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     buf_puts(b, ".to_i64");
     return 1;
   }
+  /* Ruby's Integer#to_i is the IDENTITY, while Crystal's Int#to_i converts to
+     Int32 and raises `Arithmetic overflow` past that range -- so the -2**63
+     Integer a non-nilable Integer can hold crashed where Ruby answers the
+     value. Emit the receiver itself (its own Int64/BigInt type is Ruby's
+     answer). A nilable Integer is a real `Int64 | Nil` here, and Ruby's
+     nil.to_i is 0, so that receiver answers `(recv || 0)`. A program's own
+     `to_i` keeps its dispatch. */
+  if (recv >= 0 && block < 0 && sp_streq(name, "to_i") && argc == 0 &&
+      (comp_ntype(g->c, recv) == TY_INT || comp_ntype(g->c, recv) == TY_BIGINT) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      !cr_reopened_builtin_method(g, name)) {
+    TyKind it = comp_ntype(g->c, recv);
+    int may_nil = cr_recv_is_nilable(g, recv) || cr_arg_read_may_nil(g, recv, 0);
+    if (it == TY_INT && may_nil) {
+      buf_puts(b, "(");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, " || 0_i64)");
+      return 1;
+    }
+    /* A nilable Bignum keeps the old path: its union has no 0 spelling here. */
+    if (it == TY_BIGINT && may_nil) {
+      /* fall through to the generic call (the previous behaviour) */
+    } else {
+      cr_emit_recv(g, recv, b);
+      return 1;
+    }
+  }
 
   /* Integer#round/ceil/floor/truncate(ndigits): n >= 0 is self; n < 0 rounds to
      10**(-n) exactly. A literal past 10**18 needs a Bignum, so refuse. */
