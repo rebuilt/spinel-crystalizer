@@ -9764,7 +9764,12 @@ static void cr_scan_hash_arg_boxing(CrGen *g) {
       if (i >= callee->nparams || !callee->pnames[i]) continue;
       LocalVar *pl = scope_local(callee, callee->pnames[i]);
       if (!pl || !pl->is_param || pl->is_block_param) continue;
-      if (pl->type != TY_POLY_POLY_HASH) continue;
+      /* A parameter whose call sites DISAGREE collapses to the poly SCALAR
+         (TY_POLY) rather than a hash kind, but a callee that stores into it is
+         the same boxed-carrier shape: the store already goes through
+         sp_hash_store_any, so the caller's literal must be boxed too (iteration
+         535 measured the build failure this gate left). */
+      if (pl->type != TY_POLY_POLY_HASH && pl->type != TY_POLY) continue;
       if (!cr_callee_stores_into_param(g, callee, callee->pnames[i])) continue;
       int a0 = cr_seq_value(g, argv[i]);
       cr_mark_hash_box(g, a0);
@@ -70091,6 +70096,22 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  x + y\n"
     "end\n"
     "def sp_add_any(x, y)\n"
+    "  sp_binop_bad(\"+\", x, y)\n"
+    "end\n"
+    /* A BOXED left operand beside a concrete right one: `n = env["n"]` reads
+       an SpValue out of a widened hash parameter, and `n + 1` must add
+       numerically. Unbox and re-dispatch so the typed arms apply, and keep
+       Ruby's own error text for a mismatched kind. The SpValue/SpValue arm
+       below is more specific and still wins for two boxes. */
+    "def sp_add_any(x : SpValue, y)\n"
+    "  a = x.raw\n"
+    "  if a.is_a?(Int)\n"
+    "    return sp_add_any(a, y)\n"
+    "  elsif a.is_a?(Float)\n"
+    "    return sp_add_any(a, y)\n"
+    "  elsif a.is_a?(String)\n"
+    "    return sp_add_any(a, y)\n"
+    "  end\n"
     "  sp_binop_bad(\"+\", x, y)\n"
     "end\n"
     /* Ruby's `sum` starts at Integer 0 and adds each value; with a BOXED

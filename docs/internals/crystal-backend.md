@@ -37004,3 +37004,36 @@ delta is exactly that one program, so no other verdict can move. Gate green
 / DIFF 38 / EXITDIFF 2 / BUILDFAIL 133 / REFUSED 6,307** (2,852 emitted of
 9,159). The adopted baseline is still 2,672/39; the two stale `fixable` rows and
 n265's owed row stay owed to the next adoption.
+
+## n271 — a poly (collapsed) hash parameter that stores boxes its call site
+
+`cr_scan_hash_arg_boxing` (n534) marks a caller's hash literal as the boxed
+`Hash(SpValue, SpValue)` carrier when the callee stores into the parameter, so
+the store helper's boxed key/value agree with the caller's spelling. It gated on
+`pl->type == TY_POLY_POLY_HASH`; a parameter whose call sites DISAGREE collapses
+to the poly scalar `TY_POLY`, so `test/hash_one_class_values_param`'s
+`fill_sym({n: 8})` stayed a concrete `Hash(Symbol, Int64)` and
+`Hash(Symbol, Int64)#[]=` rejected the `Sp_Box` the store helper hands it.
+
+The scan now accepts `TY_POLY` too. The callee's store already goes through
+`sp_hash_store_any` for that kind (the `poly_store` arm includes `TY_POLY`), and
+the reads keep working because a raw key on `Hash(SpValue, SpValue)` matches the
+boxed key through `SpValue#==(Raw)` — the same mechanism the existing
+`TY_POLY_POLY_HASH` parameter reads rely on. Boxing the literal exposed one more
+seam the handoff's hand-patch also found: `fill_add`'s `n = env["n"]` is an
+`SpValue` at the boxed instantiation, so `n + 1` reached `sp_add_any(SpValue,
+Int64)`, whose only arms were `(SpValue, SpValue)` and the generic raising one.
+A new `sp_add_any(x : SpValue, y)` overload unboxes the left operand and
+re-dispatches to the typed arms, falling through to `sp_binop_bad` with Ruby's
+own error text for a mismatched kind; the `(SpValue, SpValue)` arm stays more
+specific and wins for two boxes.
+
+That is **1 BUILDFAIL→PASS** byte-identically to CRuby. The emission manifest
+delta is exactly the 92 programs that carry the `uses_add_any` helper (the new
+overload rewrites the helper text); the only status moves over that set are the
+target and the pre-existing n264 `test_reduce_no_init_hash_merge` DIFF→PASS,
+whose baseline row predates n264. Gate green (agree=177), inventory clean, 0 new
+DIFF. Counts expected at HEAD: **2,680 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL
+132 / REFUSED 6,307** (2,852 emitted of 9,159). The adopted baseline is still
+2,672/39; the two stale `fixable` rows and n265's owed row stay owed to the next
+adoption.
