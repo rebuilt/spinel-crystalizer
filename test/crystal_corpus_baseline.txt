@@ -2342,7 +2342,7 @@ PASS        test_encoding_class_queries
 PASS        test_encoding_constant_compare
 REFUSED     test_encoding_constant_names
 REFUSED     test_encoding_find_runtime_name
-REFUSED     test_encoding_inspect_binary
+PASS        test_encoding_inspect_binary
 REFUSED     test_encoding_list
 REFUSED     test_endless_enumerator_walks
 PASS        test_endless_method
@@ -3597,7 +3597,7 @@ REFUSED     test_index_op_assign_reads_slot_first
 REFUSED     test_index_op_assign_rooted
 PASS        test_index_opassign_value_prelude_rhs
 BUILDFAIL   test_index_opw_local_hash_recv_root
-REFUSED     test_index_opw_local_recv_root
+BUILDFAIL   test_index_opw_local_recv_root
 REFUSED     test_index_op_write_container_subclass
 PASS        test_index_op_write_int_operand_float_elem
 REFUSED     test_index_op_write_nested
@@ -8018,7 +8018,7 @@ PASS        test_string_index_regex
 PASS        test_string_index_write_boxed
 PASS        test_string_inline_yield_sequence_tail
 REFUSED     test_string_inspect_dump_escapes
-REFUSED     test_string_inspect_invalid_utf8
+PASS        test_string_inspect_invalid_utf8
 DIFF        test_string_inspect_nonprint_unicode
 REFUSED     test_string_interp_join_encoding
 REFUSED     test_stringio_binary_ivar
@@ -8133,7 +8133,7 @@ REFUSED     test_string_range_member_shared_arg
 REFUSED     test_string_range_min_max_block
 PASS        test_string_range_overlap_bsearch
 BUILDFAIL   test_string_range_shared_ends_enum
-REFUSED     test_string_range_slice_start_before_nil
+PASS        test_string_range_slice_start_before_nil
 PASS        test_string_range_step_block
 PASS        test_string_range_step
 PASS        test_string_range_to_a

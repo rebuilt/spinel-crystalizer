@@ -1,6 +1,6 @@
 # Loop state
 
-claim: pass=2707 diff=38 exitdiff=2 buildfail=120 refused=6292 measured=20261206-052722
+claim: pass=2708 diff=38 exitdiff=2 buildfail=119 refused=6292 measured=20261206-085205
 
 ## NEXT
 
@@ -17,19 +17,24 @@ built from `SPINEL=/tmp/.../spinel.head` reported "all 2,862 emitted programs
 changed" and was pure artifact. Copy the other build to `bin/spinel.head` (bin/ is
 gitignored) and re-check that the emitted `.cr` of one program is non-empty.
 
-**ADOPTED (n296): run `20261206-052722` is the measured baseline.**
+**PREVIOUS ADOPTION (n296): run `20261206-052722`.**
 Run `20261206-052722`
-(kind=delta, `head=b138dc7f6`, dirty=0, Crystal 1.19.1 / CRuby 4.0.9) is the
-baseline now: **2,705 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED
+(kind=delta, `head=b138dc7f6`, dirty=0, Crystal 1.19.1 / CRuby 4.0.9) was the
+baseline until n299: **2,705 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED
 6,296** over 9,159 programs, **0 regressions** against the 2,692 run
 `20261205-124328`, its 13 forward steps exactly the ten emitter commits n284–n295
 (10 REFUSED→PASS, 3 BUILDFAIL→PASS). Inventory clean at **38 rows** (0 fixable,
 31 structural, 7 environmental), 0 owed; manifest 2,863 emitted / 6,296 refused.
 Corpus runs live in `.agent-loop/corpus/<run>/`, NOT `/tmp` — a `/tmp/crystal-run`
 search finds nothing. `crystal_status.sh --check` is green with
-`measured=20261206-052722`; the driver runs the next measurement at 10 emitter
-commits or 20h from it. HEAD is now **two PASS and one emitter commit ahead** of
-that run (n297, `String#b`) — the claim line carries the expectation.
+`measured=20261206-085205`; the driver runs the next measurement at 10 emitter
+commits or 20h from it. **HEAD EQUALS the adopted run: n296 adopted
+`20261206-085205`** (a loop-owned delta run off `20261206-052722`, kind=delta,
+dirty=2 because the measured binary carried n297+n299's emitter change): **2,708
+PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 119 / REFUSED 6,292**, 4 forward
+transitions and **0 regressions**; `test/crystal_corpus_baseline.txt` carries its
+verdicts, the inventory is clean at **38 rows** (0 fixable, 31 structural, 7
+environmental) and `crystal_status.sh --check` is green with no warning.
 
 **LANDED (n297): `String#b` is `SpStr.new((recv).to_s)`** — the fresh MUTABLE
 buffer, chosen because Ruby's `b` answer is unfrozen and Crystal's
@@ -54,14 +59,57 @@ n861's `SpEncoding` already names BINARY) and `sp_getbyte_any` for a
 `String | SpStr` receiver (`test_index_opw_local_recv_root`). Full measurement
 record: `experiments/2026-12-06-string-b-rung.md`.
 
-**NEXT ITEM (n298, re-pointed): `encoding` on a mutable String — `test_encoding_inspect_binary`,**
-n297's first exposure, ONE rung. The emitted build error is "this expression
-restricts the type of variable to String, but it has a chance of holding another
-type"; n861's `SpEncoding` value already names BINARY, and `cr_str_b_spstr`
-(`src/codegen_crystal.c:4662`) is the predicate that makes an SpStr reachable
-here. Its twin, also ONE rung, is `sp_getbyte_any` for a `String | SpStr`
-receiver (`test_index_opw_local_recv_root`). Both were named by n297 as the
-cheap follow-ups; neither is parked.
+**LANDED (n299): `encoding` on a value read out of a FRESH array literal.** The
+static walk `cr_str_enc_name` (:42521) gained one arm and one flag: a
+constant-index read of a literal array (`e = ["".b, 1][0]`, how these programs
+spell a union-typed value) answers the SELECTED element's encoding, because
+nothing else holds that literal so nothing can mutate it first; Ruby's negative
+index is adjusted by the literal length. The arm is claimed only under a new
+`held` flag, set when the walk arrives through the LOCAL READ the fold replaces
+(`cr_str_enc_name_h(g, wv, depth + 1, 1)` in the local arm): folding
+`<recv>.encoding` emits no receiver, so an inline `p ["a", 1][0].encoding` keeps
+its named refusal instead of dropping the literal's own evaluation. Result:
+**1 BUILDFAIL→PASS** (`test_encoding_inspect_binary`, byte-identical to CRuby),
+manifest delta **exactly one program**, 0 PASS regressions over a 27-program
+encoding/`b` subset (21 PASS / 4 REFUSED / 2 BUILDFAIL, every held verdict held),
+0 new DIFF. Record: `experiments/2026-12-06-encoding-on-fresh-literal-read.md`.
+The four programs whose SOLE obstacle is `encoding` are four DIFFERENT rungs,
+none of them this one: `encoding_ascii_compatible` (the parked union-member
+dispatch), `poly_string_encoding` (the poly dispatch + `h["k"].encoding`),
+`string_empty_constructor_encoding` (`klass = String; klass.new` — the class
+value), `string_plus_encoding_ascii_only_binary` (`+` choosing between two
+operands' encodings). `encoding` is therefore exhausted as a bucket.
+
+**NEXT ITEM (n300): a `String`-typed user parameter handed an SpStr —
+`test_index_opw_local_recv_root`,** n297's remaining exposure. Its diagnosis in
+the n297 note is **stale**: `sp_getbyte` already answers an SpStr (the emitted
+`def sp_getbyte(v, i)` has `when SpStr then sp_str_getbyte(v.to_s, i)`) and the
+body's `rows.getbyte(i)` already routes through it. The real build error at HEAD
+is the parameter's spelling —
+
+```
+In opw.cr:1969:8
+ 1969 | p(hist(sp_str_mul(SpStr.new(("\x01\x02\x03").to_s), 4_i64), Array.new(8_i64, 0.0), 12_i64))
+Error: expected argument #1 to 'hist' to be String, not SpStr
+```
+
+while the emitted header is `def hist(rows : String, h : Array(Float64), n :
+Int64)`. So the rung is: teach `cr_value_is_spstr` that a `String#*` whose
+receiver is an SpStr VALUE answers an SpStr (the route already emits
+`sp_str_mul`, whose signature is `(s : SpStr, n : Int) : SpStr`,
+:73355 — the value model just does not know it), so `cr_scan_spstr_params`
+marks `rows` and spells it `String | SpStr`. Check the body's other uses of the
+parameter before landing (`rows.getbyte` is already routed; an index read, a
+`<<` or a `size` on the widened slot may need their own arm), and remember the
+n491/n532 rule: a `String | SpStr` parameter a DIFFERENT call site hands a
+definite non-String is refused by name, so measure the whole `String#*`-into-a-
+parameter shape, not just this program.
+
+**The `uniq!` value-position temp is a real emitter defect worth its own item
+(no `hash` needed):** `test_poly_array_uniq_bang_dups` fails `crystal build`
+with `undefined local variable or method '__spubn1'` — the temp a value-position
+`uniq!` binds is emitted in one place and read in another. See
+`experiments/2026-12-06-hash-allowlist-reverted.md`.
 
 **`hash` IS MEASURED AND REVERTED (n298) — do not re-try the name allowlist.**
 The item this turn found UNCOMMITTED in the tree (one string `"hash"` in
@@ -155,8 +203,9 @@ are LOWER bounds; fix the sort key with `sort -t$'\t' -k1,1` before re-running):
 `proc` 33, `Complex` 26, `class` 25, `method` 19, `ffi_func` 17, `define_method`
 10, `b` 9, `hash` 7, `eval` 4, `encoding` 4, `class_eval` 4, then a tail of 1-3.**
 Every name at 10+ is a parked value model (the Proc value, `Complex`, the class
-value, `Method`, FFI which is outside the subset, dynamic `define_method`), so the
-first UNPARKED rungs are `b` (the item above) and `hash`; do not treat 456 as one
+value, `Method`, FFI which is outside the subset, dynamic `define_method`); `b`
+closed at n297 and `encoding` at n299, and `hash` is measured-and-reverted (see
+above), so the first UNPARKED names are in the 1-3 tail; do not treat 456 as one
 bucket, it is not. Re-emit with `SPINEL_CRYSTAL_WHYS=1` into a dir (`-P 12`,
 ~2.5 min for all 9,159) rather than trusting this list past a few rungs.
 `crystal_buildfail_survey.sh .agent-loop/corpus/20261205-124328` still says the
@@ -183,6 +232,7 @@ arm); `p Box.new.class` answers `Sp_Box` where Ruby says `Box` (the
 
 
 ## History (per-iteration log, newest first)
+Iteration of the 2026-12-06 run, phase n299 (`encoding` on a fresh-literal read: +1 PASS) and the ADOPTION of run `20261206-085205`: the assigned item was censed before implementing (`experiments/2026-12-06-encoding-on-fresh-literal-read.md`) -- of the 78 programs whose emit log mentions `encoding`, exactly **one** has it as its ONLY obstacle, so the rung was written for that shape, not for the name. `cr_str_enc_name` (the static walk that answers `.encoding` for an immutable String, n861) learned one new hop: a constant-index read of an `ArrayNode` answers the selected literal element's own encoding, entered **only** through a new `held` flag that the single-write-LOCAL-READ recursion sets and every other entry point clears -- because folding `<recv>.encoding` emits no receiver, the INLINE `p ["a", 1][0].encoding` keeps its named refusal (probed: it still refuses, and the fold's `held=0` path is what keeps the baselined `test_string_beside_int_class_names` honest). Ruby's negative index is adjusted by the literal's length, a non-constant or non-integer index falls through to the refusal. Hand-patched `.cr` verified byte-identical to CRuby 4.0.9 BEFORE the emitter changed. Manifest delta **exactly one program**; a 27-program encoding/`SpEncoding` subset re-ran **21 PASS / 4 REFUSED / 2 BUILDFAIL** with the target the only move -- **0 PASS regressions, 0 new DIFF**. Full gate green (**agree=178, refuse=18, diverge=0**, inventory clean at 38 rows). The turn then RE-BASELINED: `crystal_corpus_delta.sh --prev .agent-loop/corpus/20261206-052722` over 12 jobs gave `20261206-085205` (kind=delta, 9,159 programs) at **2,708 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 119 / REFUSED 6,292**; `crystal-corpus-gate: PASS (0 regressions)`, its four transitions are exactly n297's two `b` gains + n299's `encoding` gain + the `test_index_opw_local_recv_root` REFUSED->BUILDFAIL exposure n297 recorded, and the inventory accepts its 38 DIFF programs (0 fixable). The run dir is archived in `.agent-loop/corpus/` (provenance says dirty=2: the measured binary carried the uncommitted n297+n299 emitter change), `history.tsv` carries its row, `test/crystal_corpus_baseline.txt` carries its verdicts and the `claim:` line reads `measured=20261206-085205`; `crystal_status.sh --check` is green with no warning. HEAD equals the adopted run. NEXT: `sp_getbyte_any` for a `String | SpStr` receiver (`test_index_opw_local_recv_root`, the exposure above, ONE rung), alternative the `__spubn1` emitter defect.
 Iteration of the 2026-12-06 run, phase n298 (RECONCILIATION TURN -- measured and REVERTED, no source change lands): the tree arrived dirty with the `hash` item already half-written by the previous session -- one string `"hash"` in the `cr_builtin_ok` name allowlist (`src/codegen_crystal.c:21992`) plus the manifest delta that follows from it (the 7 census programs move from `-` refused to a hash). Re-built (rc=0, bin 07:38:45 > src 07:37:30, and `--target crystal` emits 55,748 bytes for `uniq_user_eql_hash`, so the verdict below is not the stale-binary artifact) and ran exactly those 7 through `crystal_corpus.sh` against live CRuby 4.0.9: **1 PASS / 4 DIFF / 2 BUILDFAIL**. The emission delta is only those 7 previously-REFUSED programs, so no baselined PASS could move, but four new DIFFs is four hidden divergences bought for one PASS and the contract forbids that. Measured causes, none of them a hash NUMBER: `uniq_user_eql_hash` DIFF (`Array#uniq` must dedupe by the USER's `eql?`+`hash` pair; Crystal's `Hash` uses `hash(hasher)`+`==`), `boxed_struct_hash_agrees` DIFF (boxed-Struct forwarding, the parked union-member seam), `hash_reader_dispatch` DIFF (output truncates: `no implicit conversion of nil into Integer` where CRuby prints `nil`/`9`/`true` -- the program's own `attr_reader :hash` / `def hash = @k * 2` is never dispatched), `sym_to_s_hash_key` DIFF (EMPTY output: `Missing hash key: "gamma"`, a String key built from `Symbol#to_s` not finding its entry), `env_full_surface` BUILDFAIL (`wrong number of arguments for 'ENV.fetch' (given 0, expected 1..2)` -- `hash` was never its blocker), and `poly_array_uniq_bang_dups` BUILDFAIL (`undefined local variable or method '__spubn1' for top-level` -- **an emitter defect in the `uniq!` value-position temp, reachable without `hash` and worth an item of its own**). Only `float_negative_zero_hash` is clean (CRuby answers `true` for `(-0.0).hash == (0.0).hash` and so does the plain `.hash`), and its arm cannot be the NAME: an allowlist entry grants the call on every receiver kind at once. REVERTED with `git checkout --` on both files, rebuilt (bin 07:59:51 > src 07:58:35), and re-checked that `test/uniq_user_eql_hash.rb` refuses by name again (`method 'hash' is not in the Crystal subset`) with the manifest back at **2,867 emitted / 6,292 refused**. Record: `experiments/2026-12-06-hash-allowlist-reverted.md` (verdict table, per-member rung each program actually needs). HEAD and the claim line are UNCHANGED at **2,707 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED 6,292** measured `20261206-052722`; `## NEXT` is re-pointed at n297's first exposure, `encoding` on a mutable String (`test_encoding_inspect_binary`), with `sp_getbyte_any` for a `String | SpStr` receiver as its twin and the `__spubn1` defect named.
 Iteration of the 2026-12-06 run, phase n296 (ADOPTION TURN, no source change): the driver's delta run `20261206-052722` (kind=delta, head=b138dc7f6, dirty=0, Crystal 1.19.1 / CRuby 4.0.9, finished 05:29) is adopted -- `test/crystal_corpus_baseline.txt` re-baselined IN PLACE from its `results.txt` (keys and order verified identical first: `diff` of the two key columns is empty, 9,159 rows, 13 status rows rewritten), giving **2,705 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,296**. Against the 2,692 baseline that is **0 regressions** and **13 forward steps**, and they are exactly the ten emitter commits since run `20261205-124328` (`4ed8462c6..b138dc7f6`): n284, n285, n288-n295, whose claimed gains sum to 13 (10 REFUSED->PASS: `class_body_singleton_class_of_const`, `cls_fact_super_builtin_answers_self`, `default_call_name_body_local`, `inlined_param_cell_binding`, `main_singleton_class_self_beside_object_method`, `range`, `rescue_binding_captured_local`, `singleton_class_visibility_def`, `super_freeze_object`, `toplevel_include_yield_value_tail`; 3 BUILDFAIL->PASS: `call_operand_conditional_in_order`, `call_operand_past_eighth_in_order`, `poly_blockless_map_enum`). `crystal-corpus-gate: PASS (2705 PASS baselined, 0 regressions)`; `crystal-diff-inventory: PASS (38 DIFF programs classified)` -- 31 structural, 7 environmental, **0 fixable**, **0 owed** (n293's `yield-value` row was recorded MOOT at n294 and never added; the surviving `yield-value` row `test_yield_receiver_builtin_itself_hash_and_case_methods` is still a DIFF). The `claim:` line now reads `measured=20261206-052722` and HEAD equals the adopted run. NEXT: `String#b` (and `Integer#b`) -- the binary-encoded copy; census first (six programs refuse on `b` alone).
 Iteration of the 2026-12-06 run, phase n294 (`the raise-only block-tail arm stops at a nested block`, +1 PASS, a DIVERGENCE closed): the arm at `src/codegen_crystal.c:28498` appends a trailing `nil` so Crystal can infer a block whose tail is a call every path of which raises, and the deciding walk `cr_subtree_has_void_call` (`:27607`) descended through EVERY ref including the tail call's own `block` ref -- so a `raise` living inside a NESTED block made the tail look `TY_VOID` and the enclosing block answered `nil` where Ruby answers the call's value. Diagnosis proven before touching the emitter: `raises?` is NOT typed VOID (its emitted body answers `false`, or `true` from `rescue DbErr`), and hand-deleting the outer `nil` from the emitted `.cr` moved `test_toplevel_include_yield_value_tail` two lines closer to CRuby before stopping on the third statement (the same shape through `T.raises?`), i.e. one seam, two sites. The walk has exactly ONE caller (the arm) plus its own recursion, so the census of every block tail that reaches it is the emission delta of the one-line change over the corpus -- two manifests, generated with the pre-change binary copied to `bin/spinel.head`, joined on the name column: **five programs** (`test_ensure_keeps_string_raise_cause` 3 nils, `test_fail_diverges_like_raise` 1, `test_gc_roots_beyond_array` 11, `test_raise_only_method_more_positions` 1, `test_toplevel_include_yield_value_tail` 2) and EVERY dropped line follows a nested block's `end`/`end)`/`))`; 2,857 emitted programs are untouched, so iteration 675's own population survives (its canary is one of the five and still PASSes). Fix is the two-kind stop: `NK_BlockNode`/`NK_LambdaNode` return 0 (the nested block keeps ITS OWN `nil`, because the arm runs for it too); arguments, ternaries and `&&`/`||` chains are still walked, and a `&-> { raise }` is covered by the LambdaNode arm (no `NK_NumBlockNode` exists in this node table). `crystal_corpus.sh` over exactly those five: PASS 4 / DIFF 1 -- **1 REFUSED->PASS** (`test_toplevel_include_yield_value_tail`, byte-identical to live CRuby 4.0.9 AND to its pinned `.expected`), three baselined PASSes held, `test_gc_roots_beyond_array` holds its environmental oracle-drift DIFF, **0 PASS regressions, 0 new DIFF**, so n293's owed `yield-value` row is MOOT and was not added. Two census corrections handed forward: the other `yield-value` row `test_yield_receiver_builtin_itself_hash_and_case_methods` is NOT this family (its emission does not change; its missing `:Ab`/`"abc"`/`:ab`… lines are `capitalize`/`downcase`/`upcase`/`swapcase` with a String site beside a Symbol one = the parked emitted-union member list), and a binary copied outside `bin/` cannot find `builtins/enumerable.rb` and refuses everything, which produced a first, bogus census of "all 2,862 emitted programs changed". Manifest diff is exactly those five hashes (2,862 emitted / 6,297 refused, unchanged); full gate green (**agree=178, refuse=18, diverge=0**, inventory clean at 38 rows). See `experiments/2026-12-06-block-tail-nested-block-void.md` (probes, census table, per-program table). HEAD: **2,704 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,297** (baseline still the measured 2,692 run `20261205-124328`, now 9 emitter commits old -- the driver runs at 10). NEXT: `private def self.x`/`protected`/`public` in a `class << X` body (the cheapest of n292's four `class << obj` rungs; refused today as `method 'private'`; three programs refused, and the target bundles five shapes so census before designing).

@@ -38199,3 +38199,54 @@ BUILDFAIL, **0 PASS regressions, 0 new DIFF**, so the inventory stays clean at
 HEAD: **2,707 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED 6,292**; the
 adopted baseline is the 2,705 run `20261206-052722`, so it is not re-baselined
 here.
+
+## Phase n299 — `encoding` on a fresh-literal read (2026-12-06)
+
+`method 'encoding' is not in the Crystal subset` named four sole-obstacle
+programs; the census (`experiments/2026-12-06-encoding-on-fresh-literal-read.md`)
+found only ONE whose blocker is `encoding` alone, so the rung was written for
+that shape rather than for the name.
+
+The static walk that answers `.encoding` for an immutable String
+(`cr_str_enc_name`, n861's `SpEncoding` value) now also follows the same fact
+the fold already trusts for a fresh literal: a constant-index read of an
+`ArrayNode` whose literal element kinds hold the selected element's own type.
+`e = ["".b, 1][0]` therefore answers BINARY, because nothing else holds that
+literal and the read cannot see another element. The arm is entered only through
+the single-write-LOCAL-READ hop that the fold replaces — a new `held` flag, set
+by that recursion and left 0 everywhere else — because folding `<recv>.encoding`
+emits no receiver: the INLINE `p ["a", 1][0].encoding` keeps its named refusal.
+The same `held` gate is why the recursion into a local's single write was already
+safe; the array arm is the second consumer of that rule.
+
+That is **1 BUILDFAIL→PASS** (`test_encoding_inspect_binary`, byte-identical to
+CRuby) over a manifest delta of **exactly one program**, and a 27-program subset
+of the encoding/`SpEncoding` family at **21 PASS / 4 REFUSED / 2 BUILDFAIL** with
+no other transition: **0 PASS regressions, 0 new DIFF**, so the inventory stays
+clean at **38 rows**. Gate green: agree 178, refuse 18, diverge 0. Counts at
+HEAD: **2,708 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 119 / REFUSED 6,292**
+(2,867 emitted / 6,292 refused).
+
+The three other `encoding` programs are not this rung's: `test_encoding_after_split`
+asks a SLICE of an SpStr, `test_poly_value_encoding_class` a POLY receiver, and
+`test_poly_object_dup_inspect_frozen` `dup`/`inspect`/`freeze` on a boxed value.
+They are recorded in the experiment note so the next census does not re-derive
+them.
+
+### Phase n299-adoption — run `20261206-085205` (2026-12-06)
+
+The loop-owned delta run (previous verdicts from `20261206-052722`, the same
+toolchain fingerprint) is adopted as the new baseline: **2,708 PASS / DIFF 38 /
+EXITDIFF 2 / BUILDFAIL 119 / REFUSED 6,292** over 9,159 programs,
+**0 regressions** against the 2,706-row baseline. Its four status transitions
+are exactly the two forward steps that landed after `20261206-052722`:
+
+- `test_string_multibyte_reverse_chars`, `test_string_multibyte_slice_positions`
+  — REFUSED→PASS (phase n297's `String#getbyte` run-time dispatch),
+- `test_encoding_inspect_binary` — BUILDFAIL→PASS (phase n299),
+- `test_index_opw_local_recv_root` — REFUSED→BUILDFAIL, the recorded exposure
+  of that same n297 rung: the program now builds far enough to fail at
+  `hist(...)`'s `String` parameter receiving an `SpStr` (a `def hist(rows :
+  String, ...)` whose call site builds the argument with Ruby's `String#*` over
+  a mutable String; the emitter's `cr_value_is_spstr` does not yet know that
+  `sp_str_mul` answers an `SpStr`). Sized at one program, item n300.

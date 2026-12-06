@@ -42512,19 +42512,23 @@ static int cr_class_named(CrGen *g, const char *n) {
  * no-argument `String.new` and `String.allocate`) answer ASCII-8BIT; and
  * `dup`, `clone`, `freeze`, `encode` and `String.new(str)` keep their
  * source's. A local with exactly one write is followed while nothing mutates
- * that name in place. Answers NULL when the encoding is not statically known:
+ * that name in place, and a constant-index read of the fresh array literal
+ * that write holds is the element it selects. `held` says the walk arrived
+ * through such a local read: the fold replaces the receiver expression, so an
+ * expression the emitter does not emit anywhere else is only claimed under it.
+ * Answers NULL when the encoding is not statically known:
  * the runtime carries no tag for it, so a value from a parameter or an
  * unrecognised call keeps the named refusal instead of guessing. */
-static const char *cr_str_enc_name(CrGen *g, int id, int depth) {
+static const char *cr_str_enc_name_h(CrGen *g, int id, int depth, int held) {
   if (id < 0 || depth > 4) return NULL;
   NodeKind k = nt_kind(g->nt, id);
   if (k == NK_ParenthesesNode)
-    return cr_str_enc_name(g, nt_ref(g->nt, id, "body"), depth + 1);
+    return cr_str_enc_name_h(g, nt_ref(g->nt, id, "body"), depth + 1, held);
   if (k == NK_StatementsNode) {
     int n = 0;
     const int *bs = nt_arr(g->nt, id, "body", &n);
     if (n == 0) return NULL;
-    return cr_str_enc_name(g, bs[n - 1], depth + 1);
+    return cr_str_enc_name_h(g, bs[n - 1], depth + 1, held);
   }
   if (k == NK_StringNode) return "UTF-8";
   if (k == NK_InterpolatedStringNode) {
@@ -42577,7 +42581,10 @@ static const char *cr_str_enc_name(CrGen *g, int id, int depth) {
           !sp_streq(cn, "<=") && !sp_streq(cn, ">="))
         return NULL;
     }
-    return cr_str_enc_name(g, wv, depth + 1);
+    /* Everything the walk follows from here sits inside the local's own
+       write, which the emitter still emits: the fold replaces only the
+       local READ, so it drops no evaluation. */
+    return cr_str_enc_name_h(g, wv, depth + 1, 1);
   }
   if (k != NK_CallNode) return NULL;
   const char *cname = nt_str(g->nt, id, "name");
@@ -42587,13 +42594,13 @@ static const char *cr_str_enc_name(CrGen *g, int id, int depth) {
   const int *av = call_args(g->nt, id, &argc);
   if (nt_ref(g->nt, id, "block") >= 0) return NULL;
   if (argc == 0 && sp_streq(cname, "b"))
-    return cr_str_enc_name(g, recv, depth + 1) ? "ASCII-8BIT" : NULL;
+    return cr_str_enc_name_h(g, recv, depth + 1, held) ? "ASCII-8BIT" : NULL;
   /* `dup`, `clone`, `freeze` and `encode` keep the encoding: with no
      default_internal set, Ruby's no-argument `encode` answers a copy in the
      receiver's own encoding. */
   if (argc == 0 && (sp_streq(cname, "dup") || sp_streq(cname, "clone") ||
                     sp_streq(cname, "freeze") || sp_streq(cname, "encode")))
-    return cr_str_enc_name(g, recv, depth + 1);
+    return cr_str_enc_name_h(g, recv, depth + 1, held);
   if (sp_streq(cname, "pack") && argc == 1 &&
       nt_kind(g->nt, av[0]) == NK_StringNode) {
     /* Every directive but U answers the binary tag. The answer replaces the
@@ -42627,9 +42634,29 @@ static const char *cr_str_enc_name(CrGen *g, int id, int depth) {
     if (sp_streq(cname, "allocate") && argc == 0) return "ASCII-8BIT";
     if (sp_streq(cname, "new") && argc == 0) return "ASCII-8BIT";
     if (sp_streq(cname, "new") && argc == 1)
-      return cr_str_enc_name(g, av[0], depth + 1);
+      return cr_str_enc_name_h(g, av[0], depth + 1, held);
+  }
+  /* A constant-index read of a FRESH array literal -- `e = ["".b, 1][0]` is
+     how these programs spell a union-typed value. Nothing else holds the
+     literal, so nothing can mutate it before the read: the value IS that
+     element. Claimed only for a walk that arrived at it through the local
+     read the fold replaces (a literal read written inline is emitted nowhere
+     else, and folding it would drop the elements' own evaluation). */
+  if ((sp_streq(cname, "[]") || sp_streq(cname, "slice")) && argc == 1 &&
+      held && recv >= 0 && nt_kind(g->nt, recv) == NK_ArrayNode &&
+      nt_kind(g->nt, av[0]) == NK_IntegerNode) {
+    int en = 0;
+    const int *es = nt_arr(g->nt, recv, "elements", &en);
+    long long ix = nt_int(g->nt, av[0], "value", -1);
+    if (ix < 0) ix += en; /* Ruby's negative index, on a literal length */
+    if (ix < 0 || ix >= en) return NULL;
+    return cr_str_enc_name_h(g, es[(int)ix], depth + 1, held);
   }
   return NULL;
+}
+
+static const char *cr_str_enc_name(CrGen *g, int id, int depth) {
+  return cr_str_enc_name_h(g, id, depth, 0);
 }
 
 /* The expression is Ruby's Encoding value: a String/Symbol `encoding` read
