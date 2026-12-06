@@ -32677,7 +32677,17 @@ static int cr_proc_local_uses_ok(CrGen *g, Scope *sc, const char *name, int val,
     if (nt_kind(nt, x) != NK_LocalVariableWriteNode) continue;
     const char *xn = nt_str(nt, x, "name");
     if (!xn || !sp_streq(xn, name) || comp_scope_of(g->c, x) != sc) continue;
-    if (x != val) writes++;
+    /* Ruby's `pr = nil` before the branch that binds the literal is the SAME
+       slot, and a literal nil writes nothing the Proc's value could disagree
+       with: the slot's type is `Nil | Proc` and every read of it is a `.call`,
+       which the emitter already answers with Ruby's
+       `undefined method 'call' for nil`. A second write of anything else rebinds
+       the name to another value, which is the case this gate refuses. */
+    if (x != val) {
+      int xv = nt_ref(nt, x, "value");
+      if (xv >= 0 && nt_kind(nt, xv) == NK_NilNode) continue;
+      writes++;
+    }
   }
   if (writes) return 0;
   for (int x = 0; x < nt->count; x++) {

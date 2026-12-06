@@ -37716,3 +37716,52 @@ is still the 2,692 run `20261205-124328`, so it is not re-baselined here. Known
 trade-off, recorded rather than guarded: for `a = c ? [3, 1] : "s"`, `a.map.class`
 answers `Enumerator` where CRuby raises on the String branch; `to_a` and `each` on
 that value do raise Ruby's `NoMethodError`.
+
+## Phase n289 — `proc { }` in the slot Ruby's nil init creates (2026-12-05)
+
+Ruby writes the Proc slot twice — once to say it may still be nothing:
+
+```ruby
+pr = nil
+pr = proc { |x| x + 1 } if cond
+p pr.call(3)
+```
+
+The Proc VALUE model already covered everything else about that program: n30 landed
+the `->(..) { }` and `lambda { }` literals, n206–n208 the lenient arity at a `.call`
+site, `arity`/`lambda?`/`parameters`, `Symbol#to_proc` and `Proc#to_proc`. What
+refused it was `cr_proc_local_uses_ok`'s `if (writes) return 0;`, written when
+`pr = proc { }` was the only slot shape worth admitting. A second write of another
+Proc is a real re-binding and must stay refused, but a literal `nil` writes nothing
+the Proc's value can disagree with: the slot is `Nil | Proc`, every read of it is a
+`.call`, and the emitter already spells that `sp_nil_recv(pr, "call").call(...)`,
+which raises Ruby's `undefined method 'call' for nil`. The gate now admits exactly
+that write — an extra write to the same-scope slot is skipped when its value node is
+`NK_NilNode`.
+
+Why the claim stays shape-gated, not blanket: a temporary build-time switch pinning
+every receiverless `proc`/`lambda` literal (reverted) moved 6 of the 36 programs whose
+sole obstacle was `method 'proc' is not in the Crystal subset` — 4 became PASS and
+**3 became NEW DIFFs** (`int_unbox_nil_sentinel`, `proc_return_nested_ensure`,
+`string_param_mutate_byref`: the mutable-String shared handle and a
+`return`-through-`ensure`). The 34 that still refuse are named in
+`experiments/2026-12-05-proc-literal-sole-obstacle.md`: 17 have rest/optional or
+destructured block parameters (they hit `cr_proc_params`'s named refusal as soon as
+the literal is pinned, which is why the blanket pin emits nothing for them), ~7 have
+no `.call` site whose arguments could type the parameters, 2 put `return` at the top
+level, and the rest sit on separate rungs. That note also records why the non-local
+jumps stay refused: `cr_proc_lit_block` already refuses `Return`/`Break`/`Next`/
+`Yield`/`Super`/`Redo`/`Retry`, and the probe shows why — Crystal's lambda `return`
+answers *from the defining method* (`->{ return 9 }` gives 9 whether called directly
+or through a stored copy), while Ruby's `proc { return }` returns from the caller's
+live frame and raises `LocalJumpError` once it is gone.
+
+That is **2 REFUSED->PASS** — `test/inlined_param_cell_binding` and
+`test/rescue_binding_captured_local`, both byte-identical to live CRuby in the corpus
+harness. The emission manifest delta is exactly those two programs (2,855 emitted of
+9,159, 6,304 refused), and both were NEW-EMIT rows, so no baselined verdict can move:
+an unclaimed `proc` call refuses the whole program. 0 PASS regressions, 0 new DIFF
+(inventory clean at 38 rows), gate green (**agree=178**, refuse=18, diverge=0).
+Counts expected at HEAD: **2,697 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 /
+REFUSED 6,304**; the adopted baseline is still the 2,692 run `20261205-124328`, so it
+is not re-baselined here.
