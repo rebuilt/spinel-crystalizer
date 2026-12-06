@@ -4,6 +4,18 @@ claim: pass=2692 diff=38 exitdiff=2 buildfail=121 refused=6306 measured=20261205
 
 ## NEXT
 
+**OPEN — the blockless `map` Enumerator (n286/n287/n288 all reverted or lost).**
+The n288 attempt landed NOTHING: two `scripts/agent_loop.sh` drivers were live
+in this tree at once (iter002 logged 20:59 and 21:04), HEAD moved
+`18fc9c656` → `d52308525` mid-turn, and `src/codegen_crystal.c` was reset under
+the session, losing the in-progress edit. **Before editing, check
+`ps -eo etime,cmd | grep agent_loop.sh` returns one driver** — with two writers
+an edit disappears between tool calls. The gate-RED the handoff reported was
+only a stale `bin/spinel` (see
+`.agent-loop/experiments/2026-12-05-blockless-map-enum-interrupted.md`, which
+also carries the measured Crystal facts and the anchor-by-anchor plan; the
+runtime body is byte-proven in `/tmp/opencode/n288`).
+
 **CLOSED at n285:** the doubly emitted Struct/Data class (`already initialized constant Record::NAMES`, `test/call_operand_conditional_in_order`) — the factory line's `NK_ConstantWriteNode` arm now writes nothing when a top-level `class`/`module` statement resolves to the same class index (`cr_toplevel_class_stmt_for`); 1 BUILDFAIL→PASS, manifest delta exactly 7 programs all re-run PASS. `experiments/2026-12-05-data-class-double-declaration.md`, phase n285.
 
 **MEASURED AT THE n286 RECONCILE — the MATERIALIZED model is disproved; use the pending-op struct above.** The interrupted tree at `11815386e` (cut off before its gate) spelled a blockless `map`/`collect` as `Enumerator.new(recv)` plus `cr_enum_src_trace`/`cr_read_is_array_container`/`cr_enum_recv_kind` recognition. It was built, gated and measured: exactly 4 emission rows move and **0 PASS** results — `test_blockless_enum_to_a_ignores_block`, `test_enum_with_index_map` and `test_enumerator_each_blockless_self` go REFUSED->BUILDFAIL, `test_poly_blockless_map_enum` just moves seam. Hand-patching the emitted `.cr` with the two obvious runtime methods then DIVERGED (`sum` answered 40 where the oracle prints 30) and printed Crystal's `@items=`/`Indexable::ItemIterator` inspect text where Ruby prints `#<Enumerator: [10, 20]:map>`. So the runtime's materialized `Enumerator(T)` cannot carry a pending op, which is exactly why the NEXT ITEM above calls for the source+op struct. **Reverted**; tree at `11815386e`; `experiments/2026-12-05-blockless-map-enumerator-value.md`, BLOCKERS row `2026-12-05`. Two by-products are reusable when the struct lands: follow the analyzer's synthetic `__enum_src_N` temp to its single write, and an index read of a hash literal whose values are all arrays IS a Crystal Array even though the analyzer leaves the read untyped.
