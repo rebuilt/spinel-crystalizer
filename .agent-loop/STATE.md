@@ -1,6 +1,6 @@
 # Loop state
 
-claim: pass=2705 diff=38 exitdiff=2 buildfail=118 refused=6296 measured=20261206-052722
+claim: pass=2707 diff=38 exitdiff=2 buildfail=120 refused=6292 measured=20261206-052722
 
 ## NEXT
 
@@ -17,7 +17,8 @@ built from `SPINEL=/tmp/.../spinel.head` reported "all 2,862 emitted programs
 changed" and was pure artifact. Copy the other build to `bin/spinel.head` (bin/ is
 gitignored) and re-check that the emitted `.cr` of one program is non-empty.
 
-**ADOPTED (n296): HEAD equals the measured baseline.** Run `20261206-052722`
+**ADOPTED (n296): run `20261206-052722` is the measured baseline.**
+Run `20261206-052722`
 (kind=delta, `head=b138dc7f6`, dirty=0, Crystal 1.19.1 / CRuby 4.0.9) is the
 baseline now: **2,705 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED
 6,296** over 9,159 programs, **0 regressions** against the 2,692 run
@@ -27,30 +28,65 @@ baseline now: **2,705 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED
 Corpus runs live in `.agent-loop/corpus/<run>/`, NOT `/tmp` — a `/tmp/crystal-run`
 search finds nothing. `crystal_status.sh --check` is green with
 `measured=20261206-052722`; the driver runs the next measurement at 10 emitter
-commits or 20h from it.
+commits or 20h from it. HEAD is now **two PASS and one emitter commit ahead** of
+that run (n297, `String#b`) — the claim line carries the expectation.
 
-**NEXT ITEM: `String#b` (and `Integer#b`) — the binary-encoded copy.** From the
-name-level split of the top obstacle bucket (numbers below): `b` is the ONLY
-obstacle of SIX refused programs today (the histogram says nine — the other three
-carry a `(N total outside the subset)` suffix on the why line, so re-check them
-with `grep -c '^spinel-crystal-why' per-program logs`, not an end-anchored grep) —
-`test_encoding_inspect_binary`
-(`p "".b.encoding` → `#<Encoding:BINARY (ASCII-8BIT)>`),
-`test_string_inspect_invalid_utf8` (`p "abc".b`), `test_string_codepoints_block`
-(`"é".b.codepoints { }`), `test_string_split_invalid_utf8_raises`
-(`s.b.split(" ")`), `test_string_range_slice_start_before_nil`
-(`"abc".b[-4..]`) and `test_index_opw_local_recv_root`
-(`"\x01\x02\x03".b * 4` into a float histogram). The surface is narrow: the copy
-keeps the BYTES and carries an `Encoding` tag whose `name` is `ASCII-8BIT` and
-whose `inspect` is Ruby 3.4+'s `#<Encoding:BINARY (ASCII-8BIT)>` — and n827's
-`SpEncoding` value plus n861's `Encoding::UTF_8`/`US_ASCII`/`BINARY` members
-already exist, so start there (`grep -n 'SpEncoding' src/codegen_crystal.c`).
-`Integer#b` is the other `b`: `5.b` is the binary STRING (`"101"`, `-5.b` is
-`"-101"`, no `0b` prefix). CENSUS FIRST: which of the six need only the tag and
-which also need non-UTF-8 `inspect`/`codepoints` behavior the emitter already has
-(`test_string_inspect_invalid_utf8` may be an inspect-rendering program that only
-`.b` unblocks). If the census shows the tag alone reaches fewer than the six,
-land the arm for the programs it does reach and record the split.
+**LANDED (n297): `String#b` is `SpStr.new((recv).to_s)`** — the fresh MUTABLE
+buffer, chosen because Ruby's `b` answer is unfrozen and Crystal's
+`String#dup` is frozen (probed), and this file already models a mutable String
+as `SpStr`. One predicate, `cr_str_b_spstr` (`src/codegen_crystal.c:4662`),
+answers both the emission arm and `cr_value_is_spstr`, so an unclaimed `b` keeps
+its named refusal: zero args, no block, no safe-nav, a `TY_STRING`/`TY_STRBUF`
+receiver, no program method of the name, and the receiver's literal BYTES
+ASCII-only (`cr_str_bytes_all_ascii`, `:4618`) — because `"é".b` must read
+bytes and no `SpStr` spelling shows that. **There is no `Integer#b`: CRuby
+4.0.9 answers `undefined method 'b' for an instance of Integer`; the handoff's
+`5.b == "101"` came from a different Ruby, so do not "fix" this later.** Result:
+2 REFUSED→PASS, 2 REFUSED→BUILDFAIL exposures, 17-program manifest delta (the
+six `b` programs + eleven that emit the gated `sp_pack` block, whose `'C'`/`'n'`
+arms now mask to the directive width as CRuby does), 0 PASS regressions, 0 new
+DIFF, gate green (agree 178 / refuse 18 / diverge 0). **HEAD: 2,707 PASS / DIFF
+38 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED 6,292** (2,867 emitted). The two
+exposures are the cheap follow-ups, each ONE rung: `encoding` on an SpStr
+(`test_encoding_inspect_binary`; the emitted error is "this expression restricts
+the type of variable to String, but it has a chance of holding another type" —
+n861's `SpEncoding` already names BINARY) and `sp_getbyte_any` for a
+`String | SpStr` receiver (`test_index_opw_local_recv_root`). Full measurement
+record: `experiments/2026-12-06-string-b-rung.md`.
+
+**NEXT ITEM: `hash` — 7 sole-obstacle programs, and NOT one of them prints a
+raw hash number.** That is the fact that makes this bucket affordable: no
+program asks CRuby's exact `hash` VALUE, so the ext/intern.c hash function is
+NOT the prerequisite. Census (fresh at the n296 HEAD; reproduce with
+`SPINEL_CRYSTAL_WHYS=1 bin/spinel --target crystal test/X.rb -S` over the
+refused programs, then keep files whose DISTINCT why lines number one):
+`test_hash_reader_dispatch` (`attr_reader :hash` and `def hash = @k * 2` —
+`x.hash` must call the program's own method; n658 already emits
+`def hash(hasher); hasher.int(hash); end` beside it, so read that synthesis
+first: `grep -n 'def hash' src/codegen_crystal.c`), `test_uniq_user_eql_hash`
+and `test_poly_array_uniq_bang_dups` (`Array#uniq`/`uniq!` must dedupe by the
+USER's `eql?`+`hash` pair — Crystal's `Hash` uses `hash(hasher)`+`==`, and
+`sp_uniq_ident`/`sp_uniq_eql` already exist: read them before designing),
+`test_boxed_struct_hash_agrees` (`b.hash == P.new(1,2).hash` where `b` is a
+mixed-Array read — Crystal's Struct `hash` is already value-based, so this is
+the boxed-element forwarding, likely the union-member seam),
+`test_float_negative_zero_hash` (`(-0.0).hash == (0.0).hash` — PROBE CRuby
+first; if they differ the answer is Crystal's own and the arm is the plain
+`.hash`), `test_sym_to_s_hash_key` (`"beta".hash == :beta.to_s.hash` — both
+sides are the same String, so the translation is structural),
+`test_env_full_surface` (`ENV.hash.class` → Integer; ENV already rides
+`__env_to_h`, so `ENV.hash` is `__env_to_h.hash`). Do NOT write a helper that
+recomputes a hash: a wrong number is a hidden divergence, and a program that
+PRINTS `x.hash` is out of reach until the ext/intern.c function is modelled.
+
+**FRONTIER RE-SURVEY (n297, all 9,159 programs, distinct-why counting):** 2,148
+programs have exactly ONE distinct obstacle. Largest: poly/unknown IVAR 188,
+`NoMethodError` catch mapping 110 + `TypeError` 55 (parked), lambda/proc 83,
+pattern matching 81, int64 overflow 67, immutable-String `<<` 56, yielding
+method with a poly-receiver call 43, positional keyword hash 42, multi-assign
+with a non-local target 36, side-effecting class-body statement 35,
+`proc` 34. This supersedes the 2,313 figure in the paragraph below (that one
+covered 6,079 of the refused programs).
 
 **`class << obj` IS EXHAUSTED — do not take it as the next item.** n295 closed
 the visibility rung (1 PASS, 0 exposures) and the census of the family is now

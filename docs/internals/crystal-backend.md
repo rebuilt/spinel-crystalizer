@@ -38136,3 +38136,66 @@ DIFF inventory is clean at **38 rows** (31 structural, 7 environmental, **0 fixa
 No emitter change belongs to this phase: it moves the measured ledger only. The
 `claim:` line in `.agent-loop/STATE.md` now reads `measured=20261206-052722`, and
 HEAD equals the adopted run.
+
+## Phase n297 — `String#b` as the fresh mutable buffer (2026-12-06)
+
+`method 'b' is not in the Crystal subset` named nine sole-obstacle programs. The
+census (`experiments/2026-12-06-string-b-rung.md`) splits them by what the copy
+is then READ with: four need Ruby's BYTES model — `"é".b.codepoints { }`,
+`[1].include?("x".b)`, `s.b.split(" ")`, `"\x01\x02\x03".b * 4` fed to
+`getbyte` — and five are ASCII-only, where the bytes and the characters are the
+same string and nothing but the copy is asked for.
+
+The copy is emitted as `SpStr.new((recv).to_s)`, not as a Crystal `String`
+copy, because of one observable: Ruby's `b` answer is unfrozen, Crystal's
+`String#dup` is frozen (probed — `s.frozen?` is `true` there, `false` in Ruby),
+and the frozen bit is exactly what a `dup`-style rung is asked about. `SpStr` is
+the representation this file already uses for a mutable String — `"abc".dup` is
+`SpStr.new("abc")` — and a value that then asks for `encoding` keeps the named
+refusal that mutable Strings already carry rather than Crystal's own
+`#<Encoding:UTF-8>`. The `.to_s` makes the spelling total over the three
+spellings a String-ish receiver arrives as (`String`, `SpStr`,
+`String | SpStr`), and `SpStr.new`, unlike `SpStr.wrap`, copies.
+
+There is no `Integer#b` arm: the oracle here is CRuby 4.0.9, and `5.b` is its
+`undefined method 'b' for an instance of Integer`. The handoff's premise came
+from a different Ruby.
+
+The claim and the value model ask one question, `cr_str_b_spstr`: zero
+arguments, no block, no safe-nav, a `TY_STRING`/`TY_STRBUF` receiver, no program
+method of the name for that receiver kind, and `cr_str_bytes_all_ascii` over the
+receiver's own literal bytes (a `StringNode`'s `unescaped`, falling back to
+`content` — `"a\x80b"` is ASCII content and a non-ASCII value, so the bytes are
+what is tested — plus a `SymbolNode`'s `value`, a `ParenthesesNode`, the last
+statement of a `StatementsNode`, and every element of an interpolation). An
+unclaimed `b` reaches the same named refusal as before, so the arm cannot ship a
+build error. `cr_value_is_spstr` learns the same fact next to the `encoding`
+arm, which is what lets the `String#*` → `sp_str_mul` SpStr route see `x.b * 4`;
+it is corpus-neutral in status today (`test_index_opw_local_recv_root` stops one
+seam later, on the missing `sp_getbyte_any(String | SpStr)` overload) and is
+kept because the alternative — a `*` overload taking `String` only — is the hole
+n892 fixed for `sp_mut_prepend`.
+
+The same turn corrected `sp_pack`'s two width-masked directives, found while
+reading the helper the manifest delta touched: CRuby masks to the directive, so
+`[200, 300].pack("C*").bytes` is `[200, 44]` and `[300].pack("n").bytes` is
+`[1, 44]`, where the emitted helper wrote `300.to_u8` and
+`300.to_u16!`. `'C'` now masks `& 0xff` and `'n'` `& 0xffff`; `'c'`, `'N'`,
+`'v'`/`'V'` and the widening signed routes were not measured and were left
+alone.
+
+That is **2 REFUSED→PASS** (`test_string_inspect_invalid_utf8`,
+`test_string_range_slice_start_before_nil`, both byte-identical to CRuby) and
+**2 REFUSED→BUILDFAIL** exposures at their next seam
+(`test_encoding_inspect_binary` wants `encoding` on an SpStr,
+`test_index_opw_local_recv_root` wants `sp_getbyte_any` for a
+`String | SpStr` receiver) over a manifest delta of **17 programs** — the six
+`b` programs plus the eleven that emit the gated `sp_pack` block (**2,863 →
+2,867 emitted / 6,292 refused**). Those 17 re-ran through the corpus harness as
+**14 PASS / 3 BUILDFAIL**: twelve baselined PASSes held (ten pack-shape, two of
+the `b` programs already emitted), `test_embedded_nul_promoted_handle` held its
+BUILDFAIL, **0 PASS regressions, 0 new DIFF**, so the inventory stays clean at
+**38 rows**. Gate green: agree 178, refuse 18, diverge 0. Counts expected at
+HEAD: **2,707 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED 6,292**; the
+adopted baseline is the 2,705 run `20261206-052722`, so it is not re-baselined
+here.

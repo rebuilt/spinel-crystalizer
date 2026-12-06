@@ -4610,6 +4610,71 @@ static int cr_call_ret_param_spstr(CrGen *g, Scope *cs, const int *argv, int arg
   return 1;
 }
 
+/* Every byte of the String/Symbol value this expression builds is ASCII (or it
+   holds nothing). Literal nodes only: an interpolation's answer is not known
+   here. Ruby's String#b copies the bytes and tags them BINARY, so for an
+   ASCII-only value the bytes ARE the characters and no byte-level encoding
+   model is needed to show the copy. */
+static int cr_str_bytes_all_ascii(CrGen *g, int id) {
+  if (id < 0) return 0;
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ParenthesesNode)
+    return cr_str_bytes_all_ascii(g, nt_ref(g->nt, id, "body"));
+  if (k == NK_StatementsNode) {
+    int n = 0;
+    const int *bs = nt_arr(g->nt, id, "body", &n);
+    if (n == 0) return 0;
+    return cr_str_bytes_all_ascii(g, bs[n - 1]);
+  }
+  if (k == NK_InterpolatedStringNode) {
+    int n = 0;
+    const int *els = nt_arr(g->nt, id, "elements", &n);
+    for (int i = 0; i < n; i++)
+      if (!cr_str_bytes_all_ascii(g, els[i])) return 0;
+    return 1;
+  }
+  if (k != NK_StringNode && k != NK_SymbolNode) return 0;
+  /* A StringNode keeps its resolved bytes in "unescaped" and its source slice
+     in "content"; a SymbolNode answers the name in "value". `"a\x80b"` is the
+     case that matters: its content is ASCII, its value is not. */
+  const char *field = k == NK_SymbolNode ? "value" : "unescaped";
+  const char *v = nt_str(g->nt, id, field);
+  size_t vlen = nt_str_len(g->nt, id, field);
+  if (!v) {
+    field = k == NK_SymbolNode ? "unescaped" : "content";
+    v = nt_str(g->nt, id, field);
+    vlen = nt_str_len(g->nt, id, field);
+  }
+  if (!v) return 0;
+  for (size_t i = 0; i < vlen; i++)
+    if ((unsigned char)v[i] >= 0x80) return 0;
+  return 1;
+}
+
+/* The call is Ruby's `s.b` as this file emits it: the binary-encoded COPY of a
+   definite String-ish receiver's bytes, spelled as the fresh mutable buffer (see
+   the `b` arm of cr_emit_call_special), so the value IS an SpStr and every SpStr
+   arm -- `*`, a mutator, `+` -- sees it. The same question is what the emission
+   asks, so a `b` call this does not claim keeps its named refusal rather than
+   reaching Crystal as a build error. It is not claimed for a non-ASCII receiver
+   (there Ruby's answer is the UTF-8 BYTES, which no SpStr spelling shows), for a
+   program method of the name, or for a safe-navigated call. */
+static int cr_str_b_spstr(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "b")) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0 || nt_safe_nav(g->nt, id)) return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  if (argc != 0) return 0;
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (recv < 0) return 0;
+  TyKind rt = comp_ntype(g->c, recv);
+  if (rt != TY_STRING && rt != TY_STRBUF) return 0;
+  if (cr_user_method_ok(g, nm, rt, 0)) return 0;
+  return cr_str_bytes_all_ascii(g, recv);
+}
+
 static int cr_value_is_spstr(CrGen *g, int id) {
   if (id < 0) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -4628,6 +4693,8 @@ static int cr_value_is_spstr(CrGen *g, int id) {
   if (k == NK_CallNode) {
     const char *nm = nt_str(g->nt, id, "name");
     int recv = nt_ref(g->nt, id, "receiver");
+    /* `s.b` is emitted as the fresh mutable buffer, so its value is an SpStr. */
+    if (cr_str_b_spstr(g, id)) return 1;
     if (cr_value_reads_spstr(g, id)) return 1;
     /* A user method the SpStr-return scan marked (its tail is a parameter or
        an SpStr-preserving dup/+) answers the mutable handle even through a
@@ -55917,6 +55984,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     }
   }
 
+  /* String#b: Ruby's binary-encoded COPY of the receiver's bytes, shown as the
+     fresh mutable buffer. The claim is the same question the value model asks
+     (cr_str_b_spstr), so an unclaimed `b` keeps its named refusal. */
+  if (cr_str_b_spstr(g, id)) {
+    buf_printf(b, "SpStr.new((");
+    cr_emit_expr(g, recv, b);
+    buf_printf(b, ").to_s)");
+    return 1;
+  }
+
   /* Ruby's Time#utc / #getlocal (no argument) answer a Time in the UTC / local
      zone; Crystal spells those to_utc / to_local. The argument-taking
      getlocal(offset) and the in-place gmtime/localtime are refused by the
@@ -78490,9 +78567,9 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    n = all ? vals.size - idx : (cnt == 0 ? 1 : cnt)\n"
     "    case ch\n"
     "    when 'C'\n"
-    "      n.times { buf.write_byte(sp_pack_nilable(vals[idx]).to_u8); idx += 1 }\n"
+    "      n.times { buf.write_byte((sp_pack_nilable(vals[idx]) & 0xff).to_u8); idx += 1 }\n"
     "    when 'n'\n"
-    "      n.times { IO::ByteFormat::BigEndian.encode(sp_pack_nilable(vals[idx]).to_u16!, buf); idx += 1 }\n"
+    "      n.times { IO::ByteFormat::BigEndian.encode((sp_pack_nilable(vals[idx]) & 0xffff).to_u16!, buf); idx += 1 }\n"
     "    when 'U'\n"
     "      n.times { buf << sp_pack_nilable(vals[idx]).to_i32.chr; idx += 1 }\n"
     "    when 'm'\n"
