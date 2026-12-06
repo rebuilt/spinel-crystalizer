@@ -93,29 +93,54 @@ gained or lost, 0 new DIFF, gate green (agree 178 / refuse 18 / diverge 0),
 inventory clean at 38 rows, counts unchanged at HEAD = the adopted run. Record:
 `experiments/2026-12-06-index-opw-three-rungs.md`.
 
-**NEXT ITEM (n301): snapshot the receiver of `recv[key] op= v` —
-`test_index_opw_local_recv_root`.** This is the target's real blocker (the
-`String | SpStr` parameter marking from n297/n300 is measured, works, and is
-PARKED until this lands — alone it makes the program BUILD AND ANSWER WRONG:
-`[10, 25, 30, 1000]` / `[1000, 999007]` / `3891` against CRuby's
-`[10, 20, 30, 1000]` / `[1000, 999000]` / `3890`, a BUILDFAIL→DIFF the contract
-forbids). Ruby evaluates the receiver's VALUE, then the key, then the RHS, and
-applies the read-modify-write to the value it captured; the emitter re-reads the
-local after the key, so a key or RHS that rebinds the local writes into the NEW
-array — three sites of one defect in this program (`rebind_key`, `rebind_rhs`,
-`@h[swap] += 1`). Fix shape: bind `__r = recv; __k = key` BEFORE the RHS and
-emit `__r[__k] = __r[__k] op v` (value position answers `__r[__k]`). Check the
-existing compound-index arms first: the analyzer lowers `op=` and the store into
-`[]=` call nodes BESIDE the MultiWriteNode (n504's trap — an ancestor test does
-not exclude them). Land the parked marking in the SAME commit iff the program
-then answers CRuby byte-identically: apply
-`experiments/2026-12-06-index-opw-param-marking.patch` minus its
-`cn_spx_size_name`/`in_spx_size` hunk (that one is already in HEAD). Note the
-value model has NO depth bound (only the pre-pass, `CR_SCAN_DEPTH`); the `*`
-receiver question needed a `CrGen` frame count once because a Struct/Data member
-whose write value reads the member back (`d.with(b: d.b * 2)`) is a
-`cr_value_is_spstr` ↔ `cr_ivar_is_spstr` cycle — keep that in mind before
-adding any unbounded hop there.
+**LANDED (n301): `recv[key] op= v` binds receiver and key into temps before the
+RHS** — `test_index_opw_local_recv_root` BUILDFAIL→PASS, byte-identical to live
+CRuby 4.0.9 and to its `.expected`. The arm (in `cr_emit_stmt`'s
+`NK_IndexOperatorWriteNode` case) claims the CONCRETE form — single index, no
+op-assign flag, no safe-nav, and a LOCAL or IVAR receiver — and emits
+`__spixrN = <recv>; __spixkN = <key>; __spixrN[__spixkN] = <op>(__spixrN[__spixkN],
+<rhs>)` (`g->tmp_seq++` for numbering, no nesting guard needed: the read is
+inside the RHS expression, where a nested compound index takes its own temps and
+`cr_stmt_has_compound_index_write` has no arm for this node kind). Ruby's order
+is thus literal: the receiver VALUE, then the key, then the RHS. The
+frozen-container case now rides the same temps (`__spixrN.tap { SpFrz.check(…) }`),
+which retired n300's "read spelled twice" restriction. A **CALL** receiver keeps
+Crystal's spelling: probed, Crystal evaluates each subexpression exactly once
+there (`k called` then `m called`), so only the ORDER differs and Ruby's own
+answer depends on it. **The `String | SpStr` marking n300 parked landed in this
+same commit** (`cr_str_mul_shape_ok` shared by emission and scan, the `*` arm in
+`cr_value_is_spstr`, the `b` + `*` arms in `cr_scan_is_spstr_d`, the frame bound
+on `CrGen.mul_spstr_depth`) — measured alone it turned the target's BUILDFAIL
+into a DIFF (`[10, 25, 30, 1000]` against CRuby's `[10, 20, 30, 1000]`).
+Manifest delta **16 programs** (13 compound-index users + the marking's
+re-spellings), re-run through the corpus harness: **14 PASS / 2 BUILDFAIL**
+against 13/3 in the baseline — the target the only transition, **0 regressions,
+0 new DIFF**. Full gate green (**agree=178, refuse=18, diverge=0**, inventory
+clean at 38 rows, `crystal_status.sh --check` PASS; the ledger's `expect_agree`
+row for the target is what took agree from 177 to 178). **HEAD: 2,709 PASS / DIFF
+38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,292 expected** (the ledger still
+carries the measured 2,708 run `20261206-085205`; 2,867 emitted). Record:
+`experiments/2026-12-06-index-opw-receiver-snapshot.md`.
+
+**NEXT ITEM (n302): an arithmetic operand that is a UNION or BOXED value.** The
+two BUILDFAILs n301 left in its wake share one root and are the frontier's
+cheapest pair: the emitter spells `a + b` as Crystal's `+`, so a non-concrete
+operand does not type check —
+`test_index_opw_local_hash_recv_root`: `expected argument #1 to 'Int64#+' (other),
+not (Int64 | String)` (a `str_or_int` local read beside a compound store);
+`test_poly_each_struct_elsewhere`: the same at `not SpValue`. **Read first:**
+`cr_emit_binop_call` (the `+` arm and its existing POLY handling) and
+`cr_emit_poly_binop_seq`, then n922's rung for the RELATIONAL operators — the
+gated `sp_rel_any` kind dispatch with Ruby's `NoMethodError`/`ArgumentError`
+texts — and n631's `sp_sum_any`; a boxed `sp_add_any` already exists for
+`Hash#sum`. The arithmetic twin of `sp_rel_any` is the rung. **Gate it on the
+union/box, never on POLY**: n636 and n670 both measured that a POLY-receiver gate
+regresses baselined PASSes (a poly receiver may be a user object whose own `+`
+is right). Measure by emitting the target, reading the exact `crystal build`
+error, hand-patching the smallest `case` to byte-identical, then narrowing the
+arm until the manifest delta is only the programs meant to change. Two DIFFs stay
+queued behind the frontier: `test_comparator_block_arity` (Crystal's qsort order
+for an incomparable pair) and `test_dir_entries_children` (Dir child order).
 
 **The `uniq!` value-position temp is a real emitter defect worth its own item
 (no `hash` needed):** `test_poly_array_uniq_bang_dups` fails `crystal build`

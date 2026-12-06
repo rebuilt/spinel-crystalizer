@@ -631,6 +631,9 @@ typedef struct {
                            sp_neg_any (String identity, Int/Float negation). */
   int in_spx_size;      /* emitting the `&:sym` desugar's size/length answer,
                            which Crystal types Int32 where Ruby has an Integer */
+  int mul_spstr_depth;  /* frames left for the `s * n` receiver question (a
+                           Struct/Data member written from a value that reads
+                           the member back answers itself) */
   int uses_byteslice1;  /* the one-index String#byteslice form went through
                            sp_byteslice1 (Ruby answers nil past the end). */
   int uses_str_fresh;   /* Dir#path/#to_path went through sp_str_fresh (Ruby
@@ -4677,6 +4680,49 @@ static int cr_str_b_spstr(CrGen *g, int id) {
   return cr_str_bytes_all_ascii(g, recv);
 }
 
+/* The shape gates of Ruby's `s * n` as this file emits it: `sp_str_mul` repeats
+   the shared-mutable buffer and answers a FRESH mutable copy -- its signature is
+   `(s : SpStr, n : Int) : SpStr`. The emission arm and the value/scan models ask
+   THIS question, so they can never disagree about which `*` is the helper; only
+   the receiver question differs (the emission asks the value model, the pre-pass
+   asks its own local fixpoint). */
+static int cr_str_mul_shape_ok(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  const char *nm = nt_str(g->nt, id, "name");
+  if (!nm || !sp_streq(nm, "*")) return 0;
+  if (nt_ref(g->nt, id, "block") >= 0) return 0;
+  int argc = 0;
+  const int *argv = call_args(g->nt, id, &argc);
+  if (argc != 1 || !argv) return 0;
+  if (nt_ref(g->nt, id, "receiver") < 0) return 0;
+  /* Ruby's `String#*`: the receiver is a String-ish value. (A numeric `*` on a
+     Struct member would otherwise send the value-model walk into the member's
+     own write nodes, the cycle n654 bounded in the pre-pass only.) */
+  TyKind rt = comp_ntype(g->c, nt_ref(g->nt, id, "receiver"));
+  if (rt != TY_STRING && rt != TY_STRBUF) return 0;
+  TyKind at = comp_ntype(g->c, argv[0]);
+  if (at != TY_INT && at != TY_BIGINT) return 0;
+  if (cr_user_method_ok(g, nm, TY_STRING, 0)) return 0;
+  return 1;
+}
+
+static int cr_str_mul_is_spstr(CrGen *g, int id) {
+  int ok;
+  if (!cr_str_mul_shape_ok(g, id)) return 0;
+  /* The receiver question is self-referential for a Struct/Data member written
+     from a value that reads the member back: `d.with(b: d.b * 2)` asks the
+     member, the member asks this `*`, this `*` asks the member. Past a few
+     frames the answer is "not a mutable String" -- the emission reads it at
+     most one hop deep, and a missed answer is a named refusal, never a wrong
+     value. (n654 bounded the same walk in the pre-pass with a depth argument;
+     the value model has none, so the frame count lives on CrGen.) */
+  if (g->mul_spstr_depth >= 4) return 0;
+  g->mul_spstr_depth++;
+  ok = cr_value_is_spstr(g, nt_ref(g->nt, id, "receiver"));
+  g->mul_spstr_depth--;
+  return ok;
+}
+
 static int cr_value_is_spstr(CrGen *g, int id) {
   if (id < 0) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -4697,6 +4743,8 @@ static int cr_value_is_spstr(CrGen *g, int id) {
     int recv = nt_ref(g->nt, id, "receiver");
     /* `s.b` is emitted as the fresh mutable buffer, so its value is an SpStr. */
     if (cr_str_b_spstr(g, id)) return 1;
+    /* `s * n` over such a value is `sp_str_mul`, which answers a fresh one. */
+    if (cr_str_mul_is_spstr(g, id)) return 1;
     if (cr_value_reads_spstr(g, id)) return 1;
     /* A user method the SpStr-return scan marked (its tail is a parameter or
        an SpStr-preserving dup/+) answers the mutable handle even through a
@@ -6547,6 +6595,16 @@ static int cr_scan_hash_value_param(CrGen *g, int id, const char *name,
   return 1;
 }
 
+/* The pre-pass's twin of `cr_str_mul_is_spstr`: same shape gates, and the
+   receiver question asked of the scan's own local fixpoint instead of the
+   emission-order value model. A parameter handed this value is spelled
+   `String | SpStr` for the `sp_str_mul` the emitter will produce. */
+static int cr_str_mul_is_spstr_scan(CrGen *g, int id, NameSet *locals,
+                                    int depth) {
+  if (!cr_str_mul_shape_ok(g, id)) return 0;
+  return cr_scan_is_spstr_d(g, nt_ref(g->nt, id, "receiver"), locals, depth + 1);
+}
+
 static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
   if (id < 0 || depth > CR_SCAN_DEPTH) return 0;
   NodeKind k = nt_kind(g->nt, id);
@@ -6612,6 +6670,11 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
            comp_ntype(g->c, recv) == TY_STRBUF ||
            cr_scan_is_spstr_d(g, recv, locals, depth + 1))) return 1;
       if (sp_streq(nm, "+") && cr_scan_is_spstr_d(g, recv, locals, depth + 1)) return 1;
+      /* `s.b` is the fresh mutable buffer the emitter spells `SpStr.new(...)`
+         (see cr_str_b_spstr), so passing the answer keeps the handle. */
+      if (cr_str_b_spstr(g, id)) return 1;
+      /* `s * n` over such a value is `sp_str_mul`, whose answer is a fresh one. */
+      if (cr_str_mul_is_spstr_scan(g, id, locals, depth)) return 1;
       if (sp_streq(nm, "new") &&
           nt_kind(g->nt, recv) == NK_ConstantReadNode &&
           sp_streq(nt_str(g->nt, recv, "name"), "String")) {
@@ -31081,9 +31144,7 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
        SpStr class has no `*`. The helper answers a fresh mutable copy and
        raises Ruby's ArgumentError message for a negative count. */
     if (sp_streq(name, "*") && argc == 1 && block < 0 && recv >= 0 &&
-        cr_value_is_spstr(g, recv) &&
-        (comp_ntype(g->c, argv[0]) == TY_INT ||
-         comp_ntype(g->c, argv[0]) == TY_BIGINT) &&
+        cr_str_mul_is_spstr(g, id) &&
         !cr_user_method_ok(g, name, TY_STRING, 0)) {
       g->uses_str_mul = 1;
       buf_puts(b, "sp_str_mul(");
@@ -64992,30 +65053,44 @@ static void cr_emit_stmt(CrGen *g, int id, Buf *b, int indent) {
               silently. The shift/bitwise forms are deliberately NOT claimed
               for the same reason (`1 << 63` is a Bignum too). */
            (sp_streq(iop, "**") && irt == TY_FLOAT_ARRAY))) {
-        cr_indent(b, indent);
-        /* A program that can freeze a container: Ruby's Hash#[]=/Array#[]=
-           raises FrozenError for a frozen receiver, and the check runs AFTER
-           the arguments are evaluated (so a side-effecting right operand still
-           executes first). Only a plain local/ivar receiver is claimed, since
-           the read is spelled twice and a call receiver would run its side
-           effects more than once. */
-        if (g->uses_container_freeze && cr_container_freeze_ty(irt) &&
-            (nt_kind(g->nt, irecv) == NK_LocalVariableReadNode ||
-             nt_kind(g->nt, irecv) == NK_InstanceVariableReadNode)) {
+        /* Ruby evaluates the receiver's VALUE, then the key, then the right-hand
+           side, and applies the read-modify-write to the value it captured.
+           Crystal's compound form evaluates the key FIRST and, for a plain
+           variable, re-reads its SLOT after that -- so a key or a right-hand
+           side that rebinds the variable, directly or through a closure over it
+           (`a[(a = ns; 1)] += 5`, `a[k] += (@h = ns; 1)`, `a[swap.call] += 7`)
+           writes into the NEW container. For a variable receiver the two are
+           therefore bound up front, in Ruby's order, and the store is spelled
+           out; the assignment answers the stored value, as Ruby's does. A
+           program that can freeze a container keeps its FrozenError check on
+           that captured value, after the arithmetic, where Ruby raises it. */
+        int rk = nt_kind(g->nt, irecv);
+        if (rk == NK_LocalVariableReadNode ||
+            rk == NK_InstanceVariableReadNode) {
+          char rb[32], kb[32];
+          snprintf(rb, sizeof rb, "__spixr%d", g->tmp_seq++);
+          snprintf(kb, sizeof kb, "__spixk%d", g->tmp_seq++);
+          cr_indent(b, indent);
+          buf_puts(b, "(\n");
+          cr_indent(b, indent + 1);
+          buf_printf(b, "%s = ", rb);
           cr_emit_recv(g, irecv, b);
-          buf_puts(b, "[");
+          buf_puts(b, "\n");
+          cr_indent(b, indent + 1);
+          buf_printf(b, "%s = ", kb);
           cr_emit_expr(g, iav[0], b);
-          buf_puts(b, "] = (");
-          cr_emit_recv(g, irecv, b);
-          buf_puts(b, "[");
-          cr_emit_expr(g, iav[0], b);
-          buf_printf(b, "] %s ", iop);
+          buf_puts(b, "\n");
+          cr_indent(b, indent + 1);
+          buf_printf(b, "%s[%s] = %s[%s] %s ", rb, kb, rb, kb, iop);
           cr_emit_expr(g, ival, b);
-          buf_puts(b, ").tap { SpFrz.check(");
-          cr_emit_recv(g, irecv, b);
-          buf_puts(b, ") }\n");
+          if (g->uses_container_freeze && cr_container_freeze_ty(irt))
+            buf_printf(b, ".tap { SpFrz.check(%s) }", rb);
+          buf_puts(b, "\n");
+          cr_indent(b, indent);
+          buf_puts(b, ")\n");
           return;
         }
+        cr_indent(b, indent);
         cr_emit_recv(g, irecv, b);
         buf_puts(b, "[");
         cr_emit_expr(g, iav[0], b);

@@ -38298,3 +38298,38 @@ captures the receiver's *value* first. A key that rebinds the local therefore
 writes into the new array (`rebind_key`, `rebind_rhs`, and `@h[swap] += 1` are
 three sites of one defect). The fix is to bind receiver and key into temps
 before the RHS: `__r = a; __k = k; __r[__k] = __r[__k] + v`.
+
+### Phase n301 (2026-12-06): `recv[key] op= v` binds receiver and key first, and
+the `*` marking lands with it
+
+**Change.** The emitter spelled an index compound assignment with the receiver
+and the key written twice — `a[k] = a[k] + v` — so Ruby's order (receiver value,
+then key, then RHS) was lost: a key or a RHS that rebinds the receiver local made
+the write land in the *new* container. `cr_emit_stmt`'s
+`NK_IndexOperatorWriteNode` case now takes the concrete single-index,
+non-op-assign, non-safe-nav form for a LOCAL or IVAR receiver and emits
+
+    __spixr = <recv>; __spixk = <key>; __spixr[__spixk] = <op>(__spixr[__spixk], <rhs>)
+
+with the frozen-container case riding the same temps
+(`__spixr.tap { SpFrz.check(__spixr) }`), which retires n300's
+"read spelled twice" restriction. A CALL receiver keeps Crystal's spelling:
+probed, Crystal evaluates each subexpression exactly once there, so only the
+order differs, and Ruby's own answer depends on that order.
+
+**Together with** the marking half n300 parked (`cr_str_mul_shape_ok` shared by
+the emission and the scan, a `*` arm in `cr_value_is_spstr`, a `b` arm plus a
+`*` arm in `cr_scan_is_spstr_d`, and `cr_str_mul_is_spstr` at the call site, with
+the frame bound on `CrGen.mul_spstr_depth` that keeps the Data-member cycle from
+segfaulting the compiler). It landed here, not alone, because measured on its own
+it turned the target's BUILDFAIL into a DIFF — `[10, 25, 30, 1000]` where CRuby
+answers `[10, 20, 30, 1000]`.
+
+**Measured.** Manifest delta is 16 programs (13 compound-index users plus the
+three the `*`/`b` marking re-spells). Re-run through the corpus harness:
+**14 PASS / 2 BUILDFAIL**, against 13 PASS / 3 BUILDFAIL in the baseline — one
+BUILDFAIL→PASS (`test_index_opw_local_recv_root`, byte-identical to CRuby), all
+13 baselined PASSes held, **0 regressions, 0 new DIFF**. The two held BUILDFAILs
+are the parked union/boxed-dispatch rungs (`test_index_opw_local_hash_recv_root`:
+`Int64#+` against `Int64 | String`; `test_poly_each_struct_elsewhere`: `Int64#+`
+against `SpValue`). Full gate green. HEAD: **2,709 PASS** expected.
