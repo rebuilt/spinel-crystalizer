@@ -629,6 +629,8 @@ typedef struct {
                            sp_len_any (String/SpStr/Array/Hash size, Int#size). */
   int uses_neg_any;     /* unary minus on a POLY/UNKNOWN value went through
                            sp_neg_any (String identity, Int/Float negation). */
+  int in_spx_size;      /* emitting the `&:sym` desugar's size/length answer,
+                           which Crystal types Int32 where Ruby has an Integer */
   int uses_byteslice1;  /* the one-index String#byteslice form went through
                            sp_byteslice1 (Ruby answers nil past the end). */
   int uses_str_fresh;   /* Dir#path/#to_path went through sp_str_fresh (Ruby
@@ -24463,6 +24465,19 @@ static int cr_cow_write_body(CrGen *g, int body, int *st0, int *st1) {
   return 1;
 }
 
+/* The parser spells `&:sym` as `{ |_spx| _spx.sym }` (see the `_spx` reader in
+   the `.class` arm); a container reader on that parameter is the block's VALUE,
+   so its type becomes the map's element type. */
+static int cn_spx_size_name(CrGen *g, int recv, const char *name) {
+  const char *rn;
+  if (!name || !(sp_streq(name, "size") || sp_streq(name, "length") ||
+                 sp_streq(name, "count") || sp_streq(name, "bytesize")))
+    return 0;
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
+  rn = nt_str(g->nt, recv, "name");
+  return rn && sp_streq(rn, "_spx");
+}
+
 static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
   if (id < 0) { buf_puts(b, "nil"); return; }
   /* Record whether THIS node's value is used (read by a call handler: a
@@ -24480,6 +24495,29 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
   NodeKind k = nt_kind(g->nt, id);
   TyKind t = comp_ntype(g->c, id);
   if (t == TY_POLY || t == TY_UNKNOWN) g->poly_sites++;
+
+  /* Ruby's `size`/`length`/`count`/`bytesize` answer is an Integer; Crystal's is
+     Int32. Inside `map(&:size)` that answer IS the block's value, so Crystal
+     infers `Array(Int32)` where every other integer in the program is an Int64:
+     `@h = [0, 0, 0]` then rejects `@h = xs.map(&:size)` with "must be
+     Array(Int64), not Array(Int32)". The analyzer types the call TY_INT already;
+     this is the write-side widening of n742 taken at the value itself, and the
+     frame flag keeps the wrapper from wrapping itself. */
+  if (k == NK_CallNode && !g->in_spx_size) {
+    int srx = nt_ref(g->nt, id, "receiver");
+    int sac = 0;
+    const char *scn = nt_str(g->nt, id, "name");
+    call_args(g->nt, id, &sac);
+    if (sac == 0 && nt_ref(g->nt, id, "block") < 0 &&
+        cn_spx_size_name(g, srx, scn)) {
+      g->in_spx_size = 1;
+      buf_puts(b, "(");
+      cr_emit_expr_raw(g, id, b);
+      buf_puts(b, ").to_i64");
+      g->in_spx_size = 0;
+      return;
+    }
+  }
 
   /* An integer the inference promoted past 64 bits. The C backend auto-promotes
      these to Bigint; Crystal's BigInt needs a shard this emitter does not pull in,

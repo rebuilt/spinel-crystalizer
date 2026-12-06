@@ -80,30 +80,42 @@ dispatch), `poly_string_encoding` (the poly dispatch + `h["k"].encoding`),
 value), `string_plus_encoding_ascii_only_binary` (`+` choosing between two
 operands' encodings). `encoding` is therefore exhausted as a bucket.
 
-**NEXT ITEM (n300): a `String`-typed user parameter handed an SpStr —
-`test_index_opw_local_recv_root`,** n297's remaining exposure. Its diagnosis in
-the n297 note is **stale**: `sp_getbyte` already answers an SpStr (the emitted
-`def sp_getbyte(v, i)` has `when SpStr then sp_str_getbyte(v.to_s, i)`) and the
-body's `rows.getbyte(i)` already routes through it. The real build error at HEAD
-is the parameter's spelling —
+**LANDED (n300): `map(&:size)` answers an Integer** — 0 PASS, a latent
+divergence closed. Crystal's `size`/`length`/`count`/`bytesize` are `Int32`
+where Ruby's are Integers, and inside the parser's `&:sym` desugar
+(`{ |_spx| _spx.size }`) that answer IS the block's value, so Crystal infers
+`Array(Int32)` for the map where the rest of the program is Int64 — `@h =
+[0, 0, 0]` rejects `@h = xs.map(&:size)`. `cn_spx_size_name` recognises the
+desugar's own `_spx` parameter and `cr_emit_expr_raw` wraps such a call in
+`(<expr>).to_i64`, frame-flagged by `in_spx_size`. Manifest delta **exactly 8
+programs**, all run: **7 baselined PASSes held, 1 BUILDFAIL held** — 0 PASS
+gained or lost, 0 new DIFF, gate green (agree 178 / refuse 18 / diverge 0),
+inventory clean at 38 rows, counts unchanged at HEAD = the adopted run. Record:
+`experiments/2026-12-06-index-opw-three-rungs.md`.
 
-```
-In opw.cr:1969:8
- 1969 | p(hist(sp_str_mul(SpStr.new(("\x01\x02\x03").to_s), 4_i64), Array.new(8_i64, 0.0), 12_i64))
-Error: expected argument #1 to 'hist' to be String, not SpStr
-```
-
-while the emitted header is `def hist(rows : String, h : Array(Float64), n :
-Int64)`. So the rung is: teach `cr_value_is_spstr` that a `String#*` whose
-receiver is an SpStr VALUE answers an SpStr (the route already emits
-`sp_str_mul`, whose signature is `(s : SpStr, n : Int) : SpStr`,
-:73355 — the value model just does not know it), so `cr_scan_spstr_params`
-marks `rows` and spells it `String | SpStr`. Check the body's other uses of the
-parameter before landing (`rows.getbyte` is already routed; an index read, a
-`<<` or a `size` on the widened slot may need their own arm), and remember the
-n491/n532 rule: a `String | SpStr` parameter a DIFFERENT call site hands a
-definite non-String is refused by name, so measure the whole `String#*`-into-a-
-parameter shape, not just this program.
+**NEXT ITEM (n301): snapshot the receiver of `recv[key] op= v` —
+`test_index_opw_local_recv_root`.** This is the target's real blocker (the
+`String | SpStr` parameter marking from n297/n300 is measured, works, and is
+PARKED until this lands — alone it makes the program BUILD AND ANSWER WRONG:
+`[10, 25, 30, 1000]` / `[1000, 999007]` / `3891` against CRuby's
+`[10, 20, 30, 1000]` / `[1000, 999000]` / `3890`, a BUILDFAIL→DIFF the contract
+forbids). Ruby evaluates the receiver's VALUE, then the key, then the RHS, and
+applies the read-modify-write to the value it captured; the emitter re-reads the
+local after the key, so a key or RHS that rebinds the local writes into the NEW
+array — three sites of one defect in this program (`rebind_key`, `rebind_rhs`,
+`@h[swap] += 1`). Fix shape: bind `__r = recv; __k = key` BEFORE the RHS and
+emit `__r[__k] = __r[__k] op v` (value position answers `__r[__k]`). Check the
+existing compound-index arms first: the analyzer lowers `op=` and the store into
+`[]=` call nodes BESIDE the MultiWriteNode (n504's trap — an ancestor test does
+not exclude them). Land the parked marking in the SAME commit iff the program
+then answers CRuby byte-identically: apply
+`experiments/2026-12-06-index-opw-param-marking.patch` minus its
+`cn_spx_size_name`/`in_spx_size` hunk (that one is already in HEAD). Note the
+value model has NO depth bound (only the pre-pass, `CR_SCAN_DEPTH`); the `*`
+receiver question needed a `CrGen` frame count once because a Struct/Data member
+whose write value reads the member back (`d.with(b: d.b * 2)`) is a
+`cr_value_is_spstr` ↔ `cr_ivar_is_spstr` cycle — keep that in mind before
+adding any unbounded hop there.
 
 **The `uniq!` value-position temp is a real emitter defect worth its own item
 (no `hash` needed):** `test_poly_array_uniq_bang_dups` fails `crystal build`

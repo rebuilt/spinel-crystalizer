@@ -38250,3 +38250,51 @@ are exactly the two forward steps that landed after `20261206-052722`:
   String, ...)` whose call site builds the argument with Ruby's `String#*` over
   a mutable String; the emitter's `cr_value_is_spstr` does not yet know that
   `sp_str_mul` answers an `SpStr`). Sized at one program, item n300.
+
+## Phase n300 — `map(&:size)` answers an Integer (2026-12-06)
+
+`test_index_opw_local_recv_root` was handed as "one rung": a `String` parameter
+handed an SpStr must read `String | SpStr`. It is three rungs, and the middle
+one is the only one this phase landed; all three are measured in
+`experiments/2026-12-06-index-opw-three-rungs.md`.
+
+**Landed.** Ruby's `size`/`length`/`count`/`bytesize` answer an Integer,
+Crystal's answer `Int32`, and inside the parser's `&:sym` desugar
+(`map(&:size)` is `{ |_spx| _spx.size }`) that answer IS the block's value — so
+Crystal infers `Array(Int32)` for the map where the rest of the program is
+Int64, and `@h = [0, 0, 0]` rejects `@h = xs.map(&:size)` with *"must be
+Array(Int64), not Array(Int32)"*. The analyzer types the call `TY_INT` already,
+so the emitter is the only thing out of step: `cn_spx_size_name` recognises the
+desugar's own `_spx` parameter (the same node the `&:class` reader reads) and
+`cr_emit_expr_raw` wraps such a call in `(<expr>).to_i64`, with `in_spx_size`
+keeping the wrapper from wrapping itself. This is n274/n742's write-side
+widening taken at the value instead of at the assignment.
+
+Manifest delta **exactly 8 programs** (of the 36 that mention one of the four
+names; the rest refuse for unrelated reasons), all eight run: **7 PASS / 1
+BUILDFAIL** — every baselined PASS held, the target held its BUILDFAIL one rung
+later. **0 PASS gained, 0 lost, 0 new DIFF**; gate green (agree 178, refuse 18,
+diverge 0), inventory clean at **38 rows**. Int32 and Int64 render identically,
+so this changes no program's printed answer; what it removes is the type
+disagreement itself (and, past 2^31, a wrong answer).
+
+**Parked, with the patch.** The parameter-marking half is real and was built:
+`cr_scan_is_spstr_d` had no `b` arm at all (only the emission side knew it), and
+neither side knew that `s * n` over a mutable String is `sp_str_mul : (SpStr,
+Int) -> SpStr`. Both now share one shape gate (`cr_str_mul_shape_ok`) so the
+emission and the model cannot disagree about which `*` is the helper. Two things
+came out of it: asking the `*`'s receiver unbounded SEGFAULTS the compiler on
+`d.with(b: d.b * 2)` (a Data member's write value reads the member back —
+`cr_value_is_spstr` ↔ `cr_ivar_is_spstr`, the cycle n654 bounded only in the
+pre-pass), now bounded by a frame count on `CrGen`; and the marking alone turns
+the target's BUILDFAIL into a **DIFF** (`[10, 25, 30, 1000]` where CRuby answers
+`[10, 20, 30, 1000]`), so it may land only together with the receiver-snapshot
+rung below. Its hunks are kept in
+`experiments/2026-12-06-index-opw-param-marking.patch`.
+
+**The target's real blocker**, for the next phase: `recv[key] op= v` reads the
+receiver's *slot* after evaluating the key and the right-hand side, while Ruby
+captures the receiver's *value* first. A key that rebinds the local therefore
+writes into the new array (`rebind_key`, `rebind_rhs`, and `@h[swap] += 1` are
+three sites of one defect). The fix is to bind receiver and key into temps
+before the RHS: `__r = a; __k = k; __r[__k] = __r[__k] + v`.

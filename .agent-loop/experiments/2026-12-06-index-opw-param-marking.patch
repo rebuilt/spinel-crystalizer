@@ -1,0 +1,165 @@
+diff --git a/src/codegen_crystal.c b/src/codegen_crystal.c
+index 1b1550538..b7193b68e 100644
+--- a/src/codegen_crystal.c
++++ b/src/codegen_crystal.c
+@@ -629,6 +629,11 @@ typedef struct {
+                            sp_len_any (String/SpStr/Array/Hash size, Int#size). */
+   int uses_neg_any;     /* unary minus on a POLY/UNKNOWN value went through
+                            sp_neg_any (String identity, Int/Float negation). */
++  int in_spx_size;      /* emitting the `&:sym` desugar's size/length answer,
++                           which Crystal types Int32 where Ruby has an Integer */
++  int mul_spstr_depth;  /* frames left for the `s * n` receiver question (a
++                           Struct/Data member written from a value that reads
++                           the member back answers itself) */
+   int uses_byteslice1;  /* the one-index String#byteslice form went through
+                            sp_byteslice1 (Ruby answers nil past the end). */
+   int uses_str_fresh;   /* Dir#path/#to_path went through sp_str_fresh (Ruby
+@@ -4675,6 +4680,49 @@ static int cr_str_b_spstr(CrGen *g, int id) {
+   return cr_str_bytes_all_ascii(g, recv);
+ }
+ 
++/* The shape gates of Ruby's `s * n` as this file emits it: `sp_str_mul` repeats
++   the shared-mutable buffer and answers a FRESH mutable copy -- its signature is
++   `(s : SpStr, n : Int) : SpStr`. The emission arm and the value/scan models ask
++   THIS question, so they can never disagree about which `*` is the helper; only
++   the receiver question differs (the emission asks the value model, the pre-pass
++   asks its own local fixpoint). */
++static int cr_str_mul_shape_ok(CrGen *g, int id) {
++  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
++  const char *nm = nt_str(g->nt, id, "name");
++  if (!nm || !sp_streq(nm, "*")) return 0;
++  if (nt_ref(g->nt, id, "block") >= 0) return 0;
++  int argc = 0;
++  const int *argv = call_args(g->nt, id, &argc);
++  if (argc != 1 || !argv) return 0;
++  if (nt_ref(g->nt, id, "receiver") < 0) return 0;
++  /* Ruby's `String#*`: the receiver is a String-ish value. (A numeric `*` on a
++     Struct member would otherwise send the value-model walk into the member's
++     own write nodes, the cycle n654 bounded in the pre-pass only.) */
++  TyKind rt = comp_ntype(g->c, nt_ref(g->nt, id, "receiver"));
++  if (rt != TY_STRING && rt != TY_STRBUF) return 0;
++  TyKind at = comp_ntype(g->c, argv[0]);
++  if (at != TY_INT && at != TY_BIGINT) return 0;
++  if (cr_user_method_ok(g, nm, TY_STRING, 0)) return 0;
++  return 1;
++}
++
++static int cr_str_mul_is_spstr(CrGen *g, int id) {
++  int ok;
++  if (!cr_str_mul_shape_ok(g, id)) return 0;
++  /* The receiver question is self-referential for a Struct/Data member written
++     from a value that reads the member back: `d.with(b: d.b * 2)` asks the
++     member, the member asks this `*`, this `*` asks the member. Past a few
++     frames the answer is "not a mutable String" -- the emission reads it at
++     most one hop deep, and a missed answer is a named refusal, never a wrong
++     value. (n654 bounded the same walk in the pre-pass with a depth argument;
++     the value model has none, so the frame count lives on CrGen.) */
++  if (g->mul_spstr_depth >= 4) return 0;
++  g->mul_spstr_depth++;
++  ok = cr_value_is_spstr(g, nt_ref(g->nt, id, "receiver"));
++  g->mul_spstr_depth--;
++  return ok;
++}
++
+ static int cr_value_is_spstr(CrGen *g, int id) {
+   if (id < 0) return 0;
+   NodeKind k = nt_kind(g->nt, id);
+@@ -4695,6 +4743,8 @@ static int cr_value_is_spstr(CrGen *g, int id) {
+     int recv = nt_ref(g->nt, id, "receiver");
+     /* `s.b` is emitted as the fresh mutable buffer, so its value is an SpStr. */
+     if (cr_str_b_spstr(g, id)) return 1;
++    /* `s * n` over such a value is `sp_str_mul`, which answers a fresh one. */
++    if (cr_str_mul_is_spstr(g, id)) return 1;
+     if (cr_value_reads_spstr(g, id)) return 1;
+     /* A user method the SpStr-return scan marked (its tail is a parameter or
+        an SpStr-preserving dup/+) answers the mutable handle even through a
+@@ -6545,6 +6595,16 @@ static int cr_scan_hash_value_param(CrGen *g, int id, const char *name,
+   return 1;
+ }
+ 
++/* The pre-pass's twin of `cr_str_mul_is_spstr`: same shape gates, and the
++   receiver question asked of the scan's own local fixpoint instead of the
++   emission-order value model. A parameter handed this value is spelled
++   `String | SpStr` for the `sp_str_mul` the emitter will produce. */
++static int cr_str_mul_is_spstr_scan(CrGen *g, int id, NameSet *locals,
++                                    int depth) {
++  if (!cr_str_mul_shape_ok(g, id)) return 0;
++  return cr_scan_is_spstr_d(g, nt_ref(g->nt, id, "receiver"), locals, depth + 1);
++}
++
+ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
+   if (id < 0 || depth > CR_SCAN_DEPTH) return 0;
+   NodeKind k = nt_kind(g->nt, id);
+@@ -6610,6 +6670,11 @@ static int cr_scan_is_spstr_d(CrGen *g, int id, NameSet *locals, int depth) {
+            comp_ntype(g->c, recv) == TY_STRBUF ||
+            cr_scan_is_spstr_d(g, recv, locals, depth + 1))) return 1;
+       if (sp_streq(nm, "+") && cr_scan_is_spstr_d(g, recv, locals, depth + 1)) return 1;
++      /* `s.b` is the fresh mutable buffer the emitter spells `SpStr.new(...)`
++         (see cr_str_b_spstr), so passing the answer keeps the handle. */
++      if (cr_str_b_spstr(g, id)) return 1;
++      /* `s * n` over such a value is `sp_str_mul`, whose answer is a fresh one. */
++      if (cr_str_mul_is_spstr_scan(g, id, locals, depth)) return 1;
+       if (sp_streq(nm, "new") &&
+           nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+           sp_streq(nt_str(g->nt, recv, "name"), "String")) {
+@@ -24463,6 +24528,19 @@ static int cr_cow_write_body(CrGen *g, int body, int *st0, int *st1) {
+   return 1;
+ }
+ 
++/* The parser spells `&:sym` as `{ |_spx| _spx.sym }` (see the `_spx` reader in
++   the `.class` arm); a container reader on that parameter is the block's VALUE,
++   so its type is the map's element type. */
++static int cn_spx_size_name(CrGen *g, int recv, const char *name) {
++  const char *rn;
++  if (!name || !(sp_streq(name, "size") || sp_streq(name, "length") ||
++                 sp_streq(name, "count") || sp_streq(name, "bytesize")))
++    return 0;
++  if (recv < 0 || nt_kind(g->nt, recv) != NK_LocalVariableReadNode) return 0;
++  rn = nt_str(g->nt, recv, "name");
++  return rn && sp_streq(rn, "_spx");
++}
++
+ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
+   if (id < 0) { buf_puts(b, "nil"); return; }
+   /* Record whether THIS node's value is used (read by a call handler: a
+@@ -24481,6 +24559,29 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
+   TyKind t = comp_ntype(g->c, id);
+   if (t == TY_POLY || t == TY_UNKNOWN) g->poly_sites++;
+ 
++  /* Ruby's `size`/`length`/`count`/`bytesize` answer is an Integer; Crystal's is
++     Int32. Inside `map(&:size)` that answer IS the block's value, so Crystal
++     infers `Array(Int32)` for the map where every other integer in the program
++     is an Int64 -- `@h = [0, 0, 0]` then rejects `@h = xs.map(&:size)` with
++     "must be Array(Int64), not Array(Int32)". The analyzer already types the
++     call TY_INT; this is n274's write-side widening taken at the value itself,
++     and the frame flag keeps the wrapper from wrapping itself. */
++  if (k == NK_CallNode && !g->in_spx_size) {
++    int srx = nt_ref(g->nt, id, "receiver");
++    int sac = 0;
++    const char *scn = nt_str(g->nt, id, "name");
++    call_args(g->nt, id, &sac);
++    if (sac == 0 && nt_ref(g->nt, id, "block") < 0 &&
++        cn_spx_size_name(g, srx, scn)) {
++      g->in_spx_size = 1;
++      buf_puts(b, "(");
++      cr_emit_expr_raw(g, id, b);
++      buf_puts(b, ").to_i64");
++      g->in_spx_size = 0;
++      return;
++    }
++  }
++
+   /* An integer the inference promoted past 64 bits. The C backend auto-promotes
+      these to Bigint; Crystal's BigInt needs a shard this emitter does not pull in,
+      so such a value cannot be represented -- refuse it (a Phase 2 gap). */
+@@ -31043,9 +31144,7 @@ static int cr_emit_binop_call(CrGen *g, const CrCall *c, Buf *b) {
+        SpStr class has no `*`. The helper answers a fresh mutable copy and
+        raises Ruby's ArgumentError message for a negative count. */
+     if (sp_streq(name, "*") && argc == 1 && block < 0 && recv >= 0 &&
+-        cr_value_is_spstr(g, recv) &&
+-        (comp_ntype(g->c, argv[0]) == TY_INT ||
+-         comp_ntype(g->c, argv[0]) == TY_BIGINT) &&
++        cr_str_mul_is_spstr(g, id) &&
+         !cr_user_method_ok(g, name, TY_STRING, 0)) {
+       g->uses_str_mul = 1;
+       buf_puts(b, "sp_str_mul(");
