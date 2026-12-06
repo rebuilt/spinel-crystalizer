@@ -1,6 +1,6 @@
 # Loop state
 
-claim: pass=2704 diff=38 exitdiff=2 buildfail=118 refused=6297 measured=20261205-124328
+claim: pass=2705 diff=38 exitdiff=2 buildfail=118 refused=6296 measured=20261205-124328
 
 ## NEXT
 
@@ -17,53 +17,64 @@ built from `SPINEL=/tmp/.../spinel.head` reported "all 2,862 emitted programs
 changed" and was pure artifact. Copy the other build to `bin/spinel.head` (bin/ is
 gitignored) and re-check that the emitted `.cr` of one program is non-empty.
 
-**HEAD (n294, unmeasured):** **2,704 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 /
-REFUSED 6,297** expected; the adopted baseline is still run `20261205-124328`
-(2,692 PASS), which is now **9 emitter commits** old — the driver's corpus run
-triggers at 10, so expect the next turn to open with an adoption. Manifest: 2,862
-emitted / 6,297 refused of 9,159. Inventory clean at 38 rows (0 fixable). Gate
-green: agree=178, refuse=18, diverge=0. n294's change (the raise-only block-tail
-arm stopping at `NK_BlockNode`/`NK_LambdaNode`) reaches exactly **five** programs
-over the whole corpus — 3 hold PASS (incl. the arm's own canary
-`test_raise_only_method_more_positions`), `test_gc_roots_beyond_array` holds its
-environmental DIFF, and `test_toplevel_include_yield_value_tail` goes to PASS, so
-**the `yield-value` inventory row n293 owed for it is now MOOT — do not add it.**
-Also corrected at n294: the OTHER `yield-value` row,
-`test_yield_receiver_builtin_itself_hash_and_case_methods`, is NOT that family —
-its emission does not change at all, and its missing `:Ab` / `"abc"` / `:ab` …
-lines are `capitalize`/`downcase`/`upcase`/`swapcase` with a String site beside a
-Symbol one, i.e. the parked emitted-union member-list bucket.
+**HEAD (n295, unmeasured):** **2,705 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 /
+REFUSED 6,296** expected; the adopted baseline is still run `20261205-124328`
+(2,692 PASS), now **10 emitter commits** old — at 10 the driver triggers a corpus
+run, so expect the next turn to open as an **ADOPTION TURN** (`.agent-loop/ADOPT`
+naming a run; `crystal_status.sh --check` reports the age). Corpus runs live in
+`.agent-loop/corpus/<run>/`, NOT `/tmp` — a `/tmp/crystal-run` search finds
+nothing. Manifest: 2,863 emitted / 6,296 refused of 9,159. Inventory clean at 38
+rows (0 fixable). Gate green: agree=178, refuse=18, diverge=0. n295's change (a
+visibility marker on a `def self.x` written in a `class << self` body, plus the
+literal-`if` fold Prism adds there) moves exactly ONE program's emission —
+`test_singleton_class_visibility_def` REFUSED→PASS, byte-identical — and the 13
+emitted `class <<` programs re-run 12 PASS / 1 DIFF (that DIFF being
+`test_ruby_engine_guarded_return`'s environmental `ruby_engine` row). Its
+census, four probes and the two sibling-program exclusions are in
+`experiments/2026-12-06-sclass-visibility-defs.md`.
 
-**NEXT ITEM: `private def self.x` / `protected` / `public` in a `class << X` body** —
-the cheapest of the four `class << obj` rungs n292 left. Today it dies as the
-generic `method 'private'` refusal, because n292's `cr_emit_sclass_const` body gate
-accepts only a *plain* `def` whose scope is a cmethod of that class (or a bare
-`puts`/`print`/`p`), and a visibility call around a def is neither. Three programs
-are REFUSED today and all three have visibility defs in a `class <<` body:
-`test_singleton_class_visibility_def` (the named target),
-`test_sclass_const_visibility`, `test_singleton_body_declarations`
-(`grep -ln 'class <<' test/*.rb` ∩ `grep -E '^\s*(private|public|protected)\s+def'`
-names six in total; the other three are `test_private_visibility_targets`,
-`test_object_methods_false_singleton`, `test_included_hook_self_is_module`).
-CENSUS FIRST, because the target bundles FIVE shapes and they are not one rung:
-`private def pz = 1` (endless def) beside `def ok = pz`, a `protected`/`public`
-pair, a `private def scale(x, by: 2)` (keyword argument — n289's keyword surface),
-a `module M; class << self` twin, and a `private def inner` under a literal `if`.
-Ruby calls these CLASS methods, and the calls inside the same body are bare (`pz`,
-`helper(s)`), so the call-site question is the class-method/bare-call rule, not
-visibility: Crystal's `private def self.pz` exists and Crystal does let a cmethod
-call it via `self.pz`/bare — PROBE THAT BEFORE DESIGNING (a two-class `.cr` by
-hand). `cr_emit_sclass_const` is the arm to widen; the body gate is what refuses,
-and `cr_scan_module_accessors` / `cr_sclass_self_defs` (n291) show where a `class
-<< self` body's names are recorded today. Cheaper-than-expected exit: if the gate
-widens for one keyword and lands 1 PASS with 0 exposures, that is the step; if it
-needs the keyword-argument or `if`-wrapped shapes too, split it and say so.
+**NEXT ITEM: `String#b` (and `Integer#b`) — the binary-encoded copy.** From the
+name-level split of the top obstacle bucket (numbers below): `b` is the ONLY
+obstacle of SIX refused programs today (the histogram says nine — the other three
+carry a `(N total outside the subset)` suffix on the why line, so re-check them
+with `grep -c '^spinel-crystal-why' per-program logs`, not an end-anchored grep) —
+`test_encoding_inspect_binary`
+(`p "".b.encoding` → `#<Encoding:BINARY (ASCII-8BIT)>`),
+`test_string_inspect_invalid_utf8` (`p "abc".b`), `test_string_codepoints_block`
+(`"é".b.codepoints { }`), `test_string_split_invalid_utf8_raises`
+(`s.b.split(" ")`), `test_string_range_slice_start_before_nil`
+(`"abc".b[-4..]`) and `test_index_opw_local_recv_root`
+(`"\x01\x02\x03".b * 4` into a float histogram). The surface is narrow: the copy
+keeps the BYTES and carries an `Encoding` tag whose `name` is `ASCII-8BIT` and
+whose `inspect` is Ruby 3.4+'s `#<Encoding:BINARY (ASCII-8BIT)>` — and n827's
+`SpEncoding` value plus n861's `Encoding::UTF_8`/`US_ASCII`/`BINARY` members
+already exist, so start there (`grep -n 'SpEncoding' src/codegen_crystal.c`).
+`Integer#b` is the other `b`: `5.b` is the binary STRING (`"101"`, `-5.b` is
+`"-101"`, no `0b` prefix). CENSUS FIRST: which of the six need only the tag and
+which also need non-UTF-8 `inspect`/`codepoints` behavior the emitter already has
+(`test_string_inspect_invalid_utf8` may be an inspect-rendering program that only
+`.b` unblocks). If the census shows the tag alone reaches fewer than the six,
+land the arm for the programs it does reach and record the split.
+
+**`class << obj` IS EXHAUSTED — do not take it as the next item.** n295 closed
+the visibility rung (1 PASS, 0 exposures) and the census of the family is now
+complete: 13 emitted / 27 refused `class <<` programs, and of the refused ones
+`test_sclass_const_visibility` is blocked by the parked exception-catch mapping,
+`test_singleton_body_declarations` by the class value (three obstacles), and the
+remaining 13 sole-obstacle programs are refused at the GENERIC arm
+(`class << <arbitrary expression>`, `src/codegen_crystal.c:69628`), which needs a
+per-object singleton class — n743's parked class-VALUE rung. No `def`-shape,
+constant-assignment or `attr_accessor` shape in that family has a program whose
+ONLY obstacle it is, so widening `cr_sclass_self_stmt` further ships an arm no
+program reaches.
 
 **DO NOT RE-OPEN these as single items (each is already split, with its own
 measurements):** the `super`-to-`Object` bucket (closed at n290 as 11 separate
 rungs; `respond_to?` refused BY DECISION); `class << self` at the top level (closed
 at n291, 1 of 11 claimable — Crystal cannot add a method to every class); the rest
-of `class << obj` — four rungs: this visibility one, `singleton_class_block` (a
+of `class << obj` — the VISIBILITY rung CLOSED at n295 (1 of 3, and the other two
+are blocked behind the catch mapping and the class value); remaining rungs:
+`singleton_class_block` (a
 CLASS-LEVEL ivar `@items` inside a `class << Registry` body — no slot in a
 reopening), `singleton_class_body_constants` (`TABLE = {}` in a `class << self`
 body — n857's class-body-constant treatment), `module_singleton_accessor`/`_poly`
@@ -74,29 +85,42 @@ literal-Array/Range materializing-iterator shape, 8 still refused — **its reas
 changed at n293, so that bucket's histogram count must be re-surveyed before it is
 trusted**).
 
-**FRONTIER (re-surveyed at the n291 HEAD; 6,301 logs named an obstacle; a program
-counts ONCE under a reason only when it is the ONLY distinct one in its log — the
-aggregation iteration 481 fixed; older counts in the archive are first-obstacle
-counts and are NOT comparable).** Sole-obstacle histogram, largest first: a
-poly/unknown IVAR type **187** (the boxed-ivar representation model); the
-exception-class CATCH mapping **110 + 54 + 23 + 11** (`NoMethodError`, `TypeError`,
-`NameError`, `RangeError`) — parked, six measurements agree; a lambda/proc literal
-**83** plus `proc` **34**; pattern matching **81**; a 64-bit-overflowing integer
+**FRONTIER (re-surveyed at the n295 HEAD: 9,159 programs, 6,305 refused by exit
+status where the manifest counts 6,296 — 9 programs emit output AND exit
+non-zero, so treat the two as one population; 2,313 have exactly ONE distinct
+obstacle; a program counts once under a reason only when it is the ONLY distinct
+one in its log — the aggregation iteration 481 fixed; older counts in the archive
+are first-obstacle counts and are NOT comparable).** Sole-obstacle histogram,
+largest first: `method 'X' is not in the Crystal subset` **456** (a MASK over many
+names — see the split below); the exception-class CATCH mapping **219** (+ **25**
+more whose class has no Crystal equivalent at all) — parked, six measurements
+agree; a poly/unknown IVAR type **188** (the boxed-ivar representation model); a
+lambda/proc literal **83**; pattern matching **81**; a 64-bit-overflowing integer
 **67** (the parked int64 promote family); immutable-String `<<` **56** (the parked
 mutable-String model); a yielding method with a call on a poly receiver **43**; a
-keyword-argument hash in a positional position **41**; multi-assign with a non-local
-target **36**; a side-effecting class-body statement **35** (n525 landed the
-plain-def slice); `SplatNode` **31**; `method 'class'` **24** (the class-value
-bucket); `Fiber.new` 19 + `Thread.new` 12 (outside the subset); a block parameter
-`&blk` **16**; a pushed element with no Crystal type for a poly array **15**;
-`super` with no grandparent **18** (closed at n290); **`class << obj` 14** (four
-rungs above); keyword/rest parameters **13**; `frozen?` on a receiver Crystal's
-Object lacks **12**; `Hash#key?` on a boxed value **12**; an index read on a
-block-form call **8** (re-survey). Re-emit with
-`SPINEL_CRYSTAL_WHYS=1` into a dir (`-P 12`, ~2.5 min for all 9,159) rather than
-trusting this list past a few rungs. `crystal_buildfail_survey.sh
-.agent-loop/corpus/20261205-124328` still says the BUILDFAILs are singletons: the
-unit of work is a rung, not a test.
+keyword-argument hash in a positional position **42**; `method 'X' is not
+available on this receiver (Crystal's Object has no such method)` **41**; a call
+on a CLASS VALUE **37**; multi-assign with a non-local target **36**; a
+side-effecting class-body statement **35** (n525 landed the plain-def slice);
+`SplatNode` **31**; `Fiber.new` 19 + `Thread.new` 12 (outside the subset); a
+block parameter `&blk` **16**; `super` with no grandparent **18** (closed at n290);
+a class named like a Crystal generic **17**; `the constant 'X' (Crystal has no
+Enumerator)` **16**; a pushed element with no Crystal type for a poly array **15**;
+Ruby class-object reflection **15**; keyword/rest parameters **13**; and
+`class << obj` **13** (all of them the generic-expression arm — see above).
+
+**The 456 bucket split BY NAME (per-program `SPINEL_CRYSTAL_WHYS=1` logs over
+6,079 of the 6,296 refused programs — a `join` that lost 217 programs, so these
+are LOWER bounds; fix the sort key with `sort -t$'\t' -k1,1` before re-running):
+`proc` 33, `Complex` 26, `class` 25, `method` 19, `ffi_func` 17, `define_method`
+10, `b` 9, `hash` 7, `eval` 4, `encoding` 4, `class_eval` 4, then a tail of 1-3.**
+Every name at 10+ is a parked value model (the Proc value, `Complex`, the class
+value, `Method`, FFI which is outside the subset, dynamic `define_method`), so the
+first UNPARKED rungs are `b` (the item above) and `hash`; do not treat 456 as one
+bucket, it is not. Re-emit with `SPINEL_CRYSTAL_WHYS=1` into a dir (`-P 12`,
+~2.5 min for all 9,159) rather than trusting this list past a few rungs.
+`crystal_buildfail_survey.sh .agent-loop/corpus/20261205-124328` still says the
+BUILDFAILs are singletons: the unit of work is a rung, not a test.
 
 **Parked (measured, do not re-derive):** `test_env_as_value`'s next seam is the
 boxed-hash model; `test_issue_3046` needs `Process.getpriority`/`Process.groups`,

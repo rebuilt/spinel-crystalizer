@@ -67930,9 +67930,11 @@ static int cr_cls_core_reopen_name(const char *n) {
    no separate Crystal meaning to carry. A MODULE body may also hold
    `attr_accessor`/`attr_reader`/`attr_writer` with literal names: those become
    the module class variable and the reader/writer pair cr_scan_module_accessors
-   registered. Anything the gate does not accept (`class << obj`, `class <<
-   Const`, an `attr_*` with a computed name, an unregistered accessor, a
-   visibility call, a constant, a conditional def) falls through to today's
+   registered; and every statement may carry a `private`/`protected`/`public`
+   modifier or sit under a literal `if` (cr_sclass_self_stmt). Anything the gate
+   does not accept (`class << obj`, `class << Const`, an `attr_*` with a computed
+   name, an unregistered accessor, a bare `private` marker, a `private :name`
+   list, a constant, a def under a computed condition) falls through to today's
    named refusal. */
 /* The literal accessor names of an `attr_accessor`/`attr_reader`/`attr_writer`
    statement (no receiver, no block), or 0. */
@@ -67972,6 +67974,12 @@ static int cr_modacc_name_ok(const char *n) {
   return 1;
 }
 
+/* One body statement of a `class << self` this arm may accept, and
+   cr_sclass_self_defs' gate; defined below with the def emitters it calls. */
+static int cr_sclass_self_stmt(CrGen *g, int st, int cid, int is_mod, int depth,
+                               Buf *b);
+static int cr_emit_modacc(CrGen *g, int cid, int st, Buf *b);
+
 static int cr_sclass_self_defs(CrGen *g, int node, int cid) {
   int rx = cr_def_recv_peel(g->nt, nt_ref(g->nt, node, "expression"));
   if (rx < 0 || nt_kind(g->nt, rx) != NK_SelfNode) return 0;
@@ -67982,23 +67990,101 @@ static int cr_sclass_self_defs(CrGen *g, int node, int cid) {
   if (n <= 0) return 0;
   int is_mod = cid >= 0 && cid < g->c->nclasses &&
                comp_class_is_module(g->c, &g->c->classes[cid]);
-  for (int i = 0; i < n; i++) {
-    if (nt_kind(g->nt, arr[i]) != NK_DefNode) {
-      const char *names[16]; int nreader = 0, nwriter = 0;
-      int an = cr_attr_stmt_names(g, arr[i], names, 16, &nreader, &nwriter);
-      if (!is_mod || an <= 0) return 0;
-      /* Every name must have been registered by cr_scan_module_accessors --
-         which also means every READ of it is a shape the boxed slot answers. */
-      for (int j = 0; j < an; j++)
-        if (cr_modacc_index(g, cid, names[j]) < 0) return 0;
-      continue;
-    }
+  for (int i = 0; i < n; i++)
+    if (!cr_sclass_self_stmt(g, arr[i], cid, is_mod, 0, NULL)) return 0;
+  return 1;
+}
+
+/* A `private`/`protected`/`public` MODIFIER around a plain def -- `private def pz
+   = 1`, which Prism spells as the call whose only argument is the DefNode. Ruby
+   defines the method on the singleton class (the very scope entry `private def
+   self.pz` in that type body gets, which the analyzer attached to this class as a
+   class method) and sets its visibility, and Crystal spells the same thing with
+   the same word in front of the def: measured (experiments/2026-12-06-sclass-
+   visibility-defs.md) that a bare call from another class method resolves to a
+   `private def self.x` and to a `protected def self.x` exactly as in Ruby, while
+   an outside call is Ruby's run-time NoMethodError and Crystal's build error --
+   so carrying the marker can cost an exposure but never a wrong answer, where
+   dropping it would be the hidden divergence. Returns the DefNode and names the
+   keyword, or -1. */
+static int cr_sclass_vis_def(CrGen *g, int st, int cid, const char **vis) {
+  if (nt_kind(g->nt, st) != NK_CallNode) return -1;
+  const char *nm = nt_str(g->nt, st, "name");
+  if (!nm || !(sp_streq(nm, "private") || sp_streq(nm, "protected") ||
+               sp_streq(nm, "public")))
+    return -1;
+  if (nt_ref(g->nt, st, "receiver") >= 0 || nt_ref(g->nt, st, "block") >= 0)
+    return -1;
+  int ac = 0; const int *av = call_args(g->nt, st, &ac);
+  if (ac != 1 || nt_kind(g->nt, av[0]) != NK_DefNode) return -1;
+  /* `def self.m` / `def o.x` under the modifier is the NESTED singleton scope. */
+  if (nt_ref(g->nt, av[0], "receiver") >= 0) return -1;
+  Scope *s = cr_scope_for_def(g->c, av[0]);
+  if (!s || !s->is_cmethod || s->class_id != cid) return -1;
+  *vis = nm;
+  return av[0];
+}
+
+/* One body statement of a `class << self` this arm may drop: a plain def, the
+   visibility modifier around one, a module `attr_*` whose names are registered,
+   or a LITERAL-`if` wrapper (Ruby runs one branch where the type body is defined,
+   so the taken branch's statements ARE the body's and the untaken branch's are
+   not emitted at all -- its defs are simply absent, as they are in Ruby; a
+   predicate that is not a literal keeps the refusal, because both arms would
+   have to be type-checked). With `b` NULL the statement is only checked, which is
+   how cr_sclass_self_defs gates it -- one decision, one place. Returns 0 for
+   anything else, which keeps the named `class << obj` refusal. */
+static int cr_sclass_self_stmt(CrGen *g, int st, int cid, int is_mod, int depth,
+                               Buf *b) {
+  if (nt_kind(g->nt, st) == NK_DefNode) {
     /* `def self.m` or `def obj.m` inside the singleton body means a DIFFERENT
        scope (the singleton class's own), which this arm does not model. */
-    if (nt_ref(g->nt, arr[i], "receiver") >= 0) return 0;
-    Scope *s = cr_scope_for_def(g->c, arr[i]);
+    if (nt_ref(g->nt, st, "receiver") >= 0) return 0;
+    Scope *s = cr_scope_for_def(g->c, st);
     if (!s || !s->is_cmethod || s->class_id != cid) return 0;
+    if (b) cr_emit_method(g, s, b);
+    return 1;
   }
+  const char *vis = NULL;
+  int vdef = cr_sclass_vis_def(g, st, cid, &vis);
+  if (vdef >= 0) {
+    if (b) {
+      Buf mb; memset(&mb, 0, sizeof mb);
+      cr_emit_method(g, cr_scope_for_def(g->c, vdef), &mb);
+      /* `public` is Crystal's default too, and a def that emitted nothing (a
+         `__`-prefixed synthesized method) takes no marker. */
+      const char *txt = mb.p ? mb.p : "";
+      const char *mark = strncmp(txt, "def ", 4) != 0 ? ""
+                         : sp_streq(vis, "private") ? "private "
+                         : sp_streq(vis, "protected") ? "protected " : "";
+      buf_printf(b, "%s%s", mark, txt);
+      free(mb.p);
+    }
+    return 1;
+  }
+  const char *names[16]; int nreader = 0, nwriter = 0;
+  int an = cr_attr_stmt_names(g, st, names, 16, &nreader, &nwriter);
+  if (an > 0) {
+    if (!is_mod) return 0;
+    /* Every name must have been registered by cr_scan_module_accessors --
+       which also means every READ of it is a shape the boxed slot answers. */
+    for (int j = 0; j < an; j++)
+      if (cr_modacc_index(g, cid, names[j]) < 0) return 0;
+    if (b) cr_emit_modacc(g, cid, st, b);
+    return 1;
+  }
+  if (depth >= 3 || nt_kind(g->nt, st) != NK_IfNode) return 0;
+  int pd = nt_ref(g->nt, st, "predicate");
+  NodeKind pk = pd >= 0 ? nt_kind(g->nt, pd) : (NodeKind)0;
+  if (pk != NK_TrueNode && pk != NK_FalseNode) return 0;
+  int taken = pk == NK_TrueNode ? nt_ref(g->nt, st, "statements")
+                                : nt_ref(g->nt, st, "subsequent");
+  if (taken < 0) return 1;                     /* Ruby runs nothing */
+  if (!sp_streq(nt_type(g->nt, taken), "StatementsNode")) return 0;
+  int n = 0;
+  const int *arr = nt_arr(g->nt, taken, "body", &n);
+  for (int i = 0; i < n; i++)
+    if (!cr_sclass_self_stmt(g, arr[i], cid, is_mod, depth + 1, b)) return 0;
   return 1;
 }
 
@@ -69422,22 +69508,18 @@ static void cr_emit_class(CrGen *g, ClassInfo *ci, Buf *b, int is_module,
       } else if (kk == NK_SingletonClassNode &&
                  !cr_cls_core_reopen_name(ci->name) &&
                  cr_sclass_self_defs(g, arr[i], self_ci)) {
-        /* `class << self` whose body is nothing but plain defs: every one is a
-           method of THIS class -- the analyzer attached it as a class method --
-           so each rides the same def emitter `def self.m` uses and the singleton
-           node itself emits nothing. A body with anything else in it keeps the
-           `class << obj` refusal. */
+        /* `class << self` whose body is nothing but method declarations: every
+           one is a method of THIS class -- the analyzer attached it as a class
+           method -- so each rides the same def emitter `def self.m` uses and the
+           singleton node itself emits nothing. A body with anything else in it
+           keeps the `class << obj` refusal. */
         int sbody = nt_ref(g->nt, arr[i], "body");
         int sn = 0;
         const int *sarr = nt_arr(g->nt, sbody, "body", &sn);
-        for (int j = 0; j < sn; j++) {
-          if (nt_kind(g->nt, sarr[j]) != NK_DefNode) {
-            cr_emit_modacc(g, self_ci, sarr[j], b);
-            continue;
-          }
-          Scope *s = cr_scope_for_def(g->c, sarr[j]);
-          if (s) cr_emit_method(g, s, b);
-        }
+        int smod = self_ci >= 0 && self_ci < g->c->nclasses &&
+                   comp_class_is_module(g->c, &g->c->classes[self_ci]);
+        for (int j = 0; j < sn; j++)
+          cr_sclass_self_stmt(g, sarr[j], self_ci, smod, 0, b);
       } else if (kk == NK_ClassNode || kk == NK_ModuleNode) {
         /* nested class/module: emit recursively (Crystal is lenient about the
            indentation of nested type bodies). */

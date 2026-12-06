@@ -38052,3 +38052,55 @@ Gate green: agree 178, refuse 18, diverge 0; inventory clean at 38 rows. Counts
 expected at HEAD: **2,704 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED
 6,297**; the adopted baseline is still the 2,692 run `20261205-124328`, so it is
 not re-baselined here.
+
+## Phase n295 — visibility defs in a `class << self` body (2026-12-06)
+
+`test_singleton_class_visibility_def` refused with `def self.x inside class <<
+obj`, and its census reported that as the program's *only* obstacle: the def in
+question sits in a `class << self` written in the class body, which the emitter
+handles through the `NK_SingletonClassNode` arm (`src/codegen_crystal.c:69516`)
+— and that arm walks `begin`s and folds literal `if`s but had **no `def` case at
+all**, not even the public one. Three programs named that arm as their sole
+obstacle, 45 more named a later construct first, so the whole `class << self`
+family was waiting on it.
+
+Carrying Ruby's marker across is safe in this position. A probe (the compiler's
+own gate program, `crystal build --release`) confirmed Crystal resolves a *bare*
+call from another class method to a `private class << self` method, and to a
+`protected` one from inside the class, exactly as Ruby does; only a call from
+outside is an exposure, and an exposure here is a build error, never a wrong
+answer. So `cr_sclass_vis_def` reads the marker from the def's own call node —
+`private def self.x` and `protected def self.x` arrive as a one-argument call
+whose block is the def, `public` and a bare def carry none — and the statement is
+emitted with the spelling Crystal uses in the same position:
+
+```crystal
+class Box
+  private def self.pz; 1; end    # Ruby's `private def self.pz`
+  protected def self.pq; 2; end  # Ruby's `protected def self.pq`
+  def self.pub; 3; end           # Ruby's `public def self.pub`
+end
+```
+
+`cr_sclass_self_stmt` is the one gate and emitter for the arm, and accepts a
+`def self.<name>` whose body is a non-empty sequence, optionally wrapped in the
+literal `if` Prism adds for a conditional written in a class body (`if true;
+private def inner; end`): the taken branch is emitted and the untaken one
+dropped, because a def in a discarded branch does not exist. A non-literal
+predicate — a method call, as `test_class_eval_string_static` writes — keeps the
+named refusal, and so does any other body shape.
+
+`class << CONST` (`cr_emit_sclass_const`) is deliberately left alone: its one
+sole-obstacle candidate, `test_sclass_const_visibility`, also asks for the parked
+exception-catch mapping, and `test_singleton_body_declarations` for the class
+value, so neither is a build error that arm can close.
+
+That is **1 REFUSED->PASS** (`test_singleton_class_visibility_def`, byte-identical
+to CRuby: `1`, `5`, `36`, `HI!`, `:yes`) over a manifest delta of **exactly one
+program** (**2,863 emitted / 6,296 refused**, unchanged in count), and the 13
+emitted `class <<` programs re-run **12 PASS / 1 DIFF** — that DIFF being
+`test_ruby_engine_guarded_return`'s environmental `ruby_engine` oracle row, so
+**0 PASS regressions** and **0 new DIFF**. Gate green: agree 178, refuse 18,
+diverge 0; inventory clean at 38 rows. Counts expected at HEAD: **2,705 PASS /
+DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,296**; the adopted baseline is
+still the 2,692 run `20261205-124328`, so it is not re-baselined here.
