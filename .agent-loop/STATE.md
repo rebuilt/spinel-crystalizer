@@ -1,6 +1,6 @@
 # Loop state
 
-claim: pass=2701 diff=38 exitdiff=2 buildfail=118 refused=6300 measured=20261205-124328
+claim: pass=2703 diff=39 exitdiff=2 buildfail=118 refused=6297 measured=20261205-124328
 
 ## NEXT
 
@@ -100,24 +100,71 @@ and `module_singleton_accessor` / `_poly` (a singleton `attr_accessor` reached t
 handles the plain `class << self; attr_accessor :x; end` body through
 `cr_scan_module_accessors`, so check that first — the poly twin is the blocker).
 
-**NEXT ITEM: an index read on a `do … end` call — 11 sole-obstacle programs, and the gate is
-already measured.** `foo.each do … end[0]` is Ruby's index read of the CALL's value; iteration 231
-made it a named refusal at the ONE place that emits brackets — `cr_node_is_blockcall` in the
-index-read arm (`src/codegen_crystal.c:38984`), whose own comment records that "parenthesizing
-parses but was measured to BUILD programs whose answer then diverges (`test_issue_3235`'s
-Float#round sign, `test_string_range_walk_upto`'s hang)". This turn re-measured the parse itself
-(Crystal 1.21, `b1.cr`/`b2.cr` in `/tmp/opencode/n292`): `arr.map do |q| q end[0]` parses with the
-postfix on the **call** and answers exactly what `(arr.map do |q| q end)[0]` does, so **parentheses
-are not the fix and the parse is not the limit** — the VALUE is. `arr.each do |q| q end[0]` dies
-`undefined method '[]' for Nil` because Crystal's `Array#each` answers NIL where Ruby answers the
-RECEIVER. So census the 11 by the call each one indexes (a self-returning iterator vs a call with
-a real value), and land the arm gated to the group whose value the emitter already spells right —
-the self-returning-iterator wrap phases 483/617/656 carry (`(t = recv; …; hit ? v : t)`, the `tap`
-form) — never to the whole `cr_node_is_blockcall` set. Those two canaries are load-bearing: an arm
-that lets `test_issue_3235` or `test_string_range_walk_upto` BUILD must keep the refusal instead (a
-BUILDFAIL beats a DIFF or a hang). Only the bracket arm refuses today: `cr_emit_operand` already
-parenthesizes a block-bearing call in operand and element position (see the comment at `:15429`),
-so `[]=`/`.method`/`&.`/argument positions are not this item's blockers.
+**CLOSED at n293:** an index read on a block-form call — the 11 sole-obstacle programs iteration
+231 refused. The census (`experiments/2026-12-06-index-read-block-call.md`) **disproved the
+handoff on both premises**: no program indexes a self-returning iterator (the receivers are
+`map`/`select`/`find`/`transform_keys`/`transform_values`/`Hash.new { }`, and `.first`/`.last`
+are the SAME node because the analyzer lowers them to this index read), and the parse is not the
+limit — Crystal **1.19.1** (not 1.21) parses `[10,20,30].map { |q| q }[1]` with the postfix on
+the call. What fails is the emitter's own output: `cr_emit_block` closes a `do` block with `end`
+**and a newline**, so a line-initial `[` opens a new expression (`expecting token ')', not '['`).
+The spelling that builds is the **leading-dot method call**, probed first: `… do |q| q end .[](1)`
+answers 20 and `.[]?(9)` answers nil. `cr_emit_index_call` sets `blkix` for a
+`cr_node_is_blockcall` receiver and writes `.[](`/`.[]?(` in place of the bracket pair — chosen
+over parenthesizing because the parenthesized form is what iteration 231 measured as BUILDING
+divergent programs. Claiming the dot form for every block call was measured FIRST (refusal
+disabled): **0 PASS, 8 BUILDFAIL, 3 REFUSED** over the 11 — the value, not the refusal, was the
+blocker — so `cr_idx_blk_value` claims only where the emitter already answers Ruby's value: the
+receiver call's own receiver is a **literal Array/Range**, the call's analyzer type **is an array
+kind**, and the name is a **materializing** iterator (map/collect/select/filter/reject/filter_map/
+flat_map/collect_concat/grep/zip/sort/sort_by/compact/uniq/reverse/take_while/drop_while), with
+`argc == 1` and no block on the read. That gate is exactly what keeps the two load-bearing canaries
+refused (both index a LOCAL's or a `to_a`'s `map`), plus `find { }[1]` (nilable value) and the two
+Hash transforms + `Hash.new { }[3]` (a Hash value). Result: **2 REFUSED→PASS** (`test_range`,
+`test_default_call_name_body_local`, byte-identical), manifest delta exactly 3 new-emit rows
+(**2,859 → 2,862** emitted, refusals **6,300 → 6,297**), 0 PASS regressions, gate green
+(agree=178, refuse=18, diverge=0). **One REFUSED→DIFF is owed an inventory row at the next
+adoption: `test_toplevel_include_yield_value_tail	yield-value	structural`** — it builds and then
+raises `FAIL: raising block` on its FIRST statement, whose block tail is a bare call carrying its
+own block, so the value form is not taken and the block answers `nil`; isolated as a 34-line
+program with NO index read (`/tmp/opencode/n293/t1.rb`, fails at `t1.cr:1888`), i.e. a pre-existing
+seam the whole-program refusal was hiding. **That block-tail-value form is the item to take next
+if it generalizes** (a bare call to a program method that carries its own block, as a block's tail).
+The 8 that still refuse share the new reason text ("an index read on a `do ... end` block call (its
+value is not the collection Ruby answers: Crystal's iterator answers Nil, and the read itself builds
+only as `.[](i)`)"), so the histogram key changed — re-survey before trusting the old count.
+
+**NEXT ITEM: a block whose TAIL call carries a block of its own answers `nil` instead of the call's
+value.** This is the seam n293 exposed, and it is a DIVERGENCE, not a refusal:
+`test_toplevel_include_yield_value_tail` builds and raises `FAIL: raising block` on its first
+statement, where CRuby prints `ok raising block`. Reproduced minimal at `/tmp/opencode/n293/t1.rb` (the
+program's first 34 lines, no index read anywhere) — the emitted block is
+
+```crystal
+check("raising block") do
+  raises?() do
+  raise(DbErr.new("boom"))
+  nil
+end
+
+  nil      # <- the tail CALL's value is dropped: the block type becomes (Bool | Nil)
+end
+```
+
+and the cause is measured, not guessed: `cr_emit_block`'s raise-only tail arm
+(`src/codegen_crystal.c:28500-28508`) appends `nil` when `cr_subtree_has_void_call` finds a `TY_VOID`
+call in the tail's subtree — and that walk (`:27607`) is blind over EVERY ref, so a `raise` that lives
+inside a NESTED block of the tail call counts as the tail's own void value. Ruby's nested block's value
+is the BLOCK's, not the enclosing call's, so the arm must not see through a `block` ref (a
+`BlockNode`/`NumBlockNode` child). Check the walk's other blind spots before landing: it is used only
+by this one arm, and the arm exists for `map { … }` blocks whose tail is a raise-only method ("can't
+infer block return type"), so census every program whose block tail reaches it (print when the arm
+fires) and keep the `nil` where the void call really is the tail. If it lands it closes a DIVERGENCE:
+this program's owed `yield-value` row plus the baselined
+`test_yield_receiver_builtin_itself_hash_and_case_methods` (same family). Cheaper alternative if that
+census shows the arm is not reachable: `singleton_class_visibility_def` (a `private def self.x` in a
+`class << X` body, refused today as `method 'private'`), the cheapest of n292's four remaining
+`class << obj` rungs.
 
 **FRONTIER, re-surveyed at the n291 HEAD** (all 9,159 programs re-emitted with
 `SPINEL_CRYSTAL_WHYS=1` into `/tmp/opencode/n291/why` in ~2.5 min at `-P 12`;
@@ -141,7 +188,9 @@ bucket); `Fiber.new` 19 + `Thread.new` 12 (outside the subset); a block paramete
 `super` with no grandparent **18** (closed
 at n290 as 11 separate rungs); keyword/rest parameters **13**; `frozen?` on a
 receiver Crystal's Object lacks **12**; `Hash#key?` on a boxed value **12**; an
-index read on a `do … end` call **11** (the next item: Crystal cannot parse `end[0]`).
+index read on a block-form call **8** (n293 claimed the literal-Array/Range
+materializing-iterator shape, +2 PASS; its reason text changed, so this bucket's
+count needs a re-survey before it is trusted).
 `crystal_buildfail_survey.sh .agent-loop/corpus/20261205-124328`
 still says the BUILDFAILs are singletons, so the unit of work stays a rung, not a test.
 
@@ -167,6 +216,7 @@ needed — it is the `method 'class'`/class-value bucket, not the frozen model).
 
 
 ## History (per-iteration log, newest first)
+Iteration of the 2026-12-06 run, phase n293 (`an index read on a block-form call, dot-called`: +2 PASS, 1 REFUSED->DIFF at a pre-existing seam): the assigned bucket's premise was re-measured before implementing and both halves were wrong -- no program indexes a self-returning iterator (the receivers are `map`/`select`/`find`/`transform_keys`/`transform_values`/`Hash.new { }`, and `.first`/`.last` are the SAME node because the analyzer lowers them to this index read), and Crystal **1.19.1** (not 1.21, as iteration 231's comment said) parses `[10,20,30].map { |q| q }[1]` with the postfix on the call; what does not build is the emitter's own text, because `cr_emit_block` closes a `do` block with `end` AND A NEWLINE, so a line-initial `[` opens a new expression (`expecting token ')', not '['`). The spelling that builds was probed first: `... do |q| q end .[](1)` answers 20 and `.[]?(9)` answers nil, so `cr_emit_index_call` sets `blkix` for a `cr_node_is_blockcall` receiver and writes the dot call instead of the bracket pair (chosen over parenthesizing, which iteration 231 measured as BUILDING divergent programs). Claiming it for EVERY block call was measured before narrowing (refusal disabled): 0 PASS / 8 BUILDFAIL / 3 REFUSED over the 11 -- the VALUE was the blocker, not the refusal -- so `cr_idx_blk_value` claims only where the emitter already answers Ruby's value: the receiver call's own receiver is a literal Array/Range, the call's analyzer type is an array kind, the name is a materializing iterator (map/collect/select/filter/reject/filter_map/flat_map/collect_concat/grep/zip/sort/sort_by/compact/uniq/reverse/take_while/drop_while), `argc == 1` and no block on the read. That is exactly the gate that keeps the two load-bearing canaries refused (`test_issue_3235`'s `.first` on a LOCAL's map, `test_string_range_walk_upto`'s `.last` on a `to_a`'s map -- both non-literal receivers) plus `find { }[1]` (nilable) and the Hash transforms. 2 REFUSED->PASS byte-identical (`test_range`, `test_default_call_name_body_local`); manifest delta exactly 3 new-emit rows (2,859 -> 2,862 of 9,159, refusals 6,300 -> 6,297) so no other baselined verdict can move; 0 PASS regressions; gate green (agree=178, refuse=18, diverge=0, `crystal_status.sh --check` PASS). ONE REFUSED->DIFF: `test_toplevel_include_yield_value_tail` builds and raises `FAIL: raising block` where CRuby prints ok -- measured as a PRE-EXISTING seam the whole-program refusal was hiding (isolated to the program's first 34 lines with no index read, failing at `t1.cr:1888`), caused by `cr_emit_block`'s raise-only tail arm appending `nil` because `cr_subtree_has_void_call` walks every ref blind and counts a `raise` inside a NESTED block as the tail's own void value, making the block `(Bool | Nil)`. Its inventory row (key `test_toplevel_include_yield_value_tail`, family `yield-value`, disposition structural) is OWED at the next adoption -- adding it now fails `crystal_diff_inventory.sh` ("stale inventory row(s)"), verified. The 8 that still refuse carry the new reason text, so the bucket's histogram key changed. See `experiments/2026-12-06-index-read-block-call.md` (census table, 4 probes). HEAD: **2,703 PASS / DIFF 39 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,297** (baseline still the measured 2,692 run `20261205-124328`). NEXT: that block-tail void-through-a-nested-block arm (a divergence, and it also owns the baselined `test_yield_receiver_builtin_itself_hash_and_case_methods`), alternative `singleton_class_visibility_def`.
 Iteration of the 2026-12-06 run, phase n292 (`class << Const` reopens the type it names, +1 PASS; commit-and-verify turn): the previous session in this tree died with a COMPLETE step uncommitted, so this turn re-derived every claim of it before committing rather than trusting the working tree. Re-verified: clean `make -j` build (binary mtime checked, the pipeline-loses-status trap), the emitted `.cr` for the target builds `--release` and its output is byte-identical to live CRuby 4.0.9 AND to the pinned `.expected` (`before` / `in Ext's singleton class` / `after` / `:helped`), the manifest delta is exactly ONE new-emit row (`comm` of sorted manifests: `test_class_body_singleton_class_of_const` is the only added line and `-` its only removed line, 2,859 emitted of 9,159), the ivar guard fires on a hand-written `class << Reg; def self.count; @items.size; end; end` neighbour (`cr_node_has_kind`'s 4th argument is the STARTING depth, so the call passes 0 for the full 48-level walk), and one neighbour's status was proven to belong to n291 (emission-only revert + rebuild: `test_main_singleton_class_self_beside_object_method` already emitted at HEAD), so this rung's own gain is 1, not 2. The 171 programs that mention `class <<` re-run as PASS 11 / DIFF 1 (the baselined `test_ruby_engine_guarded_return`) / REFUSED 159 with exactly two moves, both REFUSED→PASS; full gate green (**agree=178, refuse=18, diverge=0**, inventory clean at 38 rows, `crystal_status.sh --check` PASS). HEAD: **2,701 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,300** (baseline still the measured 2,692 run `20261205-124328`). NEXT: an index read on a `do … end` call (11 sole-obstacle programs, iteration 231's `end[...]` refusal) -- and this turn's probe corrects that item's premise: Crystal 1.21 parses `arr.map do |q| q end[0]` with the postfix on the CALL and answers what the parenthesized form answers (`b1.cr`/`b2.cr`), so parens are not the fix; `arr.each do |q| q end[0]` dies `undefined method '[]' for Nil` because Crystal's `Array#each` answers Nil where Ruby answers the receiver, so the item is the self-return-VALUE gate, not the parse.
 Iteration of the 2026-12-06 run, phase n291 (`class << self` at the top level, +1 PASS): the assigned `class << obj` bucket was censed before implementing -- a temporary `SP_SCLASS_DBG` print at `cr_emit_stmt` consulting `mc_def_named("self")` / `mc_class_by_name` / `mc_class_singleton` for all 11 programs (reverted; `experiments/2026-12-06-class-singleton-top-level-self.md`) -- and that census DISPROVED the handoff's one-node-kind framing: 5 of the 11 have the `SingletonClassNode` in NO scope body (analyzer hoisting, iteration 517's blocker), 2 sit in a class body (`class C`; `class Float`, whose node never reaches `cr_emit_stmt` because `cr_cls_core_reopen_name` guards the core reopen) and 4 are top-level statements, 3 on `self` and one on the constant `File`. A direct Crystal probe (`class Object; def k; end`, then `Foo.new.k` -> `undefined method 'k' for Foo`) proved Ruby's rule -- a top-level `class << self` opens Object, so the method is visible on EVERY object -- is not expressible generally in either direction, so only the shape whose calls are all statically resolvable was claimed: `cr_emit_top_sclass`, gated on the receiver peeling to a `SelfNode` AND `mc_def_named(g->c, "self")` existing (the two agree exactly on the defs `mc_number_top` numbered `<name>__main<n>`; disagreeing means a class-body or hoisted def), body emitted def-by-def through the ordinary `cr_emit_method`, and refused BY NAME for a non-def body statement, a rescue operand or ensure body, a singleton `attr_*`, `defined?`, or any program calling `instance_eval`/`instance_exec` -- measured, not theoretical: `test_main_singleton_object_method` binds `h` inside `A.new.instance_eval { h }`, where Ruby answers `A#h` (40) and the bare-call rule would answer main's `h__main4` (30), so `cr_sclass_body_rebinds` keeps it refused rather than ship a wrong number. Two call-site seams came with it: the main-singleton rule in the method-name resolver fires only for a BARE call or an explicit `self` receiver (an explicit non-`self` receiver is a `class Object` lookup, which Crystal says is undefined), and a bare call on `Object.new` takes the main spelling when only a top-level def answers the name (`cr_recv_is_object_new`, declining a receiver-bound block, any class's own instance method of that name, and a receiver written `Object`); the unconditional `sp_obj_must_exist` helper was measured and REJECTED because it would re-emit all 615 programs carrying a top-level def. 1 REFUSED->PASS (`test_main_singleton_class_self_beside_object_method`, byte-identical to live CRuby: `k`, `main`, `k`, `main`), the 11-program bucket subset re-runs PASS 1 / REFUSED 10 with 0 regressions, manifest delta exactly one row refused -> emitted (**2,857 -> 2,858** of 9,159) so no baselined verdict can move, gate green (agree=178, refuse=18, diverge=0, inventory clean at 38 rows, `crystal_status.sh --check` PASS). A full `SPINEL_CRYSTAL_WHYS=1` re-emission at this HEAD (9,159 programs, ~2.5 min at `-P 12`) independently confirms **6,301** refusals and re-sizes the `class << obj` sole-obstacle bucket to **15** -- the 10 that stay refused plus 5 the n289/n290 rungs exposed -- and its whole sole-obstacle histogram is now in `## NEXT` (re-derived with the iteration-481 aggregation, so it is NOT comparable with the n289 first-obstacle numbers). HEAD: **2,700 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,301** (baseline still the measured 2,692 run `20261205-124328`). NEXT: `class << self` in a class/module BODY and `class << <Constant>` -- 6 reachable programs of the 15, with the `attr_accessor` / body-constant / visibility-modifier / `class << Const` slices and the hand-patch experiment written out in `## NEXT`.
 Iteration 5 of the 2026-12-06 run, phase n290 (`super` that reaches Ruby's `Object`: the `freeze` arm, +2 PASS; reconciliation turn): the previous session's uncommitted change was re-verified and committed -- build current, both targets re-run **PASS** in the corpus harness, four of the eleven neighbours re-checked as still refusing with the same why, and the full gate green (**agree=180**, refuse=18, diverge=0, manifest clean, inventory clean at 38 rows, `crystal_status.sh --check` PASS). `cr_super_ok` answers the new code 4 for a `def freeze` in a class with no written superclass whose call forwards nothing, and both `super` sites spell it `SpFrz.freeze(self)`: the n916 identity registry's `T -> T` is exactly Ruby's `Object#freeze` (freezes the receiver, answers it -- probed on live CRuby 4.0.9). The census that made the rung small is `experiments/2026-12-05-super-object-freeze.md`: the 13 sole-obstacle `super` programs are 2 `freeze`, 4 exception-class `initialize` (a reopened builtin's parent, or under a `message`/`to_s` override -- the n510 guard) and 7 each in another area, so `respond_to?`, `const_missing`, `inherited` and the two module-method shapes stay REFUSED **by decision** (answering `super` at `respond_to?` is the n41-43 builtin census for a COMPUTED name against one program). Load-bearing guards, each probed: `fwd == 0` (a forwarded argument is Ruby's `ArgumentError`), `!is_struct && !is_data` (a Crystal VALUE type is keyed by `hash` and the call would answer a COPY), `cr_exception_superclass(...) == NULL`, `!comp_class_is_module` (a module's `super` resolves at inclusion time), `!cr_chain_has_def_after(g, cur_class, "freeze")` (an included `freeze` is who Ruby calls; `cr_anc_after` answers -1 for a `prepend`) and `g->has_freeze_call` (the condition that emits `SpFrz`). 2 REFUSED->PASS byte-identically (`test_super_freeze_object`, `test_cls_fact_super_builtin_answers_self`), manifest delta exactly those two NEW-EMIT rows (**2,856 -> 2,858** emitted of 9,159 -- the 2,855/2,857 the handoff carried was one row low), 0 PASS regressions, 0 new DIFF. Also measured this turn: the other live `agent_loop.sh` (pid 3666608) belongs to `/home/nelson/workspace/ruby/spinel/vss3d`, so this tree has one writer. HEAD: **2,699 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,302** (baseline still the measured 2,692 run `20261205-124328`). NEXT: `class << obj` (11 sole-obstacle programs, `NK_SingletonClassNode`), with the receiver-split census and the `fprintf` experiment written out in `## NEXT`.

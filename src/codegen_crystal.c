@@ -15441,6 +15441,37 @@ static int cr_node_is_blockcall(CrGen *g, int id) {
          nt_ref(g->nt, id, "block") >= 0;
 }
 
+/* The one block-call index receiver whose VALUE the emitter already spells
+   right: an iterator that builds a NEW Array out of a literal Array/Range
+   receiver (`[1, 2].map { |q| q }[0]`, `(0..3).map { |i| i }[2]`; the analyzer
+   lowers `first`/`last` to this same index read, so `.first` on such a call is
+   the same shape). Ruby answers that new Array and Crystal answers the same
+   eagerly-materialized Array, so the read is Ruby's. Everything else keeps the
+   named refusal: `each do ... end[0]` is Ruby's RECEIVER where Crystal's
+   `Array#each` answers Nil; `find { }[1]` is a nilable value; `Hash.new { }[3]`
+   and a boxed hash need their own read; and a call whose receiver is not a
+   literal is exactly where the two measured divergences live (test_issue_3235's
+   Float#round sign of -0.0 through `.first` on a LOCAL's map, and
+   test_string_range_walk_upto's hang through `.last` on a `to_a`'s map). */
+static int cr_idx_blk_value(CrGen *g, int recv, TyKind rt, int argc,
+                            int block) {
+  if (argc != 1 || block >= 0 || !ty_is_array(rt)) return 0;
+  int rrecv = nt_ref(g->nt, recv, "receiver");
+  if (rrecv < 0) return 0;
+  NodeKind rk = nt_kind(g->nt, rrecv);
+  if (rk != NK_ArrayNode && rk != NK_RangeNode) return 0;
+  const char *nm = nt_str(g->nt, recv, "name");
+  if (!nm) return 0;
+  static const char *const mats[] = {"map", "collect", "select", "filter",
+                                     "reject", "filter_map", "flat_map",
+                                     "collect_concat", "grep", "zip", "sort",
+                                     "sort_by", "compact", "uniq", "reverse",
+                                     "take_while", "drop_while", NULL};
+  for (int i = 0; mats[i]; i++)
+    if (sp_streq(nm, mats[i])) return 1;
+  return 0;
+}
+
 static int cr_is_multiline_ctl(NodeKind k);
 
 /* Emit a subexpression in operand or element position: wrap the operator forms
@@ -38976,17 +39007,27 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
     int dflt_block_hash = box_key && cr_recv_block_dflt_hash(g, recv);
     if (dflt_block_hash) nilable = 0;
     int nilmiss = box_key && !nilable && !dflt_block_hash;
-    /* A `do ... end` block call used as the index receiver would emit
-       `... end[0]`, which Crystal cannot parse. Parenthesizing parses but was
-       measured to BUILD programs whose answer then diverges
-       (test_issue_3235's Float#round sign, test_string_range_walk_upto's hang),
-       so this shape is a named refusal at the one place that emits brackets. */
+    /* A `do ... end` block call used as the index receiver ends with `end`, and
+       the emitter's block closes it with a newline: a line-initial `[` then
+       starts a NEW expression, so `end[0]` does not build. Crystal does accept
+       the read as a leading-dot method call -- `.[](0)` / `.[]?(0)` (probed on
+       1.19.1: `[10, 20, 30].map do |q| q end .[](1)` answers 20 and `.[]?(9)`
+       answers nil) -- so the bracket pair is spelled that way for the receiver
+       whose VALUE is Ruby's here (cr_idx_blk_value); every other block call
+       keeps the named refusal, because parenthesizing or the dot form would
+       newly BUILD a program whose answer then diverges
+       (test_issue_3235's Float#round sign, test_string_range_walk_upto's hang). */
+    int blkix = 0;
     if (cr_node_is_blockcall(g, recv)) {
-      cr_mark_unsupported(g, id, "an index read on a `do ... end` block call "
-                                "(Crystal cannot parse `end[0]`, and "
-                                "parenthesizing builds a divergent program)");
-      buf_puts(b, "nil");
-      return 1;
+      if (!cr_idx_blk_value(g, recv, rt, argc, block)) {
+        cr_mark_unsupported(g, id, "an index read on a `do ... end` block call "
+                                  "(its value is not the collection Ruby "
+                                  "answers: Crystal's iterator answers Nil, and "
+                                  "the read itself builds only as `.[](i)`)");
+        buf_puts(b, "nil");
+        return 1;
+      }
+      blkix = 1;
     }
     if (slice2) {
       g->uses_arr_slice2 = 1;
@@ -39014,7 +39055,7 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         sp_streq(nt_str(g->nt, recv, "name") ? nt_str(g->nt, recv, "name") : "", "[]"))
       buf_puts(b, ".not_nil!");
     if (rwrap) buf_puts(b, ")");
-    buf_puts(b, "[");
+    buf_puts(b, blkix ? (nilable || nilmiss) ? ".[]?(" : ".[](" : "[");
     if (box_key) {
       buf_puts(b, "sp_box(");
       cr_emit_expr(g, argv[0], b);
@@ -39060,7 +39101,7 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
       cr_emit_args(g, argv, argc, b);
     }
     g->nil_ok = savr;
-    buf_puts(b, (nilable || nilmiss) ? "]?" : "]");
+    buf_puts(b, blkix ? ")" : (nilable || nilmiss) ? "]?" : "]");
     if (nilmiss) buf_puts(b, " || SpValue.new(nil))");
     /* A fresh mixed literal read at a constant index has a statically known
        element type in Ruby; Crystal sees the array's element union. The index

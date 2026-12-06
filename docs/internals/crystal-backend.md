@@ -37940,3 +37940,64 @@ three probes. The remaining bucket is four separate rungs — the class-level
 ivar in a `class << Registry` body, a constant inside a `class << self` body,
 `private def self.x` (visibility), and the singleton `attr_accessor` reached
 through `.singleton_class` (n743's class-value model).
+
+## Phase n293 — an index read on a block-form call, dot-called (2026-12-06)
+
+Iteration 231 turned `foo.each do … end[0]` into a named refusal with the reason
+"Crystal cannot parse `end[0]`, and parenthesizing builds a divergent program".
+The census of its 11 sole-obstacle programs (`experiments/2026-12-06-index-read-block-call.md`)
+shows both halves of that sentence are about the wrong thing. **None** of the 11
+indexes a self-returning iterator — the receivers are `map`/`select`/`find`/
+`transform_keys`/`transform_values`/`Hash.new { }`, and `.first`/`.last` are the
+same node, because the analyzer lowers them to this index read. And the parse is
+not the limit: Crystal 1.19.1 parses `[10,20,30].map { |q| q }[1]` with the
+postfix on the call. What does not parse is the emitter's own output — a `do`
+block closes with `end` **and a newline**, so the line-initial `[` opens a new
+expression (`expecting token ')', not '['`).
+
+The spelling that builds is the **leading-dot method call** (probed):
+
+```crystal
+a = [10, 20, 30].map do |q| q end .[](1)     # 20
+b = [10, 20, 30].map do |q| q end .[]?(9)    # nil, no raise
+```
+
+so `cr_emit_index_call` sets `blkix` for a `cr_node_is_blockcall` receiver and
+writes `.[](`/`.[]?(` … `)` in place of the bracket pair. Claiming that spelling
+for *every* block call was measured first (refusal disabled): **0 PASS, 8
+BUILDFAIL, 3 REFUSED** over the 11 — the refusal was never the only protection,
+the VALUE is. `cr_idx_blk_value` therefore claims the read only where the emitter
+already answers Ruby's value: the receiver call's own receiver is a **literal
+Array or Range**, the call's analyzer type **is an array kind**, and its name is a
+**materializing** iterator (`map`/`collect`/`select`/`filter`/`reject`/
+`filter_map`/`flat_map`/`collect_concat`/`grep`/`zip`/`sort`/`sort_by`/`compact`/
+`uniq`/`reverse`/`take_while`/`drop_while`) — a new Array in both languages. That
+gate is what keeps iteration 231's two canaries refused: `test_issue_3235`'s
+`.first` on a LOCAL's `map` (Float#round's sign of −0.0) and
+`test_string_range_walk_upto`'s `.last` on a `to_a`'s `map` (a hang) both have a
+non-literal receiver, and `find { }[1]` (nilable value),
+`Hash.new { }[3]`/`transform_values { }[:c]` (a Hash) fail the value test.
+
+That is **2 REFUSED->PASS** (`test_range`, `test_default_call_name_body_local`),
+both byte-identical to CRuby. One program moves **REFUSED->DIFF**, and the DIFF
+is a pre-existing seam the refusal had been hiding:
+`test_toplevel_include_yield_value_tail` builds and then raises `FAIL: raising
+block` on its FIRST statement: its block tail is a call that carries a block of
+its own, and `cr_emit_block`'s raise-only tail arm (`:28500`) appends `nil`
+because `cr_subtree_has_void_call` (`:27607`) walks EVERY ref blind — so the
+`raise` inside that nested block makes the whole tail look `TY_VOID` and the
+block's type becomes `(Bool | Nil)`. Ruby's nested block's value belongs to the
+block, not to the enclosing call. Isolated as a 34-line program with no index
+read at all, failing at `t1.cr:1888`. Its
+inventory row (`yield-value`, structural) is owed at the next adoption, since
+`crystal_diff_inventory.sh` fails a row whose program is not a DIFF in the newest
+measured run. Eight programs keep the named refusal, reworded to say what is
+actually refused: "its value is not the collection Ruby answers: Crystal's
+iterator answers Nil, and the read itself builds only as `.[](i)`".
+
+Manifest delta is exactly those three new-emit rows (**2,859 -> 2,862** of 9,159,
+refusals **6,300 -> 6,297**), so no baselined verdict can move otherwise; **0
+PASS regressions**. Gate green: agree 178, refuse 18, diverge 0. Counts expected
+at HEAD: **2,703 PASS / DIFF 39 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,297**;
+the adopted baseline is still the 2,692 run `20261205-124328`, so it is not
+re-baselined here.
