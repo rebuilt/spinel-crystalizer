@@ -25969,13 +25969,17 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
            Crystal's own operator;
          - an empty container literal: the key/element type comes from the pin
            a plain write registers, and `@x ||= {}` has no such spelling here;
-         - a carrier slot (boxed value, boxed container, mutable String), which
-           only the plain write's spelling declares and fills -- and a boxed
-           slot could not ride `||=` anyway, because a boxed `false` is truthy
-           in Crystal where Ruby's `||=` re-assigns it;
+         - a container carrier (the boxed array/hash, the mutable String handle)
+           or no slot at all (TY_UNKNOWN), which only the plain write's spelling
+           declares and fills;
+         - a value with no concrete Crystal type, whose write would store a box
+           inside the boxed slot;
          - the same ivar under a compound write on a nilable slot the emitter
            does not spell nil-tolerantly (`@sum ||= 1.5` then `@sum += x`),
-           which Crystal cannot type after the `||=`. */
+           which Crystal cannot type after the `||=`.
+         The BOXED VALUE slot (`SpValue?`) is emitted, but not through Crystal's
+         own `||=`: a boxed `false` is truthy in Crystal where Ruby's `||=`
+         re-assigns it, so that shape asks Ruby's truthiness and re-boxes. */
       const char *onm = nt_str(g->nt, id, "name");   /* includes the leading @ */
       int oval = nt_ref(g->nt, id, "value");
       /* The SLOT's declared kind (cr_ivar_type) and the VALUE's kind: a carrier
@@ -26003,7 +26007,10 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       } else if (cr_ivar_compound_written(g, onm)) {
         owhy = "an `@x ||= v` beside a compound write to the same nilable slot: Crystal "
                "does not narrow a nilable instance variable through `||=`";
-      } else if (cr_ivar_carrier_ty(oslot) || cr_ivar_carrier_ty(comp_ntype(g->c, oval))) {
+      } else if (cr_ivar_carrier_ty(comp_ntype(g->c, oval))) {
+        owhy = "an `@x ||= v` whose value has no concrete Crystal type: the write would "
+               "store a box inside the boxed slot";
+      } else if (oslot != TY_POLY && cr_ivar_carrier_ty(oslot)) {
         owhy = "an instance variable with a poly/unknown type: Crystal requires a declared "
                "ivar type and has no untyped type";
       } else if (cr_value_is_spstr(g, oval) || cr_read_is_spstr(g, oval)) {
@@ -26012,6 +26019,17 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       }
       if (cr_refuse_ivar_context(g, id)) { buf_puts(b, "nil"); return; }
       if (!owhy) {
+        if (oslot == TY_POLY) {
+          /* The runtime boxed carrier `SpValue?`: Ruby's truthiness, then the box,
+             exactly as the plain write into this slot stores it. The ternary gives
+             Ruby's laziness (the value is evaluated only when the read is falsy),
+             and the ivar read the taken branch repeats has no side effect. */
+          g->uses_truthy_opt = 1;
+          buf_printf(b, "(sp_truthy_opt(%s) ? %s : (%s = ", onm, onm, onm);
+          cr_emit_boxed(g, oval, b);
+          buf_puts(b, "))");
+          return;
+        }
         buf_printf(b, "(%s ||= ", onm);
         cr_emit_expr(g, oval, b);
         buf_puts(b, ")");

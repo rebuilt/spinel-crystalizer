@@ -38398,3 +38398,45 @@ Ruby truthiness. Manifest delta is exactly the two gained programs (2,869 emitte
 harness reports exactly those two transitions: **0 PASS regressions, 0 new
 DIFF**. Full gate green (agree=178 refuse=18 diverge=0). HEAD: **2,711 PASS**
 expected.
+
+### Phase n303 (2026-12-06): `@x ||= v` on the BOXED (POLY) instance-variable slot
+
+A POLY ivar slot is the runtime carrier `SpValue?`, and the plain write into it
+already stores `sp_box(v)`; the `||=` there needs two things Crystal's own `||=`
+does not give — **Ruby** truthiness (a boxed `nil`/`false` is a truthy Crystal
+object, where Ruby re-assigns on both) and the box on the store side. The arm
+spells it as a ternary so Ruby's laziness survives (the value is evaluated only
+when the read is falsy, and the ivar read the taken branch repeats has no side
+effect):
+
+    (sp_truthy_opt(@x) ? @x : (@x = sp_box(v)))
+
+`sp_truthy_opt` is the gated reader n239 introduced for the same question at a
+condition over a nilable boxed getter. Only `TY_POLY` is claimed: a container
+carrier (`TY_POLY_ARRAY`, the poly hashes, the mutable-String handle) has no nil
+to test — its declared initial value is an empty container or `uninitialized`,
+not Ruby's `nil` — measured with a four-slot probe in which the POLY slots
+reproduce CRuby's answer and `@arr ||= [1]` on the `Array(SpValue)` carrier does
+not. The shared "poly/unknown" refusal is split so each remaining case names its
+own reason: the slot carrier (a carrier that is not the boxed value, including
+`TY_UNKNOWN`) and a value with no concrete Crystal type, whose write would store
+a box inside the boxed slot.
+
+Measured and left alone (PRE-EXISTING, not this arm): a boxed slot holding a
+boxed `nil` reads truthy, because the STORE keeps `sp_box(nil)` where Ruby's slot
+would be `nil`. A probe with no `||=` anywhere (`@k = v` with `v` nil, then
+`!!@k`) answers `true` where CRuby answers `false` — the same trade-off
+`cr_local_is_boxed_spvalue` records for locals, and the reason the boxed-slot
+`[]`-family stayed refused at n272. The cheap refinement if a program ever needs
+it: store a literal `nil` argument as the slot's own `nil`.
+
+Manifest delta is exactly one program (`test_issue_3210`; 2,870 emitted / 6,289
+refused), which goes REFUSED→PASS byte-identical to CRuby 4.0.9. The 282-program
+`||=` subset — every `test/*.rb` mentioning `||=` — re-runs through the corpus
+harness at 7 PASS / 2 BUILDFAIL / 273 REFUSED: the other six PASSes and both
+BUILDFAILs are programs the committed manifest already recorded as emitting with
+an unchanged hash (the n297–n302 debt the next delta run pays), `test_issue_3219`
+stays refused at its next obstacle (`to_sym`) and
+`test_share_self_call_past_plan_handle` at this arm's SpStr-value refusal.
+**0 PASS regressions, 0 new DIFF**; full gate green (agree=178 refuse=18
+diverge=0, inventory clean at 38 rows). HEAD: **2,712 PASS** expected.

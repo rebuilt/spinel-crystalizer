@@ -176,25 +176,48 @@ a temp round-trip, so `@sum ||= 1.5` beside `@sum += x` cannot compile no matter
 how the `||=` is spelled — the only general spelling is a boxed slot plus Ruby
 truthiness.
 
-**NEXT ITEM (n303): `@x ||= v` where the SLOT is boxed (POLY).** The three
-programs n302 just refused on a POLY/UNKNOWN slot are the ready set: the slot is
-already the runtime boxed carrier, so the write must test **Ruby** truthiness
-(`SpValue.new(nil)` is a truthy Crystal object!) and re-`sp_box` the value — a
-naive `@x ||= v` there is silently wrong (Ruby re-assigns on `false`, Crystal
-keeps boxed `false`). **Read first:** n620's `cr_or_needs_truthy` and the gated
-`sp_or` block form (the same Ruby-truthiness question at a `||`), the boxed-slot
-spelling in the `NK_InstanceVariableWriteNode` arm, and `sp_box`/`sp_unbox_as`.
-A cheaper honest fallback if the box does not pay: leave them refused (they are
-already named refusals, not build errors). Two DIFFs stay queued behind the
-frontier: `test_comparator_block_arity` (Crystal's qsort order for an
+**LANDED (n303): `@x ||= v` where the SLOT is the boxed (POLY) carrier** — 1
+REFUSED→PASS. The slot is already `SpValue?` and the plain write into it stores
+`sp_box(v)`, so the `||=` asks **Ruby** truthiness and re-boxes, spelled as a
+ternary so Ruby's laziness survives (the value is evaluated only when the read is
+falsy; the ivar read the taken branch repeats has no side effect):
+`(sp_truthy_opt(@x) ? @x : (@x = sp_box(v)))`, with n239's gated `sp_truthy_opt`.
+Only `TY_POLY` is claimed — a CONTAINER carrier (`TY_POLY_ARRAY`, the poly
+hashes, the mutable-String handle) has no nil to test, because its declared
+initial value is an empty container or `uninitialized`, not Ruby's `nil`: a
+four-slot probe shows the POLY slots reproducing CRuby and `@arr ||= [1]` on the
+`Array(SpValue)` carrier not. The shared "poly/unknown" refusal is split so each
+remaining case names its own reason (a slot carrier that is not the boxed value,
+including `TY_UNKNOWN`; and a value with no concrete Crystal type, whose write
+would store a box inside the boxed slot). Manifest delta EXACTLY one program
+(`test_issue_3210`; 2,870 emitted / 6,289 refused), byte-identical to CRuby
+4.0.9; the 282-program `||=` subset re-runs at 7 PASS / 2 BUILDFAIL / 273
+REFUSED, where six of those PASSes and both BUILDFAILs are programs the committed
+manifest already emitted with an UNCHANGED hash (the n297–n302 debt the next
+delta run pays), `test_issue_3219` stays refused at `to_sym` and
+`test_share_self_call_past_plan_handle` at this arm's SpStr-value refusal. 0 PASS
+regressions, 0 new DIFF, gate green (agree=178 refuse=18 diverge=0, inventory 38
+rows). `experiments/2026-12-06-boxed-ivar-or-write.md`. **HEAD expects 2,712 PASS
+/ DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,289.** Two DIFFs stay queued
+behind the frontier: `test_comparator_block_arity` (Crystal's qsort order for an
 incomparable pair, row in the inventory) and `test_dir_entries_children` (Dir
 child order, currently not a measured DIFF so it needs no row).
 
-**The `uniq!` value-position temp is a real emitter defect worth its own item
-(no `hash` needed):** `test_poly_array_uniq_bang_dups` fails `crystal build`
-with `undefined local variable or method '__spubn1'` — the temp a value-position
-`uniq!` binds is emitted in one place and read in another. See
-`experiments/2026-12-06-hash-allowlist-reverted.md`.
+**MEASURED PRE-EXISTING (n303): a boxed slot holding a boxed `nil` reads truthy.**
+The STORE keeps `sp_box(nil)` where Ruby's slot would be `nil`, so `!!@k` prints
+`true` where CRuby prints `false`. Proved NOT this arm's doing with a program that
+has no `||=` in it at all (`exp3/probe3.rb`: `@k = v` with `v` nil, then `!!@k`).
+Same trade-off `cr_local_is_boxed_spvalue` records for locals, and why the
+boxed-slot `[]`-family stayed refused at n272. Cheap refinement if a program ever
+needs it: store a literal `nil` argument as the slot's own `nil`; the general fix
+is the boxed-slot model (nil as a carrier state).
+
+**NEXT ITEM (n304): the value-position `uniq!` temp — a real emitter defect (no
+`hash` needed).** `test_poly_array_uniq_bang_dups` fails `crystal build` with
+`undefined local variable or method '__spubn1'`: the temp a value-position `uniq!`
+binds is emitted in one place and read in another. **Read first:** the value arm's
+temp binding (`cr_emit_stmt`'s `begin;` wrap, n257) and the `uniq!`/`uniq` arm's
+temp name. See `experiments/2026-12-06-hash-allowlist-reverted.md`.
 
 **`hash` IS MEASURED AND REVERTED (n298) — do not re-try the name allowlist.**
 The item this turn found UNCOMMITTED in the tree (one string `"hash"` in
