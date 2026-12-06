@@ -18831,6 +18831,37 @@ static int cr_self_call_bare(CrGen *g, int id, const char *name) {
   return 1;
 }
 
+/* True when `recv` is a fresh `Object.new` -- no argument, no block, the Object
+   constant as the callee's receiver. Its Ruby methods are exactly Object's, so a
+   call of a top-level def on it is Object's private method (the emitted
+   top-level def), not the object's own; see cr_emit_call_inner's bare spelling. */
+static int cr_recv_is_object_new(CrGen *g, int recv) {
+  if (recv < 0 || nt_kind(g->nt, recv) != NK_CallNode) return 0;
+  if (!sp_streq(nt_str(g->nt, recv, "name"), "new")) return 0;
+  if (nt_ref(g->nt, recv, "block") >= 0) return 0;
+  if (nt_safe_nav(g->nt, recv)) return 0;
+  int argc = 0;
+  call_args(g->nt, recv, &argc);
+  if (argc != 0) return 0;
+  int cr = nt_ref(g->nt, recv, "receiver");
+  return cr >= 0 && nt_kind(g->nt, cr) == NK_ConstantReadNode &&
+         sp_streq(nt_str(g->nt, cr, "name"), "Object");
+}
+
+/* True when a PROGRAM CLASS defines `name` as an instance method (a `class
+   Object` body's def included): then the receiver's own class answers the call
+   and the receiver spelling has to stay. A top-level def is not one -- it is
+   Object's private method, reachable on every object. */
+static int cr_any_class_defines(CrGen *g, const char *name) {
+  for (int s = 1; s < g->c->nscopes; s++) {
+    Scope *sc = &g->c->scopes[s];
+    if (sc->name && !sc->is_cmethod && sc->class_id >= 0 &&
+        sp_streq(sc->name, name))
+      return 1;
+  }
+  return 0;
+}
+
 /* Whether reading `recv` in a receiver position has to ASSERT non-nil. Every
    shape here is a value the model types nilable while Ruby's answer at this use
    raises NoMethodError for the nil; 0 means the read is nil-tolerant. */
@@ -20903,13 +20934,19 @@ static const char *cr_translate_name(CrGen *g, int id, int recv, const char *n) 
     /* A call that runs with main as self -- in a file's top-level statements
        and blocks, or in main's own singleton method -- reaches main's method
        first. A top-level `def` (not main's) has no modelled self, and a class
-       method runs on another object: both keep Object's method. */
+       method runs on another object: both keep Object's method.
+       A call with an EXPLICIT receiver that is not `self` runs on THAT object,
+       and main's singleton method is not one of its methods: Ruby's
+       `Object.new.k` is Object#k. A rebinding block (`instance_eval`) runs on
+       ITS receiver for the same reason. */
     int main_ctx = cur && cur->class_id < 0 &&
                    (cur->is_cmethod || !cur->name || !*cur->name);
-    Scope *ms = main_ctx ? cr_main_scope_named(g, n) : NULL;
+    int main_self = !g->self_subst &&
+                    (recv < 0 || nt_kind(g->nt, recv) == NK_SelfNode);
+    Scope *ms = (main_ctx && main_self) ? cr_main_scope_named(g, n) : NULL;
     if (!ms) ms = cr_callee_scope_of_node(g, n, id);
     if (ms && ms->main_n > 0)
-      return main_ctx ? cr_scope_name(ms) : n;   /* elsewhere: Object's method */
+      return (main_ctx && main_self) ? cr_scope_name(ms) : n; /* else Object's */
   }
   /* A BARE call of a name Crystal cannot parse bare (`with`, its
      `with … yield … end` keyword) is a syntax error wherever it is written, so
@@ -62347,6 +62384,17 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
       /* `self.m(...)` inside `initialize` -> `m(...)`; see cr_self_call_bare. */
       g->nil_ok = sav;
       buf_puts(b, mname);
+    } else if (recv >= 0 && cr_recv_is_object_new(g, recv) && name &&
+               cr_toplevel_def_named(g, name) && !cr_any_class_defines(g, name)) {
+      /* Ruby's top-level `def k` is Object's PRIVATE method, so a call of it on
+         any object -- the shape `Object.new.send(:k)` leaves after the `send`
+         rewrite -- reaches it, and the emitted top-level def IS that method.
+         Crystal's top-level def has no receiver to write, and the fresh
+         allocation the receiver answers is the only effect it has, which this
+         call discards. A program class or a `class Object` body that defines the
+         name answers the call itself, so the receiver spelling stays. */
+      g->nil_ok = sav;
+      buf_puts(b, mname);
     } else {
       cr_emit_recv(g, recv, b);
       g->nil_ok = sav;
@@ -67995,6 +68043,47 @@ static void cr_scan_module_accessors(CrGen *g) {
   }
 }
 
+/* A top-level `class << self` whose whole body is plain defs defines methods on
+   MAIN, which the numbering pass already spells `<name>__main<n>` exactly like
+   a `def self.m` written at the top level, so each def is emitted at the
+   statement's position (Ruby defines a method where its statement runs).
+   The arm answers only where every call of such a name is a call the emitted
+   spelling really reaches: a rebinding block (`instance_eval`/`instance_exec`)
+   runs its body with ANOTHER object as self, and there main's singleton method
+   is not one of that object's methods, so such a program keeps the named
+   `class << obj` refusal. `class << Const`, a body statement that is not a def,
+   and a def the numbering pass did not give main's spelling to all keep it too. */
+static int cr_sclass_body_rebinds(CrGen *g) {
+  NT_FOREACH_KIND(g->nt, NK_CallNode, id) {
+    const char *rn = nt_str(g->nt, id, "name");
+    if (rn && (sp_streq(rn, "instance_eval") || sp_streq(rn, "instance_exec")))
+      return 1;
+  }
+  return 0;
+}
+
+static int cr_emit_top_sclass(CrGen *g, int node, Buf *b) {
+  int ex = cr_def_recv_peel(g->nt, nt_ref(g->nt, node, "expression"));
+  if (ex < 0 || nt_kind(g->nt, ex) != NK_SelfNode) return 0;
+  int body = nt_ref(g->nt, node, "body");
+  if (body < 0 || !sp_streq(nt_type(g->nt, body), "StatementsNode")) return 0;
+  int n = 0;
+  const int *arr = nt_arr(g->nt, body, "body", &n);
+  if (n <= 0 || n > 64) return 0;
+  Scope *defs[64];
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, arr[i]) != NK_DefNode) return 0;
+    /* `def self.m` / `def o.x` inside the body belongs to another scope. */
+    if (nt_ref(g->nt, arr[i], "receiver") >= 0) return 0;
+    Scope *s = cr_scope_for_def(g->c, arr[i]);
+    if (!s || s->class_id >= 0 || !s->is_cmethod || s->main_n <= 0) return 0;
+    defs[i] = s;
+  }
+  if (cr_sclass_body_rebinds(g)) return 0;
+  for (int i = 0; i < n; i++) cr_emit_method(g, defs[i], b);
+  return 1;
+}
+
 /* `class << obj; def m; ...; end; end` written as a STATEMENT is the BLOCK
    form of `def obj.m`: the analyzer's register_singleton_defs already
    reattached every body def to the object's synthesized `<Host>__sg_N` class
@@ -71207,6 +71296,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
         }
         continue;
       }
+      /* `class << self; def m; ...; end; end` at the top level defines the
+         method on main, which cr_scope_name already spells `m__main<n>`; the
+         body is only definitions, so they are emitted here, where the
+         statement runs. */
+      if (kk == NK_SingletonClassNode && cr_emit_top_sclass(&g, tstmts[k], &b))
+        continue;
       /* `class << obj; def m; ...; end; end` at the top level: the analyzer
          attached each plain def to the object's synthesized singleton class,
          so the defs are emitted here, where the statement runs. */

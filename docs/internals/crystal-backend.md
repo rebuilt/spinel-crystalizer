@@ -37814,3 +37814,69 @@ holds the census table and the probes, including the stale-binary trap that made
 HEAD: **2,699 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,302**; the
 adopted baseline is still the 2,692 run `20261205-124328`, so it is not
 re-baselined here.
+
+## Phase n291 — `class << self` at the top level (2026-12-06)
+
+`cr_emit_sclass_obj` refused every `class << X` with one reason, and the frontier
+listed eleven sole-obstacle programs under it. A census of all eleven — a
+temporary `SP_SCLASS_DBG` print of each `cr_emit_stmt` entry with
+`mc_def_named("self")`, `mc_class_by_name` and `mc_class_singleton` consulted —
+showed the bucket is three rungs, not one: five of the eleven have the
+`SingletonClassNode` in **no** scope body at all (the analyzer hoists it,
+iteration 517's blocker), two sit inside a class body (`class C` and
+`class Float`, whose node never even reaches `cr_emit_stmt` because
+`cr_cls_core_reopen_name` guards the core reopen), and four are emitted as
+top-level statements, three of them on `self` and one on the constant `File`.
+A direct Crystal probe settled the design: a method added
+to `class Object` is NOT reachable on another class's instance
+(`undefined method 'k' for Foo`), so Ruby's rule that a top-level
+`class << self` opens `Object` cannot be modelled generally in either direction.
+
+The claimable shape is the one whose calls are all resolvable statically:
+`class << self` **at the top level**, every body statement a plain `def`.
+`cr_emit_top_sclass` requires the receiver to peel to a `SelfNode` **and**
+`mc_def_named(g->c, "self")` to exist — the two agree exactly on the shapes the
+analyzer rewrote into a scope named `self` and numbered `<name>__main<n>`
+(`mc_number_top`), and disagreeing means the def belongs to a class body or was
+hoisted. Each def is then emitted through the ordinary `cr_emit_method` into
+that scope, so a bare call or a `self.` call finds main's numbered method as it
+already does. It stays a named refusal for a body statement outside a def, a
+rescue operand or ensure body, `attr_accessor`/`attr_reader`/`attr_writer`,
+`defined?`, and — measured, not theoretical — for a program that calls
+`instance_eval`/`instance_exec` at all: `test_main_singleton_object_method`
+binds `h` inside `A.new.instance_eval { h }`, where Ruby answers `A#h` (40) and
+the emitter would answer main's `h__main4` (30), so `cr_sclass_body_rebinds`
+keeps it refused rather than ship the wrong number.
+
+Two call-site seams the new emission exposed. The main-singleton rule in the
+method-name resolver now fires only for a bare call or an explicit `self`
+receiver: `SpRbObject.new().k()` is a `class Object` method lookup, and Crystal
+says `undefined method 'k' for SpRbObject` where Ruby says `main` — so an
+explicit non-`self` receiver keeps the plain spelling. And a bare call whose
+receiver is `Object.new` emits the main spelling when only a top-level def
+answers the name (`cr_recv_is_object_new`, which declines a receiver-bound
+block, any class's own instance method of that name, and a receiver written
+`Object` itself, which is a class value). The unconditional
+`sp_obj_must_exist` helper was measured and rejected for this: it is emitted in
+every program with a top-level def, so the identity dispatch would re-emit all
+615 of them; the `is_a?(SpRbObject)` arm inside the name resolver carries the
+same decision at one call site instead.
+
+That is **1 REFUSED->PASS** — `test_main_singleton_class_self_beside_object_method`,
+byte-identical to live CRuby (`k`, `main`, `k`, `main`), and the eleven-program
+bucket subset re-runs as PASS 1 / REFUSED 10 with **0 regressions**. The manifest
+delta is exactly that one row moving from refused to emitted
+(**2,857 -> 2,858** of 9,159), so no baselined verdict can move; the 615 programs
+that emit `sp_obj_must_exist` were re-run and hold. Gate green: agree 178,
+refuse 18, diverge 0, inventory clean at 38 rows. Counts expected at HEAD:
+**2,700 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,301**; the
+adopted baseline is still the 2,692 run `20261205-124328`, so it is not
+re-baselined here. A `SPINEL_CRYSTAL_WHYS=1` re-emission of all 9,159 programs at
+this HEAD confirms the count (**6,301** refusals) and puts the `class << obj`
+sole-obstacle bucket at **15**: the 10 that stay refused, plus five the n289/n290
+rungs exposed (`module_singleton_accessor`, `module_singleton_accessor_poly`,
+`singleton_class_block`, `singleton_class_body_constants`,
+`singleton_class_visibility_def`), every one of them a `class << self` inside a
+class/module body or a `class << <Constant>` — the class-singleton rung.
+`experiments/2026-12-06-class-singleton-top-level-self.md`
+holds the census table and the probes.
