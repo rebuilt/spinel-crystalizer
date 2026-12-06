@@ -1,39 +1,103 @@
 # Loop state
 
-claim: pass=2692 diff=38 exitdiff=2 buildfail=121 refused=6306 measured=20261205-124328
+claim: pass=2695 diff=38 exitdiff=2 buildfail=118 refused=6306 measured=20261205-124328
 
 ## NEXT
 
-**OPEN — the blockless `map` Enumerator (n286/n287/n288 all reverted or lost).**
-The n288 attempt landed NOTHING: two `scripts/agent_loop.sh` drivers were live
-in this tree at once (iter002 logged 20:59 and 21:04), HEAD moved
-`18fc9c656` → `d52308525` mid-turn, and `src/codegen_crystal.c` was reset under
-the session, losing the in-progress edit. **Before editing, check
-`ps -eo etime,cmd | grep agent_loop.sh` returns one driver** — with two writers
-an edit disappears between tool calls. The gate-RED the handoff reported was
-only a stale `bin/spinel` (see
-`.agent-loop/experiments/2026-12-05-blockless-map-enum-interrupted.md`, which
-also carries the measured Crystal facts and the anchor-by-anchor plan; the
-runtime body is byte-proven in `/tmp/opencode/n288`).
+**TWO `scripts/agent_loop.sh` DRIVERS ARE STILL LIVE IN THIS TREE** (`ps -eo
+pid,etime,cmd | grep agent_loop.sh` at the n288 turn: pid 3268828 AND 3666608).
+That is what lost the earlier n288 session its in-progress `src/codegen_crystal.c`
+edit. Re-check before editing and commit as soon as the gate is green; the
+n288 rung below DID land (commit at HEAD, one manifest row, gate green
+agree=178).
 
-**CLOSED at n285:** the doubly emitted Struct/Data class (`already initialized constant Record::NAMES`, `test/call_operand_conditional_in_order`) — the factory line's `NK_ConstantWriteNode` arm now writes nothing when a top-level `class`/`module` statement resolves to the same class index (`cr_toplevel_class_stmt_for`); 1 BUILDFAIL→PASS, manifest delta exactly 7 programs all re-run PASS. `experiments/2026-12-05-data-class-double-declaration.md`, phase n285.
+**CLOSED at n288:** Ruby's blockless `map`/`collect`/`select`/`reject`/`filter`
+Enumerator VALUE on a receiver the analyzer left untyped. `test/poly_blockless_map_enum`
+BUILDFAIL→PASS byte-identically (16 lines). The value is the gated generic
+`struct SpEnumV(S)` (source + pending op) with `sp_enum_elems` (`to_a`/`size`) and
+`sp_enum_each_op` (`each`, and the call's own block form), appended to the prelude
+under `uses_enum_value`, plus the shape classifier `cr_enum_source_kind`
+(SOME = one concrete container, OTHER = a union of shapes) and the
+`SpClassName.new("Enumerator")` `.class` fold. `test/poly_blockless_map_enum` is
+the corpus' only program whose emitted text changes (manifest delta 1 row), and
+the 78-program enum/iterator subset moved exactly that one program. **`map` on a
+CONCRETE array still refuses by name on purpose** — Ruby's answer there is a LAZY
+Enumerator and every Enumerator this backend models materializes — so
+`test_blockless_enum_to_a_ignores_block`, `test_enum_with_index_map` and
+`test_enumerator_each_blockless_self` stay REFUSED (measured, not accidental).
+Trap that cost two earlier attempts, keep it: the runtime's materialized
+`Enumerator(T)` CANNOT carry a pending op (hand-patched it answered `sum` 40 where
+CRuby prints 30 and printed Crystal's `@items=` inspect), and block forwarding
+cannot be threaded through a helper signature (`&b : T ->` cannot name an untyped
+source's elements) — both operations are spelled inside the `if src.is_a?` chain.
+And a `cr_node_is_spvalue` gate on the carrier REGRESSED the baselined PASS
+`test_boxed_float_array_empty_sum`: exclude a boxed/poly carrier
+(`cr_recv_boxed`, `ty_is_obj_array`, the concrete kinds, `cr_user_method_ok`).
+Recorded trade-off, not guarded: for `a = c ? [3,1] : "s"`, `a.map.class` answers
+`Enumerator` where CRuby raises on the String branch (`to_a`/`each` do raise
+Ruby's NoMethodError). `experiments/2026-12-05-blockless-enum-carrier-landing.md`,
+phase n288.
 
-**MEASURED AT THE n286 RECONCILE — the MATERIALIZED model is disproved; use the pending-op struct above.** The interrupted tree at `11815386e` (cut off before its gate) spelled a blockless `map`/`collect` as `Enumerator.new(recv)` plus `cr_enum_src_trace`/`cr_read_is_array_container`/`cr_enum_recv_kind` recognition. It was built, gated and measured: exactly 4 emission rows move and **0 PASS** results — `test_blockless_enum_to_a_ignores_block`, `test_enum_with_index_map` and `test_enumerator_each_blockless_self` go REFUSED->BUILDFAIL, `test_poly_blockless_map_enum` just moves seam. Hand-patching the emitted `.cr` with the two obvious runtime methods then DIVERGED (`sum` answered 40 where the oracle prints 30) and printed Crystal's `@items=`/`Indexable::ItemIterator` inspect text where Ruby prints `#<Enumerator: [10, 20]:map>`. So the runtime's materialized `Enumerator(T)` cannot carry a pending op, which is exactly why the NEXT ITEM above calls for the source+op struct. **Reverted**; tree at `11815386e`; `experiments/2026-12-05-blockless-map-enumerator-value.md`, BLOCKERS row `2026-12-05`. Two by-products are reusable when the struct lands: follow the analyzer's synthetic `__enum_src_N` temp to its single write, and an index read of a hash literal whose values are all arrays IS a Crystal Array even though the analyzer leaves the read untyped.
+**NEXT ITEM: `proc { }` (Kernel#proc with a block) — the last literal of the Proc
+value family.** Measured with the current binary over the whole corpus
+(`SPINEL_CRYSTAL_WHYS=1` re-emission, 9,159 programs): **36 programs have
+`method 'proc' is not in the Crystal subset` as their ONLY obstacle** — the largest
+single-method-name bucket in the frontier (next: `Complex` 27, a class-`class` read
+24, `method` 19 = the parked Method value, `ffi_func` 18 = out of scope,
+`define_method` 10 = needs an analyzer scope). The backend already models a Proc
+VALUE: n30 landed the `->(..) { }` and `lambda { }` literals, n206–n208 landed the
+lenient arity at a `.call` site, static `arity`/`lambda?`/`parameters`,
+`Symbol#to_proc` as a value and `Proc#to_proc`; only Kernel#proc is refused. Canaries
+to read first: `test/issue_3026` (`p(proc { next 5 }.call)`,
+`proc { |x| next 0 if x < 0; x }`), `test/block_arg_paren_sequence_proc`
+(`&(1; proc { |kv, m| … })` — a proc as a `&` block argument through a parenthesised
+sequence), `test/hash_default_proc_gc_scan` (`h.default_proc = proc { |hh, k| … }`
+— the `default=`/`default_proc` seam) and `test/array_eq_cross_kind`. Cheapest
+discriminating experiment: hand-patch the emitted `.cr` for `issue_3026` spelling
+`proc { }` exactly as the `lambda { }` arm spells its literal and diff against live
+CRuby; the two questions that decide the shape are (a) whether the existing value
+carries `lambda? == false` and Ruby's LENIENT arity for `proc` (Crystal's `Proc(T)`
+raises ArgumentError on a wrong-arity `call`, Ruby's proc nils a missing argument
+and drops a surplus one — n206 already implemented that lenient `.call` rule, so
+check whether it keys on the literal kind), and (b) whether `break`/`return` inside
+a `proc` block behave as the `->` arm models them (they differ in Ruby: a proc's
+`break` returns from the ENCLOSING method). If a `lambda?`/arity difference shows
+up, emit `proc` as the same value but carry a non-lambda flag into the introspection
+answers rather than reusing the lambda arm's static answers.
 
-**CLOSED at n286, no work owed: the parenthesized arity guard is a NO-OP item.** Measured this turn (subset re-run in `/tmp/opencode/n286`): `test/missing_positional_arg_warns` is **PASS** at HEAD, so the BUILDFAIL the n284 scratch run reported for it (`used as the value of a call argument, but it is missing 'nil'`) was an artifact of that run, and its emitted file no longer exists to reproduce. The bare `raise ArgumentError.new("wrong number of arguments ...")` guards (src lines 29275, 43878, 43930, 43933, 44261, 44835, 59846, 59863, 59866, 59878; the parenthesizing model site is 54954) are therefore LATENT only — no corpus program puts one in value position. Do not spend a turn on them unless a program reproduces the failure; `test_cmethod_self_call_nullable_boxed` (n283) already passes.
+**FRONTIER, re-surveyed at the n288 HEAD (same re-emission, so these are current).**
+`crystal_obstacle_survey.sh`: 6,315 refused, 2,317 with one sole obstacle. The
+sole-obstacle buckets above `proc` are the parked rungs, not new work: `method 'X'
+not in the subset` overall 455 (the name census above), the exception-class catch
+mapping 218, a poly/unknown IVAR type 187, lambda/proc 83, pattern matching 81,
+64-bit overflow 67, immutable-String `<<` 56, poly-receiver yielding method 43, a
+keyword hash in a positional position 41, a class-VALUE receiver 37, multi-assign
+with a non-local target 36, a class-body side-effecting statement 35, SplatNode 31.
+`crystal_buildfail_survey.sh .agent-loop/corpus/20261205-124328` says the 121
+BUILDFAILs are 121 SINGLETONS (no cluster ≥ 2), and the visible families there are
+the same parked rungs: wrong-arity guards (`Tok.new`, `Tight.tag`, `R::Cam.new`,
+`A#n`, …), the class-value receiver (`Foo.class`, `Pair.class`, `S.class`), and the
+boxed `SpValue` dispatch (`transform_keys`, `[]?`, `foo`).
 
-**NEXT ITEM: the blockless `map`/`collect` value on a TYPED-Array receiver** — `test/poly_blockless_map_enum` BUILDFAIL `'Array(Int64)#map' is expected to be invoked with a block, but no block was given'` at `e = h[:k].map()` (re-measured at n285 and n286). MEASURED, from CRuby 4.0.9 over the whole 33-line program (`/tmp/opencode/n286`): Ruby's Enumerator carries the PENDING METHOD, so `X.map.each { |e| b }` IS `X.map { |e| b }` (prints `[4, 2]`), the same forwarding holds for a STORED value (`f = h[:k].select; p f.each { }` prints the FILTERED `[3]`), and `e = X.map` answers `Enumerator` for `.class` and the ELEMENTS for `.to_a`. So `cr_blockless_enum_sel`'s existing spelling of the value as `<recv>.each` (line 10314) cannot answer this: Crystal's iterator yields the UNfiltered elements and forgets the op. The shape needs a gated runtime value carrying BOTH the source and the pending op — a struct with `to_a` (the source), `each(&b)` that dispatches `case @op when :map then @src.map(&b) when :select/@reject ...`, and the `.class` arm naming `Enumerator`. Receivers to cover: the concrete `Array(Int64)` read out of a hash literal (`h[:k].map`), the conditional union local (`a = c ? [3,1] : "s"`, which the `cr_recv_boxed`/`sp_boxed_enum_*` path may already answer), a Hash (its pairs, `[k, v]` Arrays) and a Range. `cr_blockless_enum_sel` (line 10251) names only `select`/`reject`/`find_all`/`filter` today; `map`/`collect` need a separate arm because of the forwarding, as does the STORED filter case, so measure all five lines (9–19) before choosing the gate.
-
-**RECONCILED (iteration 2, tree clean at `f6c8a5f78`):** the WIP implementation of THIS item left dirty in the working tree by the interrupted n287 turn (`struct SpEnumVal` + the carrier predicates at 18211–18330, the widened `cr_emit_self_return_wrap`, the 46-line arm at the blockless-`map` refusal and the prelude block) was gate-RED on the emission manifest and worth **0 PASS** — its `bin/spinel` still fails the target at `t.cr:1896 'Array(Int64)#map' is expected to be invoked with a block`. It was reverted, not landed. Trap for the next reconcile turn: the driver's pre-turn delta corpus calls `crystal_emission_manifest.sh generate`, so the committed manifest can carry the DIRTY binary's hashes — after reverting the source also `git checkout -- test/crystal_emission_manifest.txt`, or the gate fails on that stale row. Do NOT re-derive the runtime shape: `experiments/2026-12-05-blockless-map-enum-value-handproof.md` holds CRuby's measured answer surface for all five lines, a **byte-identical hand patch** of the emitted program (the `SpEnumV(S)` value + `sp_enum_ruby_name`/`sp_enum_elems`/`sp_enum_each_op`), the four traps that wasted the attempt (block forwarding cannot be threaded through helper signatures; `when Hash` dead arms are untypeable — use an `if is_a?` chain; elements must go through `sp_box`; `.class` must fold statically) and the shape-based carrier gate that must EXCLUDE a boxed/poly carrier, because `h[:k]` over a Hash of arrays is not boxed while `c ? [3,1] : "s"` is — a `cr_node_is_spvalue` gate regressed the baselined PASS `test_boxed_float_array_empty_sum`.
-
-**Residual of n284 still not landed:** an explicit class-VALUE receiver, `new(reu: Setup.reu(size))`, is a missed nil gain — `cr_value_may_nil_arg2`'s CallNode arm would have to route through `cr_callee_scope_of_node`, whose class-value branch also feeds the return-shape pins. (n284's other residual, the unparenthesized arity guard, is the NEXT item above.)
-
-**Residual of n285 (deliberately not guarded):** the SAME double-declaration shape nested inside a class body (`class Outer; Inner = Data.define(:a); class Inner; NAMES = ...; end; end`) still emits two `class Inner` blocks, but there they are NOT identical (the constant is written once) and the program builds and answers CRuby's — measured in the n285 note, probe 3. It stays as it is rather than widening the guard to class bodies, where Pass 2's detached statements and the `cb_def` keying also apply.
-
-**Parked (measured, not this turn's item):** `test_env_as_value`'s next seam is the boxed-hash model (`ENV.to_h[...].not_nil![...]?` on an `SpValue`); `test_issue_3046` needs `Process::PRIO_*` constants AND `Process.getpriority`/`Process.groups`, which Crystal 1.19 has no binding for (a LibC rung); `test_ruby_version_value` is the recorded oracle drift (`RUBY_VERSION` is hardcoded 4.0.7 in the C backend, the oracle is 4.0.9); `test_process_daemon` forks and redirects stdout (Ruby's `Process.daemon` semantics); the `Int64#+` union-operand family overlaps the boxed-container model; `test_int_step_blockless_enumerator` needs an `SpIntEnum` value model (`undefined method 'upto' for String`, measured in the newest survey); `test_poly_string_method_vs_class_method` needs the class-value dispatch over a poly union (`undefined method 'reverse' for Foo.class`). n276's other `sp_box` siblings stay parked with their measured next seams (`Class` union -> boxed class-value dispatch, `SpRational` -> the `coerce` protocol, `Exception` -> the `cause:` box). Measured at n279: `test/poly_arm_arity_count` emits a plain call on a union local (`A | B`, from `[A.new, B.new].each`) and Crystal rejects the arity; the per-class `sp_box_send` arms already carry Ruby's arity check but only a BOXED value reaches them, so it needs the emitted-union member dispatch. `test/hash_store_via_local_from_param_element`'s first error is the `sp_hash_store_any` generic `else` arm (`hh[k] = v` on a `Symbol | Hash`); hand-patched to raise Ruby's NoMethodError it then stops on the `block[:list].clone` shovel, so the else-arm fix alone buys no PASS.
-
-**Frontier re-surveyed at the n282 HEAD (2026-12-05), re-checked at n283.** The n282 turn re-ran every program its manifest delta touched (269 programs, `experiments/2026-12-05-exc-message-identity-user-equal.md`): 250 PASS / 1 DIFF / 18 BUILDFAIL against 247 / 1 / 21 — exactly the three gains. The full first-error table for the remaining BUILDFAILs is in `experiments/2026-12-05-buildfail-frontier-124.md`; the leading candidates left are `test_cmethod_self_call_nullable_boxed` (CLOSED at n283: the class-method name was swallowing the instance reader, and a poly Struct/Data member's reader answers its box), `test_embedded_nul_promoted_handle`'s `Packed` annotation collision (measured dead in n541: its `"\0" * 8` is the parked immutable-String mutability model) and `test_call_operand_conditional_in_order`'s doubly emitted class (re-measured at n284 as `already initialized constant Record::NAMES`, the current NEXT item, with a 6-line reproducer in the experiment note's last section). n276's other `sp_box` siblings stay parked with their measured next seams (`Class` union -> boxed class-value dispatch, `SpRational` -> the `coerce` protocol, `Exception` -> the `cause:` box). `test_hash_dispatch_missing_cells` now lands on the merge-with-block form n718 recorded (a `Hash(SpValue, SpValue)` merged with a block fails `yield expected to be SpValue, not (Int64 | SpValue)`), which is the boxed-container dispatch rung, not an `equal?` gap. Measured at n279: `test/poly_arm_arity_count` emits a plain call on a union local (`A | B`, from `[A.new, B.new].each`) and Crystal rejects the arity; the per-class `sp_box_send` arms already carry Ruby's arity check but only a BOXED value reaches them, so it needs the emitted-union member dispatch. `test/hash_store_via_local_from_param_element`'s first error is the `sp_hash_store_any` generic `else` arm (`hh[k] = v` on a `Symbol | Hash`); hand-patched to raise Ruby's NoMethodError it then stops on the `block[:list].clone` shovel, so the else-arm fix alone buys no PASS.
+**Parked (measured, do not re-derive):** `test_env_as_value`'s next seam is the
+boxed-hash model (`ENV.to_h[...].not_nil![...]?` on an `SpValue`); `test_issue_3046`
+needs `Process::PRIO_*` AND `Process.getpriority`/`Process.groups`, which Crystal
+1.19 has no binding for (a LibC rung); `test_ruby_version_value` is the recorded
+oracle drift (the C backend hardcodes 4.0.7, the oracle is 4.0.9);
+`test_process_daemon` forks and redirects stdout; `test_int_step_blockless_enumerator`
+needs an `SpIntEnum` value model (`undefined method 'upto' for String`);
+`test_poly_string_method_vs_class_method` needs the class-value dispatch over a
+poly union; `test_poly_arm_arity_count` and `test_hash_store_via_local_from_param_element`
+need the emitted-union MEMBER LIST / boxed-container dispatch (n511, n512, n633,
+n636, n670 all measured it: no gate substitutes for the member list);
+`test_nilclass_bool_ops_conversions` is a five-seam program needing `Complex`;
+the nil-extension WRITE (array growth padding nils) is the parked element model
+behind the `Index out of bounds` and `Array#insert` rows; n743's class-value
+`raise` prototype regressed 7 PASSes and wants ONE class-VALUE rung
+(`SpClassName#new`/`set_backtrace`, runtime `.new` over a class-value array, and a
+rescue-variable dispatch that defers to every builtin-exception arm).
 ## History (per-iteration log, newest first)
+Iteration of the 2026-12-05 run, phase n288 (Ruby's blockless `map` Enumerator VALUE on an untyped receiver, +1 PASS): the value is a gated generic `struct SpEnumV(S)` carrying the SOURCE and the PENDING METHOD, with `sp_enum_elems` (`to_a`/`size`) and `sp_enum_each_op` (`each`, and the call's own block form) appended to the prelude under `uses_enum_value`; a shape classifier, `cr_enum_source_kind`, answers SOME (one concrete container: a literal, a single-write local, an index read of a literal or of a Hash literal whose values are arrays, a ternary of containers) versus OTHER (a union of shapes), because the SHAPE of the emitted value, not the analyzer type, decides which spelling compiles — the carrier arm takes either, the union BLOCK arm only OTHER, and the `tap` self-return wrap only SOME (which also closes the latent `h[:k].each { }`-in-value-position divergence: Crystal's `each` answers NIL); a boxed/poly carrier is excluded on purpose (a `cr_node_is_spvalue` gate regressed the baselined PASS `test_boxed_float_array_empty_sum`) and `map` on a CONCRETE array keeps its named refusal because Ruby's answer there is LAZY. `test_poly_blockless_map_enum` BUILDFAIL->PASS byte-identically to live CRuby 4.0.9 (16 lines), emission manifest delta exactly that ONE program (2,853 emitted, unchanged) so no other verdict can move, the 78-program enum/iterator subset re-run before and after shows exactly one transition — the target — with its three lazy-Enumerator neighbours still REFUSED and `test_int_step_blockless_enumerator` still BUILDFAIL, 0 PASS regressions, 0 new DIFF (inventory clean at 38 rows), gate green (agree=178, refuse=18, diverge=0). HEAD: **2,695 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,306** (baseline still the measured 2,692 run `20261205-124328`). NEXT: `proc { }`, the largest sole-obstacle method-name bucket (36 programs measured with the current binary). WARNING carried forward: two `scripts/agent_loop.sh` drivers were live in this tree during this turn (pids 3268828 and 3666608) — the hazard that lost the earlier n288 session its edit; this turn's work is committed, so nothing is at risk now.
 Iteration 7 of the 2026-12-05 run, phase n285 (a Struct/Data class with a `class` reopen is declared once, +1 PASS; reconciliation turn): the previous session's uncommitted change was re-verified (build, `crystal_emission_manifest.sh check`, the 7-program delta re-run, the full gate) and committed. Pass 1 declared the type twice for `Record = Data.define(...)` + `class Record` — the class-statement arm and the `NK_ConstantWriteNode`/`cr_struct_def_ci` arm wrote byte-identical blocks, so a CONSTANT in the reopen's body hit Crystal's `already initialized constant Record::NAMES` (duplicate methods are legal Crystal, which hid the family); `cr_toplevel_class_stmt_for` now makes the class statement the declaration of record and the factory arm writes nothing for it. `test_call_operand_conditional_in_order` BUILDFAIL->PASS byte-identically to live CRuby, manifest delta exactly 7 programs all re-run 7 PASS, 0 PASS regressions, 0 new DIFF, gate green (agree=178), status --check PASS. HEAD: 2,694 PASS / DIFF 38 / BUILDFAIL 119 / REFUSED 6,306 (baseline still the measured 2,692 run `20261205-124328`). NEXT (as written then): parenthesize the required-arity `raise ArgumentError` guard in value position (n284's residual, a latent emitter bug), canary `test_missing_positional_arg_warns`.
 Measurement follow-up to n285 in the same iteration (no source change, no phase entry — nothing is emitted differently): the NEXT item above was measured and CLOSED as a no-op — `test/missing_positional_arg_warns` re-ran **PASS**, so n284's arity-guard BUILDFAIL was a scratch-run artifact and the bare guards are latent only. The blockless `map`/`collect` program was measured against live CRuby and is the new NEXT item with its full answer surface recorded (Ruby's Enumerator forwards the pending method to the block, so `<recv>.each` cannot answer it; a gated source+op value can). Counts unchanged at HEAD: 2,694 PASS / DIFF 38 / BUILDFAIL 119 / REFUSED 6,306.
 Iteration 5 of the 2026-12-05 run, phase n284 (a bare call resolves against the calling scope, not `g->cur_class`, +1 PASS): `cr_value_may_nil_arg2`'s CallNode arm resolves a receiverless call through `cr_callee_scope(..., bare=1)`, whose bare arm needs `class_id == -1 || class_id == g->cur_class`, and `g->cur_class` names a class only while its own method bodies are emitted — so `cr_member_arg_may_nil`'s whole-table walk never saw the nil tail of `Setup.reu` for `new(reu: reu(size))` inside `def self.read` and the Data keyword ctor kept `reu : Int64`. New `cr_callee_scope_of_class(name, cid, from_cmethod)` answers a bare call from the scope the CALL NODE lives in (`comp_scope_of`), matching a scope on that class whose method kind matches the caller's; the cached answer is now context-independent. `test_call_operand_past_eighth_in_order` BUILDFAIL->PASS byte-identically to live CRuby, manifest delta exactly 2 programs both re-run (1 PASS / 1 BUILDFAIL held at `already initialized constant Record::NAMES`), 0 PASS regressions, 0 new DIFF, gate green (agree=178). HEAD: 2,693 PASS / DIFF 38 / BUILDFAIL 120 / REFUSED 6,306.

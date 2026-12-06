@@ -1327,6 +1327,10 @@ typedef struct {
                            appended only then. */
   int uses_index_enum;  /* a blockless Array#index/#rindex/#find_index was
                            emitted; the small Enumerator wrapper is appended. */
+  int uses_enum_value;  /* a blockless map/collect/select/reject/filter, or the
+                           iterator its value still owes, over a receiver the
+                           analyzer left untyped was emitted; the SpEnumV carrier
+                           and its two dispatch helpers are appended only then. */
   int uses_idx_any;     /* a String index/rindex with a splat element whose
                            static type is unfixed was emitted; the Ruby-faithful
                            pattern/offset dispatch helpers are appended. */
@@ -18196,6 +18200,210 @@ static int cr_enum_local_src(CrGen *g, int id, const char **label) {
   }
   if (nw != 1 || w < 0) return -1;
   return cr_enum_value_src(g, nt_ref(g->nt, w, "value"), label);
+}
+
+/* Ruby's blockless `map`/`collect`/`select`/`reject`/`filter` answers the
+   Enumerator that carries the SOURCE collection AND the pending method: its
+   `to_a` is the source's elements, and its `each(&)` RUNS the pending method
+   with the block (`[3, 1].map.each { |q| q + 1 }` is `[4, 2]`, because that
+   `each` calls `map` again with the block). A receiver the analyzer left
+   untyped -- a Hash read, or the local a ternary bound -- is outside the
+   concrete-array arms, so the emitter carries that value in the generic SpEnumV
+   and answers its two operations through the run-time kind dispatch
+   sp_enum_elems / sp_enum_each_op (appended only when used).
+
+   The classifier answers the SHAPE of the EMITTED value, because that is what
+   decides which spelling compiles:
+     CR_ENUM_SRC_SOME  -- one concrete container: an Array/Hash/Range literal, a
+                          read of one out of a literal container, or a
+                          single-write local bound to one. Crystal types it, so a
+                          block form of `map`/`select` compiles as it stands and
+                          only the VALUE needs the carrier.
+     CR_ENUM_SRC_OTHER -- a union of shapes (a ternary with an Array branch and a
+                          String one): no single Crystal type answers the
+                          iterator, so even the block form needs the dispatch.
+   What the trace cannot follow -- a boxed SpValue, a user object, a method's
+   answer -- keeps the existing path and its named refusal. */
+#define CR_ENUM_SRC_SOME 1
+#define CR_ENUM_SRC_OTHER 2
+
+/* Which container `id` reads out as a value: 1 Array, 2 Hash, 3 Range, 5 a
+   scalar (Ruby answers no iterator for those), 9 a union of shapes, and 0 for
+   anything this trace cannot follow. */
+static int cr_enum_value_shape(CrGen *g, int id, int depth);
+
+/* The literal Array/Hash `id` reads out of, through the parentheses a desugar
+   wraps it in and the single write of the local that holds it; -1 for anything
+   else. */
+static int cr_enum_value_lit(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 6) return -1;
+  for (int h = 0; h < 8 && nt_kind(g->nt, id) == NK_ParenthesesNode; h++) {
+    int inner = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+    if (inner < 0) break;
+    id = inner;
+  }
+  NodeKind k = nt_kind(g->nt, id);
+  if (k == NK_ArrayNode || k == NK_HashNode) return id;
+  if (k == NK_LocalVariableReadNode)
+    return cr_enum_value_lit(g, cr_local_single_write_value(g, id), depth + 1);
+  return -1;
+}
+
+/* Every value a literal container stores is a container of shape `want`? The
+   read of one of its elements answers a container of that shape; elements of
+   differing container shapes make the read a union. */
+static int cr_enum_lit_elem_shape(CrGen *g, int lit, int depth) {
+  if (lit < 0) return 0;
+  int code = 0;
+  if (nt_kind(g->nt, lit) == NK_HashNode) {
+    int n = 0;
+    const int *els = nt_arr(g->nt, lit, "elements", &n);
+    for (int i = 0; i < n; i++) {
+      if (nt_kind(g->nt, els[i]) != NK_AssocNode) return 0;
+      int c = cr_enum_value_shape(g, nt_ref(g->nt, els[i], "value"), depth + 1);
+      if (c < 1 || c > 3) return 0;
+      if (!code) code = c;
+      else if (code != c) return 9;
+    }
+  } else if (nt_kind(g->nt, lit) == NK_ArrayNode) {
+    int n = 0;
+    const int *els = nt_arr(g->nt, lit, "elements", &n);
+    for (int i = 0; i < n; i++) {
+      int c = cr_enum_value_shape(g, els[i], depth + 1);
+      if (c < 1 || c > 3) return 0;
+      if (!code) code = c;
+      else if (code != c) return 9;
+    }
+  } else {
+    return 0;
+  }
+  return code; /* 0 for an empty literal: nothing is known about its element */
+}
+
+static int cr_enum_value_shape(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 6) return 0;
+  for (int h = 0; h < 8 && nt_kind(g->nt, id) == NK_ParenthesesNode; h++) {
+    int inner = cr_single_expr(g->nt, nt_ref(g->nt, id, "body"));
+    if (inner < 0) break;
+    id = inner;
+  }
+  switch (nt_kind(g->nt, id)) {
+    case NK_ArrayNode: return 1;
+    case NK_HashNode: return 2;
+    case NK_RangeNode: return 3;
+    case NK_StringNode: case NK_InterpolatedStringNode: case NK_XStringNode:
+    case NK_IntegerNode: case NK_FloatNode: case NK_SymbolNode:
+    case NK_NilNode: case NK_TrueNode: case NK_FalseNode:
+      return 5;
+    default: break;
+  }
+  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode)
+    return cr_enum_value_shape(g, cr_local_single_write_value(g, id), depth + 1);
+  if (nt_kind(g->nt, id) == NK_CallNode) {
+    const char *nm = nt_str(g->nt, id, "name");
+    int an = 0;
+    int args = nt_ref(g->nt, id, "arguments");
+    if (args >= 0) nt_arr(g->nt, args, "arguments", &an);
+    int r = nt_ref(g->nt, id, "receiver");
+    /* `h[:k]` / `a[0]` reads a stored value out of the literal: the read answers
+       a container only when EVERY stored value is one (the index is not always
+       known, and Ruby widens the container in place). */
+    if (nm && r >= 0 && an >= 1 && nt_ref(g->nt, id, "block") < 0 &&
+        sp_streq(nm, "[]"))
+      return cr_enum_lit_elem_shape(g, cr_enum_value_lit(g, r, depth + 1),
+                                    depth + 1);
+    return 0;
+  }
+  if (nt_kind(g->nt, id) == NK_IfNode || nt_kind(g->nt, id) == NK_UnlessNode) {
+    /* Both branches, through the `elsif` chain; a missing else is nil. */
+    int br[8];
+    int n = 0;
+    br[n++] = cr_single_expr(g->nt, nt_ref(g->nt, id, "statements"));
+    int sub = nt_ref(g->nt, id, "subsequent");
+    while (sub >= 0 && n < 8) {
+      if (nt_kind(g->nt, sub) != NK_ElseNode) break;
+      int ss = nt_ref(g->nt, sub, "statements");
+      int one = cr_single_expr(g->nt, ss);
+      if (one >= 0) br[n++] = one;
+      else if (ss >= 0) br[n++] = 5; /* a multi-statement branch: unfollowed */
+      else br[n++] = 5;              /* `if x; end` answers nil */
+      sub = nt_ref(g->nt, sub, "subsequent");
+    }
+    if (n == 0) return 0;
+    int code = 0;
+    for (int i = 0; i < n; i++) {
+      int c = cr_enum_value_shape(g, br[i], depth + 1);
+      if (!code) {
+        code = c;
+        continue;
+      }
+      if (code != c) return (code >= 1 && code <= 3) || (c >= 1 && c <= 3) ? 9 : 0;
+    }
+    return code;
+  }
+  return 0;
+}
+
+static int cr_enum_source_kind(CrGen *g, int id) {
+  int c = cr_enum_value_shape(g, id, 0);
+  if (c >= 1 && c <= 3) return CR_ENUM_SRC_SOME;
+  return c == 9 ? CR_ENUM_SRC_OTHER : 0;
+}
+
+/* The pending method a blockless `map`/`collect`/`select`/`reject`/`filter`
+   call carries in Ruby's Enumerator, canonically spelled, or NULL when the call
+   is not one this carrier models. A concrete container keeps the arm above it
+   (whose refusal for a laziness the backend does not model is deliberate), as
+   does a boxed SpValue or a receiver with a method of that name. */
+static const char *cr_enum_pending_op(CrGen *g, int call) {
+  for (int h = 0; h < 8 && call >= 0 &&
+       nt_kind(g->nt, call) == NK_ParenthesesNode; h++) {
+    int tail = cr_tail_stmt(g, nt_ref(g->nt, call, "body"));
+    if (tail < 0) break;
+    call = tail;
+  }
+  if (call < 0 || nt_kind(g->nt, call) != NK_CallNode) return NULL;
+  const char *nm = nt_str(g->nt, call, "name");
+  if (!nm) return NULL;
+  const char *op = NULL;
+  if (sp_streq(nm, "map") || sp_streq(nm, "collect")) op = "map";
+  else if (sp_streq(nm, "select") || sp_streq(nm, "filter") ||
+           sp_streq(nm, "find_all")) op = "select";
+  else if (sp_streq(nm, "reject")) op = "reject";
+  else return NULL;
+  int an = 0;
+  int args = nt_ref(g->nt, call, "arguments");
+  if (args >= 0) nt_arr(g->nt, args, "arguments", &an);
+  if (an != 0 || nt_ref(g->nt, call, "block") >= 0) return NULL;
+  int r = nt_ref(g->nt, call, "receiver");
+  if (r < 0) return NULL;
+  TyKind rt = comp_ntype(g->c, r);
+  if (rt != TY_UNKNOWN && rt != TY_POLY) return NULL;
+  if (cr_recv_boxed(g, r) || ty_is_obj_array(rt)) return NULL;
+  if (cr_user_method_ok(g, nm, rt, 0)) return NULL;
+  if (!cr_enum_source_kind(g, r)) return NULL;
+  return op;
+}
+
+/* The same, for a local whose single write is such a call (the stored
+   `e = h[:k].map`, and the `f = (__enum_src_N = recv; __enum_src_N.select)`
+   desugar the analyzer leaves for a stored enum). */
+static int cr_local_binds_enum_value(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_LocalVariableReadNode) return 0;
+  return cr_enum_pending_op(g, cr_local_single_write_value(g, id)) != NULL;
+}
+
+/* The canonical pending op for the BLOCK form of the same family, which runs
+   the pending method with the block over a union receiver; NULL for a name the
+   dispatch does not model. `each` answers the source, as Ruby's does. */
+static const char *cr_enum_block_op(const char *nm) {
+  if (!nm) return NULL;
+  if (sp_streq(nm, "map") || sp_streq(nm, "collect")) return "map";
+  if (sp_streq(nm, "select") || sp_streq(nm, "filter") ||
+      sp_streq(nm, "find_all")) return "select";
+  if (sp_streq(nm, "reject")) return "reject";
+  if (sp_streq(nm, "each")) return "each";
+  return NULL;
 }
 
 /* Render a `p`/`puts`/`print` argument that is an Enumerator VALUE. `p` prints
@@ -36687,7 +36895,14 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
   int naked_cont = cr_receiver_is_pinned(g, recv) ||
                    cr_empty_literal_kind(g, recv) != 0 ||
                    cr_cond_empty_literal_kind(g, recv) != 0;
-  if (!ty_is_array(rt) && !ty_is_hash(rt) && !naked_cont &&
+  /* A receiver the analyzer left untyped but the shape trace follows to a
+     literal container (`h[:k].each { }`, where the Hash read stores an Array)
+     is emitted as that container, so `tap` answers it exactly as Ruby's
+     iterator does -- and Crystal's `each` answers NIL, so the plain spelling
+     is the divergence. A boxed SpValue is excluded: `tap` is not the box's. */
+  int enum_cont = cr_enum_source_kind(g, recv) == CR_ENUM_SRC_SOME &&
+                  !cr_recv_boxed(g, recv);
+  if (!ty_is_array(rt) && !ty_is_hash(rt) && !naked_cont && !enum_cont &&
       !range_step && !range_iter && !int_iter && !str_line)
     return 0;
   /* A poly receiver is normally skipped: its spelling may be a BOXED SpValue,
@@ -36695,7 +36910,7 @@ static int cr_emit_self_return_wrap(CrGen *g, const CrCall *c, Buf *b) {
      literal, though, spells a NAKED Array(SpValue)/Hash(...) -- `r = []; r.each
      { }` used as a value -- and there `tap` answers the container exactly as
      Ruby's `each` does. */
-  if (cr_is_poly(rt) && !naked_cont) return 0;
+  if (cr_is_poly(rt) && !naked_cont && !enum_cont) return 0;
   if (cr_user_method_ok(g, name, rt, 0)) return 0;
   if (nt_safe_nav(g->nt, id)) return 0;       /* safe-nav has its own path */
   int has_break = cr_subtree_has_kind(g, block, NK_BreakNode);
@@ -51921,6 +52136,43 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
 
+  /* Ruby's blockless `map`/`collect`/`select`/`reject`/`filter` over a receiver
+     the analyzer left untyped (a Hash read, the local a ternary bound) is the
+     Enumerator carrying that source and the pending method. The carrier is
+     generic, so it holds whatever Crystal infers for the source; `to_a` and
+     `each(&)` dispatch on its kind at run time (see uses_enum_value). */
+  if (recv >= 0 && block < 0 && argc == 0) {
+    const char *eop = cr_enum_pending_op(g, id);
+    if (eop) {
+      g->uses_enum_value = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "SpEnumV.new(");
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ", \"%s\")", eop);
+      return 1;
+    }
+  }
+  /* Its block form over a UNION the trace follows (`a.map { }`, where a ternary
+     bound an Array or a String): the members share no `map`/`each`, so the call
+     runs through the same pending-op dispatch, which answers Ruby's
+     NoMethodError for a member with no iterator and, for `each`, the source
+     itself as Ruby's self-returning iterator does. */
+  if (recv >= 0 && block >= 0 && argc == 0 &&
+      (srt == TY_UNKNOWN || srt == TY_POLY) && !cr_recv_boxed(g, recv) &&
+      !ty_is_obj_array(srt) && !cr_user_method_ok(g, name, srt, 0) &&
+      cr_enum_source_kind(g, recv) == CR_ENUM_SRC_OTHER) {
+    const char *eop = cr_enum_block_op(name);
+    if (eop) {
+      g->uses_enum_value = 1;
+      g->uses_no_method_error = 1;
+      buf_puts(b, "sp_enum_each_op(");
+      cr_emit_recv(g, recv, b);
+      buf_printf(b, ", \"%s\") ", eop);
+      cr_emit_block(b, g, block, 0, recv, name);
+      return 1;
+    }
+  }
+
   /* A blockless `map` on a concrete Array answers a lazy Enumerator in Ruby.
      Crystal's Array#map requires a block, and the Enumerator the backend models
      is eager (it materializes), so the lazy chain this call starts has no
@@ -55955,7 +56207,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
           cr_local_binds_blockless_enum_sel(g, recv) ||
           cr_blockless_enum_sel(g, recv) ||
           cr_local_binds_blockless_enum_idx(g, recv) ||
-          cr_blockless_enum_idx(g, recv, NULL)) {
+          cr_blockless_enum_idx(g, recv, NULL) ||
+          cr_local_binds_enum_value(g, recv) ||
+          cr_enum_pending_op(g, recv)) {
         buf_puts(b, "SpClassName.new(\"Enumerator\")");
         return 1;
       }
@@ -81050,6 +81304,91 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "  end\n"
     "  def to_s(io : IO) : Nil\n"
     "    inspect(io)\n"
+    "  end\n"
+    "end\n\n");
+
+  /* Ruby's blockless map/collect/select/reject/filter is the Enumerator that
+     carries its source AND the pending method: `to_a` is the source's elements
+     and `each(&)` RUNS the pending method with the block (`[3,1].map.each { |q|
+     q+1 }` is [4, 2], because that `each` calls `map` again with the block). A
+     receiver the analyzer left untyped has no single Crystal type, so the
+     carrier is generic and both operations dispatch on the source's kind at run
+     time; a source that is not a container answers Ruby's NoMethodError.
+     Appended only when used. */
+  if (g.uses_enum_value) buf_puts(&b,
+    "def sp_enum_ruby_name(x)\n"
+    "  return \"nil\" if x.nil?\n"
+    "  return \"String\" if x.is_a?(String)\n"
+    "  return \"Array\" if x.is_a?(Array)\n"
+    "  return \"Hash\" if x.is_a?(Hash)\n"
+    "  return \"Range\" if x.is_a?(Range)\n"
+    "  \"an instance of #{x.class}\"\n"
+    "end\n"
+    "def sp_enum_elems(src)\n"
+    "  if src.is_a?(Array)\n"
+    "    src\n"
+    "  elsif src.is_a?(Hash)\n"
+    "    src.map { |k, v| [k, v] }\n"
+    "  elsif src.is_a?(Range)\n"
+    "    src.to_a\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method 'to_a' for "
+    "#{sp_enum_ruby_name(src)}\")\n"
+    "  end\n"
+    "end\n"
+    "def sp_enum_each_op(src, op : String)\n"
+    "  if src.is_a?(Array)\n"
+    "    if op == \"map\"\n"
+    "      src.map { |v| yield v }\n"
+    "    elsif op == \"select\" || op == \"filter\"\n"
+    "      src.select { |v| yield v }\n"
+    "    elsif op == \"reject\"\n"
+    "      src.reject { |v| yield v }\n"
+    "    else\n"
+    "      src.each { |v| yield v }\n"
+    "      src\n"
+    "    end\n"
+    "  elsif src.is_a?(Hash)\n"
+    "    if op == \"map\"\n"
+    "      src.map { |k, v| yield [k, v] }\n"
+    "    elsif op == \"select\" || op == \"filter\"\n"
+    "      src.select { |k, v| yield [k, v] }\n"
+    "    elsif op == \"reject\"\n"
+    "      src.reject { |k, v| yield [k, v] }\n"
+    "    else\n"
+    "      src.each { |k, v| yield [k, v] }\n"
+    "      src\n"
+    "    end\n"
+    "  elsif src.is_a?(Range)\n"
+    "    if op == \"map\"\n"
+    "      src.map { |v| yield v }\n"
+    "    elsif op == \"select\" || op == \"filter\"\n"
+    "      src.select { |v| yield v }\n"
+    "    elsif op == \"reject\"\n"
+    "      src.reject { |v| yield v }\n"
+    "    else\n"
+    "      src.each { |v| yield v }\n"
+    "      src\n"
+    "    end\n"
+    "  else\n"
+    "    raise NoMethodError.new(\"undefined method '#{op}' for "
+    "#{sp_enum_ruby_name(src)}\")\n"
+    "  end\n"
+    "end\n"
+    "struct SpEnumV(S)\n"
+    "  def initialize(@src : S, @op : String)\n"
+    "  end\n"
+    "  def to_a\n"
+    "    sp_enum_elems(@src)\n"
+    "  end\n"
+    "  def entries\n"
+    "    to_a\n"
+    "  end\n"
+    "  def each\n"
+    "    sp_enum_each_op(@src, @op) { |v| yield v }\n"
+    "  end\n"
+    "  def each\n"
+    "    self\n"
     "  end\n"
     "end\n\n");
 

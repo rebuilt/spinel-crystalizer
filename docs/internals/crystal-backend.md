@@ -37648,3 +37648,71 @@ expected at HEAD: **2,694 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 119 / REFUSED
 `20261205-124328`, so it is not re-baselined here (the driver owns the complete
 run). Residual: the same double-declaration shape nested inside a class body
 builds and answers correctly today, so it is left alone rather than guarded.
+
+## Phase n288 — the blockless `map` Enumerator on an untyped receiver (2026-12-05)
+
+Ruby's blockless `map`/`collect`/`select`/`reject`/`filter` answers the Enumerator
+that carries BOTH the source collection and the pending method: its `to_a` is the
+source's elements, its `size` is their count, `.class` is `Enumerator`, and its
+`each(&b)` RUNS the pending method again with the block — `[3, 1].map.each { |q| q
++ 1 }` prints `[4, 2]`, and a stored `f = [3, 1].select { … }` answers the
+filtered elements through `f.each`, `f.to_a` and `f.size` (measured over the whole
+program, `experiments/2026-12-05-blockless-map-enum-value-handproof.md`). The
+existing `cr_blockless_enum_sel` spelling, `<recv>.each`, cannot answer that: it
+forgets the op, so `e.map.each { }` yields the UNfiltered elements. The n286
+attempt's other model — the runtime `Enumerator.new(recv)` — was measured and
+disproved: it cannot carry a pending op at all (hand-patched, `sum` answered 40
+where the oracle prints 30) and it prints Crystal's `@items=` inspect text.
+
+The value is now carried in a gated `struct SpEnumV(S)` with the two operations
+as top-level helpers, `sp_enum_elems` (`to_a`/`size`) and `sp_enum_each_op`
+(`each`, and the block form of the call itself), appended to the prelude only when
+`uses_enum_value` is set. The struct is GENERIC over the source, so it holds
+whatever Crystal infers for it, and both helpers dispatch on the source's kind at
+run time with an `if src.is_a?` chain: an Array keeps its element type (`map`
+answers a fresh `sp_box`ed value, `select`/`reject` reuse the source's own type and
+so stay unboxed), a Hash answers Ruby's `[key, value]` pair Arrays, a Range is
+Ruby's, a `SpStr` or `String` raises Ruby's `NoMethodError: undefined method 'each'
+for an instance of String`, and every other kind repeats Kernel's own dispatch.
+Block forwarding is NOT threaded through a helper signature (`&b : T ->` cannot
+name the elements of an untyped source); each operation is spelled inside the
+chain, which is also why `to_a` materializes per call exactly as Ruby's does.
+`.class` on such a value — directly, through the local bound to it, or through the
+`Enumerator` label the print helpers already render — folds statically to
+`SpClassName.new("Enumerator")`.
+
+Which spelling compiles is a fact about the EMITTED value's SHAPE, not the
+analyzer's type, so `cr_enum_source_kind` classifies the receiver into
+`CR_ENUM_SRC_SOME` (one concrete container: a literal, a single-write local, an
+index read of a literal or of a Hash literal whose values are all arrays, or a
+ternary whose every branch is such a container) and `CR_ENUM_SRC_OTHER` (a union of
+shapes — the ternary with an Array branch and a String branch). The carrier arm
+fires on either; the block-form arm, which exists only because Crystal cannot call
+`map`/`each` on a union whose members share no method, fires on OTHER; and the
+`tap` self-return wrap fires only on SOME, where the emitted expression really is
+the container. A boxed `SpValue` carrier is excluded on purpose (`cr_recv_boxed`,
+`ty_is_obj_array`, the concrete container kinds, `cr_user_method_ok`): an earlier
+`cr_node_is_spvalue` gate sent a baselined PASS through the new path and regressed
+`test_boxed_float_array_empty_sum`. The same classifier closes one latent
+divergence in `cr_emit_self_return_wrap`: `h[:k].each { }` in VALUE position was
+emitted bare, and Crystal's `Array#each` answers NIL where Ruby's self-returning
+iterator answers the container (probed directly — `e1.cr`, `e2.cr`).
+
+What stays REFUSED is deliberate: `map` on a CONCRETE array still refuses by name,
+because Ruby's answer there is a LAZY Enumerator while every Enumerator this
+backend models materializes, so the chain it starts has no faithful spelling.
+
+That is **1 BUILDFAIL->PASS** — `test/poly_blockless_map_enum`, byte-identical to
+live CRuby 4.0.9 across all 16 lines. The emission manifest delta is exactly that
+one program (2,853 emitted, unchanged), so no other verdict can move; the
+78-program enum/iterator regression subset (`each`/`map`/`select`/`count` PASSers,
+the self-return-wrap and blockless-Enumerator neighbours) was re-run before and
+after and shows exactly one transition — the target — with the three neighbours
+above still REFUSED and `test_int_step_blockless_enumerator` still BUILDFAIL at its
+`SpIntEnum` seam. 0 PASS regressions, 0 new DIFF (inventory clean at 38 rows),
+gate green (**agree=178**, refuse=18, diverge=0). Counts expected at HEAD: **2,695
+PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,306**; the adopted baseline
+is still the 2,692 run `20261205-124328`, so it is not re-baselined here. Known
+trade-off, recorded rather than guarded: for `a = c ? [3, 1] : "s"`, `a.map.class`
+answers `Enumerator` where CRuby raises on the String branch; `to_a` and `each` on
+that value do raise Ruby's `NoMethodError`.
