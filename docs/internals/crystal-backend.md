@@ -38104,3 +38104,35 @@ emitted `class <<` programs re-run **12 PASS / 1 DIFF** — that DIFF being
 diverge 0; inventory clean at 38 rows. Counts expected at HEAD: **2,705 PASS /
 DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,296**; the adopted baseline is
 still the 2,692 run `20261205-124328`, so it is not re-baselined here.
+
+## Phase n296 — adoption: run `20261206-052722` becomes the baseline (2026-12-06)
+
+The driver's delta run `20261206-052722` (kind=delta, `head=b138dc7f6`, dirty=0,
+Crystal 1.19.1, CRuby 4.0.9 — the fingerprint is part of the cache key, so every
+reused verdict was measured by the same toolchain) completes green and is adopted:
+`test/crystal_corpus_baseline.txt` is re-baselined in place from its
+`results.txt`, keys and order unchanged, **13 status rows** rewritten.
+
+    PASS 2,705   DIFF 38   EXITDIFF 2   BUILDFAIL 118   REFUSED 6,296   (9,159)
+
+against the 2,692 baseline: **0 regressions**, and the 13 forward steps are
+exactly the ten emitter commits that landed since run `20261205-124328`
+(phases n284–n295) — 10 REFUSED→PASS
+(`test_class_body_singleton_class_of_const`, `test_cls_fact_super_builtin_answers_self`,
+`test_default_call_name_body_local`, `test_inlined_param_cell_binding`,
+`test_main_singleton_class_self_beside_object_method`, `test_range`,
+`test_rescue_binding_captured_local`, `test_singleton_class_visibility_def`,
+`test_super_freeze_object`, `test_toplevel_include_yield_value_tail`) and 3
+BUILDFAIL→PASS (`test_call_operand_conditional_in_order`,
+`test_call_operand_past_eighth_in_order`, `test_poly_blockless_map_enum`).
+Nothing is owed: n293's `yield-value` row was recorded MOOT at n294 (that
+program's DIVERGENCE was a missing `nil`, not a divergence) and never added, and
+the remaining `yield-value` row,
+`test_yield_receiver_builtin_itself_hash_and_case_methods`, is still a DIFF. The
+DIFF inventory is clean at **38 rows** (31 structural, 7 environmental, **0 fixable**),
+`crystal-diff-inventory: PASS`. `crystal-corpus-gate: PASS (2705 PASS baselined,
+0 regressions)`.
+
+No emitter change belongs to this phase: it moves the measured ledger only. The
+`claim:` line in `.agent-loop/STATE.md` now reads `measured=20261206-052722`, and
+HEAD equals the adopted run.

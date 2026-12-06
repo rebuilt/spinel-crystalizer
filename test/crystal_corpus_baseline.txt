@@ -1219,10 +1219,10 @@ REFUSED     test_caller_locations
 REFUSED     test_caller_range
 REFUSED     test_call_on_method_nil_result
 REFUSED     test_call_on_method_nil_result_stmt
-BUILDFAIL   test_call_operand_conditional_in_order
+PASS        test_call_operand_conditional_in_order
 PASS        test_call_operand_lifetime
 PASS        test_call_operand_past_64_in_order
-BUILDFAIL   test_call_operand_past_eighth_in_order
+PASS        test_call_operand_past_eighth_in_order
 PASS        test_call_op_write_def_writer_call_recv
 REFUSED     test_call_op_write_def_writer
 REFUSED     test_call_op_write_poly_recv
@@ -1415,7 +1415,7 @@ REFUSED     test_class_body_respond_to
 REFUSED     test_class_body_self_call_private_attr
 REFUSED     test_class_body_self_call_private_or_namespaced
 REFUSED     test_class_body_self_inherited_class_method
-REFUSED     test_class_body_singleton_class_of_const
+PASS        test_class_body_singleton_class_of_const
 REFUSED     test_class_body_undefined_call
 PASS        test_class_case_eq
 PASS        test_class_constant_path_read
@@ -1663,7 +1663,7 @@ BUILDFAIL   test_cls_fact_hash_new_default
 REFUSED     test_cls_fact_instance_exec_block_ivar
 REFUSED     test_cls_fact_merge_into_receiver
 REFUSED     test_cls_fact_splat_arguments
-REFUSED     test_cls_fact_super_builtin_answers_self
+PASS        test_cls_fact_super_builtin_answers_self
 PASS        test_cls_fact_toplevel_include_bare_call
 REFUSED     test_cls_method_specialization_boxer
 PASS        test_cls_set_overlap_merge
@@ -2043,7 +2043,7 @@ PASS        test_default_arg_ivar_module_subclass
 PASS        test_default_arg_ivar_value_receiver
 REFUSED     test_default_arg_param_beside_capture
 REFUSED     test_default_args
-REFUSED     test_default_call_name_body_local
+PASS        test_default_call_name_body_local
 PASS        test_default_cycle_inline
 REFUSED     test_default_empty_array_object_rows_use
 REFUSED     test_default_initialize_copy
@@ -3660,7 +3660,7 @@ PASS        test_inlined_cmethod_bare_new_host_class
 PASS        test_inlined_ensure_tail_resource_idiom
 REFUSED     test_inlined_loop_var_capture
 PASS        test_inlined_method_celled_local
-REFUSED     test_inlined_param_cell_binding
+PASS        test_inlined_param_cell_binding
 PASS        test_inlined_return_under_ensure
 PASS        test_inlined_setjmp_string_alias
 PASS        test_inlined_yield_block_param_type
@@ -4800,7 +4800,7 @@ REFUSED     test_main_implicit_self_itself
 REFUSED     test_main_self_paths
 REFUSED     test_main_send_toplevel_method
 DIFF        test_main_singleton_beside_object_versions
-REFUSED     test_main_singleton_class_self_beside_object_method
+PASS        test_main_singleton_class_self_beside_object_method
 PASS        test_main_singleton_def
 DIFF        test_main_singleton_entries_beside_object
 REFUSED     test_main_singleton_object_method
@@ -5778,7 +5778,7 @@ REFUSED     test_poly_block_dispatch_many_classes
 REFUSED     test_poly_block_kwargs_call_num_default_arm
 PASS        test_poly_blockless_each
 REFUSED     test_poly_blockless_enum_no_method
-BUILDFAIL   test_poly_blockless_map_enum
+PASS        test_poly_blockless_map_enum
 REFUSED     test_poly_block_minmax_builtin_arm
 REFUSED     test_poly_block_mutator_beside_user
 REFUSED     test_poly_block_params_beside_user_iter
@@ -6720,7 +6720,7 @@ BUILDFAIL   test_range_poly_elem_ends
 PASS        test_range_predicate_typed_argument
 REFUSED     test_range_rational_end_walk
 REFUSED     test_range_rational_membership
-REFUSED     test_range
+PASS        test_range
 PASS        test_range_respond_to_empty
 PASS        test_range_select_with_index
 PASS        test_range_size_infinite_local
@@ -7019,7 +7019,7 @@ PASS        test_reraise_nested_rescue
 PASS        test_rescue_arms_share_a_name
 PASS        test_rescue_attr_with_sibling_exc_subclass
 REFUSED     test_rescue_bind_in_fiber_body
-REFUSED     test_rescue_binding_captured_local
+PASS        test_rescue_binding_captured_local
 PASS        test_rescue_bind_in_lambda_proc_body
 REFUSED     test_rescue_bound_exception_built_for_class_raise
 REFUSED     test_rescue_builtin_module_include
@@ -7495,7 +7495,7 @@ REFUSED     test_singleton_class_prepend_in_body
 REFUSED     test_singleton_class_value_arm
 REFUSED     test_singleton_class_value_block
 REFUSED     test_singleton_class_value
-REFUSED     test_singleton_class_visibility_def
+PASS        test_singleton_class_visibility_def
 PASS        test_singleton_deep_paren_class_receiver
 PASS        test_singleton_deep_paren_receiver
 REFUSED     test_singleton_def_class_receivers
@@ -8448,7 +8448,7 @@ PASS        test_superclass_self_in_class_body
 REFUSED     test_super_ensure_discarded_return
 REFUSED     test_super_extend_inherited_block
 REFUSED     test_super_forward_block_given
-REFUSED     test_super_freeze_object
+PASS        test_super_freeze_object
 REFUSED     test_super_in_class_new_forwards_block
 REFUSED     test_super_in_class_new_forwards_block_to_yield
 REFUSED     test_super_in_initialize_forms
@@ -8777,7 +8777,7 @@ PASS        test_toplevel_include_module_function
 PASS        test_toplevel_include_module_method
 PASS        test_toplevel_include_two_modules
 PASS        test_toplevel_include_yielding_method
-REFUSED     test_toplevel_include_yield_value_tail
+PASS        test_toplevel_include_yield_value_tail
 REFUSED     test_toplevel_ivar_empty_constructor
 REFUSED     test_toplevel_ivar_opassign
 REFUSED     test_toplevel_ivar_op_assign_value
