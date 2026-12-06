@@ -27607,6 +27607,12 @@ static int cr_node_has_kind(const NodeTable *nt, int id, NodeKind want, int dept
 static int cr_subtree_has_void_call(CrGen *g, int id, int depth) {
   if (id < 0 || depth > 48) return 0;
   if (nt_kind(g->nt, id) == NK_CallNode && comp_ntype(g->c, id) == TY_VOID) return 1;
+  /* A block or lambda literal's body is THAT block's value, not this
+     expression's: `check { raises? { raise } }` answers the yielding method's
+     value, so a raise inside the nested block does not make the tail NoReturn.
+     The nested block keeps its own `nil` (the arm runs for it too). */
+  if (nt_kind(g->nt, id) == NK_BlockNode || nt_kind(g->nt, id) == NK_LambdaNode)
+    return 0;
   int nr = nt_num_refs(g->nt, id);
   for (int i = 0; i < nr; i++)
     if (cr_subtree_has_void_call(g, nt_ref_at(g->nt, id, i), depth + 1)) return 1;

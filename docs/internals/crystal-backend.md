@@ -38001,3 +38001,54 @@ PASS regressions**. Gate green: agree 178, refuse 18, diverge 0. Counts expected
 at HEAD: **2,703 PASS / DIFF 39 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,297**;
 the adopted baseline is still the 2,692 run `20261205-124328`, so it is not
 re-baselined here.
+
+## Phase n294 — the raise-only block-tail arm stops at a nested block (2026-12-06)
+
+Phase n293 uncovered this as a DIVERGENCE hiding behind a whole-program refusal:
+`cr_emit_block`'s raise-only tail arm (`src/codegen_crystal.c:28498`) appends a
+trailing `nil` so Crystal can infer a block whose tail is a call every path of
+which raises ("can't infer block return type"), and the walk that decides,
+`cr_subtree_has_void_call` (`:27607`), descended through EVERY ref — including
+the `block` ref of the tail's own call. A block's value belongs to its block, not
+to the call that yields to it, so a `raise` living inside a NESTED block made the
+enclosing tail look `TY_VOID` and the enclosing block answered `nil` where Ruby
+answers the call's value:
+
+```crystal
+check("raising block") do
+  raises?() do            # def raises?(&) — answers false, or true from rescue
+    raise(DbErr.new("boom"))
+    nil                   # the nested block's own nil: correct, stays
+  end
+  nil                     # <- the tail CALL's value, dropped: type (Bool | Nil)
+end
+```
+
+`raises?` is not typed VOID, so only the blind walk can explain the `nil`; with
+the walk stopped at `NK_BlockNode`/`NK_LambdaNode` the program is byte-identical
+to live CRuby. The function has exactly one caller, so the census of every block
+tail that reaches the arm is the emission delta of the one-line change over the
+corpus: **five programs** — `test_ensure_keeps_string_raise_cause` (3 `nil`s
+dropped), `test_fail_diverges_like_raise` (1), `test_gc_roots_beyond_array` (11),
+`test_raise_only_method_more_positions` (1), `test_toplevel_include_yield_value_tail`
+(2) — and every dropped line follows a nested block's `end`, `end)` or `))`.
+2,857 emitted programs are untouched, so the arm's own population (iteration 675's
+`map { raises_only }`, whose canary `test_raise_only_method_more_positions` is one
+of the five and still PASSes) is intact.
+
+That is **1 REFUSED->PASS** (`test_toplevel_include_yield_value_tail`, byte-identical
+to CRuby and to its `.expected`); the three other emitted programs hold PASS,
+`test_gc_roots_beyond_array` holds its environmental oracle-drift DIFF, **0 PASS
+regressions**, **0 new DIFF** — so the `yield-value` row n293 owed for that program
+is now moot and is not added. Two corrections: the other `yield-value` row,
+`test_yield_receiver_builtin_itself_hash_and_case_methods`, is NOT this family —
+its emission does not change at all, and its missing `:Ab`/`"abc"`/`:ab`… lines are
+`capitalize`/`downcase`/`upcase`/`swapcase` with a String site beside a Symbol one,
+i.e. the emitted-union member-list bucket. Manifest delta is exactly those five
+hashes (**2,862 emitted / 6,297 refused**, unchanged), measured with the
+pre-change binary copied into `bin/` — a copy elsewhere cannot find
+`builtins/enumerable.rb`, refuses everything, and yields a census of "all 2,862".
+Gate green: agree 178, refuse 18, diverge 0; inventory clean at 38 rows. Counts
+expected at HEAD: **2,704 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED
+6,297**; the adopted baseline is still the 2,692 run `20261205-124328`, so it is
+not re-baselined here.
