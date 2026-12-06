@@ -24541,6 +24541,40 @@ static int cn_spx_size_name(CrGen *g, int recv, const char *name) {
   return rn && sp_streq(rn, "_spx");
 }
 
+/* Ruby's `@x ||= v` leaves @x non-nil, but Crystal does not narrow a nilable
+   instance variable through that assignment (nor through `@x = @x || v`, nor an
+   `if @x.nil?` guard), so a later compound write to the same slot -- `@sum ||=
+   1.5` then `@sum += x` -- fails to compile on the reading half. The emitter
+   spells that compound form nil-tolerantly (through sp_nilint_op) only for a
+   nilable INTEGER slot, so only that shape is safe to emit here; every other
+   nilable slot keeps the named refusal rather than becoming a build error. */
+static int cr_ivar_compound_written(CrGen *g, const char *name) {
+  const NodeTable *nt = g->nt;
+  for (int i = 0; i < nt->count; i++) {
+    if (nt_kind(nt, i) != NK_InstanceVariableOperatorWriteNode) continue;
+    const char *n = nt_str(nt, i, "name");
+    if (!n || !sp_streq(n, name)) continue;
+    Scope *sc = comp_scope_of(g->c, i);
+    int cid = (sc && sc->class_id >= 0) ? sc->class_id : g->cur_class;
+    char key[176];
+    int nilable = 0;
+    if (cid >= 0) {
+      snprintf(key, sizeof key, "c%d@%s", cid, name);
+      nilable = nameset_has(&g->nilable_ivars, key);
+    }
+    if (nilable && cr_class_ivar_kind(g, cid, name) != TY_INT) return 1;
+  }
+  return 0;
+}
+
+/* A slot the emitter spells as a carrier -- the boxed SpValue, the boxed
+   container, or the mutable String handle -- rather than the value's own type. */
+static int cr_ivar_carrier_ty(TyKind t) {
+  return t == TY_POLY || t == TY_UNKNOWN || t == TY_POLY_ARRAY ||
+         t == TY_STRBUF || t == TY_SYM_POLY_HASH ||
+         t == TY_STR_POLY_HASH || t == TY_POLY_POLY_HASH;
+}
+
 static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
   if (id < 0) { buf_puts(b, "nil"); return; }
   /* Record whether THIS node's value is used (read by a call handler: a
@@ -25916,6 +25950,75 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
         }
       }
       buf_puts(b, frzchk3 ? "))" : ")");
+      return;
+    }
+    case NK_InstanceVariableOrWriteNode: {
+      /* Ruby's `@x ||= v` reads the slot (an ivar never set is nil), assigns
+         when that read is nil or false, and answers the slot either way --
+         which is exactly what Crystal's `||=` does on a slot whose type admits
+         nil and whose value the emitter spells concretely.
+
+         What stays refused, each by name:
+         - main's ivar: the top-level `@x` is SP_MAIN's slot and only a plain
+           write is spelled for it (cr_tl_ivar_uses_ok names the shape);
+         - an instance_eval/instance_exec block, where the write belongs in the
+           RECEIVER's slot through its per-class writer;
+         - a class method's ivar: Crystal has no metaclass instance storage;
+         - a program that calls `freeze`: a frozen object's `@x ||= v` raises
+           FrozenError when it assigns, and the write-site check cannot ride
+           Crystal's own operator;
+         - an empty container literal: the key/element type comes from the pin
+           a plain write registers, and `@x ||= {}` has no such spelling here;
+         - a carrier slot (boxed value, boxed container, mutable String), which
+           only the plain write's spelling declares and fills -- and a boxed
+           slot could not ride `||=` anyway, because a boxed `false` is truthy
+           in Crystal where Ruby's `||=` re-assigns it;
+         - the same ivar under a compound write on a nilable slot the emitter
+           does not spell nil-tolerantly (`@sum ||= 1.5` then `@sum += x`),
+           which Crystal cannot type after the `||=`. */
+      const char *onm = nt_str(g->nt, id, "name");   /* includes the leading @ */
+      int oval = nt_ref(g->nt, id, "value");
+      /* The SLOT's declared kind (cr_ivar_type) and the VALUE's kind: a carrier
+         -- the boxed SpValue (TY_POLY), the boxed container (TY_POLY_ARRAY /
+         the boxed hashes), the mutable String handle (TY_STRBUF), or no slot at
+         all (TY_UNKNOWN) -- is declared and filled by the plain write's own
+         spelling, which this node has no share of; those programs stay refused.
+         The NODE's own type is not the question: the analyzer joins the read's
+         nil into it, so `@seen ||= false` is POLY there while its slot is Bool. */
+      int oslot = (onm && onm[0] == '@') ? cr_ivar_type(g, onm) : TY_UNKNOWN;
+      const char *owhy = NULL;
+      if (!onm || onm[0] != '@' || oval < 0) {
+        owhy = "an instance-variable `||=` whose name or value the emitter cannot read";
+      } else if (cr_tl_ivar_ctx(g, id)) {
+        owhy = "a top-level instance variable: Crystal's main has no object to hold it";
+      } else if (g->ie_ivar_recv) {
+        owhy = "an `@x ||= v` in an instance_eval/instance_exec block: the write belongs "
+               "in the receiver's slot, through its per-class writer";
+      } else if (g->has_freeze_call) {
+        owhy = "an `@x ||= v` in a program that calls `freeze`: a frozen receiver raises "
+               "FrozenError exactly when the assignment runs, and Crystal's `||=` cannot check";
+      } else if (cr_empty_literal_kind(g, oval) || cr_cond_empty_literal_kind(g, oval)) {
+        owhy = "an `@x ||= <empty container>`: the key and element type come from the pin "
+               "a plain write registers, which this node has no share of";
+      } else if (cr_ivar_compound_written(g, onm)) {
+        owhy = "an `@x ||= v` beside a compound write to the same nilable slot: Crystal "
+               "does not narrow a nilable instance variable through `||=`";
+      } else if (cr_ivar_carrier_ty(oslot) || cr_ivar_carrier_ty(comp_ntype(g->c, oval))) {
+        owhy = "an instance variable with a poly/unknown type: Crystal requires a declared "
+               "ivar type and has no untyped type";
+      } else if (cr_value_is_spstr(g, oval) || cr_read_is_spstr(g, oval)) {
+        owhy = "an `@x ||= v` whose value is a mutable String: the slot would have to keep "
+               "the shared handle the mutable-String model is parked on";
+      }
+      if (cr_refuse_ivar_context(g, id)) { buf_puts(b, "nil"); return; }
+      if (!owhy) {
+        buf_printf(b, "(%s ||= ", onm);
+        cr_emit_expr(g, oval, b);
+        buf_puts(b, ")");
+        return;
+      }
+      cr_mark_unsupported(g, id, owhy);
+      buf_puts(b, "nil");
       return;
     }
     case NK_LocalVariableWriteNode: {

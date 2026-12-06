@@ -122,25 +122,73 @@ row for the target is what took agree from 177 to 178). **HEAD: 2,709 PASS / DIF
 carries the measured 2,708 run `20261206-085205`; 2,867 emitted). Record:
 `experiments/2026-12-06-index-opw-receiver-snapshot.md`.
 
-**NEXT ITEM (n302): an arithmetic operand that is a UNION or BOXED value.** The
-two BUILDFAILs n301 left in its wake share one root and are the frontier's
-cheapest pair: the emitter spells `a + b` as Crystal's `+`, so a non-concrete
-operand does not type check —
-`test_index_opw_local_hash_recv_root`: `expected argument #1 to 'Int64#+' (other),
-not (Int64 | String)` (a `str_or_int` local read beside a compound store);
-`test_poly_each_struct_elsewhere`: the same at `not SpValue`. **Read first:**
-`cr_emit_binop_call` (the `+` arm and its existing POLY handling) and
-`cr_emit_poly_binop_seq`, then n922's rung for the RELATIONAL operators — the
-gated `sp_rel_any` kind dispatch with Ruby's `NoMethodError`/`ArgumentError`
-texts — and n631's `sp_sum_any`; a boxed `sp_add_any` already exists for
-`Hash#sum`. The arithmetic twin of `sp_rel_any` is the rung. **Gate it on the
-union/box, never on POLY**: n636 and n670 both measured that a POLY-receiver gate
-regresses baselined PASSes (a poly receiver may be a user object whose own `+`
-is right). Measure by emitting the target, reading the exact `crystal build`
-error, hand-patching the smallest `case` to byte-identical, then narrowing the
-arm until the manifest delta is only the programs meant to change. Two DIFFs stay
-queued behind the frontier: `test_comparator_block_arity` (Crystal's qsort order
-for an incomparable pair) and `test_dir_entries_children` (Dir child order).
+**MEASURED AND DISPROVED (n302): a UNION or BOXED arithmetic operand.** The item
+n301 queued was worked first and does NOT pay: the hand-patched `sp_add_dyn`
+spelling does clear both build errors (`Int64#+` against `Int64 | String` and
+against `SpValue`), but each named target then stops on further unrelated seams —
+three for `test_index_opw_local_hash_recv_root` (`Hash(String, Int32)#size` —
+Crystal resolves `size` to `Array#size` — then `[].to_h` on `Array(SpValue)`,
+then a `Symbol | Hash(SpValue, SpValue)` key), two for
+`test_poly_each_struct_elsewhere`. 0 PASS for a whole new runtime dispatch, so it
+was NOT landed; the validated spelling and the per-target seam tables are in
+`.agent-loop/experiments/2026-12-06-union-boxed-binop-measured.md`, for the rung
+that lands the arithmetic family together with the parked boxed-container model.
+
+**LANDED (n302): `@x ||= v` on a CLASS instance variable** — 2 REFUSED→PASS. The
+value arm of `cr_emit_expr_raw` claims `NK_InstanceVariableOrWriteNode` (the
+statement switch's `default:` delegates, so one arm covers both positions) and
+spells `(@x ||= <value>)`, which is exactly Ruby's semantics on a slot Crystal
+types as nil-admitting: read the slot, assign and answer the value only when that
+read is falsy. A class method, `main`'s ivar and an instance_eval/exec block are
+already named refusals (the shared `cr_refuse_ivar_context` / `cr_tl_ivar_ctx`
+gates). The kind tested is the SLOT's declared type (`cr_ivar_type`), never the
+NODE's analyzer type: the node type joins the read's nil, so even `@seen ||=
+false` reads POLY there while its slot is Bool. Refused by name: a container
+carrier (`cr_ivar_carrier_ty` — POLY, UNKNOWN, POLY_ARRAY, STRBUF, the poly
+hashes: `||=` cannot preserve Ruby's container identity, and a boxed `false` is
+truthy in Crystal where Ruby re-assigns), an empty container literal as the value
+(the pin spells from the node type), a mutable-String (SpStr) value, no `freeze`
+call in the program, and `cr_ivar_compound_written` — a compound `op=` write to
+the same ivar while its slot is nilable and not TY_INT, which is exactly the
+condition under which the emitter routes a plain `@x op= y` through
+`sp_nilint_op`. A blunt "any compound write" gate left `test_ivar_conditional_nil`
+(`@n ||= 10` then `@n += 1`) refused — an Integer slot the nil-tolerant helper
+already handles; mirror the emitter, do not guess.
+**Measured:** the sole-obstacle survey (exactly ONE distinct why per refused
+program, run against the pre-change binary) names **7** programs blocked on this
+node — `test_ivar_conditional_nil` and `test_yield_inline_arg_caller_context` go
+REFUSED→PASS byte-identical to CRuby; the other five keep an honest named refusal
+and the arm now prints the REASON instead of the bare node kind:
+`test_issue_3210`/`test_issue_3219`/`test_share_self_call_past_plan_handle` (the
+poly/unknown slot), `test_hash_or_write_getter_redirect` (`@c ||= {}`, the empty
+container pin), `test_float_ivar_unset_by_ctor_reads_nil` (the compound write).
+Descriptive whys cost no emission (the manifest is byte-identical after the
+message refactor) and make the next survey readable. Probes and the join trap are in
+`experiments/2026-12-06-ivar-or-write-rung.md`. Manifest delta is exactly
+those 2 programs (2,869 emitted / 6,290 refused); a 122-program `||=`-shaped
+subset re-run through the corpus harness reports exactly those 2 transitions,
+**0 PASS regressions, 0 new DIFF**; full gate green (agree=178 refuse=18
+diverge=0). **HEAD expects 2,711 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 /
+REFUSED 6,290.**
+**Measured Crystal fact (the reason the compound gate exists):** Crystal NEVER
+narrows a nilable ivar after `@x ||= v`, `@x = @x || v`, `@x = 1.5 if @x.nil?` or
+a temp round-trip, so `@sum ||= 1.5` beside `@sum += x` cannot compile no matter
+how the `||=` is spelled — the only general spelling is a boxed slot plus Ruby
+truthiness.
+
+**NEXT ITEM (n303): `@x ||= v` where the SLOT is boxed (POLY).** The three
+programs n302 just refused on a POLY/UNKNOWN slot are the ready set: the slot is
+already the runtime boxed carrier, so the write must test **Ruby** truthiness
+(`SpValue.new(nil)` is a truthy Crystal object!) and re-`sp_box` the value — a
+naive `@x ||= v` there is silently wrong (Ruby re-assigns on `false`, Crystal
+keeps boxed `false`). **Read first:** n620's `cr_or_needs_truthy` and the gated
+`sp_or` block form (the same Ruby-truthiness question at a `||`), the boxed-slot
+spelling in the `NK_InstanceVariableWriteNode` arm, and `sp_box`/`sp_unbox_as`.
+A cheaper honest fallback if the box does not pay: leave them refused (they are
+already named refusals, not build errors). Two DIFFs stay queued behind the
+frontier: `test_comparator_block_arity` (Crystal's qsort order for an
+incomparable pair, row in the inventory) and `test_dir_entries_children` (Dir
+child order, currently not a measured DIFF so it needs no row).
 
 **The `uniq!` value-position temp is a real emitter defect worth its own item
 (no `hash` needed):** `test_poly_array_uniq_bang_dups` fails `crystal build`
@@ -269,6 +317,7 @@ arm); `p Box.new.class` answers `Sp_Box` where Ruby says `Box` (the
 
 
 ## History (per-iteration log, newest first)
+Iteration of the 2026-12-06 run, phase n302 (`@x ||= v` on a class instance variable: 2 REFUSED->PASS; the union/boxed arithmetic operand MEASURED AND REJECTED): the assigned item was worked first and disproved -- a hand-patched `sp_add_dyn` kind dispatch does clear `Int64#+` against `Int64 | String` and against `SpValue`, but `test_index_opw_local_hash_recv_root` then stops on three unrelated seams (`Hash(String, Int32)#size`, where Crystal resolves `size` through `Array#size`; `[].to_h` against `Array(SpValue)`; a `Symbol | Hash(SpValue, SpValue)` key) and `test_poly_each_struct_elsewhere` on two, so the rung buys 0 PASS; the spelling and seam tables are in `experiments/2026-12-06-union-boxed-binop-measured.md`. A fresh sole-obstacle survey over the 6,292 refused programs (2,315 with ONE obstacle; the shipped survey script collapses quoted names to `'X'`, so the raw per-program `SPINEL_CRYSTAL_WHYS` logs were aggregated instead) put poly/unknown ivars first at 189, and `@x ||= v` was the cheapest claimable slice there: `cr_emit_expr_raw` now claims `NK_InstanceVariableOrWriteNode` for a declared class's ivar and spells `(@x ||= <v>)` in an instance method of a declared class (a class method, `main`'s ivar and an instance_eval/exec block stay the shared named refusals; the statement switch's `default:` delegates, so one arm covers both positions). Deciding gate: the SLOT's kind from `cr_ivar_type`, never the node's analyzer type -- the node type joins the read's nil, so `@seen ||= false` reads POLY. Refused by name: a container carrier (`cr_ivar_carrier_ty`: POLY, UNKNOWN, POLY_ARRAY, STRBUF, the poly hashes -- `||=` cannot keep Ruby's identity), an empty container literal value, a mutable-String value, `main`'s ivars, an instance_eval/exec block, and `cr_ivar_compound_written` (a compound `op=` on the same ivar while its slot is nilable and not TY_INT -- exactly the condition under which the emitter routes `@x op= y` through `sp_nilint_op`); the first version's blunt "any compound write" refused the baselined PASS `test_ivar_conditional_nil`, so the gate mirrors the emitter. Measured language fact behind the four stays-refused: Crystal never narrows a nilable ivar after `@x ||= v`, `@x = @x || v`, `@x = 1.5 if @x.nil?` or a temp round-trip, so `@sum ||= 1.5` beside `@sum += x` needs a boxed slot plus Ruby truthiness. Gains are `test_ivar_conditional_nil` and `test_yield_inline_arg_caller_context`, both byte-identical to CRuby 4.0.9; manifest delta EXACTLY those two NEW-EMIT rows (2,869 emitted / 6,290 refused); a 122-program `||=`-shaped subset re-run through the corpus harness reports exactly those two transitions -- **0 PASS regressions, 0 new DIFF** (the subset join must key on the test NAME: `results.txt` and the baseline are `STATUS name`, so sorting the raw line sorts by status and the join silently returns nothing). Full gate green (agree=178, refuse=18, diverge=0, inventory clean at 41 rows, `crystal_status.sh --check` green with the unchanged measured=20261206-085205 claim). HEAD expects **2,711 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,290**. NEXT: `@x ||= v` where the SLOT is boxed -- Ruby truthiness plus `sp_box`, since boxed `false` is truthy in Crystal.
 Iteration of the 2026-12-06 run, phase n299 (`encoding` on a fresh-literal read: +1 PASS) and the ADOPTION of run `20261206-085205`: the assigned item was censed before implementing (`experiments/2026-12-06-encoding-on-fresh-literal-read.md`) -- of the 78 programs whose emit log mentions `encoding`, exactly **one** has it as its ONLY obstacle, so the rung was written for that shape, not for the name. `cr_str_enc_name` (the static walk that answers `.encoding` for an immutable String, n861) learned one new hop: a constant-index read of an `ArrayNode` answers the selected literal element's own encoding, entered **only** through a new `held` flag that the single-write-LOCAL-READ recursion sets and every other entry point clears -- because folding `<recv>.encoding` emits no receiver, the INLINE `p ["a", 1][0].encoding` keeps its named refusal (probed: it still refuses, and the fold's `held=0` path is what keeps the baselined `test_string_beside_int_class_names` honest). Ruby's negative index is adjusted by the literal's length, a non-constant or non-integer index falls through to the refusal. Hand-patched `.cr` verified byte-identical to CRuby 4.0.9 BEFORE the emitter changed. Manifest delta **exactly one program**; a 27-program encoding/`SpEncoding` subset re-ran **21 PASS / 4 REFUSED / 2 BUILDFAIL** with the target the only move -- **0 PASS regressions, 0 new DIFF**. Full gate green (**agree=178, refuse=18, diverge=0**, inventory clean at 38 rows). The turn then RE-BASELINED: `crystal_corpus_delta.sh --prev .agent-loop/corpus/20261206-052722` over 12 jobs gave `20261206-085205` (kind=delta, 9,159 programs) at **2,708 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 119 / REFUSED 6,292**; `crystal-corpus-gate: PASS (0 regressions)`, its four transitions are exactly n297's two `b` gains + n299's `encoding` gain + the `test_index_opw_local_recv_root` REFUSED->BUILDFAIL exposure n297 recorded, and the inventory accepts its 38 DIFF programs (0 fixable). The run dir is archived in `.agent-loop/corpus/` (provenance says dirty=2: the measured binary carried the uncommitted n297+n299 emitter change), `history.tsv` carries its row, `test/crystal_corpus_baseline.txt` carries its verdicts and the `claim:` line reads `measured=20261206-085205`; `crystal_status.sh --check` is green with no warning. HEAD equals the adopted run. NEXT: `sp_getbyte_any` for a `String | SpStr` receiver (`test_index_opw_local_recv_root`, the exposure above, ONE rung), alternative the `__spubn1` emitter defect.
 Iteration of the 2026-12-06 run, phase n298 (RECONCILIATION TURN -- measured and REVERTED, no source change lands): the tree arrived dirty with the `hash` item already half-written by the previous session -- one string `"hash"` in the `cr_builtin_ok` name allowlist (`src/codegen_crystal.c:21992`) plus the manifest delta that follows from it (the 7 census programs move from `-` refused to a hash). Re-built (rc=0, bin 07:38:45 > src 07:37:30, and `--target crystal` emits 55,748 bytes for `uniq_user_eql_hash`, so the verdict below is not the stale-binary artifact) and ran exactly those 7 through `crystal_corpus.sh` against live CRuby 4.0.9: **1 PASS / 4 DIFF / 2 BUILDFAIL**. The emission delta is only those 7 previously-REFUSED programs, so no baselined PASS could move, but four new DIFFs is four hidden divergences bought for one PASS and the contract forbids that. Measured causes, none of them a hash NUMBER: `uniq_user_eql_hash` DIFF (`Array#uniq` must dedupe by the USER's `eql?`+`hash` pair; Crystal's `Hash` uses `hash(hasher)`+`==`), `boxed_struct_hash_agrees` DIFF (boxed-Struct forwarding, the parked union-member seam), `hash_reader_dispatch` DIFF (output truncates: `no implicit conversion of nil into Integer` where CRuby prints `nil`/`9`/`true` -- the program's own `attr_reader :hash` / `def hash = @k * 2` is never dispatched), `sym_to_s_hash_key` DIFF (EMPTY output: `Missing hash key: "gamma"`, a String key built from `Symbol#to_s` not finding its entry), `env_full_surface` BUILDFAIL (`wrong number of arguments for 'ENV.fetch' (given 0, expected 1..2)` -- `hash` was never its blocker), and `poly_array_uniq_bang_dups` BUILDFAIL (`undefined local variable or method '__spubn1' for top-level` -- **an emitter defect in the `uniq!` value-position temp, reachable without `hash` and worth an item of its own**). Only `float_negative_zero_hash` is clean (CRuby answers `true` for `(-0.0).hash == (0.0).hash` and so does the plain `.hash`), and its arm cannot be the NAME: an allowlist entry grants the call on every receiver kind at once. REVERTED with `git checkout --` on both files, rebuilt (bin 07:59:51 > src 07:58:35), and re-checked that `test/uniq_user_eql_hash.rb` refuses by name again (`method 'hash' is not in the Crystal subset`) with the manifest back at **2,867 emitted / 6,292 refused**. Record: `experiments/2026-12-06-hash-allowlist-reverted.md` (verdict table, per-member rung each program actually needs). HEAD and the claim line are UNCHANGED at **2,707 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 120 / REFUSED 6,292** measured `20261206-052722`; `## NEXT` is re-pointed at n297's first exposure, `encoding` on a mutable String (`test_encoding_inspect_binary`), with `sp_getbyte_any` for a `String | SpStr` receiver as its twin and the `__spubn1` defect named.
 Iteration of the 2026-12-06 run, phase n296 (ADOPTION TURN, no source change): the driver's delta run `20261206-052722` (kind=delta, head=b138dc7f6, dirty=0, Crystal 1.19.1 / CRuby 4.0.9, finished 05:29) is adopted -- `test/crystal_corpus_baseline.txt` re-baselined IN PLACE from its `results.txt` (keys and order verified identical first: `diff` of the two key columns is empty, 9,159 rows, 13 status rows rewritten), giving **2,705 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,296**. Against the 2,692 baseline that is **0 regressions** and **13 forward steps**, and they are exactly the ten emitter commits since run `20261205-124328` (`4ed8462c6..b138dc7f6`): n284, n285, n288-n295, whose claimed gains sum to 13 (10 REFUSED->PASS: `class_body_singleton_class_of_const`, `cls_fact_super_builtin_answers_self`, `default_call_name_body_local`, `inlined_param_cell_binding`, `main_singleton_class_self_beside_object_method`, `range`, `rescue_binding_captured_local`, `singleton_class_visibility_def`, `super_freeze_object`, `toplevel_include_yield_value_tail`; 3 BUILDFAIL->PASS: `call_operand_conditional_in_order`, `call_operand_past_eighth_in_order`, `poly_blockless_map_enum`). `crystal-corpus-gate: PASS (2705 PASS baselined, 0 regressions)`; `crystal-diff-inventory: PASS (38 DIFF programs classified)` -- 31 structural, 7 environmental, **0 fixable**, **0 owed** (n293's `yield-value` row was recorded MOOT at n294 and never added; the surviving `yield-value` row `test_yield_receiver_builtin_itself_hash_and_case_methods` is still a DIFF). The `claim:` line now reads `measured=20261206-052722` and HEAD equals the adopted run. NEXT: `String#b` (and `Integer#b`) -- the binary-encoded copy; census first (six programs refuse on `b` alone).

@@ -38333,3 +38333,68 @@ BUILDFAIL→PASS (`test_index_opw_local_recv_root`, byte-identical to CRuby), al
 are the parked union/boxed-dispatch rungs (`test_index_opw_local_hash_recv_root`:
 `Int64#+` against `Int64 | String`; `test_poly_each_struct_elsewhere`: `Int64#+`
 against `SpValue`). Full gate green. HEAD: **2,709 PASS** expected.
+
+### Phase n302 (2026-12-06): `@x ||= v` on a class instance variable; the
+union/boxed arithmetic operand measured and rejected
+
+**Change.** `@x ||= v` inside a class was refused outright, although the emitted
+class already declares such a slot nil-admitting and Crystal's own `||=` is
+exactly Ruby's operator: read the slot, assign and answer the value only when the
+read is falsy. `cr_emit_expr_raw` now claims `NK_InstanceVariableOrWriteNode` for
+an instance-variable slot of a declared class and spells it
+
+    @x ||= <value>
+
+A class method's ivar, `main`'s ivar (a top-level `@x ||= v` still names the
+shared "Crystal's main has no object to hold it" refusal, probed) and an
+instance_eval/exec block are the pre-existing named refusals of
+`cr_refuse_ivar_context` and `cr_tl_ivar_ctx`, not of this arm.
+
+The statement switch's `default:` delegates to `cr_emit_expr`, so the one arm
+covers statement and value position. The kind tested is the **slot's** declared
+type (`cr_ivar_type`), not the node's analyzer type: the node type joins the
+read's `nil` into the answer, so even `@seen ||= false` reports POLY. Refused by
+name, each with its own reason: a slot whose carrier is a container
+(`cr_ivar_carrier_ty` — POLY, UNKNOWN, POLY_ARRAY, STRBUF and the two poly hash
+kinds — where `||=` cannot keep Ruby's container identity), an empty container
+literal as the slot's value (the literal pin spells from the node type), a value
+the mutable-String scan marks (the parked shared-handle rung), a program that
+calls `freeze` (a frozen object's `||=` raises `FrozenError` only when it
+assigns, and that check cannot ride Crystal's operator), and
+`cr_ivar_compound_written` — a compound `op=` write to the same ivar while its
+slot is nilable and not TY_INT, which is exactly the condition under which the
+emitter routes a plain `@x op= y` through `sp_nilint_op`. A boxed slot could not
+ride `||=` at all: `SpValue.new(false)` is a truthy Crystal object where Ruby's
+`||=` re-assigns `false`. Writing that last gate as "any compound write" left
+`test_ivar_conditional_nil` refused; the gate mirrors the emitter instead.
+
+**Also in this phase, as a measurement only:** n301's queued item — an arithmetic
+operand that is a UNION or BOXED value — was built as a hand-patch and rejected.
+A top-level `sp_add_dyn` case dispatch does clear both named build errors, but
+`test_index_opw_local_hash_recv_root` then stops on three further unrelated
+seams (`Hash(String, Int32)#size`, where Crystal resolves `size` through
+`Array#size`; `[].to_h` against `Array(SpValue)`; a `Symbol | Hash(SpValue,
+SpValue)` key) and `test_poly_each_struct_elsewhere` on two, so the dispatch buys
+0 PASS. The spelling and the seam tables are recorded in
+`experiments/2026-12-06-union-boxed-binop-measured.md` for the rung that takes
+the arithmetic family together with the boxed-container model.
+
+**Measured.** The obstacle survey (run against the pre-change binary, counting a
+program whose refusal log has exactly ONE distinct why) names **seven** corpus
+programs whose sole obstacle is this node. Two go REFUSED→PASS, byte-identical to
+CRuby: `test_ivar_conditional_nil` (`def bump; @n ||= 10; @n += 1; @n; end`, the
+Integer slot `sp_nilint_op` already carries) and
+`test_yield_inline_arg_caller_context` (`@seen ||= false`). Five keep an honest
+named refusal, and the arm now names the reason for each instead of the bare node
+kind: `test_issue_3210`, `test_issue_3219` and `test_share_self_call_past_plan_handle`
+on the poly/unknown slot, `test_hash_or_write_getter_redirect` on
+`@c ||= {}` (the empty-container pin), and
+`test_float_ivar_unset_by_ctor_reads_nil` on the compound write. The last is a
+measured language fact: Crystal never narrows a nilable ivar after `@x ||= v`,
+`@x = @x || v`, `@x = 1.5 if @x.nil?` or a temp round-trip, so
+`@sum ||= 1.5; @sum += x` has no compiling spelling short of a boxed slot plus
+Ruby truthiness. Manifest delta is exactly the two gained programs (2,869 emitted,
+6,290 refused). A 122-program `||=`-shaped subset re-run through the corpus
+harness reports exactly those two transitions: **0 PASS regressions, 0 new
+DIFF**. Full gate green (agree=178 refuse=18 diverge=0). HEAD: **2,711 PASS**
+expected.
