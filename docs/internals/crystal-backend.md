@@ -38440,3 +38440,48 @@ stays refused at its next obstacle (`to_sym`) and
 `test_share_self_call_past_plan_handle` at this arm's SpStr-value refusal.
 **0 PASS regressions, 0 new DIFF**; full gate green (agree=178 refuse=18
 diverge=0, inventory clean at 38 rows). HEAD: **2,712 PASS** expected.
+
+### Phase n304 (2026-12-06): the value-position `uniq!` temp — swapped printf arguments
+
+Iteration 298's `hash` census recorded a BUILDFAIL that is not about `hash`:
+`test_poly_array_uniq_bang_dups` fails `crystal build` with `undefined local
+variable or method '__spubn1' for top-level`. `__spub*` is the emitter's own temp
+pair for a `uniq!` in VALUE position (Ruby answers `nil` when the call removed
+nothing and the receiver otherwise, so the arm binds the receiver once and answers
+it against the size it had). Two arms spell that value position: the one for a
+concrete `ty_is_array` receiver, which `test_array_set_ops_large` (PASS) reaches,
+and the one for a POLY / UNKNOWN / POLY_ARRAY receiver that goes through
+`sp_uniq_eql` + `replace`. Only the second was broken, and the first is the proof
+of the intended spelling:
+
+    # concrete receiver — correct, builds:
+    (__spub0 = a; __spubn1 = __spub0.size; __spub0.uniq!; __spub0.size == __spubn1 ? nil : __spub0)
+    # the `replace` arm — the argument list of the second buf_printf began
+    # `tn, nn` where the format's first two conversions are `<size> = ` and
+    # `<recv>.size`:
+    (__spub0 = a; __spub0 = __spubn1.size; __spub0.replace(sp_uniq_eql(__spub0)); ...)
+
+so the size temp was never bound and the receiver temp was overwritten by the
+size — a guaranteed BUILDFAIL for every program that reaches the arm, never a
+wrong answer. One change: those two arguments are swapped, matching the sibling
+arm.
+
+Validated on a program with no user `eql?`/`hash` (so it is fully inside the
+subset and the arm fires four times, `grep -c 'replace(sp_uniq_eql'` = 4): it
+goes BUILDFAIL → builds, and its output is byte-identical to CRuby 4.0.9,
+covering both answers Ruby has — the receiver when something was removed and
+`nil` when nothing was — plus the `r.equal?(a)` identity line.
+
+The emission manifest is BYTE-IDENTICAL after the fix (2,870 emitted / 6,289
+refused): no program emitted at HEAD reaches the arm in value position, because
+every program that would is refused one construct earlier — `hash` among them
+(n298). So this lands 0 PASS: it is a real emitter defect removed, and it is the
+prerequisite for the `hash` rung's programs to build at all. The direct proof is
+the target with ONLY its `def hash` deleted: emitted by the previous binary it is
+still the `__spubn1` build error, emitted by this one it builds and runs, and the
+only lines that differ are `c.size`/`c.last` of the `Key` array — `2000`/`K10`
+under CRuby without the override, `13`/`K12` from the binary, where the real
+target answers `13`/`K12`. That is the note for the `hash` rung: `sp_uniq_eql`
+dedupes on `eql?` alone where CRuby's `Array#uniq` uses the `hash` + `eql?` PAIR,
+the divergence 298 measured for `uniq_user_eql_hash` — not this arm's, whose own
+`c.uniq!` line answers `nil` in both.

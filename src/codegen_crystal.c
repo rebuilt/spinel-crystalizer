@@ -57835,7 +57835,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
         buf_printf(b, "(%s = ", tn);
         cr_emit_recv(g, recv, b);
         buf_printf(b, "; %s = %s.size; %s.replace(sp_uniq_eql(%s)); "
-                      "%s.size == %s ? nil : %s)", tn, nn, tn, tn, tn, nn, tn);
+                      "%s.size == %s ? nil : %s)", nn, tn, tn, tn, tn, nn, tn);
       } else {
         cr_emit_recv(g, recv, b);
         buf_puts(b, ".replace(sp_uniq_eql(");

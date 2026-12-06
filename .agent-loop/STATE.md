@@ -203,6 +203,37 @@ behind the frontier: `test_comparator_block_arity` (Crystal's qsort order for an
 incomparable pair, row in the inventory) and `test_dir_entries_children` (Dir
 child order, currently not a measured DIFF so it needs no row).
 
+**LANDED (n304): the value-position `uniq!` temp — swapped printf arguments.**
+`cr_emit_call_special`'s `uniq!` value-position arm took its two `buf_printf`
+temps in the wrong order and emitted
+`(__spub0 = a; __spub0 = __spubn1.size; __spub0.replace(sp_uniq_eql(__spub0));
+__spub0.size == __spubn1 ? nil : __spub0)` — it READ the declared-length temp
+before declaring it and assigned the receiver temp from a variable that does not
+exist, so `crystal build` died with `undefined local variable or method
+'__spubn1' for top-level`. The sibling `.uniq!` arm a few lines below (the one
+the baselined PASS `test_array_set_ops_large` uses) already had it right and
+served as the intended-shape proof, so the fix is an argument swap: `nn` (the
+fresh saved-length temp) is assigned first and read as the receiver's original
+size, `tn` (the receiver temp) is assigned from it and answered.
+`test/poly_array_uniq_bang_dups` — the program the driver assigned — stays
+REFUSED one construct earlier, on `method 'hash' is not in the Crystal subset`
+(n298 measured and reverted that allowlist: 0 PASS, 5 PASS→BUILDFAIL, 2
+PASS→DIFF). Deleting only its `def hash` proves the fix: the same file emitted
+by the PREVIOUS binary is the build error above, the one emitted now builds,
+and the two lines that still differ — the hash-less program prints `2000`/`K10`
+under CRuby and `13`/`K12` from the built binary, where the real target prints
+`13`/`K12` — are the `c.size`/`c.last` of a `Key` array whose `uniq` CRuby
+decides with the `hash`+`eql?` PAIR and `sp_uniq_eql` decides with `eql?` alone:
+the `hash` rung, not this arm, whose own `c.uniq!` line already answers `nil`
+in both. It is not corpus-dead in the n300/n558 sense: a
+hand-written program that reaches the arm four times (mixed array literal,
+value-position `uniq!`, no user `eql?`/`hash`) builds and prints
+byte-identical to CRuby, covering both Ruby answers — the receiver when
+something was removed, `nil` when nothing was, plus `r.equal?(a)`. No emitted
+program's bytes changed (the manifest is byte-identical at 2,870 emitted) and no
+baselined PASS is touched; counts stay n303's.
+`experiments/2026-12-06-uniq-bang-temp-args.md`.
+
 **MEASURED PRE-EXISTING (n303): a boxed slot holding a boxed `nil` reads truthy.**
 The STORE keeps `sp_box(nil)` where Ruby's slot would be `nil`, so `!!@k` prints
 `true` where CRuby prints `false`. Proved NOT this arm's doing with a program that
@@ -212,12 +243,31 @@ boxed-slot `[]`-family stayed refused at n272. Cheap refinement if a program eve
 needs it: store a literal `nil` argument as the slot's own `nil`; the general fix
 is the boxed-slot model (nil as a carrier state).
 
-**NEXT ITEM (n304): the value-position `uniq!` temp — a real emitter defect (no
-`hash` needed).** `test_poly_array_uniq_bang_dups` fails `crystal build` with
-`undefined local variable or method '__spubn1'`: the temp a value-position `uniq!`
-binds is emitted in one place and read in another. **Read first:** the value arm's
-temp binding (`cr_emit_stmt`'s `begin;` wrap, n257) and the `uniq!`/`uniq` arm's
-temp name. See `experiments/2026-12-06-hash-allowlist-reverted.md`.
+**NEXT ITEM (n305): `freeze` / `frozen?` on a DYNAMIC receiver — the `gone[]`
+list.** `src/codegen_crystal.c:21486-21493` refuses five names for whatever the
+receiver is, because a poly/unknown/union receiver reaches dynamic dispatch and
+then fails to build: `static const char *const gone[] = { "respond_to?",
+"freeze", "frozen?", "send", "public_send", NULL }`. Iteration 916 already owns
+the model on a STATIC receiver (the gated `SpFrz` identity registry, the
+`freeze`/`frozen?` call arms, and the write-site `FrozenError` checks), so the
+missing piece is the dispatch spelling: an `sp_freeze_any` / `sp_frozen_any`
+pair (a `Reference` arm through `SpFrz`, a value arm answering Ruby's own —
+Crystal's `Int64`/`Float64`/`Symbol`/`Bool`/`Nil` are immutable and answer `true`
+where Ruby's `freeze` answers the receiver and `frozen?` `true`). **A fresh
+census (this turn, 9,159 programs, `/tmp/opencode/whys18/*.log`, aggregator
+`/tmp/opencode/agg18.awk`, table `/tmp/opencode/sole18.tsv`) puts this message
+as the SOLE obstacle of 33 programs: 13 `frozen?`, 11 `freeze`, 6 `respond_to?`,
+2 `public_send`, 1 `send`** (`scripts/crystal_obstacle_survey.sh` reproduces the
+first/only-obstacle tables in ~2.5 min). Cheapest discriminator first: pick
+`test_exception_freeze` (5 sites, all five are this one reason) and
+`test_object_identity_cluster` / `test_empty_literal_freeze` /
+`test_argv_strings_frozen`, hand-patch the emitted `.cr` with the dispatch, and
+only then touch the emitter. Expect the receivers to be containers, a global
+holding a String, and a computed String constant — not user objects, which 916
+already covers. `respond_to?`/`send`/`public_send` are the same list's bigger
+siblings (the class-object `respond_to?` surface landed at iteration 43; a
+dynamic receiver does not reach it) — take them only as a separate item.
+**Do not re-try the `hash` allowlist** (see the block below).
 
 **`hash` IS MEASURED AND REVERTED (n298) — do not re-try the name allowlist.**
 The item this turn found UNCOMMITTED in the tree (one string `"hash"` in
