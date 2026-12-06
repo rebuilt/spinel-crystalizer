@@ -68125,6 +68125,75 @@ static int cr_emit_sclass_obj(CrGen *g, int node, Buf *b) {
   return 1;
 }
 
+/* `class << Const` written as a STATEMENT, where the constant names a program
+   class or module: Ruby reopens that type's SINGLETON class, runs the body
+   where the statement stands, and makes each plain def a CLASS METHOD of the
+   type -- the very scope entry `def Const.m` in that position gets, which the
+   analyzer already recorded (`is_cmethod` with that class id), the same shape
+   the `def (OtherKlass).m` reopening emits. So the statement is written as an
+   absolute reopening of the type at its own position: Crystal does not hoist
+   the statements of a SECOND reopening of a type, so a `puts` in that body
+   prints exactly where Ruby prints it (measured:
+   experiments/2026-12-06-class-singleton-body-const.md).
+   What keeps the named `class << obj` refusal: a receiver that is not a bare
+   constant (a path is the naming model), one that names a builtin or a
+   Struct/Data (Crystal spells those `struct`, where `class` is a build error),
+   a body statement that is neither a def nor one of Kernel's output calls (a
+   constant, a local, a class-level variable), a def the analyzer attached to
+   another scope, and a def body that reads an instance variable -- Ruby's
+   class-level ivar has no slot in a reopening, so `Registry`'s
+   `def self.count; @items.size; end` stays refused. */
+static int cr_emit_sclass_const(CrGen *g, int node, Buf *b) {
+  int rx = cr_def_recv_peel(g->nt, nt_ref(g->nt, node, "expression"));
+  if (rx < 0 || nt_kind(g->nt, rx) != NK_ConstantReadNode) return 0;
+  const char *rn = nt_str(g->nt, rx, "name");
+  if (!rn || !*rn) return 0;
+  int cid = comp_class_index(g->c, rn);
+  if (cid < 0 || cid >= g->c->nclasses) return 0;
+  ClassInfo *ci = &g->c->classes[cid];
+  if (cr_cls_core_reopen_name(ci->name) || ci->is_struct || ci->is_data)
+    return 0;
+  char tname[CR_CLASSNAME_CAP];
+  cr_emitted_class_name(g->c, cid, tname, sizeof tname);
+  if (!tname[0]) return 0;
+  int body = nt_ref(g->nt, node, "body");
+  if (body < 0 || !sp_streq(nt_type(g->nt, body), "StatementsNode")) return 0;
+  int n = 0;
+  const int *arr = nt_arr(g->nt, body, "body", &n);
+  if (n <= 0 || n > 64) return 0;
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, arr[i]) == NK_DefNode) {
+      /* `def self.m` / `def o.x` inside the body is a NESTED singleton scope. */
+      if (nt_ref(g->nt, arr[i], "receiver") >= 0) return 0;
+      Scope *s = cr_scope_for_def(g->c, arr[i]);
+      if (!s || !s->is_cmethod || s->class_id != cid) return 0;
+      if (cr_node_has_kind(g->nt, nt_ref(g->nt, arr[i], "body"),
+                           NK_InstanceVariableReadNode, 0))
+        return 0;
+      continue;
+    }
+    /* The statement that RUNS: Kernel's output methods, whose call inside a
+       type body is the very same call the top level makes. */
+    if (nt_kind(g->nt, arr[i]) != NK_CallNode) return 0;
+    if (nt_ref(g->nt, arr[i], "receiver") >= 0) return 0;
+    if (nt_ref(g->nt, arr[i], "block") >= 0) return 0;
+    const char *cn = nt_str(g->nt, arr[i], "name");
+    if (!cn || !(sp_streq(cn, "puts") || sp_streq(cn, "print") ||
+                 sp_streq(cn, "p")))
+      return 0;
+  }
+  buf_printf(b, "%s ::%s\n", comp_class_is_module(g->c, ci) ? "module" : "class",
+             tname);
+  for (int i = 0; i < n; i++) {
+    if (nt_kind(g->nt, arr[i]) == NK_DefNode)
+      cr_emit_method(g, cr_scope_for_def(g->c, arr[i]), b);
+    else
+      cr_emit_stmt(g, arr[i], b, 0);
+  }
+  buf_puts(b, "end\n");
+  return 1;
+}
+
 /* The reopened core `class Struct` / `class Data` that owns an instance method.
    Ruby makes every `Struct.new`/`Data.define` class a subclass of Struct/Data,
    so the analyzer records a per-class COPY of each method written in the
@@ -71272,7 +71341,11 @@ char *codegen_program_crystal(const NodeTable *nt) {
                  is the type, not Ruby's top-level main object. */
               int sav_tb = g.in_type_body;
               g.in_type_body = 1;
-              cr_emit_stmt(&g, g.cb_node[j8], &b, 1);
+              /* `class << Const` here reopens ANOTHER type, whose statements
+                 belong to its own reopening, not to this one. */
+              if (!(nt_kind(nt, g.cb_node[j8]) == NK_SingletonClassNode &&
+                    cr_emit_sclass_const(&g, g.cb_node[j8], &b)))
+                cr_emit_stmt(&g, g.cb_node[j8], &b, 1);
               g.in_type_body = sav_tb;
               g.in_cbody_stmt = 0;
             }

@@ -37880,3 +37880,63 @@ rungs exposed (`module_singleton_accessor`, `module_singleton_accessor_poly`,
 class/module body or a `class << <Constant>` — the class-singleton rung.
 `experiments/2026-12-06-class-singleton-top-level-self.md`
 holds the census table and the probes.
+
+## Phase n292 — `class << Const` reopens the type it names (2026-12-06)
+
+Fourteen programs still refuse under `class << obj`, and one of them is the
+shape the emitter can reach today: `class << Const`, where the constant names a
+class or module the program declared, written as a statement in **another**
+type's body. Ruby reopens `Const`'s singleton class there, runs the body where
+the statement stands, and installs each plain `def` as a CLASS METHOD of
+`Const` — which is the very scope entry `def Const.m` in that position gets, so
+the analyzer's table already holds it (`is_cmethod` with that class id) and the
+`def (OtherKlass).m` reopening shows the emitter how to write it.
+
+The probe wrote the design (`t2.cr` in the experiment note). A second
+reopening of a type is **not** hoisted, so
+
+```crystal
+class Host
+  puts "before"
+  module ::Ext
+    puts "in Ext's singleton class"
+    def self.helper
+      :helped
+    end
+  end
+  puts "after"
+end
+```
+
+prints CRuby's order exactly and answers `Ext.helper`; a `module Ext …
+module ::Ext … end` self-nesting compiles too. `cr_emit_sclass_const` therefore
+emits the absolute reopening at the statement's own position, hooked at the
+Pass-2 class-body consumer — the point where a recorded body statement is
+replayed — so `cr_emit_stmt`, already 1,930 lines, did not grow by a line.
+
+The gate is narrow and each arm is a measured shape, not a guess: the receiver
+peels to a bare `ConstantReadNode` that `comp_class_index` resolves, and the
+class is none of `cr_cls_core_reopen_name` / `is_struct` / `is_data` (Crystal
+spells those `struct`, where `class` is a build error); the body is 1..64
+statements, each either a plain `def` whose scope is a cmethod of THAT class or
+a bare `puts`/`print`/`p` call — the statement that runs — and no def body may
+read an instance variable, because Ruby's class-level ivar has no slot in a
+reopening (`singleton_class_block`'s `def self.count; @items.size; end` is
+exactly that, and stays refused by name).
+
+That is **1 REFUSED->PASS** — `test_class_body_singleton_class_of_const`,
+byte-identical to live CRuby and to its pinned `.expected` (`before`, `in Ext's
+singleton class`, `after`, `:helped`). The manifest delta is exactly ONE new
+emit row (**2,858 -> 2,859** of 9,159, refusals **6,301 -> 6,300**): no other
+program's `.cr` changed at all, so no baselined verdict can move. All 171
+programs that mention `class <<` re-run as PASS 11 / DIFF 1 / REFUSED 159, and
+that one DIFF is the baselined `test_ruby_engine_guarded_return` — **0 PASS
+regressions, 0 new DIFF** (inventory clean at 38 rows). Gate green: agree 178,
+refuse 18, diverge 0. Counts expected at HEAD: **2,701 PASS / DIFF 38 /
+EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,300**; the adopted baseline is still the
+2,692 run `20261205-124328`, so it is not re-baselined here.
+`experiments/2026-12-06-class-singleton-body-const.md` holds the census and the
+three probes. The remaining bucket is four separate rungs — the class-level
+ivar in a `class << Registry` body, a constant inside a `class << self` body,
+`private def self.x` (visibility), and the singleton `attr_accessor` reached
+through `.singleton_class` (n743's class-value model).
