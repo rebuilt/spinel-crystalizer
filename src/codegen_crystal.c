@@ -23306,6 +23306,25 @@ static int cr_super_ok(CrGen *g, int id, int argc) {
        Reference#initialize (given 1, expected 0)" -- so the arity must line up
        with Reference's, not the subclass's. */
     if (cr_super_builtin_parent(me->name, fwd)) return 1;
+    /* Ruby's Object#freeze: a `freeze` override in a class with no written
+       superclass, reached by a call that passes nothing, is the receiver frozen
+       and answering itself. Crystal's Reference defines no `freeze`, so the
+       verbatim `super` cannot build; the frozen model's identity registry is
+       exactly that answer (`SpFrz.freeze(o)` records the object and returns it),
+       and `g->has_freeze_call` is the condition that emits the registry -- a
+       `def freeze` sets it, so the spelling always has its module. A Struct or
+       Data is a VALUE type there (the registry keys it by hash and the call
+       would answer a copy, where Ruby answers the receiver), an exception class
+       reads `frozen?` somewhere other than the registry, and a module or ancestor
+       that defines `freeze` is who Ruby really calls: all keep the refusal. */
+    if (g->has_freeze_call && fwd == 0 && !plain_block && !me->is_cmethod &&
+        self->parent < 0 && !comp_class_is_module(g->c, self) &&
+        g->cur_class != comp_core_class(g->c, CORE_OBJECT) &&
+        sp_streq(me->name ? me->name : "", "freeze") &&
+        cr_exception_superclass(g, self) == NULL &&
+        !self->is_struct && !self->is_data &&
+        !cr_chain_has_def_after(g, g->cur_class, "freeze"))
+      return 4;   /* the emitter spells it SpFrz.freeze(self) */
     /* A class with no written superclass whose chain holds no such name: Ruby
        raises NoMethodError WHEN THE CALL RUNS (measured: `def orphan =
        super` --- "super: no superclass method 'orphan' for an instance of E"),
@@ -26013,6 +26032,7 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
       int argc = 0; const int *argv = call_args(g->nt, id, &argc);
       int sok = cr_super_ok(g, id, argc);
       if (sok == 3) { cr_emit_super_dead(g, b); return; }
+      if (sok == 4) { buf_puts(b, "SpFrz.freeze(self)"); return; }
       if (!sok) { buf_puts(b, "nil"); return; }
       buf_puts(b, "super(");
       for (int i = 0; i < argc; i++) {
@@ -26047,6 +26067,7 @@ static void cr_emit_expr_raw(CrGen *g, int id, Buf *b) {
          plus a forwarding block. */
       int ok = cr_super_ok(g, id, -1);
       if (ok == 3) { cr_emit_super_dead(g, b); return; }
+      if (ok == 4) { buf_puts(b, "SpFrz.freeze(self)"); return; }
       if (!ok) { buf_puts(b, "nil"); return; }
       if (ok == 2) {
         buf_puts(b, "super(");

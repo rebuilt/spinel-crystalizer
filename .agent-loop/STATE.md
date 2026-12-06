@@ -1,88 +1,94 @@
 # Loop state
 
-claim: pass=2697 diff=38 exitdiff=2 buildfail=118 refused=6304 measured=20261205-124328
+claim: pass=2699 diff=38 exitdiff=2 buildfail=118 refused=6302 measured=20261205-124328
 
 ## NEXT
 
-**TWO `scripts/agent_loop.sh` DRIVERS ARE LIVE IN THIS TREE** (`ps -eo pid,ppid,
-etime,cmd | grep '[a]gent_loop.sh'` at the n289 turn: pid 3268828 — the one that owns
-this session — AND 3666608, up 2h39m). That is what lost an earlier n288 session its
-in-progress `src/codegen_crystal.c` edit. Re-check before editing and commit as soon as
-the gate is green.
+**ONE writer in this tree** (re-checked at the n290 turn): the second live
+`scripts/agent_loop.sh` (pid 3666608) works in `/home/nelson/workspace/ruby/spinel/vss3d`,
+not here, so only pid 3268828 drives this loop. Re-check anyway before editing — an
+earlier n288 session lost its in-progress `src/codegen_crystal.c` edit to a concurrent
+writer. Second measured trap from that area: `make`'s status is lost behind a `| grep`,
+so a FAILED build leaves a STALE `bin/spinel` that emits the previous rung's spelling —
+check the binary's mtime, not the pipeline's exit code.
 
-**CLOSED at n289:** `proc { }` (Kernel#proc with a block) on the slot Ruby's nil init
-creates. The Proc VALUE model already had the rest (n30 `->`/`lambda` literals,
-n206–n208 lenient `.call` arity + `arity`/`lambda?`/`parameters`, `Symbol#to_proc`,
-`Proc#to_proc`); the only thing that refused `pr = nil; pr = proc { … }; pr.call` was
-`cr_proc_local_uses_ok`'s `if (writes) return 0;`. An extra same-scope write is now
-skipped when its value node is `NK_NilNode` — the slot is `Nil | Proc`, every read of
-it is a `.call`, and the emitter already spells that
-`sp_nil_recv(pr, "call").call(…)`, which is Ruby's `undefined method 'call' for nil`.
-`test_inlined_param_cell_binding` and `test_rescue_binding_captured_local` REFUSED→PASS
-byte-identically; manifest delta exactly those two NEW-EMIT rows (2,855 emitted, 6,304
-refused), so no baselined verdict can move. **Keep the claim shape-gated:** the blanket
-pin (a temporary `SPINEL_PROC_ALL` switch, reverted) gave 4 PASS and **3 NEW DIFFs**
-(`int_unbox_nil_sentinel`, `proc_return_nested_ensure`, `string_param_mutate_byref`).
-Of the 34 that still refuse: 17 have rest/optional/destructured block parameters, ~7
-have no `.call` site to type the parameters (the Proc-VALUE model), 2 are the top-level
-`return`, the rest the mutable-String handle / capture cells / `&proc` / boxed-poly
-dispatch. Non-local jumps stay refused by `cr_proc_lit_block` and the probe says why:
-Crystal's lambda `return` answers from the DEFINING method (9 directly and through a
-stored copy) where Ruby's `proc { return }` returns from the CALLER's frame and raises
-`LocalJumpError` after it. `experiments/2026-12-05-proc-literal-sole-obstacle.md`,
-phase n289.
+**CLOSED at n290:** a `super` that reaches Ruby's `Object` in a class with no written
+superclass — 13 sole-obstacle programs, and the rung is **2 of them, not 13**. The census
+(a temporary switch emitting the verbatim `super`, then reading each `super`'s enclosing
+`def`) is `experiments/2026-12-05-super-object-freeze.md`: 2 `freeze`, 4 exception-class
+`initialize` (a reopened builtin's parent, or under a `message`/`to_s` override — the
+n510 divergence guard), and 7 each in a different area (a prepended module's singleton
+chain, `def inherited`, `const_missing`, `respond_to?`, two module-method shapes). What
+landed: `cr_super_ok` answers 4 for `freeze` with `fwd == 0` and both `super` sites spell
+it `SpFrz.freeze(self)` — the n916 registry's `T -> T` IS Ruby's `Object#freeze` (freezes
+the receiver, answers it; probed on live CRuby). Load-bearing guards, each probed:
+`!is_struct && !is_data` (a Crystal VALUE type is keyed by `hash` in the registry and the
+call would answer a COPY), `cr_exception_superclass(...) == NULL`,
+`!comp_class_is_module` (a module's `super` resolves at inclusion time),
+`!cr_chain_has_def_after(g, cur_class, "freeze")` (an included/ancestor `freeze` is who
+Ruby really calls; `cr_anc_after` answers −1 for a `prepend`, so an unordered chain stays
+refused) and `g->has_freeze_call` (the condition that emits `SpFrz` at all).
+**`respond_to?` is refused BY DECISION, not by oversight**: answering `super` there means
+the n41–43 builtin census for a COMPUTED name against a user object, and one program does
+not pay for a name-keyed whitelist. 2 REFUSED→PASS (`test_super_freeze_object`,
+`test_cls_fact_super_builtin_answers_self`), both hand-patched and diffed against CRuby
+before the emitter changed; manifest delta exactly those two NEW-EMIT rows
+(**2,856 → 2,858** emitted of 9,159), 0 PASS regressions, 0 new DIFF (inventory clean at
+38 rows), full gate green. The other 11 keep the named refusal (re-checked). **The `super`
+bucket is now closed as 11 separate rungs — do not re-open it as one item.**
 
-**NEXT ITEM: a `super` that reaches Ruby's `Object` in a class with no written
-superclass — 13 sole-obstacle programs, `super` with no grandparent.** The refusal is
-`a `super` in a class whose superclass has no superclass`, emitted in the `par < 0`
-branch of the `super` claim (after `cr_super_via_module` and
-`cr_super_builtin_parent`, and after the NoMethodError arm that is deliberately
-skipped when `object_public_method_name(me->name)` says Object answers the name).
-Ruby's `Object` really does answer those names, Crystal's `Reference` does not, so the
-program refuses today. Which names the corpus needs (the def each program's `super`
-sits in): **`initialize` ×6** (`exception_message_override`, `exception_reopen_initialize`,
-`gc_fresh_receiver_eq_exc_rooted`, `poly_new_struct_arm`,
-`base_exception_message_under_nonstring_override`, …), **`freeze` ×2**
-(`super_freeze_object`, `cls_fact_super_builtin_answers_self`), `respond_to?`,
-`respond_to_missing?`, `const_missing`, `inherited`, and three class-method shapes.
-Probed against live CRuby 4.0.9: a zero-argument `super` from `initialize` is legal and
-answers the object (`class B; def initialize; super; end; end; B.new` works); a
-`super` that FORWARDS an argument raises `ArgumentError: wrong number of arguments
-(given 1, expected 0)` (Ruby's `Object#initialize` takes none); `super` from `freeze`
-freezes the receiver and ANSWERS it (`[c.freeze.equal?(c), c.frozen?]` is `[true, true]`,
-and `test/super_freeze_object`'s whole answer is `[true, true, true]`). Cheapest
-discriminating experiment: for each of the 13, print `me->name` at that refusal (a
-temporary `fprintf`) to confirm the census, then hand-patch `super_freeze_object`'s
-`super` to the n916 frozen model's own spelling (`SpFrz` — the registry and
-`FrozenError` already exist) and diff against live CRuby; land `freeze` and the
-`initialize` arms (arity-checked, the ArgumentError spelled for a forwarded argument)
-as one rung, and keep the refusal for a name this rung does not implement. One trap to
-check before claiming a program: if it PRINTS the receiver after `super` it also needs
-Ruby's `#<Class:0x…>` inspect rendering, which is a second seam and not this rung's
-answer.
-**FRONTIER, re-surveyed at the n289 HEAD** (`SPINEL_CRYSTAL_WHYS=1` re-emission of all
+**NEXT ITEM: `class << obj` — 11 sole-obstacle programs, one node kind.** The refusal
+comes from `cr_kind_why`'s `NK_SingletonClassNode` arm ("`class << obj`"). Census, read
+off the n289 why-logs (`grep -l 'class << obj` (1 total outside the subset)'
+/tmp/opencode/why/logs/*.log`; n290 emits nothing these programs reach, so it still
+holds): `builtin_reopen_self_const`, `class_body_local_scope`,
+`class_body_singleton_class_of_const`, `class_inherited_hook_defined_by_name`,
+`main_singleton_class_self_beside_object_method`, `main_singleton_object_method`,
+`module_acc_dispatch_param_box`, `module_accessor_delete_chain`,
+`module_dispatch_param_widen`, `share_strings_file_class_override`,
+`singleton_class_conditional_def`. The RECEIVER splits the bucket three ways, and only
+the first is obviously bounded: **`class << self` in a class/module body (5:
+`class_body_local_scope`, `module_acc_dispatch_param_box`, `module_accessor_delete_chain`,
+`module_dispatch_param_widen`, `singleton_class_conditional_def`)** — Ruby installs the
+body's defs as methods OF THE CLASS, which the emitter already spells two other ways
+(n749's `def Klass.m` wrap, n750's `<Host>__sg_N` singleton classes); **`class << self` at
+TOP LEVEL (2: `main_singleton_object_method`,
+`main_singleton_class_self_beside_object_method`)** — main's singleton, i.e. Object's
+private methods, callable bare from the top level; **`class << <Constant>` (4:
+`class_body_singleton_class_of_const`, `class_inherited_hook_defined_by_name`
+(`class << Single`), `share_strings_file_class_override` (`class << File`),
+`builtin_reopen_self_const`)** — and `class << File` is the n643/n748 reopened-Crystal-
+stdlib collision area, likely its own rung. Cheapest discriminating experiment: a
+temporary `fprintf` at that refusal printing the receiver's kind plus the BODY's node
+kinds for each of the 11 — a body that is ONLY defs is the claimable shape; one with a
+constant, an ivar, `attr_*`, or a def installed BY NAME (`class_inherited_hook_defined_by_name`)
+is not. Then hand-patch ONE `class << self` program's emitted `.cr` (body defs rewritten
+to `def self.m` inside the enclosing class) and diff against live CRuby before touching
+the emitter. Keep as named refusals: any body statement that is not a def, a singleton
+`attr_*`/`include`/`prepend`, and a `class << <runtime object>` (that is n750's
+`def (obj).m` route). `singleton_class_conditional_def` asks whether a def under
+`if`/`unless` inside the singleton body is reachable at all — n747 built exactly that
+static-condition machinery for a Struct block (`cr_struct_static_pred`), so read it first.
+
+**FRONTIER, surveyed at the n289 HEAD** (`SPINEL_CRYSTAL_WHYS=1` re-emission of all
 9,159 programs into `/tmp/opencode/why/logs`: 6,306 logs = 6,304 refused + 2 that emit
-and then fail, ~2,030 naming ONE obstacle). Sole-obstacle histogram, largest first: a
-poly/unknown IVAR type **119**; the exception-class CATCH mapping 131 (`NoMethodError`
-76, `TypeError` 37, `NameError` 11, `RangeError` 7) — parked, six measurements agree;
-immutable-String `<<` **36**; a yielding method on a poly receiver **27**; `proc` **25**
-(34 of the original 36 still refuse, several with a duplicated why line so they are not
-counted as sole here) and another **25** naming only "a lambda/proc (`-> {}` / `lambda`
-/ `proc`)"; pattern matching **23**; a keyword-argument hash in a positional position
-**20**; multi-assign with a non-local target **18**; a pushed element with no Crystal
-type for a poly array **13**; **`super` with no grandparent 13 (this is the NEXT item
-above)**; a side-effecting class-body statement **13**; `class << obj` **11**;
-`SplatNode` **10**; `method 'class'` **10**; `Thread.new` 9 + `Thread#join` 9 +
-`Fiber.new` 9 (threads are outside the subset); a block parameter `&blk`/`&block` 9+7;
-a backtick command string **9**; a class named `Array` 7; an index read on a `do … end`
-call 7; the constant `Queue` **6**; `Time#localtime` 6; `freeze` on a container receiver
-6. None of the largest ones is new information: the poly-ivar bucket is the boxed-ivar
-representation model, the immutable-String `<<` and `freeze`-on-container buckets are the
-parked mutable-String/frozen models, and the rest are each one rung with its own
-prototype. The `super` bucket is the one with **no BLOCKERS row** and a bounded
-prototype, which is why it is the item above.
-`crystal_buildfail_survey.sh .agent-loop/corpus/20261205-124328` still says the
-BUILDFAILs are singletons.
+and then fail, ~2,030 naming ONE obstacle; n290 moves only the `super` line).
+Sole-obstacle histogram, largest first: a poly/unknown IVAR type **119** (the boxed-ivar
+representation model); the exception-class CATCH mapping **131** (`NoMethodError` 76,
+`TypeError` 37, `NameError` 11, `RangeError` 7) — parked, six measurements agree;
+immutable-String `<<` **36** (the parked mutable-String model); a yielding method on a
+poly receiver **27**; `proc` **25** plus another **25** naming only "a lambda/proc"
+(n289 closed 2; 17 of the rest have rest/optional/destructured block parameters, ~7 have
+no `.call` site to type them); pattern matching **23**; a keyword-argument hash in a
+positional position **20**; multi-assign with a non-local target **18**; a pushed element
+with no Crystal type for a poly array **13**; a side-effecting class-body statement **13**;
+`super` with no grandparent 13 → **11 (closed as 11 separate rungs)**; **`class << obj`
+11 (the item above)**; `SplatNode` **10**; `method 'class'` **10**; `Thread.new` 9 +
+`Thread#join` 9 + `Fiber.new` 9 (threads are outside the subset); a block parameter
+`&blk`/`&block` 9+7; a backtick command string **9**; a class named `Array` 7; an index
+read on a `do … end` call 7; the constant `Queue` **6**; `Time#localtime` 6; `freeze` on a
+container receiver **6**. `crystal_buildfail_survey.sh .agent-loop/corpus/20261205-124328`
+still says the BUILDFAILs are singletons, so the unit of work stays a rung, not a test.
 
 **Parked (measured, do not re-derive):** `test_env_as_value`'s next seam is the
 boxed-hash model (`ENV.to_h[...].not_nil![...]?` on an `SpValue`); `test_issue_3046`
@@ -100,9 +106,13 @@ the nil-extension WRITE (array growth padding nils) is the parked element model
 behind the `Index out of bounds` and `Array#insert` rows; n743's class-value
 `raise` prototype regressed 7 PASSes and wants ONE class-VALUE rung
 (`SpClassName#new`/`set_backtrace`, runtime `.new` over a class-value array, and a
-rescue-variable dispatch that defers to every builtin-exception arm).
+rescue-variable dispatch that defers to every builtin-exception arm); `p Box.new.class`
+answers `Sp_Box` where Ruby says `Box` (n290's probe `p6`: no `super`, no `freeze`
+needed — it is the `method 'class'`/class-value bucket, not the frozen model).
+
 
 ## History (per-iteration log, newest first)
+Iteration 5 of the 2026-12-06 run, phase n290 (`super` that reaches Ruby's `Object`: the `freeze` arm, +2 PASS; reconciliation turn): the previous session's uncommitted change was re-verified and committed -- build current, both targets re-run **PASS** in the corpus harness, four of the eleven neighbours re-checked as still refusing with the same why, and the full gate green (**agree=180**, refuse=18, diverge=0, manifest clean, inventory clean at 38 rows, `crystal_status.sh --check` PASS). `cr_super_ok` answers the new code 4 for a `def freeze` in a class with no written superclass whose call forwards nothing, and both `super` sites spell it `SpFrz.freeze(self)`: the n916 identity registry's `T -> T` is exactly Ruby's `Object#freeze` (freezes the receiver, answers it -- probed on live CRuby 4.0.9). The census that made the rung small is `experiments/2026-12-05-super-object-freeze.md`: the 13 sole-obstacle `super` programs are 2 `freeze`, 4 exception-class `initialize` (a reopened builtin's parent, or under a `message`/`to_s` override -- the n510 guard) and 7 each in another area, so `respond_to?`, `const_missing`, `inherited` and the two module-method shapes stay REFUSED **by decision** (answering `super` at `respond_to?` is the n41-43 builtin census for a COMPUTED name against one program). Load-bearing guards, each probed: `fwd == 0` (a forwarded argument is Ruby's `ArgumentError`), `!is_struct && !is_data` (a Crystal VALUE type is keyed by `hash` and the call would answer a COPY), `cr_exception_superclass(...) == NULL`, `!comp_class_is_module` (a module's `super` resolves at inclusion time), `!cr_chain_has_def_after(g, cur_class, "freeze")` (an included `freeze` is who Ruby calls; `cr_anc_after` answers -1 for a `prepend`) and `g->has_freeze_call` (the condition that emits `SpFrz`). 2 REFUSED->PASS byte-identically (`test_super_freeze_object`, `test_cls_fact_super_builtin_answers_self`), manifest delta exactly those two NEW-EMIT rows (**2,856 -> 2,858** emitted of 9,159 -- the 2,855/2,857 the handoff carried was one row low), 0 PASS regressions, 0 new DIFF. Also measured this turn: the other live `agent_loop.sh` (pid 3666608) belongs to `/home/nelson/workspace/ruby/spinel/vss3d`, so this tree has one writer. HEAD: **2,699 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,302** (baseline still the measured 2,692 run `20261205-124328`). NEXT: `class << obj` (11 sole-obstacle programs, `NK_SingletonClassNode`), with the receiver-split census and the `fprintf` experiment written out in `## NEXT`.
 Iteration 3 of the 2026-12-05 run, phase n289 (`proc { }` in the slot Ruby's nil init creates, +2 PASS): `cr_proc_local_uses_ok` refused any second write to a Proc local, so the idiomatic `pr = nil; pr = proc { ... }; pr.call(x)` refused although the emitter already spells every read of it `sp_nil_recv(pr, "call").call(...)` -- Ruby's exact `undefined method 'call' for nil`. An extra same-scope write is now skipped when its value node is `NK_NilNode`; a write of any other VALUE still refuses, because the slot would then hold two different Procs. The claim stays shape-gated on measurement: a temporary `SPINEL_PROC_ALL` switch pinning every receiverless `proc`/`lambda` literal (reverted) gave 4 PASS and 3 NEW DIFFs (`int_unbox_nil_sentinel`, `proc_return_nested_ensure`, `string_param_mutate_byref`: the mutable-String shared handle and a `return`-through-`ensure`). `test_inlined_param_cell_binding` and `test_rescue_binding_captured_local` REFUSED->PASS byte-identically, manifest delta exactly those two NEW-EMIT rows (2,855 emitted of 9,159), so no baselined verdict can move -- an unclaimed `proc` call refuses the whole program; 0 PASS regressions, 0 new DIFF (inventory clean at 38 rows), gate green (agree=178, refuse=18, diverge=0). The 34 that still refuse: 17 rest/optional/destructured block parameters, ~7 with no `.call` site to type them (the Proc-VALUE model), 2 top-level `return`, the rest the mutable-String handle / capture cells / `&proc` / boxed-poly dispatch; non-local jumps stay refused because Crystal's lambda `return` answers from the DEFINING method where Ruby's `proc { return }` returns from the CALLER's frame and raises `LocalJumpError` (probed). See `experiments/2026-12-05-proc-literal-sole-obstacle.md`. HEAD: **2,697 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,304** (baseline still the measured 2,692 run `20261205-124328`). NEXT: a `super` that reaches Ruby's `Object` in a class with no written superclass (13 sole-obstacle programs; `initialize` x6 and `freeze` x2, both probed against CRuby 4.0.9). WARNING carried forward: two `scripts/agent_loop.sh` drivers are live in this tree (3268828, 3666608).
 Iteration of the 2026-12-05 run, phase n288 (Ruby's blockless `map` Enumerator VALUE on an untyped receiver, +1 PASS): the value is a gated generic `struct SpEnumV(S)` carrying the SOURCE and the PENDING METHOD, with `sp_enum_elems` (`to_a`/`size`) and `sp_enum_each_op` (`each`, and the call's own block form) appended to the prelude under `uses_enum_value`; a shape classifier, `cr_enum_source_kind`, answers SOME (one concrete container: a literal, a single-write local, an index read of a literal or of a Hash literal whose values are arrays, a ternary of containers) versus OTHER (a union of shapes), because the SHAPE of the emitted value, not the analyzer type, decides which spelling compiles — the carrier arm takes either, the union BLOCK arm only OTHER, and the `tap` self-return wrap only SOME (which also closes the latent `h[:k].each { }`-in-value-position divergence: Crystal's `each` answers NIL); a boxed/poly carrier is excluded on purpose (a `cr_node_is_spvalue` gate regressed the baselined PASS `test_boxed_float_array_empty_sum`) and `map` on a CONCRETE array keeps its named refusal because Ruby's answer there is LAZY. `test_poly_blockless_map_enum` BUILDFAIL->PASS byte-identically to live CRuby 4.0.9 (16 lines), emission manifest delta exactly that ONE program (2,853 emitted, unchanged) so no other verdict can move, the 78-program enum/iterator subset re-run before and after shows exactly one transition — the target — with its three lazy-Enumerator neighbours still REFUSED and `test_int_step_blockless_enumerator` still BUILDFAIL, 0 PASS regressions, 0 new DIFF (inventory clean at 38 rows), gate green (agree=178, refuse=18, diverge=0). HEAD: **2,695 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,306** (baseline still the measured 2,692 run `20261205-124328`). NEXT: `proc { }`, the largest sole-obstacle method-name bucket (36 programs measured with the current binary). WARNING carried forward: two `scripts/agent_loop.sh` drivers were live in this tree during this turn (pids 3268828 and 3666608) — the hazard that lost the earlier n288 session its edit; this turn's work is committed, so nothing is at risk now.
 Iteration 7 of the 2026-12-05 run, phase n285 (a Struct/Data class with a `class` reopen is declared once, +1 PASS; reconciliation turn): the previous session's uncommitted change was re-verified (build, `crystal_emission_manifest.sh check`, the 7-program delta re-run, the full gate) and committed. Pass 1 declared the type twice for `Record = Data.define(...)` + `class Record` — the class-statement arm and the `NK_ConstantWriteNode`/`cr_struct_def_ci` arm wrote byte-identical blocks, so a CONSTANT in the reopen's body hit Crystal's `already initialized constant Record::NAMES` (duplicate methods are legal Crystal, which hid the family); `cr_toplevel_class_stmt_for` now makes the class statement the declaration of record and the factory arm writes nothing for it. `test_call_operand_conditional_in_order` BUILDFAIL->PASS byte-identically to live CRuby, manifest delta exactly 7 programs all re-run 7 PASS, 0 PASS regressions, 0 new DIFF, gate green (agree=178), status --check PASS. HEAD: 2,694 PASS / DIFF 38 / BUILDFAIL 119 / REFUSED 6,306 (baseline still the measured 2,692 run `20261205-124328`). NEXT (as written then): parenthesize the required-arity `raise ArgumentError` guard in value position (n284's residual, a latent emitter bug), canary `test_missing_positional_arg_warns`.

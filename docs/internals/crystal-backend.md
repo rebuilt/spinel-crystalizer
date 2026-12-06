@@ -37765,3 +37765,52 @@ an unclaimed `proc` call refuses the whole program. 0 PASS regressions, 0 new DI
 Counts expected at HEAD: **2,697 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 /
 REFUSED 6,304**; the adopted baseline is still the 2,692 run `20261205-124328`, so it
 is not re-baselined here.
+
+## Phase n290 — `super` that reaches Ruby's `Object`: the `freeze` arm (2026-12-06)
+
+A class with no written superclass has Ruby's `Object` above it and Crystal's
+`Reference` above its emitted class, and the two answer different things — so a
+`super` in such a class has no verbatim spelling and was refused whole:
+`a `super` in a class whose superclass has no superclass`. 13 programs named that
+as their only obstacle. The census (a temporary build-time switch emitting the
+verbatim `super`, then reading the enclosing `def` of every `super` in the `.cr`)
+is what made the rung small: the bucket is **2 `freeze`**, 4 exception-class
+`initialize` (who reach a reopened builtin's parent, or sit under a `message`/
+`to_s` override — the n510 divergence guard), and 7 that each sit in another area
+(a prepended module's singleton chain, `def inherited`, `const_missing`, a
+`respond_to?` whose answer would need the whole n41–43 builtin census, and two
+module method shapes). The handoff's "`initialize` ×6" was counting the 20 logs
+that mention the why, not the 13 sole-obstacle ones.
+
+`super` from a `freeze` override is Ruby's `Object#freeze`: it freezes the receiver
+and answers *it* (`[c.freeze.equal?(c), c.frozen?]` is `[true, true]` on live
+CRuby). The n916 frozen model's identity registry is exactly that answer —
+`SpFrz.freeze(o : T) : T` records the identity and returns the receiver — so
+`cr_super_ok` now returns 4 for that shape and both `super` sites spell it
+`SpFrz.freeze(self)`. The guards are each measured: `fwd == 0` (a bare `super`
+from `def freeze(x = nil)` forwards one argument, which Ruby answers
+`ArgumentError`), `!is_struct && !is_data` (Crystal VALUE types: the registry keys
+a non-`Reference` by `hash` and the call would answer a *copy* where Ruby answers
+the receiver), `cr_exception_superclass(...) == NULL` (an exception class reads
+`frozen?` somewhere other than the registry), `!comp_class_is_module` (a module's
+`super` resolves at inclusion time, not against `Object`),
+`!cr_chain_has_def_after(g, cur_class, "freeze")` (an included module or ancestor
+that defines `freeze` is who Ruby really calls; `cr_anc_after` answers −1 for a
+`prepend`, so an unordered chain stays refused) and `g->has_freeze_call`, which is
+the condition that emits `SpFrz` at all — a `def freeze` sets it, so the spelling
+always has its module. `respond_to?`, the only other name with a corpus program,
+stays refused: answering it means the builtin census for a *computed* name, and one
+program does not pay for a name-keyed whitelist.
+
+That is **2 REFUSED->PASS** — `test/super_freeze_object` and
+`test/cls_fact_super_builtin_answers_self`, both byte-identical to live CRuby in
+the corpus harness, and both hand-patched to the same spelling and diffed before
+the emitter changed. The manifest delta is exactly those two NEW-EMIT rows
+(**2,856 → 2,858** emitted of 9,159), so no baselined verdict can move; the other
+11 keep their named refusal, re-checked at this HEAD. 0 PASS regressions, 0 new
+DIFF (inventory clean at 38 rows). `experiments/2026-12-05-super-object-freeze.md`
+holds the census table and the probes, including the stale-binary trap that made a
+`module M` receive `SpFrz.freeze(self)` in the first draft. Counts expected at
+HEAD: **2,699 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,302**; the
+adopted baseline is still the 2,692 run `20261205-124328`, so it is not
+re-baselined here.
