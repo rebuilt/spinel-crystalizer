@@ -51,34 +51,43 @@ wants list entries shaped `test/<name>.rb` (a bare name or a `.rb`-less path REF
 everything); and inside `v = case … end` an arm's error text must not read `v`
 (`can't use variable name inside assignment to variable`).
 
-**NEXT ITEM: the poly/unknown instance-variable slot.** `Hash#key?` was attempted as
-n309 and REVERTED with no source change — 0 PASS for 4 REFUSED→DIFF and 8
-REFUSED→BUILDFAIL over its 12-program bucket, and the narrowed literal-key variant is
-corpus-neutral; the bucket's own BLOCKERS row (2026-12-04) already carried that
-verdict, so it is now marked **do not attempt a third time**
-(`experiments/2026-12-07-hash-key-poly-hash-rung.md`). The whole-corpus sole-obstacle
-census was rebuilt from the per-program `SPINEL_CRYSTAL_WHYS` logs
-(`/tmp/opencode/obs-names/*.log`, produced with `bin/spinel.head`; the SET-keyed
-sole-obstacle list is `/tmp/opencode/sole-set.txt`, 2,109 programs) and ranked. Every
-bucket above ~30 is parked with a measured blocker (the `method` sub-names proc 34 /
-Complex 28 / class 25 / method 19 / ffi_func 18 / define_method 10, the declared-
-exception rescue bucket NoMethodError 111 / TypeError 55 / NameError 23 / RangeError 11,
-the class-value and lambda/proc value models, 64-bit overflow, pattern matching). The
-largest bucket with **no BLOCKERS row at all** is
-`an instance variable with a poly/unknown type` — **122 sole-obstacle programs**, listed
-in `/tmp/opencode/polyivar.txt` (`an_value_dropped_logic`, `array_clone_poly`,
-`array_chained_push_widen`, `array_eq_to_ary_operand`, …). The refusal is
-"Crystal requires a declared ivar type and has no untyped type"; the shapes are nested
-arrays (`@rows = [[1, 2], [3, 4]]` plus `@rows << r`) and boxed-container rows. The
-emitter already carries both spellings elsewhere — a concrete `Array(Array(T))` and the
-boxed `Array(SpValue)` carrier with `sp_box`/`sp_unbox_as` — so the candidate rung is to
-pick one for such an ivar from its WRITE sites and box/unbox at the reads.
-**Measure before writing the arm** — this turn's lesson is that a sole-obstacle census
-counts only NAMED refusals, so a bucket can hide latent build/crash seams: hand-patch
-the emitted `.cr` of three or four of those programs with the slot spelling and require
-all of them byte-identical to CRuby 4.0.9 first, then gate. Alternative, if the ivar
-spelling splits again: the small un-measured `method` sub-names (`pack` 3, `lazy` 3,
-`alias_method` 3, `caller` 3, `system` 3) — one probe each, refuse to guess.
+**NEXT ITEM (n312): the `Kernel#system` slice — 3 programs — measure first.**
+The turn before this one MEASURED AND REJECTED the poly/unknown instance-variable
+slot (its 122-program bucket): forcing the refused ivar into the existing boxed
+`SpValue` slot makes 56 sole-obstacle programs emit and the corpus harness answers
+**9 PASS / 12 DIFF / 35 BUILDFAIL** against a 56-REFUSED control. The 12 DIFFs are
+fatal and no name/kind/arity gate separates them (`@last`/`@sync` each appear on
+both the PASS and the DIFF side), and the 35 BUILDFAILs are the parked
+boxed-dispatch/union-member seams. Nothing landed; see
+`experiments/2026-12-07-poly-ivar-boxed-slot.md` and the 2026-12-07 BLOCKERS row —
+**do not re-attempt the boxed ivar slot until `sp_box_send` and the boxed-value
+print arms exist.** The same turn sized the other un-parked singletons: `alias`/
+`alias_method` (6 programs) needs THREE pieces (the node claim, the new name's
+`method '<x>' is not in the Crystal subset` call-site refusal at ~line 62675, and
+a boxed reader's value — `test_alias_to_reader_call`'s `attr_reader` slot is
+`@wrapped_string : SpValue`), so it is parked behind the same model; `lazy` (3)
+wants a hand-written lazy enumerable (this Crystal stdlib has no
+`enumerable/lazy` — `crystal run` says "can't find file"); `pack` (3) is the
+parked packing model; `caller` (3) is high-DIFF-risk (the emitted program records
+only the `main` frame, and Ruby's strings carry line and method text).
+`Kernel#system` is the one self-contained piece left: the three programs are
+`system_as_block_tail` (`system("true")`/`system("false")` as a block's tail,
+printed), `system_splat_kernel_receiver` (`system(*args)`, `system("echo", *args)`,
+and the same through `def run(*args)`; its comment also claims `Kernel.exec`/
+`spawn` with `Kernel` as receiver, a second name) and `tail_system_p_value`
+(`system "true"` as a method tail beside `p(5)`/`print`/`puts` tails). All three
+ask only for Ruby's true/false answer, so a gated `sp_system` helper running the
+command (Ruby's rule: one argument containing a shell metacharacter goes through
+`/bin/sh -c`, otherwise the argv list runs directly) with `nil` + a `Errno::ENOENT`
+raise for a missing command is the shape. **Measure first**: none of them reads
+`$?` (a program that does must keep its refusal — the Process Status value is not
+modelled), and `system_as_block_tail`'s block-tail splice is the C backend's old
+bug, so check the emitted block value survives. Hand-patch their emitted `.cr`
+and require every one byte-identical to CRuby 4.0.9 before writing the arm, and
+refuse by name rather than guess. The census tooling is
+`/tmp/opencode/i26/census.sh` (WHYS-keyed sole-obstacle list per name set, from
+the per-program `emission.log` of the newest corpus run); the alias-family list is
+`/tmp/opencode/i26/al/sole.tsv` (10 alias-family programs, 6 sole-obstacle).
 
 **ONE writer in this tree** (`pgrep -af agent_loop.sh` at the n294 turn: pid 3268828
 on this checkout; the other live loop, pid 3666608, works in

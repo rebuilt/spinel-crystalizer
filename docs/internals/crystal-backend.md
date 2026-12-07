@@ -38831,3 +38831,43 @@ untouched; `crystal_status.sh --check` is green with the claim line re-pointed a
 `20261130-193614` (2026-11-30), 151 hours old of the 168-hour limit, so the cache
 backstop becomes due within about a day and the next measurement should be a full
 run. HEAD equals the adopted run.
+
+### Phase n311 (2026-12-07): the poly/unknown instance-variable slot — built, measured, REVERTED
+
+The largest bucket with no parked blocker was `an instance variable with a
+poly/unknown type` — 122 programs whose ONLY named refusal is that ivar. The
+analyzer collapses an ivar whose assigned values disagree on kind to `TY_POLY`,
+and the emitter refuses it because Crystal requires a declared ivar type and has
+no untyped one. The rung was built whole: such an ivar takes the emitter's
+existing boxed slot (`SP_IVAR_ANY`, an `SpValue` with `sp_box`/`sp_unbox_as`/
+`sp_ivar_set`) instead of refusing, so 56 of the 122 emit at all.
+
+| over those 56 programs | verdict |
+|---|---|
+| HEAD tree (control) | 56 REFUSED |
+| boxed slot | **9 PASS / 12 DIFF / 35 BUILDFAIL** |
+
+Nine PASSes do not pay for twelve new DIFFs, and the DIFFs are the boxed value's
+own semantics rather than a spelling that could be narrowed: printing the slot
+prints a box, `case @a when 1` compares through Crystal's `===`,
+`equal?(@a, c.dup)` answers box identity, and an attr writer or `@h[:x]` read
+through the box loses Ruby's shared object. A gate was searched for and measured
+absent: `@last` and `@sync` each appear on both the PASS side (the slot holds an
+Integer or a Bool) and the DIFF side (it holds an object), and the print-argument
+DIFFs depend on no kind at all. The 35 BUILDFAILs are the already-parked seams —
+`undefined method 'map'/'round'/'zero'/'[]?' for SpValue`, `SpValue` into
+`SpStr.new`, `Array(Nil)#[]=`, a one-parameter setter — i.e. the boxed-dispatch
+and emitted-union-member models, not the slot. Reverted with no source change;
+`experiments/2026-12-07-poly-ivar-boxed-slot.md` carries the per-program table
+and the unblock experiment.
+
+The same turn measured the three smaller candidates and parked two: `alias` /
+`alias_method` (6 programs) needs three coordinated pieces — the node claim, the
+new name's `method '<x>' is not in the Crystal subset` call-site refusal, and a
+boxed reader's value (`test_alias_to_reader_call`'s `attr_reader` slot is
+`@wrapped_string : SpValue`) — and `lazy` (4 programs) cannot be translated at
+all, because this Crystal stdlib ships no `enumerable/lazy`. `caller` (3) is
+high-DIFF-risk: the emitted program records only the `main` frame while Ruby's
+strings carry line and method text. **Next item: `Kernel#system`** (3 programs,
+all asking only for Ruby's true/false). PASS count unchanged at **2,727**
+(`measured=20261207-023402`, still HEAD); 0 regressions, 0 new DIFF.
