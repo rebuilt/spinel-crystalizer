@@ -2530,6 +2530,14 @@ p P.new(**h)
 p P.new(**{ x: 3, y: 4 })
 '
 
+# Ruby's Array#bsearch / #bsearch_index block protocol, pinned at landing
+# (n308): EVERY answer is classified on its own -- a Number's sign picks the half
+# (a NEGATIVE answer searches the LOWER half), zero is the hit, true records the
+# element and searches lower, false and nil search higher -- over a receiver
+# emitted as a concrete Crystal Array, in find-any and find-minimum form.
+expect_agree_file "array_bsearch_find_any" "test/array_bsearch_find_any.rb"
+expect_agree_file "bsearch_find_any_mixed" "test/bsearch_find_any_mixed.rb"
+
 if [ "$COLLECT" = 1 ]; then
   parallel_run
 fi

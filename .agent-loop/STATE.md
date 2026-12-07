@@ -1,20 +1,35 @@
 # Loop state
 
-claim: pass=2718 diff=38 exitdiff=2 buildfail=118 refused=6283 measured=20261206-085205
+claim: pass=2720 diff=38 exitdiff=2 buildfail=118 refused=6281 measured=20261206-085205
 
 ## NEXT
 
-**HEAD (iteration 22, n307 = `frozen?` on the provably frozen receivers): 2,718 PASS /
-DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,283 expected** (2,876 emitted of 9,159;
-claim line `measured=20261206-085205`, +10 explained by n301–n305 and n307). The ledger's
-measured run is still 2,708, so the driver's next run reports 10 forward transitions —
-n301–n305's eight (including `test_exception_freeze`, already credited) plus n307's
-`test_env_pair_frozen_reads` and `test_file_string_consts_frozen`. Do NOT count
+**HEAD (iteration 23, n308 = `Array#bsearch` / `#bsearch_index`): 2,720 PASS /
+DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,281 expected** (2,878 emitted of
+9,159; claim line `measured=20261206-085205`, +12 explained by n301–n305, n307 and
+n308). The ledger's measured run is still 2,708, so the driver's next run reports 12
+forward transitions — n301–n305's eight (including `test_exception_freeze`, already
+credited), n307's `test_env_pair_frozen_reads` / `test_file_string_consts_frozen` and
+n308's `test_array_bsearch_find_any` / `test_bsearch_find_any_mixed`. Do NOT count
 `test_exception_freeze` twice: it is REFUSED in `test/crystal_corpus_baseline.txt` (the
-file predates n305) and its emission is unchanged by n307.
-Full gate green at n307: `GATE: green`, manifest 2,876 emitted / 6,283 refused, inventory
-38 rows, `agree=178 refuse=18 diverge=0`. One clock to watch: the weekly FULL-run
-backstop is due 2026-12-07, so the driver will take a full run, not a delta.
+file predates n305) and its emission is unchanged since.
+Full gate green at n308: `GATE: green`, manifest 2,878 emitted / 6,281 refused, inventory
+38 rows, `agree=180 refuse=18 diverge=0`. One clock to watch: the weekly FULL-run
+backstop is due 2026-12-07, so the driver takes a full run, not a delta.
+
+**NEXT ITEM: re-survey.** The `bsearch` bucket n308 worked is mined out — its nine
+programs are two PASS and seven refusals that each name a *different* parked blocker
+(the blockless `Array#bsearch` Enumerator value: `array_bsearch_without_block`,
+`enum_bsearch_each_steps`, `enum_each_block_reads_outer_bsearch`; the nil-extension
+`Array(Int64?)` receiver of `bsearch_nilable_int_elements`; a yielding method beside a
+poly call in `bsearch_cruby_steps`; `yield` inside a forwarded block in
+`array_bsearch_forwarded_and_boxed`). So take the item from the repo's own tools, in
+this order: the driver's full run writes `logs/<key>.build`, so
+`scripts/crystal_buildfail_survey.sh <run-dir>` (largest first-error cluster) first,
+then `scripts/crystal_obstacle_survey.sh` for the largest `only` bucket. Remember
+iteration 481's correction — the *first*-obstacle histogram is only an upper bound;
+the `only` column is the real one, and a bucket whose programs each have a second
+unrelated seam is not a rung.
 
 **ONE writer in this tree** (`pgrep -af agent_loop.sh` at the n294 turn: pid 3268828
 on this checkout; the other live loop, pid 3666608, works in
@@ -335,6 +350,30 @@ taint for `ENV.each`, `find`/`compact`/`select`/`slice`/`values_at` propagation,
 7 String-returned-or-parameterised reads (the `String | SpStr` shared-handle model)
 and the 13 poly/union reads (the parked emitted-union member list).
 `experiments/2026-12-06-frozen-static-receivers.md`.
+
+**LANDED (n308): `Array#bsearch` / `#bsearch_index` with a block — 2 REFUSED→PASS**
+(`test_array_bsearch_find_any`, `test_bsearch_find_any_mixed`), manifest 2,876 → 2,878
+emitted with no `-` row. Crystal's `bsearch` is find-minimum-only and demands `Int32`,
+so `cr_emit_bsearch_array` (`src/codegen_crystal.c:45058`) emits the gated
+`sp_bsearch_val` / `sp_bsearch_idx` helpers (`:81805`) that reproduce CRuby 4.0.9's
+protocol, measured over a 12,852-case sweep with zero mismatches: each answer is
+classified on its own (no sticky mode) — Number `0` is the hit, NEGATIVE searches the
+LOWER half, POSITIVE the higher (so `x <=> key` only answers when the walk lands on the
+key: `[0,4,7,10,12].bsearch { |x| x <=> 12 }` is `nil`), `true` records the candidate
+and searches lower, `false` AND `nil` search higher, NaN is ArgumentError, anything else
+`TypeError: wrong argument type X (must be numeric, true, false or nil)` (hence
+`rb_exc_type`). **The block may not leave the caller's frame:** the helper captures it
+and Crystal rejects `break`/`return`/`yield`/`super` at the CALL SITE ("can't return
+from captured block, use next", "can't use `yield` inside a proc literal or captured
+block"), so `cr_block_jumps_out_of_frame` (`:45049`) refuses the whole call for a block
+containing any of `break, yield, return, super, ForwardingSuper, redo, retry`; `next` is
+fine. Gating only on `break` made `test_array_bsearch_forwarded_and_boxed`
+(`def fwd(&blk) = [1,2,3].bsearch(&blk)`) exactly that BUILDFAIL — the widened gate
+keeps it an honest refusal, so n308 lands with ZERO new exposures. A parameter-bound
+array IS claimed (proved by the reduced `/tmp/opencode/n308/part2.rb`). Validation:
+37-program subset 27 PASS / 9 REFUSED / 1 BUILDFAIL, 12 forward transitions, 0
+regressions; full gate green, `agree=180` (two `expect_agree_file` rows pin the
+targets). `experiments/2026-12-06-array-bsearch.md`.
 
 **Assigned next item: the exact NAMES behind `method 'X' is not in the Crystal
 subset`** — the biggest sole-obstacle bucket (454 masked). This turn re-ran the

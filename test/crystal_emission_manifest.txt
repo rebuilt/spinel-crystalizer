@@ -104,7 +104,7 @@ ddab4501837a80a23f94adbe979a1105e53a800b1e2faaa7e16d4d1dd6565445	test_array_asso
 -	test_array_bang_iter_block_arg
 -	test_array_boolean_index_errors
 -	test_array_bounds_guards
--	test_array_bsearch_find_any
+597c51898a19bd8c7ae9200b9d181e497e9ee9c7b28716ce6312ac73d027210b	test_array_bsearch_find_any
 -	test_array_bsearch_forwarded_and_boxed
 -	test_array_bsearch_without_block
 -	test_array_callforms_strbuf_cycle
@@ -981,7 +981,7 @@ d91e844fe8b859f0391b5e7515e5175429e6df185b8e471678ba10710844099d	test_boxed_writ
 -	test_break_scope_return_from_block
 -	test_break_wrapper_void_receiver
 -	test_bsearch_cruby_steps
--	test_bsearch_find_any_mixed
+e14b968389920f28c2e4333ff9d94e28f78190b98558067c807cc2f574a04206	test_bsearch_find_any_mixed
 -	test_bsearch_nilable_int_elements
 -	test_builtin_answer_kinds
 -	test_builtin_arg_errors

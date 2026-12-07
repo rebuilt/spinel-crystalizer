@@ -1040,6 +1040,8 @@ typedef struct {
                            appended only then. */
   int uses_bsearch_range; /* Range#bsearch over an Integer range was emitted;
                            CRuby's sequence search is appended only then. */
+  int uses_bsearch_arr;   /* Array#bsearch / #bsearch_index was emitted; CRuby's
+                           block-driven bisection is appended only then. */
   int uses_send_any;    /* a no-argument call on a boxed value of unknown
                            class was dispatched; the helper is appended. */
   int uses_to_s_base;   /* to_s(base) on a boxed value was emitted; the
@@ -45028,9 +45030,61 @@ static int cr_emit_gsub_kind_dispatch(CrGen *g, const CrCall *c, Buf *b) {
   return 1;
 }
 
+/* Ruby's Array#bsearch / #bsearch_index drive the bisection from the BLOCK's
+   answer: a Number is a comparator whose SIGN picks the half (Ruby's rb_ary_bsearch
+   searches the LOWER half for a positive answer and the HIGHER half for a negative
+   one, so `x <=> key` finds the first element >= key), zero is the hit, and any
+   other answer is Ruby truthiness -- truthy records the element as the best so far
+   and searches lower, nil/false searches higher.  A NaN comparator answer is
+   ArgumentError, any other non-numeric non-boolean answer TypeError.  Crystal's
+   bsearch only implements find-minimum and demands an Int32, so emit the faithful
+   helper.  Claimed only for a receiver emitted as a concrete Crystal Array; the
+   boxed and blockless forms keep their refusal. */
+/* The bisection helper CAPTURES the block, and Crystal refuses a jump out of the
+   caller's frame from a captured block -- probed on 1.19.1: "can't return from
+   captured block, use next" and "can't use `yield` inside a proc literal or
+   captured block".  Ruby's `break`, `return`, `yield` and `super` in a bsearch
+   block all take that frame, so the whole call keeps its named refusal.  `next`
+   is the block's own value in both languages and is fine. */
+static int cr_block_jumps_out_of_frame(CrGen *g, int block) {
+  static const NodeKind bad[] = {
+      NK_BreakNode, NK_YieldNode, NK_ReturnNode, NK_SuperNode,
+      NK_ForwardingSuperNode, NK_RedoNode, NK_RetryNode };
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+    if (cr_node_has_kind(g->nt, block, bad[i], 0)) return 1;
+  return 0;
+}
+
+static int cr_emit_bsearch_array(CrGen *g, const char *name, int recv, int block,
+                                 Buf *b) {
+  if (!sp_streq(name, "bsearch") && !sp_streq(name, "bsearch_index")) return 0;
+  int ty = comp_ntype(g->c, recv);
+  if (ty != TY_INT_ARRAY && ty != TY_FLOAT_ARRAY && ty != TY_STR_ARRAY &&
+      !ty_is_obj_array(ty))
+    return 0;
+  /* A receiver the emitter itself believes may be nil (the gap-widened array a
+     call answers) would need Ruby's NoMethodError before the bisection; that is
+     the parked nil-model rung, so leave it refused. */
+  if (cr_recv_nil_assert(g, recv)) return 0;
+  g->rb_exc_type = 1;   /* the helper's TypeError arm declares Ruby's class */
+  buf_puts(b, sp_streq(name, "bsearch_index") ? "sp_bsearch_idx(" : "sp_bsearch_val(");
+  cr_emit_recv(g, recv, b);
+  buf_puts(b, ") ");
+  cr_emit_block(b, g, block, 0, recv, name);
+  g->uses_bsearch_arr = 1;
+  return 1;
+}
+
 static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c->id; const char *name = c->name; int recv = c->recv;  int argc = c->argc; const int *argv = c->argv; int block = c->block;
   if (cr_emit_gsub_kind_dispatch(g, c, b)) return 1;
   if (cr_emit_round_half(g, c, b)) return 1;
+  /* Ruby's Array#bsearch / #bsearch_index with a block: the block's answer, not
+     a test value, drives the bisection (see cr_emit_bsearch_array). */
+  if (recv >= 0 && block >= 0 && argc == 0 && !nt_safe_nav(g->nt, id) &&
+      !cr_block_jumps_out_of_frame(g, block) &&
+      !cr_user_method_ok(g, name, comp_ntype(g->c, recv), 0) &&
+      cr_emit_bsearch_array(g, name, recv, block, b))
+    return 1;
   /* Warning[] / Warning[]= / Warning.warn: the module's category flags are
      run-time state (SpWarning), read by Kernel#warn's `category:` gate too. */
   if (cr_emit_warning_call(g, c, b)) return 1;
@@ -81734,6 +81788,58 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    return sp_ident(r.val, b)\n"
     "  end\n"
     "  sp_ident(r, b)\n"
+    "end\n\n");
+
+  /* Ruby's Array#bsearch / #bsearch_index: EVERY block answer is classified on
+     its own (there is no sticky mode -- `bsearch` over a three-element array
+     answers 3 for [numeric, true] and nil for [numeric, nil], so the second
+     answer is read again, not forced through the first answer's protocol).  A
+     Number is a comparator and Ruby's sign convention is the FIND-MINIMUM one:
+     a NEGATIVE answer searches the LOWER half, a positive one the higher half
+     (which is why `x <=> 12` over [0,4,7,10,12] answers nil -- the walk never
+     reaches the 12), and zero is the hit.  A NaN answer is ArgumentError, right
+     where CRuby's comparison with 0 fails.  true records the element as the
+     candidate and searches lower; false and nil search higher; any other answer
+     is TypeError.  Measured against CRuby 4.0.9 over 12,852 (array, block,
+     method) cases in .agent-loop/experiments/2026-12-06-array-bsearch.md. */
+  if (g.uses_bsearch_arr) buf_puts(&b,
+    "def sp_bsearch_idx(a : Array(T), &block : T -> U) : Int64? forall T, U\n"
+    "  lo = 0_i64\n"
+    "  hi = a.size.to_i64\n"
+    "  ok = -1_i64\n"
+    "  while lo < hi\n"
+    "    mid = lo + (hi - lo) // 2\n"
+    "    v = block.call(a[mid])\n"
+    "    if v.is_a?(Number)\n"
+    "      if v.is_a?(Float) && v.nan?\n"
+    "        raise ArgumentError.new(\"comparison of Float with 0 failed\")\n"
+    "      end\n"
+    "      if v == 0\n"
+    "        return mid\n"
+    "      elsif v < 0\n"
+    "        hi = mid\n"
+    "      else\n"
+    "        lo = mid + 1\n"
+    "      end\n"
+    "    elsif v.is_a?(Bool)\n"
+    "      if v\n"
+    "        ok = mid\n"
+    "        hi = mid\n"
+    "      else\n"
+    "        lo = mid + 1\n"
+    "      end\n"
+    "    elsif v.nil?\n"
+    "      lo = mid + 1\n"
+    "    else\n"
+    "      raise TypeError.new(\"wrong argument type \" + sp_ruby_class_name(v) +\n"
+    "                          \" (must be numeric, true, false or nil)\")\n"
+    "    end\n"
+    "  end\n"
+    "  ok >= 0 ? ok : nil\n"
+    "end\n\n"
+    "def sp_bsearch_val(a : Array(T), &block : T -> U) : T? forall T, U\n"
+    "  i = sp_bsearch_idx(a, &block)\n"
+    "  i.nil? ? nil : a[i]\n"
     "end\n\n");
 
   /* catch/throw: the tag and value are boxed so one exception class serves

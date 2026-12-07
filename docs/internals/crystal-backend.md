@@ -38643,3 +38643,56 @@ n305's `test_exception_freeze`, whose emission is unchanged and whose credit
 already sits in the 2,716 claim — and the full gate is green. HEAD reads
 **2,718 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,283**.
 `experiments/2026-12-06-frozen-static-receivers.md`.
+
+### Phase n308 (2026-12-07): `Array#bsearch` / `#bsearch_index` — CRuby's
+block-driven bisection, with the block's answer classified per answer
+
+`bsearch` was the largest sole-obstacle name left in the refusal frontier: nine
+programs whose *only* construct outside the subset is a `bsearch` call. Crystal's
+`Array#bsearch` implements find-minimum only and demands `Int32` from the block,
+so it cannot express Ruby's answer and the rung is a runtime helper. Measured
+first against CRuby 4.0.9 over a 12,852-case sweep (zero mismatches) — the model
+is in `experiments/2026-12-06-array-bsearch.md`. **2 REFUSED→PASS**
+(`test_array_bsearch_find_any`, `test_bsearch_find_any_mixed`), manifest
+2,876 → **2,878 emitted of 9,159** (6,281 refused) with no `-` row lost.
+
+- **Every answer is classified on its own; there is no sticky mode.** A Number is
+  a comparator: `0` is the hit, a *negative* answer searches the LOWER half
+  (`hi = mid`) and a positive one the higher — Ruby's `rb_ary_bsearch` keeps
+  find-minimum's sign convention, so `[0,4,7,10,12].bsearch { |x| x <=> 12 }` is
+  `nil` (the walk visits 7, 4, 0 and never reaches the 12) and
+  `[1,2,3].bsearch { |x| 1 - x }` is `1`. `true` records the element as the best
+  so far and searches lower; `false` *and `nil`* search higher — `nil` is falsy,
+  not an error. A NaN answer is `ArgumentError` ("comparison of Float with 0
+  failed"), any other non-numeric non-boolean is `TypeError: wrong argument type
+  String (must be numeric, true, false or nil)`, which is why the helper sets
+  `rb_exc_type` (Crystal has no top-level `TypeError`).
+- `cr_emit_bsearch_array` (`src/codegen_crystal.c:45058`) emits
+  `sp_bsearch_val(<recv>) { … }` / `sp_bsearch_idx(<recv>) { … }`; the helpers are
+  appended under `g.uses_bsearch_arr` (`:81805`) beside the other block-taking
+  ones. Claimed for a receiver emitted as a *concrete* Crystal `Array` (integer,
+  float, String or user-object element kind) — including one bound from a method
+  parameter — with a block, zero arguments, no safe navigation, no program-defined
+  `bsearch`, and a receiver the nil model does not already widen.
+- **The block may not leave the caller's frame.** The helper captures the block
+  and Crystal rejects each such jump at the call site: `return` → "can't return
+  from captured block, use next", `yield` → "can't use `yield` inside a proc
+  literal or captured block", and `super` likewise. `cr_block_jumps_out_of_frame`
+  (`:45049`, the iteration-617 depth-limited `cr_node_has_kind`) therefore refuses
+  the call for a block containing `break`, `yield`, `return`, `super`,
+  `ForwardingSuper`, `redo` or `retry`; `next` is the block's own value in both
+  languages and stays allowed. Gating only on `break` turned
+  `test_array_bsearch_forwarded_and_boxed` (`def fwd(&blk) = [1, 2, 3].bsearch(&blk)`)
+  into exactly that build error; the widened gate keeps it an honest refusal.
+- The rest of the bucket names its real blocker: the blockless form is Ruby's
+  `Enumerator` value (`array_bsearch_without_block`, `enum_bsearch_each_steps`,
+  `enum_each_block_reads_outer_bsearch`), `bsearch_nilable_int_elements` is a
+  call-bound `Array(Int64?)` (the parked nil-extension rung), and
+  `bsearch_cruby_steps` stops earlier on a yielding method beside a poly call.
+
+Validation: the 37-program subset (every `*bsearch*` file plus 22 frozen/cause/index
+canaries) reports 27 PASS / 9 REFUSED / 1 BUILDFAIL with **12 forward transitions and
+no regression** — the two here and the ten n301–n307 already credited — and the full
+gate is green (`agree=180 refuse=18 diverge=0`, two `expect_agree_file` rows pin both
+targets). HEAD reads **2,720 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 /
+REFUSED 6,281**.
