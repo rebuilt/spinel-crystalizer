@@ -2134,6 +2134,9 @@ static void cr_pin_add_scope(CrGen *g, NameSet *s, Scope *sc, const char *name);
 static int cr_pin_has_ivar(CrGen *g, NameSet *s, int node);
 static void cr_pin_add_ivar(CrGen *g, NameSet *s, const char *name);
 static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name);
+static int cr_ivar_gap_pinned(CrGen *g, int class_id, const char *name);
+static int cr_seq_value(CrGen *g, int id);
+static int cr_ivar_writes_all_fresh(CrGen *g, const char *name);
 static int cr_member_arg_may_nil(CrGen *g, ClassInfo *ci, int m);
 static int cr_struct_short_ctor(CrGen *g, ClassInfo *ci);
 static int cr_struct_kw_init(CrGen *g, ClassInfo *ci);
@@ -9022,9 +9025,15 @@ static int cr_ivar_empty_pin(CrGen *g, ClassInfo *ci, const char *name) {
      the share lift is the common one) is Ruby's general Array: the boxed
      carrier, exactly as the empty-literal pin is. The declaration, the write,
      the element read and every store ask this one question, so they agree.
-     Gated to an ivar an `instance_variable_set` targets: that writer's arm
-     needs the carrier, and the call site converts the value element-wise. */
-  if (cr_ivar_set_targeted(g, ci, name))
+     A slot the nil-gap model already pins keeps THAT spelling: its decl is
+     `Array(T?)` beside `sp_arr_gap_store`, so the carrier would contradict
+     it. An `instance_variable_set` target needs the carrier for a different
+     reason (its call site converts the value element-wise) and takes it too.
+     Otherwise the slot takes it only when every write hands it a fresh array
+     literal (cr_ivar_writes_all_fresh): the carrier is then no one's copy. */
+  if (cr_ivar_set_targeted(g, ci, name) ||
+      (!cr_ivar_gap_pinned(g, cidx, name) &&
+       cr_ivar_writes_all_fresh(g, name)))
     for (int i9 = 0; i9 < ci->nivars; i9++)
       if (ci->ivars[i9] && sp_streq(ci->ivars[i9], name) &&
           ci->ivar_types[i9] == TY_POLY_ARRAY)
@@ -9960,6 +9969,30 @@ static int cr_ivar_gap_pinned(CrGen *g, int class_id, const char *name) {
   char k[176];
   snprintf(k, sizeof k, "c%d@%s", class_id, name);
   return nameset_has(&g->gap_ivars, k);
+}
+
+/* Every `@name = value` in the program hands the slot an array object nothing
+   else holds: a FRESH array literal. The boxed carrier is then not a copy of
+   anything, so Ruby's identity through the slot (`@log << x` growing the very
+   array the program also holds) is intact. A write of an existing object —
+   `@log = log` of a parameter, a Struct/Data member filled by the synthesized
+   constructor, an attr writer — IS that object in Ruby, and a carrier built
+   from it is a copy that diverges as soon as either name mutates it, so those
+   slots keep today's named refusal. Requires at least one write. */
+static int cr_ivar_writes_all_fresh(CrGen *g, const char *name) {
+  if (!name) return 0;
+  int saw = 0;
+  for (int id = 0; id < g->nt->count; id++) {
+    if (nt_kind(g->nt, id) != NK_InstanceVariableWriteNode) continue;
+    const char *w = nt_str(g->nt, id, "name");
+    if (!w || !sp_streq(w, name)) continue;
+    saw = 1;
+    int val = cr_seq_value(g, nt_ref(g->nt, id, "value"));
+    if (val < 0) return 0;
+    NodeKind vk = nt_kind(g->nt, val);
+    if (vk != NK_ArrayNode && vk != NK_NilNode) return 0;
+  }
+  return saw;
 }
 
 /* The IVAR half of the nil-gap widening: a class's `@a = [..]` in `initialize`
@@ -60258,7 +60291,7 @@ static int cr_emit_dyn_send(CrGen *g, int id, const char *name, int recv,
     }
   }
   int t = g->tmp_seq++;
-  char rcvt[32], raw[32], nmz[32];
+  char rcvt[32], raw[32], nmz[32], rawv[32];
   snprintf(rcvt, sizeof rcvt, "__spdsr%d", t);
   snprintf(raw, sizeof raw, "__spdsw%d", t);
   snprintf(nmz, sizeof nmz, "__spdsn%d", t);
@@ -60269,11 +60302,21 @@ static int cr_emit_dyn_send(CrGen *g, int id, const char *name, int recv,
   cr_emit_recv(g, recv, b);
   buf_printf(b, "\n%s = ", raw);
   cr_emit_expr(g, argv[0], b);
+  /* A boxed name arrives as an SpValue (the carrier of a poly array/slot), so
+     unwrap it before the kind test: Ruby's `send` sees the Symbol the box
+     holds, not the box. The raw is bound first so the arm's type is String. */
+  snprintf(rawv, sizeof rawv, "__spdsq%d", t);
   buf_printf(b, "\n%s = case %s\nwhen String then %s\nwhen SpStr then %s.to_s\n"
                 "when Symbol then %s.to_s\n"
+                "when SpValue then (begin\n%s = %s.raw\ncase %s\n"
+                "when String then %s\nwhen SpStr then %s.to_s\n"
+                "when Symbol then %s.to_s\n"
+                "else raise SpNamedError.new(\"TypeError\", \"#{%s.inspect} is not a "
+                "symbol nor a string\")\nend\nend)\n"
                 "else raise SpNamedError.new(\"TypeError\", \"#{%s.inspect} is not a "
                 "symbol nor a string\")\nend\ncase %s\n",
-             nmz, raw, raw, raw, raw, raw, nmz);
+             nmz, raw, raw, raw, raw, rawv, raw, rawv, rawv, rawv, rawv, rawv,
+             raw, nmz);
   g->uses_named_error = 1;
   g->uses_nmethod_recv_name = 1;
   int emitted = 0;

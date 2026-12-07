@@ -38732,3 +38732,56 @@ with a poly/unknown type (122 programs)** — the next item.
 `experiments/2026-12-07-hash-key-poly-hash-rung.md`. HEAD is unchanged at
 **2,720 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,281**, 0
 regressions.
+
+## Phase n310 — the poly-array ivar slot takes the boxed carrier, when every write is fresh (2026-12-07)
+
+The bucket n309's census named is not one shape. A temporary print at the refusal
+site (`CR_DBG_IVAR`, since removed) classified all 122: 56 are `TY_POLY` slots that
+fail `cr_ivar_reads_safe` — the boxed-slot model — 22 are `TY_POLY_ARRAY`, 12 more
+`TY_POLY_ARRAY` with an unsafe read, the rest scattered over twelve kinds. The
+`TY_POLY_ARRAY` ones are the shape the emitter already knows how to spell:
+`cr_ivar_empty_pin`'s boxed `Array(SpValue)` carrier, consulted together by the
+declaration, the write, the element read and every store.
+
+Landing that pin for every such slot was measured before it was kept, and rejected:
+a 49-program manifest delta, every row newly emitted (so no baselined PASS could
+move), scoring **11 PASS / 8 DIFF / 30 BUILDFAIL**. Eight hidden divergences, two
+causes. The carrier is built ELEMENT-WISE, so a write of an EXISTING object —
+`@log = log` of a parameter, an attr writer, a Struct/Data member the synthesized
+constructor fills — is one object in Ruby and two in the emitted program, so
+`test_case_when_typed_eq_identity` prints `[:pa, 1]` where CRuby prints `[:pa, 0]`
+and `test_comparable_non_numeric_cmp_called` prints `[]` where CRuby prints
+`[:cmp]`; and a boxed Symbol read out of such a slot dies at `send`.
+
+`cr_ivar_writes_all_fresh` is the sound half: the slot takes the carrier only when
+the program writes it at least once and EVERY `@name = value` evaluates to a fresh
+array literal (or nil) through a parenthesised sequence. A literal write builds the
+carrier in place, so nothing else holds that object and Ruby's identity through the
+slot is intact; every other write keeps today's named refusal.
+
+`send`/`public_send` lower to a name `case` over String / SpStr / Symbol, so the box
+was invisible and the program died with `:op_read is not a symbol nor a string`. A
+`when SpValue` arm now unwraps it, and two Crystal traps came with it, both
+measured: narrowing applies to the TEMP and not to a fresh `.raw` call, so the arm
+must BIND the raw (`when SpValue then (begin __spdsq = recv.raw; case __spdsq …`)
+or the case's type is the whole `Raw` union and the `NoMethodError` text fails
+`String#+`; and the error text inspects the NAME VALUE, because `#{__spdsn0.inspect}`
+inside `__spdsn0 = case …` is `can't use variable name '__spdsn0' inside assignment
+to variable '__spdsn0'`, which broke all ten dyn-send PASSes until the argument was
+corrected back.
+
+Manifest delta 30 rows: 18 newly emitted plus the 12 dyn-send programs whose text
+changed. All 30 re-ran through the corpus harness: **18 PASS / 12 BUILDFAIL, 0
+DIFF**, and the 12 changed hold every baseline verdict (11 PASS and
+`test_str_param_borrow`'s BUILDFAIL). Seven gains, each byte-identical to CRuby
+4.0.9 — `box_unbox_local_assign_cond`, `index_store_stmt_receiver_first_poly`,
+`inherited_ivar_late_widen_layout`, `ivar_array_foreign_push_shapes`,
+`ivar_array_pushed_via_singleton`, `send_arm_nullable_number`,
+`send_name_from_container` — and eleven REFUSED→BUILDFAIL exposures, each at its own
+next seam. Six of the general relaxation's eleven PASSes were arg-write shapes
+(`@steps = steps`, `@values = values`) that the freshness gate drops: recovering
+them means asking the same question at the CALL SITES, which is the parameter
+model's per-instantiation decision, not this rung's. Full gate green (manifest 2,896
+emitted / 6,263 refused, inventory 38 rows, `agree=180 refuse=18 diverge=0`), 0
+regressions. `experiments/2026-12-07-poly-array-ivar-carrier.md`. HEAD is
+**2,727 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,263**.
