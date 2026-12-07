@@ -13,23 +13,42 @@ credited), n307's `test_env_pair_frozen_reads` / `test_file_string_consts_frozen
 n308's `test_array_bsearch_find_any` / `test_bsearch_find_any_mixed`. Do NOT count
 `test_exception_freeze` twice: it is REFUSED in `test/crystal_corpus_baseline.txt` (the
 file predates n305) and its emission is unchanged since.
+**n309 measured and REVERTED (no source change, counts unchanged):** the `Hash#key?`
+bucket, re-confirmed parked; the tree is byte-identical to n308 (`bin/spinel` rebuilt and
+compared against `bin/spinel.head`), so the 12 pending transitions above are still the
+whole delta.
 Full gate green at n308: `GATE: green`, manifest 2,878 emitted / 6,281 refused, inventory
 38 rows, `agree=180 refuse=18 diverge=0`. One clock to watch: the weekly FULL-run
 backstop is due 2026-12-07, so the driver takes a full run, not a delta.
 
-**NEXT ITEM: re-survey.** The `bsearch` bucket n308 worked is mined out — its nine
-programs are two PASS and seven refusals that each name a *different* parked blocker
-(the blockless `Array#bsearch` Enumerator value: `array_bsearch_without_block`,
-`enum_bsearch_each_steps`, `enum_each_block_reads_outer_bsearch`; the nil-extension
-`Array(Int64?)` receiver of `bsearch_nilable_int_elements`; a yielding method beside a
-poly call in `bsearch_cruby_steps`; `yield` inside a forwarded block in
-`array_bsearch_forwarded_and_boxed`). So take the item from the repo's own tools, in
-this order: the driver's full run writes `logs/<key>.build`, so
-`scripts/crystal_buildfail_survey.sh <run-dir>` (largest first-error cluster) first,
-then `scripts/crystal_obstacle_survey.sh` for the largest `only` bucket. Remember
-iteration 481's correction — the *first*-obstacle histogram is only an upper bound;
-the `only` column is the real one, and a bucket whose programs each have a second
-unrelated seam is not a rung.
+**NEXT ITEM: the poly/unknown instance-variable slot.** `Hash#key?` was attempted as
+n309 and REVERTED with no source change — 0 PASS for 4 REFUSED→DIFF and 8
+REFUSED→BUILDFAIL over its 12-program bucket, and the narrowed literal-key variant is
+corpus-neutral; the bucket's own BLOCKERS row (2026-12-04) already carried that
+verdict, so it is now marked **do not attempt a third time**
+(`experiments/2026-12-07-hash-key-poly-hash-rung.md`). The whole-corpus sole-obstacle
+census was rebuilt from the per-program `SPINEL_CRYSTAL_WHYS` logs
+(`/tmp/opencode/obs-names/*.log`, produced with `bin/spinel.head`; the SET-keyed
+sole-obstacle list is `/tmp/opencode/sole-set.txt`, 2,109 programs) and ranked. Every
+bucket above ~30 is parked with a measured blocker (the `method` sub-names proc 34 /
+Complex 28 / class 25 / method 19 / ffi_func 18 / define_method 10, the declared-
+exception rescue bucket NoMethodError 111 / TypeError 55 / NameError 23 / RangeError 11,
+the class-value and lambda/proc value models, 64-bit overflow, pattern matching). The
+largest bucket with **no BLOCKERS row at all** is
+`an instance variable with a poly/unknown type` — **122 sole-obstacle programs**, listed
+in `/tmp/opencode/polyivar.txt` (`an_value_dropped_logic`, `array_clone_poly`,
+`array_chained_push_widen`, `array_eq_to_ary_operand`, …). The refusal is
+"Crystal requires a declared ivar type and has no untyped type"; the shapes are nested
+arrays (`@rows = [[1, 2], [3, 4]]` plus `@rows << r`) and boxed-container rows. The
+emitter already carries both spellings elsewhere — a concrete `Array(Array(T))` and the
+boxed `Array(SpValue)` carrier with `sp_box`/`sp_unbox_as` — so the candidate rung is to
+pick one for such an ivar from its WRITE sites and box/unbox at the reads.
+**Measure before writing the arm** — this turn's lesson is that a sole-obstacle census
+counts only NAMED refusals, so a bucket can hide latent build/crash seams: hand-patch
+the emitted `.cr` of three or four of those programs with the slot spelling and require
+all of them byte-identical to CRuby 4.0.9 first, then gate. Alternative, if the ivar
+spelling splits again: the small un-measured `method` sub-names (`pack` 3, `lazy` 3,
+`alias_method` 3, `caller` 3, `system` 3) — one probe each, refuse to guess.
 
 **ONE writer in this tree** (`pgrep -af agent_loop.sh` at the n294 turn: pid 3268828
 on this checkout; the other live loop, pid 3666608, works in

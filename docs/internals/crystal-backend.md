@@ -38696,3 +38696,39 @@ no regression** — the two here and the ten n301–n307 already credited — an
 gate is green (`agree=180 refuse=18 diverge=0`, two `expect_agree_file` rows pin both
 targets). HEAD reads **2,720 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 /
 REFUSED 6,281**.
+
+### Phase n309 (2026-12-07): `Hash#key?` on the boxed-key carrier — built,
+measured, reverted
+
+`key?` is the one Hash predicate Crystal does not define (`has_key?` is its
+spelling), so the emitter refuses it on a boxed receiver, with one carve-out: a
+hash pinned to the boxed KEY kind is a real `Hash(SpValue, SpValue)` and takes the
+plain rename. The refusal's comment said the VARIABLE-key shape had been measured
+once as 1 PASS for 8 crashes, and a rebuilt sole-obstacle census appeared to show
+12 programs now carrying that reason alone — so the arm was written as a
+Ruby-faithful scan, `sp_hash_key_p(<recv>, <key>)` = `h.each_key { |hk| sp_eql(hk,
+k) }` behind a `uses_hash_key_p` gate, for a pin-kind-2 receiver or a parameter the
+poly-hash mark annotates. That it had to be a scan and not the rename is itself a
+fact worth recording: the carrier keys with `SpValue`'s **Ruby `==`**, so
+`{1 => 1}.key?(1.0)` reads true, and `sp_eql` is the `eql?` the carrier's own
+storage does not use. The measurement said no: over the twelve targets, **0 PASS,
+4 REFUSED→DIFF, 8 REFUSED→BUILDFAIL**. Six still stop on
+`expected argument #2 to 'first_seen' to be Int64, not (Int32 | Int64)`, one on
+`Hash(SpValue, SpValue)#[]=` wanting `SpValue` for an `Int64`, and three DIFFs
+crash on `Index out of bounds` at `b = [5, 6][ARGV.size + 7]` — Ruby's nil, so the
+parked out-of-range read is still the blocker (n597/n606/n887 covered the
+per-read-node tally, the gap ivar and the aliased gap store, not a dynamic index
+into a literal). The narrowed literal-key variant, which changes no status, is
+corpus-neutral too: a 2-program delta, both Symbol keys, both still PASS, because a
+`Range`/`Array`/`Hash` literal key is refused by `cr_node_is_literal` before any
+arm sees it. Reverted; source and manifest are byte-identical to n308 and
+`bin/spinel` was rebuilt and compared against the `bin/spinel.head` snapshot. The
+bucket's BLOCKERS row (2026-12-04) had already carried this verdict, which the
+census cannot see — a sole-obstacle list counts only NAMED refusals, never a
+latent build or crash seam — so the row now says *do not attempt a third time*.
+The census itself is the durable output: 2,109 sole-obstacle programs ranked, with
+the largest bucket that has no BLOCKERS row at all being **an instance variable
+with a poly/unknown type (122 programs)** — the next item.
+`experiments/2026-12-07-hash-key-poly-hash-rung.md`. HEAD is unchanged at
+**2,720 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,281**, 0
+regressions.
