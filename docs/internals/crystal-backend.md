@@ -38549,3 +38549,43 @@ answer would be unsound. Of the 24 that still refuse, 3 name the Hash arm (phase
 n306's item), 8 are array-literal freezes that reach the generic name table, and
 13 are `frozen?` reads on a poly or union receiver — the parked emitted-union
 member list. `experiments/2026-12-06-n305-frozen-exception-cause.md`.
+
+### Phase n306 (2026-12-06): the frozen container's Ruby-order argument — built,
+measured, reverted
+
+Phase n305 left the frozen model with one family it could not answer: a container
+frozen at run time and then mutated. The piece that looked writable without a
+value model was the **argument order** — Ruby evaluates the receiver, then the
+argument, then raises, so `a << (a << 2)` on a frozen `a` grows `a` before the
+`FrozenError`. The rung was built (bind receiver and argument to
+`__spfrzrN`/`__spfrzaN` temps, `SpFrz.check(<recv>)`, re-emit the call with the
+temps substituted through `g->frz_subs`), and the probes were byte-identical to
+CRuby on both the frozen path (`can't modify frozen Array: [1]` with the array
+already grown) and the unfrozen one. The measurement then refused it: a census of
+all 9,159 programs' full refusal sets (`SPINEL_CRYSTAL_WHYS=1`) shows 377 programs
+mention `freeze`/`frozen?`, **33** emit a container-freeze refusal, and only **3**
+carry it as their sole obstacle — none of which the argument order touches. Their
+vetoes are the `[]=` path for an unmodelled receiver kind, `merge!` on the boxed
+hash, and a `freeze` inside a Struct block. The emission delta was exactly four
+programs and every one of them went REFUSED→BUILDFAIL, each sitting on a different
+parked rung (`to_ary` conversion, the emitted-union member list, `sp_store_any`
+widening, mutable-String Array elements): **0 PASS for 4 exposures**, so the
+change was reverted and the family parked with its three named vetoes.
+`experiments/2026-12-06-frozen-container-ruby-order-temps.md`.
+
+The revert kept one fact worth stating here, because it is a trap for any future
+node-substitution mechanism: `cr_emit_expr` is called with `-1` for an absent
+subexpression (an absent block, an absent receiver), so a substitution table must
+be keyed on the **id** (`if (id >= 0)`), never on a non-`NULL` slot — matching a
+`NULL` slot reaches `buf_puts(NULL)` and SEGFAULTS 41 keyword-splat and forwarding
+programs. An arm that returns without emitting (the first `argc + 1 > CR_FRZ_SUBS`
+bail-out) is the second half of the same trap: it produces malformed Crystal
+silently.
+
+The same census produced the frontier table the loop now works from
+(`experiments/2026-12-06-frontier-histogram.md`), including a correction worth
+recording: `crystal_obstacle_survey.sh` masks the name inside a reason before
+counting "sole obstacle", which merges unrelated methods into one bucket — its 220
+for the parked rescue-catch family is **133** per exact class name, and its 454
+for `method 'X' is not in the Crystal subset` splits into `proc` 34, `Complex` 28,
+`class` 25, `method` 19, `ffi_func` 18 and a long tail.
