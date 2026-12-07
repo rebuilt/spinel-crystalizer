@@ -38932,3 +38932,38 @@ ungated first version of this arm also rewrote the read in a NIL-tolerant contex
 turned the baselined PASS `and_nullable_container_poly` into a DIFF; the `!nil_ok` gate
 removed it and five further emission moves before anything was measured. PASS **2,730 expected**
 (`measured=20261207-023402` at 2,727).
+
+## Phase n314 — `a.insert(0, v)` is Crystal's `insert(0, v)` (2026-12-07)
+
+The `Array#insert` refusal was BLANKET — `ty_is_array(rt)` and the name — because
+Ruby's `insert(index, *objs)` GROWS the array (past the end it pads with nils, a
+negative index counts from the end + 1, and Crystal's `insert` raises `IndexError`
+for both and takes one value). That refused the one form the two languages agree
+on exactly as well: **index 0**, where Ruby PREPENDS and Crystal's `insert(0, v)`
+prepends too. Index 0 is also the only index decidable without knowing the
+receiver's length, so it works for a parameter, an ivar or a call's answer:
+
+    def ins(arr, v) = arr.insert(0, v)   # was: named refusal, now arr.insert(0, v)
+
+One predicate, `cr_insert0_shape()`, is consulted by the refusal gate AND the
+emitter arm, so they cannot drift apart: no block, exactly two arguments, a
+literal integer index `0`, an argument that is not a maybe-missing read, and the
+receiver's element spelling (`cr_array_elem_type`) EQUAL to the argument's
+(`cr_map_type`) — the boxed carrier keeps its own `sp_box` arm, and a mismatched
+kind would be a build error where Ruby widens the array.
+
+| program | before | after |
+|---|---|---|
+| `test_issue_2892` | REFUSED | **PASS** (byte-identical) |
+| `test_issue_3165` | REFUSED | **PASS** (byte-identical) |
+
+Manifest delta exactly those two rows (2,901 emitted / 6,258 refused). The 121
+programs that mention `.insert(`, plus the gap-model canary, re-ran through the
+corpus harness as 20 PASS / 4 BUILDFAIL / 98 REFUSED with those two the only
+status change — 0 PASS regressions, 0 new DIFF. Gate green (agree 180 / refuse 18
+/ diverge 0), inventory clean at 38 rows. Seven `insert` programs stay refused by
+name: they need the padding (`b.insert(5, 8)` → `[1, 2, 3, nil, nil, 8]`) or a
+negative index, i.e. the nil-extension carrier — `cr_scan_gap_arrays` already
+widens a literal-backed local for a past-the-end `[]=`, so the padding rung is
+named in `experiments/2026-12-07-array-insert-prepend-zero.md`. PASS **2,732
+expected** (`measured=20261207-023402` at 2,727).

@@ -21252,6 +21252,35 @@ static int cr_emit_static_to_sym(CrGen *g, int recv, Buf *b) {
   return 1;
 }
 
+/* Whether this `insert` call is the ONE form Crystal's own `insert` answers
+   exactly: `a.insert(0, v)` with a concrete `Array(T)` receiver whose element
+   type already admits `v`. Ruby's insert at 0 PREPENDS — valid for every array,
+   empty included — and Crystal's does the same, so no padding is involved; the
+   index-0 form needs no knowledge of the length either, which is what makes it
+   decidable for a receiver the emitter cannot size (a parameter, an ivar, a
+   call's answer). Every other index is refused: past the end Ruby pads with
+   nils, a negative index counts from the end + 1, and Crystal's insert raises
+   `IndexError` for both. The boxed carrier keeps its own arm (it stores the
+   value through `sp_box`), so the element type has to be a concrete Crystal
+   spelling that the argument's own type matches. */
+static int cr_insert0_shape(CrGen *g, int id, int recv) {
+  if (recv < 0 || nt_ref(g->nt, id, "block") >= 0) return 0;
+  int an = 0;
+  const int *av = call_args(g->nt, id, &an);
+  if (an != 2 || !av || av[0] < 0 || av[1] < 0) return 0;
+  if (nt_kind(g->nt, av[0]) != NK_IntegerNode ||
+      nt_int(g->nt, av[0], "value", -1) != 0)
+    return 0;
+  if (cr_maybe_missing(g, av[1])) return 0;
+  Buf el; memset(&el, 0, sizeof el);
+  if (!cr_array_elem_type(g, comp_ntype(g->c, recv), &el)) { free(el.p); return 0; }
+  Buf at; memset(&at, 0, sizeof at);
+  int ok = cr_map_type(g, comp_ntype(g->c, av[1]), &at) &&
+           el.p && at.p && sp_streq(el.p, at.p);
+  free(el.p); free(at.p);
+  return ok;
+}
+
 static const char *cr_missing_method(CrGen *g, int id, int recv, const char *name) {
   if (!name) return NULL;
   if (recv >= 0 && cr_read_is_spstr(g, recv) && cr_spstr_mutator(name)) return NULL;
@@ -21478,7 +21507,7 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
      Array(T) cannot hold the padding, and Crystal's own insert takes one value
      and reads a negative index differently, so the shape is named instead of
      emitted (see the nil-extension rung in BLOCKERS). */
-  if (ty_is_array(rt) && sp_streq(name, "insert"))
+  if (ty_is_array(rt) && sp_streq(name, "insert") && !cr_insert0_shape(g, id, recv))
     return "Ruby's Array#insert grows the array (an index past the end pads with "
            "nils, and a negative index counts from the end + 1); the backend "
            "models no nil padding";
@@ -61881,6 +61910,20 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         sp_streq(name, "insert") && ty_is_array(comp_ntype(g->c, recv)) &&
         comp_ntype(g->c, argv[0]) == TY_INT) {
       cr_emit_recv(g, recv, b);
+      return;
+    }
+    /* Ruby's `a.insert(0, v)` prepends v, for every array including an empty
+       one, and Crystal's `insert(0, v)` is the same operation — so the form is
+       exact whatever the receiver's length is (a parameter, an ivar, a call's
+       answer). cr_insert0_shape checked the argument against the element type;
+       the padded and negative forms stay refused. */
+    if (block < 0 && argc == 2 && recv >= 0 && !user_meth &&
+        sp_streq(name, "insert") && ty_is_array(comp_ntype(g->c, recv)) &&
+        cr_insert0_shape(g, id, recv)) {
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ".insert(0, ");
+      cr_emit_expr(g, argv[1], b);
+      buf_puts(b, ")");
       return;
     }
     /* Ruby's Array#insert(i, v) on a LITERAL receiver with a LITERAL index in
