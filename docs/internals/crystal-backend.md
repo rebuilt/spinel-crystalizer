@@ -38967,3 +38967,67 @@ negative index, i.e. the nil-extension carrier — `cr_scan_gap_arrays` already
 widens a literal-backed local for a past-the-end `[]=`, so the padding rung is
 named in `experiments/2026-12-07-array-insert-prepend-zero.md`. PASS **2,732
 expected** (`measured=20261207-023402` at 2,727).
+
+## Phase n315 — Ruby's `Array#insert` padding rung (CORPUS-NEUTRAL, 2026-12-07)
+
+The handoff for this rung said a negative index below `-len-1` PADS AT THE FRONT. The
+table was measured on CRuby 4.0.9 and Crystal side by side over `-7..7` on `[1, 2, 3]`: at
+`-len-1` **both** insert at the front (`[8, 1, 2, 3]`), below it **both** raise
+`IndexError` (Crystal's text is `Index out of bounds`, Ruby's `index -5 too small for
+array; minimum: -4`), and past the end Ruby PADS with nils where Crystal raises. So the
+only index range the emitter may hand to Crystal's own `insert` is `[-len-1, len]` — which
+is exactly `cr_insert_ruby_form`'s form 1 — the padding is the ONLY gap, and the
+out-of-range negative form stays a named refusal, so no raise text is ever emitted. It is
+a gap because a concrete `Array(T)` cannot hold Ruby's nil holes.
+
+Three pieces, keyed on the same predicates so the refusal and the emission cannot drift:
+
+* `cr_insert_gap_index` reads `a.insert(i, v)` as the hole PROOF the gap model already
+  asks for (an `insert` joins `cr_gap_read_ok`'s accepted-receiver list beside
+  `<<`/`push`/`concat`), and `cr_scan_gap_arrays` widens the literal-backed local to
+  `Array(T?)` when that proof says `i > len`;
+* `cr_insert_ruby_form` decides the SHAPE — `0` the named refusal, `1` Crystal's own
+  `insert` for an index inside `[-len-1, len]`, `2` the padded form for `i > len` on a
+  literal-backed local the gap model widened (not a boxed carrier, and a value whose kind
+  the element type holds; a shared mutable-String handle stays refused) — and the refusal
+  gate in `cr_missing_method` calls the same predicate;
+* a `uses_ins_pad`-gated `sp_arr_ins_pad(a : Array(T?), i, v) : Array(T?)` pads, inserts,
+  and ANSWERS the array as Ruby's insert does. Its negative branch is unreachable today
+  (form 2 requires `i > n`) and its arithmetic for that branch — `len + i`, text
+  `minimum: -len` — is Ruby's `[]=` rule, not `insert`'s `len + 1 + i` /
+  `minimum: -(len+1)`; a shape that ever reaches it must fix that first.
+
+| probe | CRuby 4.0.9 | emitted program |
+|---|---|---|
+| `b=[1,2,3]; b.insert(5,8)` | `[1, 2, 3, nil, nil, 8]` | **byte-identical** |
+| `f=[1.0,2.5]; f.insert(4,3.0)` | `[1.0, 2.5, nil, nil, 3.0]` | **byte-identical** |
+| `q=[1,"x"]; q.insert(4,:y)` | `[1, "x", nil, nil, :y]` | **byte-identical** (boxed carrier) |
+| the six shapes `-3/-1/2/4/0` + `f[5]=7` | mixed | **byte-identical** |
+| `s=%w[a b]; s.insert(4,"z")` | `["a", "b", nil, nil, "z"]` | named refusal |
+
+**No corpus program reaches it**: `crystal_emission_manifest.sh check` is rc 0 at **2,901
+emitted / 6,258 refused**, byte-identical to phase n314's manifest, so the rung lands as
+an honest capability with **zero PASS claimed** — the specimen `test_array_insert_pads_nil`
+still refuses on its String-element line. The programs n314 named stay blocked by that
+veto or by a second seam.
+
+Two measurements came out of the reconciliation:
+
+* the String-element veto. `cr_scan_gap_arrays` skips a literal holding a mutable-String
+  element (`cr_value_is_spstr`), and the corpus oracle runs CRuby WITHOUT
+  `--enable-frozen-string-literal`, so EVERY String literal is mutable — hence a
+  String-element array never takes the widened `Array(T?)` carrier and
+  `cr_insert_ruby_form` answers 0. That is `test_array_insert_pads_nil`'s real blocker,
+  recorded in `.agent-loop/BLOCKERS.md`.
+* a PRE-EXISTING latent divergence, unchanged by this phase and proven against a HEAD
+  build: `q = [:a, :b]; q.insert(4, :z)` emits `sp_store_insert_ruby(q, 4_i64, :z)`
+  identically at HEAD and here, and the `forall T` overload does not pad, so the program
+  raises `IndexError: Index out of bounds` where Ruby answers `[:a, :b, nil, nil, :z]`.
+  The boxed-store arm fires on the node's `TY_POLY_ARRAY` although the emitter spells a
+  concrete `Array(Symbol)`.
+
+Gate green (build, refusal gate, manifest 2,901/6,258, inventory clean at 38 rows,
+`agree=180 refuse=18 diverge=0`); the five gap/insert programs that exist in the corpus
+re-ran identical to the baseline (4 PASS / 1 REFUSED). HEAD stays **PASS 2,732 / DIFF 38 /
+EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,258 expected** (`measured=20261207-023402` at
+2,727).

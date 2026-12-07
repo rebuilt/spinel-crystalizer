@@ -819,6 +819,8 @@ typedef struct {
                            run time; sp_masgn_at is appended only then. */
   int uses_arr_gap;     /* a nil-gap array store was emitted; the
                            sp_arr_gap_store helper is appended only then. */
+  int uses_ins_pad;     /* Ruby's Array#insert past the end was emitted; the
+                           sp_arr_ins_pad helper is appended only then. */
   int uses_re_escape;   /* Regexp.escape/quote on a String was emitted; the
                            sp_re_escape helper is appended only then. */
   int uses_try_convert; /* Klass.try_convert(x) was emitted; the sp_try_conv_*
@@ -9700,7 +9702,7 @@ static int cr_gap_read_ok(CrGen *g, const int *par, int read) {
       "[]", "at", "first", "last", "fetch", "compact", "size", "length",
       "empty?", "inspect", "to_s", "zip", "zip?", "each", "each_with_index",
       "map", "select", "reject", "sort", "min", "max", "join", "include?",
-      "nil?", "dup", "[]=", "<<", "push", "concat",
+      "nil?", "dup", "[]=", "<<", "push", "concat", "insert",
       "pop", "shift", "combination", "permutation",
       "repeated_combination", "repeated_permutation", NULL };
     int known = 0;
@@ -9761,6 +9763,32 @@ static int cr_target_all_nil_safe(CrGen *g, const int *par, Scope *sc, const cha
     if (!cr_node_live(g, par, x)) continue;   /* left behind by a desugar */
     if (!cr_gap_read_ok(g, par, x)) return 0;
   }
+  return 1;
+}
+
+/* `a.insert(i, v)` on the array `lr` (the local the emitter would grow) is
+   Ruby's GROWING store: `i > a.size` pads the holes with nils. Record the
+   literal index -- Crystal's own `insert` is Ruby's answer for every index it
+   accepts (measured against CRuby for -6..7 on a three-element array: the two
+   agree wherever Crystal does not raise), so only a past-the-end index needs
+   the widened element type and the store's padding. */
+static int cr_insert_gap_index(CrGen *g, int call, const char *name, long long *out) {
+  if (nt_kind(g->nt, call) != NK_CallNode) return 0;
+  const char *cn = nt_str(g->nt, call, "name");
+  if (!cn || !sp_streq(cn, "insert")) return 0;
+  int r = nt_ref(g->nt, call, "receiver");
+  if (r < 0) return 0;
+  if (nt_kind(g->nt, r) != NK_LocalVariableReadNode) {
+    r = cr_seq_value(g, r);             /* `(stmts; a).insert(i, v)` */
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
+  }
+  const char *rn = nt_str(g->nt, r, "name");
+  if (!rn || !sp_streq(rn, name)) return 0;
+  int an = 0;
+  const int *av = call_args(g->nt, call, &an);
+  if (an != 2 || !av || av[0] < 0 || nt_kind(g->nt, av[0]) != NK_IntegerNode)
+    return 0;
+  *out = nt_int(g->nt, av[0], "value", 0);
   return 1;
 }
 
@@ -9863,6 +9891,14 @@ static void cr_scan_gap_arrays(CrGen *g) {
     for (int x = 0; x < nt->count && !gap; x++) {
       if (nt_kind(nt, x) != NK_CallNode) continue;
       const char *cn = nt_str(nt, x, "name");
+      long long k = 0;
+      if (cr_insert_gap_index(g, x, nm, &k)) {
+        /* `a.insert(i, v)`: Ruby pads nils for `i > size` and Crystal's own
+           insert is Ruby's answer everywhere else, so only a past-the-end
+           index proves the hole. */
+        if (lit ? (k > en) : (k >= 1)) gap = 1;
+        continue;
+      }
       if (!cn || !sp_streq(cn, "[]=")) continue;
       int r = nt_ref(nt, x, "receiver");
       if (r < 0) continue;
@@ -9875,8 +9911,8 @@ static void cr_scan_gap_arrays(CrGen *g) {
       int an = 0; const int *av = call_args(nt, x, &an);
       if (an != 2 || !av) continue;
       if (nt_kind(nt, av[0]) == NK_IntegerNode) {
-        long long k = nt_int(nt, av[0], "value", 0);
-        if (lit ? (k > en) : (k >= 1)) gap = 1;
+        long long ik = nt_int(nt, av[0], "value", 0);
+        if (lit ? (ik > en) : (ik >= 1)) gap = 1;
       } else if (comp_ntype(g->c, av[0]) == TY_INT) {
         /* A COMPUTED integer index may land past the end, where Ruby pads the
            holes with nil, so the element type has to carry nil. An in-range
@@ -21502,15 +21538,16 @@ static const char *cr_missing_method(CrGen *g, int id, int recv, const char *nam
       if (aan < 2) return "Crystal spells Array#append `push`";
     }
   }
-  /* Ruby's Array#insert(index, *objs) GROWS the array: an index past the end
-     pads with nils (and a negative index counts from the end + 1). A concrete
-     Array(T) cannot hold the padding, and Crystal's own insert takes one value
-     and reads a negative index differently, so the shape is named instead of
-     emitted (see the nil-extension rung in BLOCKERS). */
+  /* Ruby's Array#insert GROWS the array: an index past the end pads the holes
+     with nil, which a concrete Array(T) cannot hold. The emitter claims the
+     call where it can bound the length (see cr_insert_ruby_form: Crystal's own
+     insert is Ruby's answer inside [-len-1, len], the widened Array(T?) slot
+     answers the padding); a computed index, a multi-value call, or an array it
+     cannot widen is named here rather than emitted as a build error. */
   if (ty_is_array(rt) && sp_streq(name, "insert") && !cr_insert0_shape(g, id, recv))
-    return "Ruby's Array#insert grows the array (an index past the end pads with "
-           "nils, and a negative index counts from the end + 1); the backend "
-           "models no nil padding";
+    return "Ruby's Array#insert grows the array (an index past the end pads the "
+           "holes with nil); the emitter only claims a literal index on an array "
+           "whose length it can bound";
   /* Ruby's Enumerable#collect IS #map under another name. Crystal spells only
      `map`, but the emitted prelude reopens Array with a `collect` alias, so an
      Array receiver is exact. A Hash receiver is not: Ruby's collect yields
@@ -60818,6 +60855,111 @@ static int cr_index_read_chunk_elem(CrGen *g, int call) {
   return els[(int)v];
 }
 
+/* The array literal a local holds at the `insert` call `id`, when nothing
+   between the write and the call can SHORTEN it or take the array away from
+   the name: exactly one write whose value is a literal with no splat, no read
+   in an argument position (the printers excepted -- `p a` cannot mutate it), no
+   other local bound to the same array, and no length-changing call other than
+   another `insert` (which only ever grows the array, so Ruby's answer at the
+   index the program wrote is unaffected). Grows the answer; a store through
+   `[]=` with one index also only grows or replaces. 0 otherwise. */
+static int cr_insert_lit_array(CrGen *g, int id, const char *nm, const Scope *sc,
+                               int *lit_out) {
+  static const char *const shrink[] = {
+    "pop", "shift", "clear", "delete", "delete_at", "delete_if", "keep_if",
+    "reject!", "select!", "filter!", "slice!", "compact!", "flatten!",
+    "replace", "length=", NULL };
+  int w = -1, writes = 0;
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    const char *xn = nt_str(g->nt, x, "name");
+    if (!xn || !sp_streq(xn, nm) || comp_scope_of(g->c, x) != sc) continue;
+    w = x; writes++;
+  }
+  if (writes != 1) return 0;
+  int lit = cr_seq_value(g, nt_ref(g->nt, w, "value"));
+  if (lit < 0 || nt_kind(g->nt, lit) != NK_ArrayNode) return 0;
+  int n = 0;
+  const int *els = nt_arr(g->nt, lit, "elements", &n);
+  if (!els || n == 0) return 0;
+  for (int i = 0; i < n; i++)
+    if (nt_kind(g->nt, els[i]) == NK_SplatNode) return 0;
+  static const char *const printer[] = { "p", "puts", "print", "pp", NULL };
+  for (int x = 0; x < g->nt->count; x++) {
+    if (x == id || nt_kind(g->nt, x) != NK_CallNode) continue;
+    const char *cn = nt_str(g->nt, x, "name");
+    int prints = 0;
+    if (cn)
+      for (int m = 0; printer[m] && !prints; m++) prints = sp_streq(cn, printer[m]);
+    int an = 0;
+    const int *av = call_args(g->nt, x, &an);
+    for (int k = 0; av && k < an && !prints; k++)
+      if (cr_read_of_local_sc(g, av[k], nm, sc)) return 0;
+    if (!cr_read_of_local_sc(g, nt_ref(g->nt, x, "receiver"), nm, sc)) continue;
+    if (!cn) return 0;
+    for (int m = 0; shrink[m]; m++)
+      if (sp_streq(cn, shrink[m])) return 0;
+    if (sp_streq(cn, "[]=")) {
+      int sn = 0; call_args(g->nt, x, &sn);
+      if (sn != 2) return 0;              /* a range store can shrink it */
+    }
+  }
+  for (int x = 0; x < g->nt->count; x++) {
+    if (nt_kind(g->nt, x) != NK_LocalVariableWriteNode) continue;
+    const char *wn = nt_str(g->nt, x, "name");
+    if (!wn || sp_streq(wn, nm)) continue;
+    if (cr_local_array_aliased(g, nt_ref(g->nt, x, "value"), nm, sc, 0)) return 0;
+  }
+  *lit_out = lit;
+  return 1;
+}
+
+/* Ruby's Array#insert(index, value) in one of the two shapes the emitter can
+   answer exactly. Crystal's own `insert` IS Ruby's answer for every index of
+   [-size-1, size] (measured against CRuby over -6..7 on a three-element array:
+   the two agree on every index where Crystal does not raise), and past the end
+   Ruby pads the holes with nil, which the widened `Array(T?)` slot plus
+   sp_arr_ins_pad renders. 0 is the named refusal, 1 the native call, 2 the
+   padded helper. The array's length has to be bounded (cr_insert_lit_array) to
+   tell the two apart, and the value's kind has to fit the element type. */
+static int cr_insert_ruby_form(CrGen *g, int id, int recv, int argc,
+                               const int *argv, long long *idx_out) {
+  if (argc != 2 || nt_ref(g->nt, id, "block") >= 0) return 0;
+  for (int i = 0; i < argc; i++)
+    if (nt_kind(g->nt, argv[i]) == NK_SplatNode) return 0;
+  if (nt_kind(g->nt, argv[0]) != NK_IntegerNode) return 0;
+  int lit = -1;
+  int via_local = 0;
+  if (nt_kind(g->nt, recv) == NK_ArrayNode) {
+    lit = recv;
+  } else {
+    int r = cr_seq_value(g, recv);
+    if (r < 0 || nt_kind(g->nt, r) != NK_LocalVariableReadNode) return 0;
+    const char *nm = nt_str(g->nt, r, "name");
+    if (!nm) return 0;
+    via_local = 1;
+    if (!cr_insert_lit_array(g, id, nm, comp_scope_of(g->c, r), &lit)) return 0;
+  }
+  int n = 0;
+  const int *els = nt_arr(g->nt, lit, "elements", &n);
+  if (!els || n == 0) return 0;
+  TyKind et = comp_ntype(g->c, els[0]);
+  for (int i = 1; i < n; i++)
+    if (comp_ntype(g->c, els[i]) != et) return 0;
+  TyKind vt = comp_ntype(g->c, argv[1]);
+  if (cr_value_is_spstr(g, argv[1])) return 0;   /* the shared-handle model */
+  long long idx = nt_int(g->nt, argv[0], "value", 0);
+  *idx_out = idx;
+  if (idx >= -(long long)n - 1 && idx <= (long long)n)
+    return (et == TY_POLY || vt == et) ? 1 : 0;
+  /* Past the end: only the widened slot can hold Ruby's holes, and a boxed
+     carrier answers through its own store (sp_store_insert_ruby). */
+  if (idx > (long long)n && via_local && !cr_node_is_spvalue(g, recv) &&
+      cr_recv_gap_array(g, recv) && cr_recv_pin_kind(g, recv) != 1)
+    return (et == TY_POLY || vt == et || vt == TY_NIL) ? 2 : 0;
+  return 0;
+}
+
 static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
   const char *name = nt_str(g->nt, id, "name");
   int recv  = nt_ref(g->nt, id, "receiver");
@@ -61951,6 +62093,43 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         cr_emit_expr(g, argv[0], b);
         buf_puts(b, ", ");
         cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ")");
+        return;
+      }
+    }
+    /* Ruby's Array#insert(i, v) on an array whose LENGTH the emitter bounds
+       (see cr_insert_ruby_form): inside [-len-1, len] Crystal's own insert is
+       Ruby's answer, and past the end Ruby pads the holes with nil, which the
+       widened Array(T?) slot answers through sp_arr_ins_pad -- a call, because
+       Ruby's insert answers the array itself. */
+    if (block < 0 && argc == 2 && recv >= 0 && !user_meth && !obj_meth &&
+        sp_streq(name, "insert") && ty_is_array(comp_ntype(g->c, recv))) {
+      long long sidx = 0;
+      int form = cr_insert_ruby_form(g, id, recv, argc, argv, &sidx);
+      if (form == 1) {
+        cr_emit_recv(g, recv, b);
+        buf_puts(b, ".insert(");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[1], b);
+        buf_puts(b, ")");
+        return;
+      }
+      if (form == 2) {
+        g->uses_ins_pad = 1;
+        buf_puts(b, "sp_arr_ins_pad(");
+        cr_emit_expr(g, recv, b);
+        buf_puts(b, ", ");
+        cr_emit_expr(g, argv[0], b);
+        buf_puts(b, ", ");
+        if (cr_array_index_may_miss(g, argv[1])) {
+          int svn = g->nil_ok;
+          g->nil_ok = 1;
+          cr_emit_expr(g, argv[1], b);
+          g->nil_ok = svn;
+        } else {
+          cr_emit_expr(g, argv[1], b);
+        }
         buf_puts(b, ")");
         return;
       }
@@ -74226,6 +74405,29 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n"
     "def sp_arr_gap_store(a : Array(T?), i : Int32, v : T?) : T? forall T\n"
     "  sp_arr_gap_store(a, i.to_i64, v)\n"
+    "end\n\n");
+
+  /* Ruby's Array#insert GROWS the array: an index past the end pads the holes
+     with nil, and Crystal's own insert refuses that index. Every index Crystal
+     accepts is already Ruby's answer (measured against CRuby over -6..7 on a
+     three-element array), so this only adds the padding, and answers the array
+     the way Ruby's insert does. (see cr_insert_ruby_form). */
+  if (g.uses_ins_pad) buf_puts(&b,
+    "def sp_arr_ins_pad(a : Array(T?), i : Int64, v : T?) : Array(T?) forall T\n"
+    "  len = a.size\n"
+    "  j = i < 0 ? len + i : i\n"
+    "  if i < 0 && j < 0\n"
+    "    raise IndexError.new(\"index #{i} too small for array; minimum: #{len > 0 ? -len : 0}\")\n"
+    "  end\n"
+    "  while len < j\n"
+    "    a << nil\n"
+    "    len += 1\n"
+    "  end\n"
+    "  a.insert(j, v)\n"
+    "  a\n"
+    "end\n"
+    "def sp_arr_ins_pad(a : Array(T?), i : Int32, v : T?) : Array(T?) forall T\n"
+    "  sp_arr_ins_pad(a, i.to_i64, v)\n"
     "end\n\n");
 
   /* A negative-literal concrete-array store checks Ruby's lower bound first

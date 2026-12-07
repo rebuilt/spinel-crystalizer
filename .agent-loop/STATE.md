@@ -4,15 +4,22 @@ claim: pass=2732 diff=38 exitdiff=2 buildfail=129 refused=6258 measured=20261207
 
 ## NEXT
 
-**HEAD (iteration 29 = n314 `a.insert(0, v)` prepends): 2,732 PASS / DIFF 38 /
-EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,258 — EXPECTED, not yet measured.** Five PASSes
+**HEAD (iteration 31 = n315, CORPUS-NEUTRAL): 2,732 PASS / DIFF 38 /
+EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,258 — EXPECTED, not yet measured.** n315 (the
+`Array#insert` padding rung) landed as a reconciliation commit with **zero** emission
+change: `crystal_emission_manifest.sh check` is rc 0 at 2,901 emitted / 6,258 refused,
+byte-identical to HEAD's manifest, because no corpus program has the grown-array shape
+as its last blocker (the specimen `test_array_insert_pads_nil` still refuses on its
+String-element line). Probes re-run byte-identical to CRuby — see the NEXT ITEM and
+phase n315. Five PASSes
 and one exposure have landed since the adopted run `20261207-023402`
 (2,727 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,263, which is still what
 `test/crystal_corpus_baseline.txt` and the `claim:` line carry): n312
 `system_as_block_tail` + `tail_system_p_value` REFUSED→PASS and
 `system_splat_kernel_receiver` REFUSED→BUILDFAIL (`Process.wait`, measured worth 0
-PASS), and n313 `raise_boxed_cause` BUILDFAIL→PASS. **0 PASS regressions** over the
-26-program manifest delta, 0 new DIFF, so the inventory stays clean at 38 rows. The
+PASS), n313 `raise_boxed_cause` BUILDFAIL→PASS, and n314 `test_issue_2892` +
+`test_issue_3165` REFUSED→PASS. **0 PASS regressions** over those runs' manifest deltas,
+0 new DIFF, so the inventory stays clean at 38 rows. The
 next adoption must read the numbers in this paragraph's first line.
 `test/crystal_corpus_baseline.txt` now carries that run (loop-owned delta off
 `20261206-085205`, `kind=delta`, `head=230710f3e` = HEAD, `dirty=0`, Crystal 1.19.1 /
@@ -36,11 +43,12 @@ un-credited forward steps of n301–n310 — **19 PASS gains** (n301
 `test_poly_container_stores_own_element`, `test_poly_count_arg_root`,
 `test_poly_index_range_typed`). **0 regressions**; the DIFF set is unchanged at 38 and
 the inventory is clean at 38 rows (0 fixable, 31 structural, 7 environmental).
-Manifest 2,899 emitted / 6,260 refused; 2,730 + 38 + 2 + 129 = 2,899 ✓ (n312 moved three
-programs from refused to emitted; n313 moved 23 hashes inside the emitted set).
-**Clock:** the newest `kind=full` run is `20261130-193614` (2026-11-30) — **151h old of
-the 168h limit**, so the weekly FULL-run backstop becomes due within about a day and the
-driver's next measurement should be full. This adoption rests on a delta (legal: its
+Manifest 2,901 emitted / 6,258 refused; 2,732 + 38 + 2 + 129 = 2,901 ✓ (n312 moved three
+programs from refused to emitted; n313 moved 23 hashes inside the emitted set; n314 moved
+two refused programs in; n315 changed no hash).
+**Clock:** the newest `kind=full` run is `20261130-193614` (2026-11-30) — **158h old of
+the 168h limit**, so the weekly FULL-run backstop becomes due within about four hours and
+the driver's next measurement should be full. This adoption rests on a delta (legal: its
 cache key carries the toolchain fingerprint and `env.txt` matches HEAD's build, and
 `crystal-status --check` accepts it). `crystal_status.sh --check` is green with
 `measured=20261207-023402`; the driver measures again at 10 emitter commits or 20h.
@@ -58,32 +66,34 @@ wants list entries shaped `test/<name>.rb` (a bare name or a `.rb`-less path REF
 everything); and inside `v = case … end` an arm's error text must not read `v`
 (`can't use variable name inside assignment to variable`).
 
-**NEXT ITEM (n315): the `Array#insert` PADDING rung — 7 programs — measure first.**
-n314 landed index 0. Seven sole-obstacle programs stay on the refusal because Ruby
-GROWS the array: `b = [1, 2, 3]; b.insert(5, 8)` answers `[1, 2, 3, nil, nil, 8]`
-(positive index past the end pads), and a negative index below `-len-1` pads at the
-FRONT (probe CRuby for `a=[1,2]; a.insert(-5,9)` before writing the arm — do not
-guess). `test/array_insert_pads_nil` is the read-the-answer specimen; the other six
-(`test_float_array_insert_uniq_combination`, `test_int_array_full_queue`,
-`test_issue_3306_shared_strarray_insert_delete_at`,
-`test_shared_string_into_typed_array`, `test_take_drop_recv_root`,
-`test_array_negative_size_validation`) each carry a second seam, so expect fewer gains
-than programs. The unblock is measured and small, because the nil-extension carrier
-ALREADY exists: `cr_scan_gap_arrays` widens a single-write local bound to an array
-literal to `Array(T?)` when a `[]=` store proves a hole and `cr_gap_read_ok` accepts
-every read. Three pieces: (1) let the hole-proving walk also accept
-`insert(i, v)` with a literal `i > len` (or `i < -len-1`) as the proof; (2) teach
-`cr_gap_read_ok` to allow an `insert` call receiver the way it allows `<<`/`push`;
-(3) emit the grow through a `uses_gap`-gated helper (`sp_arr_ins_pad(a, i, v)`) and
-lift the refusal for exactly that shape — a local whose only write is a
-homogeneous literal, a literal index, and the widened carrier in place. **Land only
-if `p a` prints Ruby's `nil` holes** (that is the whole point of the program) and
-the 121-program `.insert(` subset plus the gap canary
-(`test_nil_narrowing_flag_window`) show 0 PASS regressions: the gap model is shared
-with the baselined PASSes of n528/n606/n887 (`test_or_default_never_nil`,
-`test_nil_narrowing_flag_window`), so a broad gate there is the known risk. The mixed
-literal `q = [1, "x"]; q.insert(4, :y)` is a boxed carrier — if it does not come
-free, leave it refused.
+**NEXT ITEM (n316): make the boxed-store `insert` arm agree with the CARRIER IT EMITS —
+an honesty fix, measure first.** Phase n315 measured a PRE-EXISTING divergence: `q =
+[:a, :b]; q.insert(4, :z)` emits `sp_store_insert_ruby(q, 4_i64, :z)`; Crystal picks the
+non-padding `forall T` overload for the concrete `Array(Symbol)` and the program dies with
+`IndexError: Index out of bounds` where Ruby answers `[:a, :b, nil, nil, :z]`. The arm
+(`src/codegen_crystal.c`, the `uses_store_insert_any` block that runs BEFORE
+`cr_insert_ruby_form`'s arm) claims on `cr_recv_pin_kind(g, recv) == 1 || it ==
+TY_POLY_ARRAY || poly_ins || cr_value_emitted_union(...)`, and `TY_POLY_ARRAY` is the
+NODE's type while the emitter spells a concrete `Array(T)`: the claim and the spelling
+disagree. Measure first — for each of the 121 programs that mention `.insert(`, print
+whether the arm fires and what `cr_emit_recv` writes for the receiver (a concrete
+`Array(T)` or the boxed `Array(SpValue)`). The honest fix is to claim the arm ONLY when the
+emitted receiver really is the boxed carrier and otherwise fall through to
+`cr_insert_ruby_form`, which answers Crystal's exact `insert` inside `[-len-1, len]` and a
+named refusal past the end. **The trap is a baselined PASS that leans on the arm for a
+concrete receiver whose index never passes the end at run time**: falling through would
+make it a REFUSAL, i.e. a PASS regression, so the census must name every program that loses
+the arm before the gate narrows, and the 121-program `.insert(` subset plus the gap canaries
+(`test_nil_narrowing_flag_window`, `test_or_default_never_nil`) must show 0 PASS
+regressions. Expect 0 PASS either way (no corpus program reaches the shape — n315's manifest
+is unchanged); the gain is a hidden divergence replaced by a named refusal.
+`sp_arr_ins_pad`'s negative branch is also wrong-if-reached (`len + i` /
+`minimum: -len` is Ruby's `[]=` rule, not `insert`'s `len + 1 + i` / `minimum: -(len+1)`);
+it is unreachable while form 2 requires `i > n`, so fix or delete it in the same commit
+that reaches it. Its bigger sibling — the String-element veto that keeps
+`test_array_insert_pads_nil` refused (`cr_scan_gap_arrays` drops a literal whose element is
+a mutable String, and in this corpus EVERY String literal is mutable) — is the shared
+mutable-String handle model and stays parked in BLOCKERS.
 
 **Frontier (fresh census at n313, full 9,159 — `/tmp/opencode/i28/census.sh <list>
 <outdir> [jobs]`, env `SPINEL_CRYSTAL_WHYS=1`, one row per why in `<out>/all.tsv`,
