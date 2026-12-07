@@ -38785,3 +38785,49 @@ model's per-instantiation decision, not this rung's. Full gate green (manifest 2
 emitted / 6,263 refused, inventory 38 rows, `agree=180 refuse=18 diverge=0`), 0
 regressions. `experiments/2026-12-07-poly-array-ivar-carrier.md`. HEAD is
 **2,727 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,263**.
+
+## Phase n310-adoption — adoption: run `20261207-023402` becomes the baseline (2026-12-07)
+
+The driver's delta run `20261207-023402` (kind=delta, `head=230710f3e` = HEAD,
+dirty=0, Crystal 1.19.1, CRuby 4.0.9 — the fingerprint is part of the cache key, so
+every reused verdict was measured by the same toolchain) completes green and is
+adopted: `test/crystal_corpus_baseline.txt` is re-baselined in place from its
+`results.txt`, keys and order unchanged, **30 status rows** rewritten.
+
+    PASS 2,727   DIFF 38   EXITDIFF 2   BUILDFAIL 129   REFUSED 6,263   (9,159)
+
+against the 2,708 baseline: **0 regressions**, and the 30 transitions are exactly
+the steps that landed after run `20261206-085205` (phases n301–n310) — 19 PASS
+gains, of which 18 are REFUSED→PASS and one (`test_index_opw_local_recv_root`)
+BUILDFAIL→PASS:
+
+- n301 `test_index_opw_local_recv_root`; n302 `test_ivar_conditional_nil`,
+  `test_yield_inline_arg_caller_context`; n303 `test_issue_3210`;
+- n305 `test_exception_freeze`, `test_exception_explicit_cause_replaces`,
+  `test_frozen_exception_no_implicit_cause`, `test_modifier_rescue_keeps_cause`;
+- n307 `test_env_pair_frozen_reads`, `test_file_string_consts_frozen`;
+- n308 `test_array_bsearch_find_any`, `test_bsearch_find_any_mixed`;
+- n310 `test_box_unbox_local_assign_cond`,
+  `test_index_store_stmt_receiver_first_poly`,
+  `test_inherited_ivar_late_widen_layout`, `test_ivar_array_foreign_push_shapes`,
+  `test_ivar_array_pushed_via_singleton`, `test_send_arm_nullable_number`,
+  `test_send_name_from_container`.
+
+and phase n310's eleven recorded REFUSED→BUILDFAIL exposures
+(`test_byref_param_captured_by_lifted_block`, `test_cls_fact_merge_into_receiver`,
+`test_gc_root_ptr_array_literal`, `test_ivar_array_push_foreign_elem`,
+`test_map_bang_element_kind`, `test_members_class_method_boxed`,
+`test_obj_array_param_pushes_two_classes`, `test_object_array_iterators`,
+`test_poly_container_stores_own_element`, `test_poly_count_arg_root`,
+`test_poly_index_range_typed`), each now building far enough to fail at its own
+next parked seam. The DIFF set is unchanged at 38 and the inventory accepts all of
+them (0 fixable, 31 structural, 7 environmental), so nothing is owed. The counts
+close from both sides: 2,727 + 38 + 2 + 129 = 2,896 = the emission manifest's
+emitted count, and 6,263 refused = 6,292 − 18 − 11.
+
+No source changed here, so the emission manifest and the DIFF inventory are
+untouched; `crystal_status.sh --check` is green with the claim line re-pointed at
+`measured=20261207-023402`. One note for the driver: the newest `kind=full` run is
+`20261130-193614` (2026-11-30), 151 hours old of the 168-hour limit, so the cache
+backstop becomes due within about a day and the next measurement should be a full
+run. HEAD equals the adopted run.
