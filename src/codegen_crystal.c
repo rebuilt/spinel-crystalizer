@@ -870,6 +870,9 @@ typedef struct {
   int uses_int_mod;     /* an Integer `%` went through sp_int_mod (the same). */
   int uses_sleep_ret;   /* sleep/Kernel.sleep went through sp_sleep (Ruby answers
                            the Integer seconds slept; Crystal's returns Nil). */
+  int uses_system;      /* Kernel#system went through sp_system (Ruby answers the
+                           exit status as a boolean, or nil for a command that
+                           could not run; Crystal binds neither rule). */
   int uses_open_mode;  /* a File.open/File.new mode the program does not write as
                           a String went through sp_open_mode (Ruby's integer
                           flags word has no Crystal spelling but six values) */
@@ -1617,6 +1620,9 @@ typedef struct {
   int retry_last_error_in_ensure; /* the program reads `$!` inside an ensure body,
                                      where the emitted slot is stale; the retry
                                      lowering keeps its named refusal. */
+  int uses_exc_value;     /* a rescued exception is HANDED AROUND as a value (the
+                           boxed store asks sp_box for an Exception): SpExcBox
+                           wraps it, and sp_raise_cause unwraps it again */
   int uses_stop_iter_result; /* a program class subclasses StopIteration: the
                                 runtime's synthetic class gets the `result`
                                 accessor (and a message constructor) so the
@@ -8593,6 +8599,10 @@ static int cr_read_is_boxed_elem_param(CrGen *g, int id) {
    a leaf that is genuinely an SpValue is idempotent here, and the overload
    handles that case. */
 static void cr_emit_boxed(CrGen *g, int id, Buf *b) {
+  /* A rescued exception handed around as a value (collected in an Array, then
+     re-raised with `cause:`) reaches the box as Crystal's `Exception`, which is
+     not a SpValue::Raw member. The gated SpExcBox wrapper carries it. */
+  if (id >= 0 && comp_ntype(g->c, id) == TY_EXCEPTION) g->uses_exc_value = 1;
   buf_puts(b, "sp_box(");
   /* Ruby's String#dup/clone is a MUTABLE copy. A boxed value can only be
      mutated through the box, so the copy keeps the SpStr handle: a later
@@ -39241,6 +39251,29 @@ static int cr_emit_index_call(CrGen *g, const CrCall *c, Buf *b) {
         return 1;
       }
     }
+    /* The BOXED array carrier answers Ruby's nil for an index outside the
+       array: Crystal's `Array#[]` raises IndexError there (an empty `errs` list
+       read by `errs.first`, which the analyzer lowers to `errs[0]`). The element
+       type IS SpValue and a boxed nil IS Ruby's nil, so the miss coalesces to
+       SpValue.new(nil): the answer is Ruby's and the type does not widen, so no
+       downstream `.not_nil!` or union appears. A NIL-TOLERANT context keeps the
+       existing nilable `[]?` spelling -- there Crystal's nil is the value the
+       consumer wants (an `if x` test would see a boxed nil as TRUTHY, which is
+       what `test/and_nullable_container_poly` measures). */
+    if (argc == 1 && block < 0 && !g->nil_ok &&
+        (rt == TY_POLY_ARRAY || rt == TY_UNKNOWN) &&
+        nt_kind(g->nt, argv[0]) != NK_RangeNode &&
+        comp_ntype(g->c, argv[0]) == TY_INT &&
+        cr_recv_pin_kind(g, recv) == 1 && !cr_node_is_blockcall(g, recv)) {
+      int sov = g->nil_ok; g->nil_ok = 0;
+      buf_puts(b, "((");
+      cr_emit_recv(g, recv, b);
+      buf_puts(b, ")[");
+      cr_emit_expr(g, argv[0], b);
+      buf_puts(b, "]? || SpValue.new(nil))");
+      g->nil_ok = sov;
+      return 1;
+    }
     /* An index read on a POLY/union receiver the analyzer left unmodelled: one
        member may be a Hash and another a scalar (`Hash(String, String) | Int64`
        from a method whose explicit `return` and tail disagree), so the emitted
@@ -48245,6 +48278,74 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
       return 1;
     }
   }
+  /* Ruby's Kernel#system runs the command and answers its exit status -- true
+     for a zero status, false for a non-zero one, nil when the command could not
+     run at all (a missing program, a directory, an empty name) -- while Crystal
+     binds no such thing: Process.run answers a Process::Status and raises for a
+     missing program. ONE argument whose text holds a shell metacharacter goes
+     through /bin/sh -c; any other call execs the first argument with the rest
+     as its argv (measured against CRuby 4.0.9 by sweeping every ASCII character
+     into `system("true" + c)`, and `system("echo a", "b")` for the two-argument
+     form, which is NOT shell-run). The child inherits the three streams, and
+     Ruby flushes its own stdout before forking, which is why the parent's
+     pending output lands first -- so the helper flushes too. A bare call,
+     `Kernel.system` and `::Kernel.system` are the same method; a program that
+     defines `system` owns the call, and an argument that is not a String is
+     refused rather than converted, because Ruby takes each one as it is. */
+  if (argc >= 1 && block < 0 && sp_streq(name, "system") &&
+      !cr_program_defines_method(g, name)) {
+    int kern = recv < 0;
+    if (!kern && recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantReadNode &&
+        sp_streq(nt_str(g->nt, recv, "name"), "Kernel")) kern = 1;
+    if (!kern && recv >= 0 && nt_kind(g->nt, recv) == NK_ConstantPathNode) {
+      const char *ln = nt_str(g->nt, recv, "name");
+      if (ln && sp_streq(ln, "Kernel") && nt_ref(g->nt, recv, "parent") < 0)
+        kern = 1;
+    }
+    if (kern) {
+      int bad = -1;
+      for (int i = 0; i < argc && bad < 0; i++) {
+        int a = argv[i];
+        if (a >= 0 && nt_kind(g->nt, a) == NK_SplatNode) {
+          int ex = nt_ref(g->nt, a, "expression");
+          TyKind xt = ex >= 0 ? comp_ntype(g->c, ex) : TY_UNKNOWN;
+          /* The spread has to yield Strings: an Array(String) does, and so does
+             a rest parameter or any value the analyzer could not pin, whose
+             element type Crystal itself checks against the Array(String) the
+             call builds (a rest parameter is `sp_rest`, which turns the argument
+             Tuple into an array of exactly its own element type).  A container
+             the analyzer pinned to another element kind is refused, because
+             Ruby would take those elements as they are. */
+          if (xt != TY_STR_ARRAY && xt != TY_POLY && xt != TY_UNKNOWN &&
+              xt != TY_POLY_ARRAY && ty_array_elem(xt) != TY_STRING) bad = a;
+        } else if (comp_ntype(g->c, a) != TY_STRING) {
+          bad = a;
+        }
+      }
+      if (bad >= 0) {
+        cr_mark_unsupportedf(g, id, "Kernel#system with an argument that is not "
+                             "a String (%s)", ty_name(comp_ntype(g->c, bad)));
+      } else {
+        g->uses_system = 1;
+        buf_puts(b, "sp_system([");
+        for (int i = 0; i < argc; i++) {
+          int a = argv[i];
+          if (i) buf_puts(b, ", ");
+          if (a >= 0 && nt_kind(g->nt, a) == NK_SplatNode) {
+            buf_puts(b, "*(");
+            cr_emit_expr(g, nt_ref(g->nt, a, "expression"), b);
+            buf_puts(b, ")");
+          } else {
+            if (cr_value_is_spstr(g, a)) buf_puts(b, "(");
+            cr_emit_expr(g, a, b);
+            if (cr_value_is_spstr(g, a)) buf_puts(b, ").to_s");
+          }
+        }
+        buf_puts(b, "])");
+        return 1;
+      }
+    }
+  }
   /* Ruby's Process.clock_gettime / clock_getres read a clock and scale the
      timespec into one of Ruby's units. Crystal binds neither (probed on 1.19.1:
      no Process.clock_gettime, no Time::Clock), so the read goes through
@@ -52891,7 +52992,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
 
-  /* Ruby's IO#print with no arguments prints nothing and answers nil; Crystal's
+  /* Ruby's Kernel#print with no arguments prints nothing and answers nil; Crystal's
      IO#print requires at least one argument. */
   if (recv >= 0 && argc == 0 && block < 0 && sp_streq(name, "print") &&
       srt == TY_IO && !cr_user_method_ok(g, name, srt, 0)) {
@@ -52899,6 +53000,16 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     return 1;
   }
   if (recv < 0 && argc == 0 && block < 0 && sp_streq(name, "print") &&
+      !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
+    buf_puts(b, "nil");
+    return 1;
+  }
+  /* Ruby's Kernel#p with no arguments prints nothing and answers nil, while
+     Crystal's p() answers the empty Tuple its rest parameter collected, which
+     renders []. `p` is Kernel's own answer for a program that does not define
+     a method of the name. */
+  if (recv < 0 && argc == 0 && block < 0 &&
+      (sp_streq(name, "p") || sp_streq(name, "pp")) &&
       !cr_user_method_ok(g, name, TY_UNKNOWN, 1)) {
     buf_puts(b, "nil");
     return 1;
@@ -74837,6 +74948,55 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "end\n\n");
   }
 
+  if (g.uses_system) {
+    buf_puts(&b,
+    "SP_SYSTEM_META = \"\\n\\\"#$&'()*;<=>?[\\\\]`{|}~\"\n"
+    "SP_SYSTEM_WORDS = {\"break\", \"case\", \"continue\", \"do\", \"done\",\n"
+    "  \"elif\", \"else\", \"esac\", \"eval\", \"exec\", \"exit\", \"export\",\n"
+    "  \"for\", \"if\", \"readonly\", \"return\", \"set\", \"shift\", \"then\",\n"
+    "  \"times\", \"trap\", \"unset\", \"until\", \"while\", \":\", \".\"}\n"
+    "def sp_system(argv : Array(String)) : Bool | Nil\n"
+    "  # Kernel#system: a command line the shell has to interpret -- one that\n"
+    "  # holds a metacharacter, or whose first word is a shell keyword or builtin\n"
+    "  # -- runs through /bin/sh -c; any other is exec'd with its own words.\n"
+    "  # The answer is the exit status, nil when the command could not run at\n"
+    "  # all.  Both sets are CRuby 4.0.9's measured ones: the metacharacters are\n"
+    "  # \\n \" # $ & ' ( ) * ; < = > ? [ \\ ] ` { | } ~ (a space only splits the\n"
+    "  # words), and the words are those whose bare call reaches the shell rather\n"
+    "  # than an exec (`exit 3` answers false, `nosuchprog 1` answers nil).\n"
+    "  # The child inherits the three streams, and Ruby flushes its own output\n"
+    "  # before forking, which is why the parent's pending lines land first.\n"
+    "  STDOUT.flush\n"
+    "  STDERR.flush\n"
+    "  cmd = argv[0]\n"
+    "  prog = \"\"\n"
+    "  args = [] of String\n"
+    "  if argv.size == 1\n"
+    "    words = cmd.split\n"
+    "    if cmd.each_char.any? { |c| SP_SYSTEM_META.index(c) } || "
+    "SP_SYSTEM_WORDS.includes?(words[0]? || \"\")\n"
+    "      prog = \"/bin/sh\"\n"
+    "      args = [\"-c\", cmd]\n"
+    "    else\n"
+    "      prog = words[0]? || \"\"\n"
+    "      args = words[1..]? || ([] of String)\n"
+    "    end\n"
+    "  else\n"
+    "    prog = cmd\n"
+    "    args = argv[1..]? || ([] of String)\n"
+    "  end\n"
+    "  return nil if prog.empty?\n"
+    "  begin\n"
+    "    st = Process.run(prog, args, input: Process::Redirect::Inherit,\n"
+    "      output: Process::Redirect::Inherit,\n"
+    "      error: Process::Redirect::Inherit)\n"
+    "    st.success?\n"
+    "  rescue File::NotFoundError | File::Error | IO::Error\n"
+    "    nil\n"
+    "  end\n"
+    "end\n\n");
+  }
+
   if (g.uses_nilint_op) buf_puts(&b,
     "def sp_nilint_op(x, y, op : String) : Int64\n"
     "  if x.nil?\n"
@@ -78061,6 +78221,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "    nil\n"
     "  end\n"
     "end\n\n");
+  /* A rescued exception a program keeps as a VALUE (`errs << e`, then
+     `raise X, cause: errs.first`) is boxed like any other object, but Crystal's
+     Exception is not a SpValue::Raw member, so the box had no overload. This
+     wrapper carries it; sp_raise_cause unwraps the value again so `cause:` sees
+     the Exception itself, and a boxed nil -- Ruby's "no cause" -- unwraps to
+     nil. Emitted only for a program that boxes an exception value, and only
+     after the program body has been emitted (the flag is set at the boxed
+     store). */
+  if (g.uses_exc_value) buf_puts(&b,
+    "class SpExcBox < SpObject\n"
+    "  getter exc : Exception\n"
+    "  def initialize(@exc : Exception)\n"
+    "  end\n"
+    "end\n"
+    "def sp_box(v : Exception) : SpValue\n"
+    "  SpValue.new(SpExcBox.new(v))\n"
+    "end\n\n");
   /* Ruby's exception CAUSE chain: the exception being handled when this one was
      raised. Crystal's `Exception#cause` is always nil (probed), so the chain is
      recorded in a slot set at each rescue clause and read by `cause`. Appended
@@ -78100,12 +78277,12 @@ char *codegen_program_crystal(const NodeTable *nt) {
        `raise` is Crystal's own, not sp_raise: the implicit chain must not be
        consulted. */
     buf_printf(&b,
-      "def sp_raise_cause(e, c) : NoReturn\n"
+      "def sp_raise_cause(%s) : NoReturn\n"
+      "%s"
       "  unless e.is_a?(Exception)\n"
       "    sp_raise(TypeError.new(\"exception class/object expected\"))\n"
       "  end\n"
-      "  sp_raise(TypeError.new(\"exception object expected\"))"
-      " if !c.nil? && !c.is_a?(Exception)\n"
+      "%s"
       "  if c.is_a?(Exception) && !c.same?(e)\n"
       "    x : Exception? = c\n"
       "    while x\n"
@@ -78120,6 +78297,23 @@ char *codegen_program_crystal(const NodeTable *nt) {
       "def sp_exc_cause(e : Exception) : Exception?\n"
       "  e.sp_cause\n"
       "end\n\n",
+      /* The cause may reach the helper as a boxed value (`errs.first` of a
+         collected list): the box is opened here so `c` is Ruby's exception or
+         nil, and the TypeError test reads the raw argument instead. */
+      g.uses_exc_value ? "e, cv" : "e, c",
+      g.uses_exc_value
+      ? "  c : Exception? = nil\n"
+        "  if cv.is_a?(Exception)\n    c = cv\n  end\n"
+        "  if cv.is_a?(SpValue) && cv.raw.is_a?(SpExcBox)\n"
+        "    c = cv.raw.as(SpExcBox).exc\n  end\n" : "",
+      g.uses_exc_value
+      ? "  if !cv.nil? && !cv.is_a?(Exception)\n"
+        "    unless cv.is_a?(SpValue) && (cv.raw.is_a?(SpExcBox) ||\n"
+        "      cv.raw.nil?)\n"
+        "      sp_raise(TypeError.new(\"exception object expected\"))\n"
+        "    end\n  end\n"
+      : "  sp_raise(TypeError.new(\"exception object expected\"))"
+        " if !c.nil? && !c.is_a?(Exception)\n",
       g.has_freeze_call
       ? "  if SpFrz.frozen?(e)\n"
         "    unless e.sp_cause.nil? || c.nil? || c.same?(e)\n"

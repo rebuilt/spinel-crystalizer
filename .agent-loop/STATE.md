@@ -4,8 +4,16 @@ claim: pass=2727 diff=38 exitdiff=2 buildfail=129 refused=6263 measured=20261207
 
 ## NEXT
 
-**HEAD (iteration 25 = the ADOPTION of run `20261207-023402`): 2,727 PASS / DIFF 38 /
-EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,263 — MEASURED, not expected.**
+**HEAD (iteration 26 = n312 `Kernel#system` + n313 the boxed exception VALUE): 2,730 PASS
+/ DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,260 — EXPECTED, not yet measured.**
+Three PASSes and one exposure have landed since the adopted run `20261207-023402`
+(2,727 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,263, which is still what
+`test/crystal_corpus_baseline.txt` and the `claim:` line carry): n312
+`system_as_block_tail` + `tail_system_p_value` REFUSED→PASS and
+`system_splat_kernel_receiver` REFUSED→BUILDFAIL (`Process.wait`, measured worth 0
+PASS), and n313 `raise_boxed_cause` BUILDFAIL→PASS. **0 PASS regressions** over the
+26-program manifest delta, 0 new DIFF, so the inventory stays clean at 38 rows. The
+next adoption must read the numbers in this paragraph's first line.
 `test/crystal_corpus_baseline.txt` now carries that run (loop-owned delta off
 `20261206-085205`, `kind=delta`, `head=230710f3e` = HEAD, `dirty=0`, Crystal 1.19.1 /
 CRuby 4.0.9, 9,159 programs): the file was rewritten in place, same keys, same order,
@@ -28,9 +36,8 @@ un-credited forward steps of n301–n310 — **19 PASS gains** (n301
 `test_poly_container_stores_own_element`, `test_poly_count_arg_root`,
 `test_poly_index_range_typed`). **0 regressions**; the DIFF set is unchanged at 38 and
 the inventory is clean at 38 rows (0 fixable, 31 structural, 7 environmental).
-**HEAD EQUALS the adopted run** — no emitter commit has landed since `230710f3e`, so the
-next adoption reads the same numbers unless a new phase lands. Manifest 2,896 emitted /
-6,263 refused; 2,727 + 38 + 2 + 129 = 2,896 ✓.
+Manifest 2,899 emitted / 6,260 refused; 2,730 + 38 + 2 + 129 = 2,899 ✓ (n312 moved three
+programs from refused to emitted; n313 moved 23 hashes inside the emitted set).
 **Clock:** the newest `kind=full` run is `20261130-193614` (2026-11-30) — **151h old of
 the 168h limit**, so the weekly FULL-run backstop becomes due within about a day and the
 driver's next measurement should be full. This adoption rests on a delta (legal: its

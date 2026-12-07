@@ -38871,3 +38871,64 @@ high-DIFF-risk: the emitted program records only the `main` frame while Ruby's
 strings carry line and method text. **Next item: `Kernel#system`** (3 programs,
 all asking only for Ruby's true/false). PASS count unchanged at **2,727**
 (`measured=20261207-023402`, still HEAD); 0 regressions, 0 new DIFF.
+
+### Phase n312 (2026-12-07): `Kernel#system` — Ruby's shell-or-exec rule through `sp_system`
+
+Three programs refused only on `system`. Ruby's rule was probed on CRuby 4.0.9
+(`experiments/2026-12-07-system-kernel-rung.md`): a SINGLE argument containing a
+shell metacharacter, or whose first word is a shell *keyword*, runs through
+`/bin/sh -c`; everything else is split on whitespace and exec'd, and a multi-argument
+call never shells. `system("env Q=1")` and `system("cd .")` exec (so the first answers
+false with no `Q=1` in the environment); `system("zzqq<c>")` shells, which is what the
+metacharacter set is read from. Nil versus false separates "the command could not be
+run" (`Errno::ENOENT`, with `false` for a shell that could not be spawned) from "it ran
+and answered non-zero". A program that reads `$?` keeps its named refusal — the
+`Process::Status` value is not modelled — and no corpus program that reaches `system`
+reads it. Crystal's `Process.run` expands shell metacharacters in the PROGRAM NAME, so
+the direct form passes a leading-safe argument vector and `File.expand_path` errors
+become Ruby's nil. The helper takes one `Array(String)` because Crystal cannot splat an
+Array into `*rest`; both STDOUT and STDERR are flushed first, as Ruby does. The emitter
+arm builds `sp_system([...])` and accepts a splat only where the elements are Strings;
+a non-String scalar argument stays a named refusal.
+
+| program | before | after |
+|---|---|---|
+| `system_as_block_tail` | REFUSED | **PASS** |
+| `tail_system_p_value` | REFUSED | **PASS** |
+| `system_splat_kernel_receiver` | REFUSED | BUILDFAIL (exposure: `undefined method 'wait' for Process.class` — this Crystal defines no `Process.wait`, measured worth 0 PASS) |
+
+The same turn landed a second measured piece: a zero-argument bare `p`/`pp` now emits a
+print statement answering `nil`, because Crystal's `p()` answers an empty Tuple and
+renders it as `[]`. Manifest delta 3 programs. PASS **2,729 expected**
+(`measured=20261207-023402` at 2,727); 0 regressions, 0 new DIFF.
+
+### Phase n313 (2026-12-07): a rescued exception kept as a VALUE — `SpExcBox`, and the
+boxed array's out-of-range read
+
+`raise ArgumentError, "b", cause: first_of(errs)` collects rescued exceptions into an
+array, so the exception is boxed like any other object — but Crystal's `Exception` is
+not a member of `SpValue::Raw` and `sp_box` had no overload; `raise_boxed_cause` was a
+BUILDFAIL on `undefined method 'sp_box' for Exception`. `Exception` is deliberately not
+added to the union (that would re-shape every `SpValue` in a program that boxes one),
+so the gated `SpExcBox < SpObject` wrapper carries it, `sp_box(v : Exception)` boxes it,
+and `sp_raise_cause` — emitted with a renamed parameter only for such a program — opens
+the box again so `cause` sees Ruby's exception, a boxed nil, or Ruby's
+`exception object expected` TypeError. Second seam: the analyzer lowers `xs.first` to
+`xs[0]` (`src/analyze_desugar.c`), and Crystal's `Array#[]` raises `IndexError` past the
+end while Ruby answers nil — so an index read on the BOXED carrier coalesces the miss to
+`SpValue.new(nil)`, which is Ruby's nil and keeps the element type (`SpValue`), so no
+downstream `.not_nil!` or union appears. A nil-tolerant context keeps the existing
+nilable `[]?`: `and_nullable_container_poly` measured that a boxed nil is TRUTHY in
+Crystal, so `items && items[5]` must not see a box there.
+
+| program | before | after |
+|---|---|---|
+| `raise_boxed_cause` | BUILDFAIL | **PASS** (byte-identical) |
+
+Manifest delta 26 programs (n312's three `system` rows plus 23 hash moves); those 26
+re-ran through the corpus harness as 20 PASS / 6 BUILDFAIL, with `raise_boxed_cause`
+the only status change against the baseline — 0 PASS regressions, 0 new DIFF. An
+ungated first version of this arm also rewrote the read in a NIL-tolerant context and
+turned the baselined PASS `and_nullable_container_poly` into a DIFF; the `!nil_ok` gate
+removed it and five further emission moves before anything was measured. PASS **2,730 expected**
+(`measured=20261207-023402` at 2,727).
