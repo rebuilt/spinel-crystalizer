@@ -1,19 +1,20 @@
 # Loop state
 
-claim: pass=2716 diff=38 exitdiff=2 buildfail=118 refused=6285 measured=20261206-085205
+claim: pass=2718 diff=38 exitdiff=2 buildfail=118 refused=6283 measured=20261206-085205
 
 ## NEXT
 
-**HEAD (iteration 21, n306 = a measurement, no emitter change): 2,716 PASS / DIFF 38 /
-EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,285 expected** (2,874 emitted of 9,159; claim line
-`measured=20261206-085205`, +8 explained by n301–n305; n306 lands NOTHING, so the
-expected counts are unchanged and no emitter commit has landed since the measured run).
-The ledger's measured run is still 2,708 — the driver's next delta run should read 2,716.
-Full gate green at HEAD after n306's revert: `GATE: green`, manifest 2,874 emitted /
-6,285 refused, inventory 38 rows, `agree=178 refuse=18 diverge=0`. One clock to watch:
-`crystal_status.sh --check` reports the newest FULL run 143h old against a 168h limit,
-so the weekly cache backstop is due on 2026-12-07 — a turn that lands an emission
-change should expect the driver to take the full run then, not a delta.
+**HEAD (iteration 22, n307 = `frozen?` on the provably frozen receivers): 2,718 PASS /
+DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,283 expected** (2,876 emitted of 9,159;
+claim line `measured=20261206-085205`, +10 explained by n301–n305 and n307). The ledger's
+measured run is still 2,708, so the driver's next run reports 10 forward transitions —
+n301–n305's eight (including `test_exception_freeze`, already credited) plus n307's
+`test_env_pair_frozen_reads` and `test_file_string_consts_frozen`. Do NOT count
+`test_exception_freeze` twice: it is REFUSED in `test/crystal_corpus_baseline.txt` (the
+file predates n305) and its emission is unchanged by n307.
+Full gate green at n307: `GATE: green`, manifest 2,876 emitted / 6,283 refused, inventory
+38 rows, `agree=178 refuse=18 diverge=0`. One clock to watch: the weekly FULL-run
+backstop is due 2026-12-07, so the driver will take a full run, not a delta.
 
 **ONE writer in this tree** (`pgrep -af agent_loop.sh` at the n294 turn: pid 3268828
 on this checkout; the other live loop, pid 3666608, works in
@@ -312,43 +313,57 @@ id, never on a non-`NULL` slot) are in
 `experiments/2026-12-06-frozen-container-ruby-order-temps.md` and the BLOCKERS row
 of the same date. Do not re-derive either.
 
-**Assigned next item: `frozen?` on the receivers that are STATICALLY frozen.**
-15 programs have a `frozen?` as their ONLY obstacle, and they split three ways —
-read the exact refusal text before writing one arm:
-- **13** refuse with `method 'frozen?' is not available on this receiver (Crystal's
-  Object has no such method)` (the `gone[]` name table). Of those, three shapes are
-  static answers of exactly the kind n305 and iteration 685 landed: a builtin
-  String constant `File::SEPARATOR` / `PATH_SEPARATOR` / `NULL`
-  (`test_file_string_consts_frozen` — which ALSO asks a ternary-bound local,
-  `w = ARGV.empty? ? File::SEPARATOR : +"x"; w << "!" unless w.frozen?`, so both
-  arms of the union must keep their answer), and a String copied out of `ENV`
-  (`ENV[key]`, `ENV.fetch(key)`, `ENV.fetch(key, d)`, `ENV.to_h[key]`, an
-  `ENV.to_a` pair element — `test_env_frozen_reads`, `test_env_pair_frozen_reads`;
-  Ruby duplicates AND freezes what it copies out). Land those two arms first: they
-  name three programs outright and need no `SpFrz` registry.
-- The remaining 7 of the 13 are a String a method RETURNED or a PARAMETER holds
-  (`share_literal_answer_through_calls`, `share_literal_return_chain`,
-  `share_poly_passthrough_literal`, `share_engine_const_arm`,
-  `share_strings_fetch_block_key`, `class_value_own_name_dispatch`,
-  `dispatch_raise_arms_fallback_param`) — that is frozen-ness travelling along the
-  `String | SpStr` shared-handle model (the literal's `fzl` flag vs `+"x"`), i.e.
-  the same family as the paragraph above. Expect it to be the harder slice; measure
-  it separately rather than widening the two static arms to reach it.
-- 1 refuses as `a call on a class value ('C001.frozen?')` (that is the PARKED
-  class-value rung, iteration 743) and 1 as `frozen? on a boxed value` (the boxed
-  model). Not this item.
-Probe CRuby FIRST for `ENV.fetch(key) { d }`, `ENV.to_h` and `File::SEPARATOR`
-under `w << "!"`, and measure over every program that reads `ENV[` or a
-`File::` constant *and* every canary below — a lifted name-table refusal re-emits
-the whole program. Full frontier table, including the correction that
-`crystal_obstacle_survey.sh` masks names before counting "sole obstacle" (its 220
-for the parked rescue-catch family is 133 per exact class name; its 454 for
-`method 'X' is not in the Crystal subset` is `proc` 34 / `Complex` 28 / `class` 25
-/ `method` 19 / `ffi_func` 18 + a tail), is in
-`experiments/2026-12-06-frontier-histogram.md`. If the two static arms do not
-reach 2 PASS, the next candidate by size is `proc {}` (34 sole programs, with
-`lambda?`/`arity`/`parameters` checked before believing any PASS — phase 30's
-`->`/`lambda` claim is the template, but Ruby's `proc` is the NON-lambda).
+**LANDED (n307): `frozen?` on the provably frozen receivers.** The `File::` String
+constants (`cr_file_const_frozen_str`, `src/codegen_crystal.c:59035`), the Strings
+`ENV` copies out and freezes (`cr_recv_is_env_hash` `:59059` +
+`cr_env_copy_frozen` `:59079` — the analyzer lowers `ENV.to_h`, `ENV.assoc` and
+`ENV.rassoc` all to the receiverless `__env_to_h` call, so the recognizer reads the
+CALL NAME, never a receiver node), and the run-time KIND test for a `String | SpStr`
+conditional (`cr_frozen_kind_test` `:59294`, arm `:62218`, emitting `(w).is_a?(String)`).
+**2 REFUSED→PASS** (`test_file_string_consts_frozen`, `test_env_pair_frozen_reads`),
+manifest 2,874 → 2,876 emitted with no `-` row. Kept but CORPUS-DEAD: the
+boxed-receiver fold — stubbing it regenerates an identical manifest (0-line diff),
+probe-verified by hand-patching the emitted `.cr` (iteration 680's precedent).
+REVERTED: a general single-write-local hop inside `cr_str_frozen_static` (that
+function is also the mutability/`clone` scan's oracle — the hop flipped the canary
+`test_share_strings_hash_transform_params` PASS→REFUSED), and keying `NilUseTally` by
+READ NODE (`x reads=7 safe=6` became `reads=10 safe=7`: `nreads` counts VISITS and
+`cr_mark_narrowed_reads` bumps `nsafe` per visit, so both sides must be re-keyed in
+one step — the parked `Index out of bounds` cluster is NOT a tally bug alone). What
+is left of the `frozen?` family: `ENV.fetch(k, <unfrozen default>)`, block-parameter
+taint for `ENV.each`, `find`/`compact`/`select`/`slice`/`values_at` propagation, the
+7 String-returned-or-parameterised reads (the `String | SpStr` shared-handle model)
+and the 13 poly/union reads (the parked emitted-union member list).
+`experiments/2026-12-06-frozen-static-receivers.md`.
+
+**Assigned next item: the exact NAMES behind `method 'X' is not in the Crystal
+subset`** — the biggest sole-obstacle bucket (454 masked). This turn re-ran the
+census per name over all 9,159 programs (`/tmp/opencode/obs-names3.sh`, logs kept in
+`/tmp/opencode/obs-names/`; STATE's trap applies — a binary copied OUTSIDE `bin/`
+refuses every program, so use `bin/spinel.head`):
+
+    proc 106  Complex 53  class 49  method 46  ffi_func 23  b 23  encoding 21
+    define_method 20  alias_method 17  hash 13  native_lib 11  lambda 11
+    system 10  String 10  private 10  force_encoding 10  class_eval 10  lazy 9
+    bsearch 8  ffi_source 8  append_as_bytes 8  bytesplice 7  unpack 6  to_r 6
+    pack 6  swapcase 5  rotate 5  reject! 5  Hash 5  ffi_buffer 5  eval 5
+
+`ffi_*`/`native_lib`/`eval`/`class_eval` are outside the subset by design;
+`proc`/`lambda`/`method`/`define_method`/`alias_method` are the parked
+proc/Method/class-value rungs (phase 30's `->`/`lambda` claim is the template, but
+Ruby's `proc` is the NON-lambda — check `lambda?`/`arity`/`parameters` before
+believing a PASS). The largest name with a DIRECT Crystal equivalent, so the
+cheapest first probe, is **`Array#bsearch` (8 sole-obstacle programs)**: Crystal has
+`bsearch`, but Ruby's block may answer `true`/`false`/`nil` (find-minimum mode) where
+Crystal's must answer `Int32`, so the rung is a gated normalization of the block's
+answer plus both modes' return shapes — probe CRuby's find-any and find-minimum
+answers FIRST, and remember a `nil` block answer is not the same as `false` in
+find-any mode. Runners-up in the same "Crystal already has it" class: `rotate` (5),
+`swapcase` (5), `reject!` (5), `upcase!` (4), `insert` (4), `merge!` (4),
+`instance_variables` (4) — but `swapcase` (n220), `rotate!`/`reverse!` (294) and
+`merge!` already landed for SOME receiver kinds, so read each program's exact refusal
+text before writing an arm: the hold-outs are most likely poly/union receivers, i.e.
+the parked member-list rung, and may be dead.
 
 **Canary (do not break):** `test_share_strings_rule_locals`,
 `test_issue_3004` (`frozen?` static), `test_object_freeze_flag` +
@@ -386,6 +401,7 @@ those 13 poly/union `frozen?` reads are that item), the boxed-container model,
 and `detailed_message`'s class name.
 
 ## History (per-iteration log, newest first)
+Iteration of the 2026-12-06 run, phase n307 (`frozen?` on the receivers the emitter can PROVE frozen; **2 REFUSED->PASS**): `File::SEPARATOR`/`PATH_SEPARATOR`/`NULL` are frozen String constants (`cr_file_const_frozen_str`, guarded against a program's own or a lexical `File`); Ruby COPIES OUT of `ENV` and freezes the copy, so `ENV[k]`, `ENV.fetch(k)`, `ENV.delete(k)`, `ENV.to_h[k]` and an `ENV.to_a` pair element answer true while `ENV.assoc(k)[0]`/`ENV.rassoc(v)[0]` are the SUPPLIED object and recurse (`cr_recv_is_env_hash` + `cr_env_copy_frozen`; the analyzer lowers `ENV.to_h`/`assoc`/`rassoc` to the receiverless `__env_to_h` call, so the recognizer keys on the call NAME); and a `String | SpStr` conditional whose arms answer different `frozen?` values is a run-time KIND test `(<recv>).is_a?(String)` (`cr_frozen_kind_test`), which replaces a static branch fold that measured a ZERO-program delta. Manifest 2,874 -> 2,876 emitted with no `-` row (no already-emitted text moved); the 299-program `frozen?`/`ENV` subset moves 52/3/244 -> 55/3/241 -- the two targets plus `test_exception_freeze`, which is n305's credit and must not be counted again (HEAD is 2,718, not 2,719). Kept corpus-dead (0-line manifest delta, probe-verified): the boxed-receiver fold. Reverted: a general local hop in `cr_str_frozen_static` (it doubles as the mutability/`clone` scan's oracle; the hop flipped `test_share_strings_hash_transform_params` PASS->REFUSED) and a node-keyed `NilUseTally` (`reads=7 safe=6` -> `reads=10 safe=7` -- both sides count VISITS). Two process traps this turn cost real work, both already in STATE and both re-hit: a `git checkout src/codegen_crystal.c` issued to revert ONE probe DISCARDED the whole uncommitted rung (restored from `/tmp/opencode/cg.n21.keep` -- commit the rung BEFORE probing further), and a census run from a binary copied to `/tmp` reported 9,155 identical refusals (use `bin/spinel.head`). That census, per exact method name, is the next item's frontier map. Full gate green (`agree=178 refuse=18 diverge=0`, inventory 38 rows). `experiments/2026-12-06-frozen-static-receivers.md`.
 Iteration of the 2026-12-06 run, phase n306 (MEASURED AND REVERTED -- the frozen-container Ruby-order argument rung, 0 PASS for 4 exposures; also the turn that re-landed n306's own lost record): the previous session built the rung (receiver+argument temps, `SpFrz.check`, the call re-emitted through a substitution table), probed it byte-identical to CRuby, and died before committing, so this turn first restored its record, then measured it: a full-corpus `SPINEL_CRYSTAL_WHYS=1` census says 377 programs mention `freeze`/`frozen?`, 33 emit a container-freeze refusal, and 3 carry it alone -- none blocked by argument order, so the manifest delta was exactly four REFUSED->BUILDFAIL programs on four different parked rungs and zero PASS. Reverted (tree at `eec2ba6d8`'s source), gate green (`agree=178 refuse=18 diverge=0`, manifest 2,874/6,285). Kept as work product: the census, the three named vetoes that are the family's real re-entry condition, the `cr_emit_expr(-1)`/`buf_puts(NULL)` SEGFAULT trap (41 keyword-splat programs), and the frontier table (`experiments/2026-12-06-frontier-histogram.md`) including the survey's masked-name inflation. Next item assigned: `frozen?` on the statically frozen receivers (ENV copies, `File::SEPARATOR`/`PATH_SEPARATOR`/`NULL`).
 Iteration of the 2026-12-06 run, phase n305 (the frozen EXCEPTION: `freeze`/`frozen?` on a builtin exception plus Ruby's raise semantics; **4 REFUSED->PASS**, the identity-forwarder rung MEASURED CORPUS-DEAD and removed): `ty_is_object()` excludes `TY_EXCEPTION`, so iteration 916's `SpFrz` identity registry never covered the builtin exception classes and `freeze`/`frozen?` on one refused by name (the `gone[]` table). The rung is two pieces. (1) A zero-argument `freeze`/`frozen?` call arm on a `TY_EXCEPTION` receiver emits `SpFrz.freeze(e)` / `SpFrz.frozen?(e)` (`sp_frz_rgn_opt`/`sp_frozen_rgn` when `cr_recv_is_nilable` makes the slot `T?`), gated on `has_freeze_call`, the condition that already emits the registry. (2) Ruby's raise rules, probed against live CRuby 4.0.9 (`/tmp/exp/n305/probes/`, three hypotheses disproved before the third held): a frozen exception that ALREADY carries a cause -- i.e. it has been raised -- is re-raised as an UNFROZEN copy (`e = e.dup if SpFrz.frozen?(e) && !e.sp_cause.nil?`) while the original keeps its own cause; a frozen exception never raised is raised AS ITSELF with no implicit cause (`&& !SpFrz.frozen?(e)` on the implicit stamp); and an explicit `cause:` (including `cause: nil`) no longer CLEARS an existing cause -- `e.sp_cause = c if !c.nil? && !c.same?(e)`, where the emitter's old `e.sp_cause = nil` was a latent divergence. The `cause:` TypeError and circular-cause checks fire regardless of the frozen bit and keep their answers. Gains are `test_exception_freeze`, `test_exception_explicit_cause_replaces`, `test_frozen_exception_no_implicit_cause`, `test_modifier_rescue_keeps_cause`, all four REFUSED->PASS byte-identical to CRuby 4.0.9. Manifest delta EXACTLY 16 rows: those four NEW-EMIT rows (**2,870 -> 2,874** emitted of 9,159) plus the twelve `sp_raise`/`sp_raise_cause` users whose prelude text changed; all sixteen re-ran through the corpus harness -- eleven hold PASS, `test_raise_boxed_cause` holds its BUILDFAIL. The 698 programs that mention `freeze`, `frozen?` or `cause` re-ran with the HEAD binary and the new one: 175/3/6/514 -> **179/3/6/510** (PASS/DIFF/BUILDFAIL/REFUSED), so the four moves are the ONLY transitions and an awk join against `test/crystal_corpus_baseline.txt` reports **0 PASS regressions, 0 new DIFF**. MEASURED AND REJECTED the same turn: an identity forwarder `cr_recv_is_obj_forward` for `x.freeze` on an `ty_is_object` receiver (code kept at `/tmp/exp/n305/dead_cr_recv_is_obj_forward.txt`) -- **0 of the 27** sole-obstacle `freeze`/`frozen?` programs have that shape, every object-shaped one already defines its own `freeze`; and `frozen?` on a `String | SpStr` union parameter through the identity registry, which is UNSOUND because Crystal's `String` is a Value compared by contents, so two distinct frozen literals of equal text collide in `reference_object_id`. Full gate green, inventory clean at 38 rows. HEAD reads **2,716 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,285** (n305's own note said 2,712/119/6,288; iteration 20's reconciliation corrected it to HEAD's honest count -- the measured run 2,708 plus n301-n305's eight verified forward steps, confirmed by a 36-program corpus-harness subset with 0 regressions). NEXT: `freeze` on a Hash receiver -- lift `cr_container_mutator_name`'s veto by emitting the frozen check at the Hash mutator sites (see `## NEXT`).
 

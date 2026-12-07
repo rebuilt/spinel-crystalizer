@@ -59027,9 +59027,121 @@ static int cr_str_name_frozen(CrGen *g, int r) {
   return cr_expr_is_encoding_value(g, e, 0);
 }
 
+/* Ruby's File::SEPARATOR, File::PATH_SEPARATOR and File::NULL are frozen String
+   constants, and cr_const_remap spells the first two as literal Strings (the
+   third as Crystal's own path). A program that declares a `class File` owns
+   those names and may answer anything, and a lexical scope that declares its own
+   `File` resolves the path there, so neither shape is claimed. */
+static int cr_file_const_frozen_str(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_ConstantPathNode) return 0;
+  int parent = nt_ref(g->nt, id, "parent");
+  if (parent < 0 || nt_kind(g->nt, parent) != NK_ConstantReadNode) return 0;
+  char *path = nt_str(g->nt, parent, "name");
+  if (!path || strcmp(path, "File") != 0) return 0;
+  char *leaf = nt_str(g->nt, id, "name");
+  if (!leaf) return 0;
+  if (strcmp(leaf, "SEPARATOR") != 0 && strcmp(leaf, "PATH_SEPARATOR") != 0 &&
+      strcmp(leaf, "NULL") != 0)
+    return 0;
+  if (comp_class_index(g->c, "File") >= 0 || cr_lexical_type_decl(g, id, "File"))
+    return 0;
+  return 1;
+}
+
+static int cr_str_frozen_static(CrGen *g, int id, int depth);
+
+/* The lowered Hash view of Ruby's ENV: the analyzer turns a written `ENV.to_h`
+   (and with it ENV.assoc / ENV.rassoc / the enum roots) into a RECEIVERLESS
+   `__env_to_h` call with no arguments (src/analyze_desugar.c:4190, typed
+   TY_STR_STR_HASH at src/analyze_infer.c:9323), which this emitter prints as
+   Crystal's own `ENV.to_h`. Ruby copies the store at that point, so the Hash's
+   VALUES are the frozen copies Ruby froze when the entry was written. */
+static int cr_recv_is_env_hash(CrGen *g, int id) {
+  if (id < 0 || nt_kind(g->nt, id) != NK_CallNode) return 0;
+  if (nt_ref(g->nt, id, "receiver") >= 0 || nt_ref(g->nt, id, "block") >= 0)
+    return 0;
+  int argc = 0;
+  call_args(g->nt, id, &argc);
+  const char *n = nt_str(g->nt, id, "name");
+  return argc == 0 && n && sp_streq(n, "__env_to_h");
+}
+
+/* Ruby's ENV is a copy-on-read store: every String it answers out of the process
+   environment is a fresh copy that Ruby froze before handing it out (probed with
+   CRuby 4.0.9: ENV[k], ENV.fetch(k), ENV.delete(k), ENV.to_h[k], and the VALUE
+   side of ENV.assoc/ENV.rassoc -- whatever the entry was stored as, and with or
+   without `# frozen_string_literal: true`). The KEY side is not the same object:
+   ENV.assoc(k)[0] IS the argument k (probed equal?), and ENV.rassoc(v)[0] is a
+   mutable copy of the name, so a key read answers from the key's own expression
+   or from `false`. A `fetch` with a default or a block answers a value the
+   program supplied, so those are not answered at all. Ruby cannot reopen ENV, so
+   no program method can shadow these names. */
+static int cr_env_copy_frozen(CrGen *g, int id, int depth) {
+  if (id < 0 || depth > 3) return -1;
+  if (nt_kind(g->nt, id) != NK_CallNode) return -1;
+  const char *name = nt_str(g->nt, id, "name");
+  int recv = nt_ref(g->nt, id, "receiver");
+  if (!name || recv < 0 || nt_ref(g->nt, id, "block") >= 0) return -1;
+  int argc = 0; const int *argv = call_args(g->nt, id, &argc);
+  if (cr_recv_is_env_const(g, recv)) {
+    if (argc == 1 && (sp_streq(name, "[]") || sp_streq(name, "delete") ||
+                      sp_streq(name, "fetch")))
+      return 1;
+    return -1;
+  }
+  /* The analyzer lowers ENV's Hash view (a written `ENV.to_h`, and with it
+     ENV.assoc/ENV.rassoc) to a RECEIVERLESS `__env_to_h` call
+     (src/analyze_desugar.c:4190), which this emitter prints as Crystal's own
+     `ENV.to_h` (a fresh Hash(String, String) copied at call time). So the
+     ENV-ness of an index or pair read is that call, not the ENV constant. The
+     pair is often held in a local (`a = ENV.assoc(k); a[0]`), so the single
+     value a local holds is resolved before the shape is matched. */
+  {
+    int src = recv;
+    if (nt_kind(g->nt, src) == NK_LocalVariableReadNode) {
+      src = cr_local_single_write_value(g, recv);
+      if (src < 0) return -1;
+    }
+    if (cr_recv_is_env_hash(g, src))
+      return sp_streq(name, "[]") && argc == 1 ? 1 : -1;
+    if (nt_kind(g->nt, src) != NK_CallNode) return -1;
+    recv = src;
+  }
+  int pr = nt_ref(g->nt, recv, "receiver");
+  const char *pn = nt_str(g->nt, recv, "name");
+  if (!pn || pr < 0 || (!cr_recv_is_env_const(g, pr) && !cr_recv_is_env_hash(g, pr)) ||
+      nt_ref(g->nt, recv, "block") >= 0)
+    return -1;
+  int pargc = 0; const int *pargv = call_args(g->nt, recv, &pargc);
+  /* ENV.to_h[k]: the Hash is fresh and mutable, its values are frozen copies. */
+  if (sp_streq(name, "[]") && argc == 1 && pargc == 0 &&
+      (sp_streq(pn, "to_h") || sp_streq(pn, "to_hash")))
+    return 1;
+  if (!sp_streq(name, "[]") || argc != 1 || !argv || pargc != 1 || !pargv ||
+      !(sp_streq(pn, "assoc") || sp_streq(pn, "rassoc")))
+    return -1;
+  if (nt_kind(g->nt, argv[0]) != NK_IntegerNode) return -1;
+  long long ix = nt_int(g->nt, argv[0], "value", 0);
+  if (ix < 0) ix += 2; /* the answer is a two-element pair */
+  if (ix < 0 || ix > 1) return -1;
+  if (ix == 1)
+    return sp_streq(pn, "assoc") ? 1
+                                 : cr_str_frozen_static(g, pargv[0], depth + 1);
+  return sp_streq(pn, "assoc") ? cr_str_frozen_static(g, pargv[0], depth + 1) : 0;
+}
+
 static int cr_str_frozen_static(CrGen *g, int id, int depth) {
   if (id < 0 || depth > 6) return -1;
   NodeKind k = nt_kind(g->nt, id);
+  if (cr_file_const_frozen_str(g, id)) return 1;
+  int envfr = cr_env_copy_frozen(g, id, depth);
+  if (envfr >= 0) return envfr;
+  /* NOTE (measured, 2026-12-06): a hop that resolved a LOCAL through its single
+     write is corpus-dead and COST a baselined PASS -- `cr_str_frozen_static` is
+     also the mutability/`clone` scan's oracle (cr_spstr_scan, cr_value_is_spstr),
+     so answering `k` for `h.transform_keys { |k| k.frozen? ... }` flipped
+     test_share_strings_hash_transform_params PASS->REFUSED. A hop that only
+     resolved the two proven sources above is the untried narrowing. */
   if (k == NK_ParenthesesNode)
     return cr_str_frozen_static(g, cr_single_expr(g->nt, nt_ref(g->nt, id, "body")),
                                 depth + 1);
@@ -59164,6 +59276,56 @@ static int cr_recv_is_frozen_str_value(CrGen *g, int id, int depth) {
         g, cr_tail_stmt(g, nt_ref(g->nt, sub, "statements")), depth + 1);
   if (sk == NK_IfNode || sk == NK_UnlessNode)
     return cr_recv_is_frozen_str_value(g, sub, depth + 1);
+  return 0;
+}
+
+/* A conditional whose two branches answer `frozen?` with DIFFERENT constants and
+   whose answers are separated by the kind the emitter gives each arm: Ruby's
+   mutable String is `SpStr`, an immutable one a plain `String`. Ruby's frozen bit
+   is then a property of the value's kind, so the read asks the run-time type --
+   the conditional's own predicate is NOT evaluated a second time, only the value's
+   kind is tested. Both arms must be a single expression with a static answer, the
+   frozen one a plain String and the unfrozen one the mutable handle (or the other
+   way round); anything else -- an `if` with no `else`, an `elsif` chain, an arm
+   that answers nil -- keeps the refusal. A program that calls `freeze` at all is
+   left alone: it can freeze one arm, and Ruby would then answer true where the
+   kind answers false. Answers the name of the class to test ("String" when the
+   frozen arm is the plain String, "SpStr" when it is the mutable handle). */
+static int cr_frozen_kind_test(CrGen *g, int id, const char **test) {
+  if (id < 0 || g->has_freeze_call) return 0;
+  int cond = id;
+  /* The value is usually held in a local (`w = a ? File::SEPARATOR : +"x"`); a
+     local with a single write holds that conditional and nothing else. */
+  if (nt_kind(g->nt, id) == NK_LocalVariableReadNode) {
+    cond = cr_local_single_write_value(g, id);
+    if (cond < 0) return 0;
+  }
+  NodeKind k = nt_kind(g->nt, cond);
+  if (k != NK_IfNode && k != NK_UnlessNode) return 0;
+  int thn = nt_ref(g->nt, cond, "statements");
+  int sub = nt_ref(g->nt, cond, "subsequent");
+  if (thn < 0 || sub < 0) return 0;
+  if (nt_kind(g->nt, sub) == NK_ElseNode) sub = nt_ref(g->nt, sub, "statements");
+  if (cr_stmt_count(g, thn) != 1 || cr_stmt_count(g, sub) != 1) return 0;
+  int tn = 0, sn = 0;
+  const int *tv = nt_arr(g->nt, thn, "body", &tn);
+  const int *sv = nt_arr(g->nt, sub, "body", &sn);
+  if (!tv || !sv) return 0;
+  int fa = cr_str_frozen_static(g, tv[0], 1);
+  int fb = cr_str_frozen_static(g, sv[0], 1);
+  if (fa < 0 || fb < 0 || fa == fb) return 0;
+  int fid = fa ? tv[0] : sv[0]; /* the arm Ruby reports as frozen */
+  int uid = fa ? sv[0] : tv[0]; /* the arm Ruby reports as unfrozen */
+  if (comp_ntype(g->c, fid) == TY_STRING && !cr_value_is_spstr(g, fid) &&
+      cr_value_is_spstr(g, uid)) {
+    *test = "String";
+    return 1;
+  }
+  if (comp_ntype(g->c, uid) == TY_STRING && !cr_value_is_spstr(g, uid) &&
+      cr_value_is_spstr(g, fid)) {
+    *test = "SpStr";
+    return 1;
+  }
   return 0;
 }
 
@@ -62042,6 +62204,43 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
           cr_emit_expr(g, argv[i], b);
         }
         buf_puts(b, ")");
+        return;
+      }
+    }
+    /* A conditional value whose frozen answer is carried by its arm KINDS (see
+       cr_frozen_kind_test): the read asks the run-time type of the value it holds.
+       A boxed one keeps the value in `SpValue::Raw`, so the test reads the raw
+       slot; the receiver is then a local read, which has no side effect to run
+       twice. */
+    if (!user_meth && argc == 0 && block < 0 && sp_streq(name, "frozen?") &&
+        recv >= 0) {
+      const char *fkt = NULL;
+      if (cr_frozen_kind_test(g, recv, &fkt)) {
+        int boxed = cr_node_is_spvalue(g, recv);
+        if (!boxed || nt_kind(g->nt, recv) == NK_LocalVariableReadNode) {
+          buf_puts(b, "(");
+          cr_emit_expr(g, recv, b);
+          if (boxed) {
+            buf_puts(b, "; ");
+            cr_emit_expr(g, recv, b);
+            buf_puts(b, ".raw");
+          }
+          buf_printf(b, ".is_a?(%s))", fkt);
+          return;
+        }
+      }
+    }
+    /* A BOXED receiver whose value the emitter can still prove frozen (an ENV
+       copy, a File:: constant): the box hides the kind from Crystal, not the
+       answer from Ruby. The expression is evaluated first, so its own work and
+       its place in the program's order of evaluation survive. */
+    if (!user_meth && argc == 0 && block < 0 && sp_streq(name, "frozen?") &&
+        recv >= 0 && cr_node_is_spvalue(g, recv)) {
+      int fr = cr_str_frozen_static(g, recv, 0);
+      if (fr >= 0) {
+        buf_puts(b, "(");
+        cr_emit_expr(g, recv, b);
+        buf_printf(b, "; %s)", fr ? "true" : "false");
         return;
       }
     }

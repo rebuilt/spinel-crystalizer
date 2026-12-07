@@ -38589,3 +38589,57 @@ counting "sole obstacle", which merges unrelated methods into one bucket — its
 for the parked rescue-catch family is **133** per exact class name, and its 454
 for `method 'X' is not in the Crystal subset` splits into `proc` 34, `Complex` 28,
 `class` 25, `method` 19, `ffi_func` 18 and a long tail.
+
+### Phase n307 (2026-12-06): `frozen?` on the receivers the emitter can prove
+frozen — `File::` String constants and the Strings `ENV` hands out
+
+`frozen?` has no Crystal form, so every answer is the emitter's own. Iteration 480
+covered the immediate kinds and the "no `freeze` in the program" static `false`,
+916 added the `SpFrz` identity registry for objects and n305 the builtin
+exception; what was left in the bucket was a receiver whose frozenness is a
+property of the operation that produced it. Two such producers are now answered,
+**2 REFUSED→PASS** (`test_file_string_consts_frozen`,
+`test_env_pair_frozen_reads`), manifest 2,874 → **2,876 emitted of 9,159** with
+no `-` row, so no already-emitted program's text moved.
+
+- **Ruby's `File` String constants** are frozen literals: `File::SEPARATOR`,
+  `File::PATH_SEPARATOR` and `File::NULL` answer true (`cr_file_const_frozen_str`,
+  `src/codegen_crystal.c:59035`). Guarded against a program that declares its own
+  `File` or nests a lexical one, which keeps its own answer.
+- **`ENV` copies out and freezes the copy.** `ENV[k]`, `ENV.fetch(k)`,
+  `ENV.delete(k)`, `ENV.to_h[k]` and an `ENV.to_a` pair element all answer true;
+  `ENV.assoc(k)[0]` and `ENV.rassoc(v)[0]` are the *supplied* object, so the
+  answer recurses to that argument (a literal key follows its `fzl` flag) and
+  `rassoc`'s `[0]` is always false (`cr_env_copy_frozen`, `:59079`). The
+  recognizer `cr_recv_is_env_hash` (`:59059`) has to read the CALL NAME, not a
+  receiver node: the analyzer lowers `ENV.to_h`, `ENV.assoc` and `ENV.rassoc` all
+  to the same receiverless `__env_to_h` call. `ENV.fetch(k, default)` with an
+  unfrozen default, `ENV.key(v)`, block-parameter taint and `ENV.each` stay named
+  refusals.
+- **A `String | SpStr` conditional's `frozen?` is a run-time KIND test.**
+  `w = ARGV.empty? ? File::SEPARATOR : +"x"` pins the local as the union, so the
+  answer depends on which arm ran. When both arms answer statically and the
+  answers differ, `cr_frozen_kind_test` (`:59294`, arm at `:62218`) emits
+  `(<recv>).is_a?(String)` / `.is_a?(SpStr)` — the SpStr arm is the mutable
+  buffer, so the kind test *is* the frozenness, and the predicate is evaluated
+  once. An earlier *static* branch fold for the same shape measured a manifest
+  delta of zero programs and was replaced by this. Gated on `!g->has_freeze_call`
+  and on both arms being single expressions.
+
+Measured and not landed. The boxed-receiver fold that reads the same static
+answer through a boxed slot is **corpus-dead**: stubbing it and regenerating the
+whole manifest gives a zero-line diff. It is kept because its spelling was proved
+byte-identical to CRuby by hand-patching the emitted `.cr` (the iteration-680
+precedent for a probe-verified arm the corpus never reaches). A general
+"follow a single-write local" hop inside `cr_str_frozen_static` was reverted the
+same turn — that function is also the mutability/`clone` scan's oracle, and the
+hop turned the baselined PASS `test_share_strings_hash_transform_params` into a
+REFUSED. And keying the nil-use tally by READ NODE (the parked `Index out of
+bounds` cluster) made its example *worse*, `x reads=7 safe=6` → `reads=10 safe=7`:
+`nreads` counts visits and `cr_mark_narrowed_reads` bumps `nsafe` per visit, so
+both sides must be re-keyed together. Validation: the 299-program `frozen?`/`ENV`
+subset moves 52/3/244 → 55/3/241 (PASS/BUILDFAIL/REFUSED) — the two targets plus
+n305's `test_exception_freeze`, whose emission is unchanged and whose credit
+already sits in the 2,716 claim — and the full gate is green. HEAD reads
+**2,718 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,283**.
+`experiments/2026-12-06-frozen-static-receivers.md`.
