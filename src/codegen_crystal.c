@@ -681,6 +681,10 @@ typedef struct {
   int uses_frz_registry; /* a value's Ruby frozen bit has to be carried (an
                             `Object#clone`): the SpFrz identity registry exists,
                             but no mutation site checks it. */
+  int uses_frz_opt_rgn;  /* a NILABLE exception receiver's `freeze`/`frozen?`
+                            went through the registry-with-a-nil-arm pair: Ruby
+                            answers NilClass for nil and the registry for the
+                            object, and neither value has a Crystal form. */
   int uses_frozen_error_receiver; /* the program READS `FrozenError#receiver`:
                             the SpValue a raise recorded is compared through the
                             box-unwrapping sp_ident overload, so a boxed
@@ -62146,6 +62150,28 @@ static void cr_emit_call_inner(CrGen *g, int id, Buf *b) {
         return;
       }
     }
+    /* A builtin EXCEPTION instance is a Reference in the emitted program, and
+       its Ruby frozen bit is the registry's, exactly as for a user object. The
+       arm above cannot see it: `ty_is_object` names program classes, and the
+       analyzer kinds a builtin exception's instances as TY_EXCEPTION. The
+       registry exists here because the arm requires a `freeze` in the program.
+       A nilable receiver takes the pair with Ruby's NilClass arm (nil is frozen,
+       and `nil.freeze` is nil), which the direct registry spelling gets wrong. */
+    if (!user_meth && argc == 0 && block < 0 && g->has_freeze_call &&
+        recv >= 0 && comp_ntype(g->c, recv) == TY_EXCEPTION &&
+        (sp_streq(name, "freeze") || sp_streq(name, "frozen?"))) {
+      if (cr_recv_is_nilable(g, recv)) {
+        g->uses_frz_opt_rgn = 1;
+        buf_printf(b, "%s(", sp_streq(name, "freeze") ? "sp_frz_rgn_opt" :
+                                               "sp_frozen_rgn");
+        cr_emit_recv_nilok(g, recv, b);
+      } else {
+        buf_printf(b, "SpFrz.%s(", name);
+        cr_emit_recv(g, recv, b);
+      }
+      buf_puts(b, ")");
+      return;
+    }
     /* A NILABLE receiver whose class defines `frozen?`: Ruby answers the
        class's method for an instance and NilClass#frozen? (`true`) for nil,
        while Crystal defines no `frozen?` on Nil, so the union has no single
@@ -77743,47 +77769,71 @@ char *codegen_program_crystal(const NodeTable *nt) {
      raised. Crystal's `Exception#cause` is always nil (probed), so the chain is
      recorded in a slot set at each rescue clause and read by `cause`. Appended
      only when the program reads `cause`. */
-  if (g.uses_exc_cause) buf_puts(&b,
-    "module SpCause\n"
-    "  class_property last : Exception? = nil\n"
-    "end\n"
-    "class Exception\n"
-    "  property sp_cause : Exception? = nil\n"
-    "end\n"
-    "def sp_raise(e : Exception) : NoReturn\n"
-    "  prev = SpCause.last\n"
-    "  e.sp_cause = prev if e.sp_cause.nil? && !prev.nil? && !prev.same?(e)\n"
-    "  raise e\n"
-    "end\n"
+  if (g.uses_exc_cause) {
+    /* Ruby never mutates a frozen exception. What it raises instead depends on
+       whether the object has been raised before (all three shapes probed against
+       CRuby): one that already carries a cause -- so it has been -- comes back as
+       an UNFROZEN COPY that keeps the cause it had, while one that has never been
+       raised is raised as itself and takes no implicit cause. With no `freeze` in
+       the program nothing can be frozen, so the plain spelling is the exact
+       answer and the registry is not named. */
+    buf_printf(&b,
+      "module SpCause\n"
+      "  class_property last : Exception? = nil\n"
+      "end\n"
+      "class Exception\n"
+      "  property sp_cause : Exception? = nil\n"
+      "end\n"
+      "def sp_raise(e : Exception) : NoReturn\n"
+      "  prev = SpCause.last\n"
+      "%s"
+      "  e.sp_cause = prev if e.sp_cause.nil? && !prev.nil? && !prev.same?(e)"
+      "%s\n"
+      "  raise e\n"
+      "end\n",
+      g.has_freeze_call
+      ? "  e = e.dup if SpFrz.frozen?(e) && !e.sp_cause.nil?\n" : "",
+      g.has_freeze_call ? " && !SpFrz.frozen?(e)" : "");
     /* Ruby's explicit `cause:` -- it REPLACES whatever cause the raised object
-       carries (the implicit one is never consulted), a nil cause suppresses the
-       chain, a non-Exception cause is Ruby's TypeError, and a cause whose chain
-       leads back to the object is ArgumentError "circular causes". The object
-       named as its own cause leaves its cause as it is. The final `raise` is
-       Crystal's own, not sp_raise: the implicit chain must not be consulted. */
-    "def sp_raise_cause(e, c) : NoReturn\n"
-    "  unless e.is_a?(Exception)\n"
-    "    sp_raise(TypeError.new(\"exception class/object expected\"))\n"
-    "  end\n"
-    "  if c.nil?\n"
-    "    e.sp_cause = nil\n"
-    "  elsif c.is_a?(Exception)\n"
-    "    unless c.same?(e)\n"
-    "      x : Exception? = c\n"
-    "      while x\n"
-    "        sp_raise(ArgumentError.new(\"circular causes\")) if x.same?(e)\n"
-    "        x = x.sp_cause\n"
-    "      end\n"
-    "      e.sp_cause = c\n"
-    "    end\n"
-    "  else\n"
-    "    sp_raise(TypeError.new(\"exception object expected\"))\n"
-    "  end\n"
-    "  raise e\n"
-    "end\n"
-    "def sp_exc_cause(e : Exception) : Exception?\n"
-    "  e.sp_cause\n"
-    "end\n\n");
+       carries (the implicit one is never consulted), `cause: nil` LEAVES it, a
+       non-Exception cause is Ruby's TypeError, and a cause whose chain leads back
+       to the object is ArgumentError "circular causes". The object named as its
+       own cause leaves its cause as it is. A frozen exception follows the rule
+       above: the copy carries the new cause, the original keeps its own (probed,
+       and what `test/exception_explicit_cause_replaces` measures). The final
+       `raise` is Crystal's own, not sp_raise: the implicit chain must not be
+       consulted. */
+    buf_printf(&b,
+      "def sp_raise_cause(e, c) : NoReturn\n"
+      "  unless e.is_a?(Exception)\n"
+      "    sp_raise(TypeError.new(\"exception class/object expected\"))\n"
+      "  end\n"
+      "  sp_raise(TypeError.new(\"exception object expected\"))"
+      " if !c.nil? && !c.is_a?(Exception)\n"
+      "  if c.is_a?(Exception) && !c.same?(e)\n"
+      "    x : Exception? = c\n"
+      "    while x\n"
+      "      sp_raise(ArgumentError.new(\"circular causes\")) if x.same?(e)\n"
+      "      x = x.sp_cause\n"
+      "    end\n"
+      "  end\n"
+      "%s"
+      "  e.sp_cause = c if !c.nil? && !c.same?(e)\n"
+      "  raise e\n"
+      "end\n"
+      "def sp_exc_cause(e : Exception) : Exception?\n"
+      "  e.sp_cause\n"
+      "end\n\n",
+      g.has_freeze_call
+      ? "  if SpFrz.frozen?(e)\n"
+        "    unless e.sp_cause.nil? || c.nil? || c.same?(e)\n"
+        "      t = e.dup\n"
+        "      t.sp_cause = c\n"
+        "      raise t\n"
+        "    end\n"
+        "    raise e\n"
+        "  end\n" : "");
+  }
   /* `raise <value that may be nil>`: Crystal types the slot `T | Nil`, and
      Ruby answers a TypeError for a value that is not an exception. Appended
      only when such a raise was emitted. */
@@ -80648,6 +80698,21 @@ char *codegen_program_crystal(const NodeTable *nt) {
     "def sp_frozen_opt(a) : Bool\n"
     "  return true if a.nil?\n"
     "  a.frozen?\n"
+    "end\n\n");
+
+  /* `freeze`/`frozen?` on a NILABLE exception receiver: Ruby's NilClass answers
+     both (`nil.freeze` is nil, `nil.frozen?` is true) and the object's own bit
+     lives in the SpFrz registry, which Crystal has no counterpart for. Neither
+     answer has a single Crystal form, so the pair asks nil first. Appended only
+     when used. */
+  if (g.uses_frz_opt_rgn) buf_puts(&b,
+    "def sp_frz_rgn_opt(v)\n"
+    "  return v if v.nil?\n"
+    "  SpFrz.freeze(v)\n"
+    "end\n\n"
+    "def sp_frozen_rgn(v) : Bool\n"
+    "  return true if v.nil?\n"
+    "  SpFrz.frozen?(v)\n"
     "end\n\n");
 
   /* pop/shift on a concrete non-empty array: Ruby answers nil on empty,

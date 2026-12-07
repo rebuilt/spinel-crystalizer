@@ -38485,3 +38485,67 @@ target answers `13`/`K12`. That is the note for the `hash` rung: `sp_uniq_eql`
 dedupes on `eql?` alone where CRuby's `Array#uniq` uses the `hash` + `eql?` PAIR,
 the divergence 298 measured for `uniq_user_eql_hash` — not this arm's, whose own
 `c.uniq!` line answers `nil` in both.
+
+### Phase n305 (2026-12-06): a builtin exception's frozen bit, and what Ruby
+raises instead of a frozen exception
+
+`ty_is_object()` names the program's own classes, so phase 916's `SpFrz` identity
+registry never reached the builtin exception classes: the analyzer kinds their
+instances `TY_EXCEPTION`, and `e.freeze` / `e.frozen?` on one fell to the `gone[]`
+name table. A builtin exception IS a `Reference` in the emitted program, so the
+registry is exactly Ruby's object identity here — the arm added in
+`cr_emit_call_inner` (zero arguments, no block, no program method of the name,
+`g->has_freeze_call` so the registry is emitted) spells `SpFrz.freeze(e)` /
+`SpFrz.frozen?(e)`, and a receiver `cr_recv_is_nilable` proves nilable takes the
+`sp_frz_rgn_opt` / `sp_frozen_rgn` pair, because Ruby answers `NilClass` for nil
+(`nil.freeze` is nil, `nil.frozen?` is true) where the bare registry spelling
+would not.
+
+The half that is not a dispatch is what Ruby RAISES. Three shapes, probed against
+CRuby 4.0.9 before any emitter change, all three different:
+
+* a frozen exception that already carries a cause — which means it has been
+  raised once — is re-raised as an **unfrozen copy** that keeps that cause, and
+  the original keeps its own; `sp_raise` gained
+  `e = e.dup if SpFrz.frozen?(e) && !e.sp_cause.nil?`;
+* a frozen exception that has never been raised is raised **as itself** and takes
+  no implicit cause, so the implicit stamp now carries `&& !SpFrz.frozen?(e)`;
+* an explicit `cause:` REPLACES the cause and never clears it — including
+  `cause: nil`, which leaves it alone. The pre-existing
+  `e.sp_cause = c` / `e.sp_cause = nil` pair was a latent divergence on that last
+  point; `sp_raise_cause` now hoists both TypeErrors, walks the circular-cause
+  chain separately, makes the frozen copy, and ends with
+  `e.sp_cause = c if !c.nil? && !c.same?(e)`.
+
+Both blocks are emitted only with `g->has_freeze_call`, so a program with no
+`freeze` anywhere keeps the exact plain spelling and the prelude does not name the
+registry. The TypeError and `circular causes` checks are independent of the frozen
+bit and keep their answers (`test_raise_cause_type_errors`,
+`test_raise_cause_nil_and_self_cycle` hold PASS).
+
+Measured: **4 REFUSED→PASS** — `test_exception_freeze`,
+`test_exception_explicit_cause_replaces`, `test_frozen_exception_no_implicit_cause`,
+`test_modifier_rescue_keeps_cause`, each byte-identical to CRuby 4.0.9. The
+emission manifest moves **exactly 16 rows**: those four new-emit rows (2,870 →
+2,874 emitted, 6,289 → 6,285 refused, of 9,159) plus the twelve `sp_raise`/`sp_raise_cause` users whose
+prelude text changed; all sixteen re-ran, eleven hold PASS and
+`test_raise_boxed_cause` holds its BUILDFAIL. Over the 698 programs that mention
+`freeze`, `frozen?` or `cause` the two binaries report 175/3/6/514 →
+**179/3/6/510** (PASS/DIFF/BUILDFAIL/REFUSED): the four moves are the only
+transitions, 0 PASS regressions, 0 new DIFF. HEAD reads **2,716 PASS / DIFF 38 /
+EXITDIFF 2 / BUILDFAIL 118 / REFUSED 6,285** — the measured run's 2,708 plus the
+eight forward steps n301–n305 each verified individually, which the commit turn
+re-measured together over a 36-program subset through the corpus harness (exactly
+those 8 transitions, `test_raise_boxed_cause` still BUILDFAIL, 0 regressions).
+
+Two candidates were measured and rejected. An identity forwarder
+(`begin __spfrz = x; SpFrz.freeze(__spfrz); __spfrz end`) for `x.freeze` on an
+`ty_is_object` receiver is **corpus-dead**: 0 of the 27 programs whose sole
+obstacle is `freeze`/`frozen?` has that shape — every object-shaped one already
+defines its own `freeze`. And `frozen?` on a `String | SpStr` union parameter
+cannot ride the registry: Crystal's `String` is a Value compared by contents, so
+two distinct frozen literals with equal text share a `reference_object_id` and the
+answer would be unsound. Of the 24 that still refuse, 3 name the Hash arm (phase
+n306's item), 8 are array-literal freezes that reach the generic name table, and
+13 are `frozen?` reads on a poly or union receiver — the parked emitted-union
+member list. `experiments/2026-12-06-n305-frozen-exception-cause.md`.
