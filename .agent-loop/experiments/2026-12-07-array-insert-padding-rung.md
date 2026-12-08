@@ -157,3 +157,47 @@ name or a `test_test_*` path REFUSES every program; `-S` must go to a file with 
 separate, because `2>&1` merges the `[spinel-crystal] classes=…` diagnostic into the `.cr`;
 and WITHOUT `-S` the compiler writes a file named after the program and prints `Wrote X`
 while leaving stdout empty — which reads exactly like "emitted nothing".
+
+## Iteration 31 follow-up (measured 2026-12-08): the poly-claim gating experiment — REVERTED
+
+Iteration 31 died (`opencode rc=1`, "Compaction produced no summary") and left an
+uncommitted `src/codegen_crystal.c` edit that wedged the driver ("tree is still
+dirty after one reconciliation turn"). The edit was two pieces:
+
+1. `cr_emit_poly_call`'s two-argument `insert` arm stopped claiming every
+   receiver: when `cr_insert_ruby_form` answers 1 (a literal-backed array whose
+   element type holds the value) the arm returns 0 and the call falls through to
+   the ordinary emission path.
+2. `sp_arr_ins_pad`'s negative-index arithmetic was rewritten from
+   `j = len + i` to Ruby's `n = len + 1 + i` rule.
+
+Piece 2 is **unreachable**: `cr_insert_ruby_form` returns 2 (the only form that
+calls `sp_arr_ins_pad`) exclusively for `idx > n`, and returns 1 for every
+`idx` in `[-n-1, n]`, which takes Crystal's native `insert` — and the note's
+probe above already established Crystal agrees with Ruby there
+(`insert(-1)` appends, `insert(-2)` inserts before the last element,
+`insert(-4)` on a 2-element array raises `minimum: -3`). Re-probed again
+2026-12-08: `[1,2].insert(-1,9)` → `[1,2,9]`. So HEAD's helper is not wrong for
+negative indices; it never sees one.
+
+Piece 1 was measured against HEAD with a direct A/B (same 121 programs, the
+`test/*.rb` naming `.insert(` plus every changed manifest row):
+
+| tree | PASS | DIFF | BUILDFAIL | REFUSED |
+|---|---|---|---|---|
+| HEAD `944d64d90` | 20 | 0 | 4 | 97 |
+| WIP | 21 | **2** | **9** | 89 |
+
+One gain (`test_issue_3306_shared_strarray_insert_delete_at`) for seven
+exposures, two of them **wrong answers**: `test_array_insert_pads_nil` and
+`test_array_negative_size_validation` go REFUSED→DIFF when the fall-through
+emits the concrete spelling, and five more go REFUSED→BUILDFAIL. The manifest
+delta is 10 rows (all `uses_ins_pad`/poly-insert programs).
+
+A REFUSED→DIFF is strictly worse than the refusal, and the loop's own rule
+("no gain for N exposures" is a revert) rejects 1 PASS for 2 DIFF + 5
+BUILDFAIL. Reverted; the tree is at `944d64d90` and the manifest matches HEAD
+(`PASS (9159 programs, 2901 emitted, 6258 refused)`). The target program's next
+seam is the boxed-store gating itself, not the helper text: any future attempt
+must keep `test_array_insert_pads_nil` PASS, which the order of `cr_params`
+checks now protects.
