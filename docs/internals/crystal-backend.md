@@ -39031,3 +39031,47 @@ Gate green (build, refusal gate, manifest 2,901/6,258, inventory clean at 38 row
 re-ran identical to the baseline (4 PASS / 1 REFUSED). HEAD stays **PASS 2,732 / DIFF 38 /
 EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,258 expected** (`measured=20261207-023402` at
 2,727).
+
+## Phase n317 — the dispatch seams raise Ruby's NoMethodError; the rescue CLAIM stays refused (2026-12-09)
+
+The rebuilt frontier (9,159 programs, 6,258 refused, 2,101 with one sole
+obstacle) puts "the exception class 'NoMethodError' has no Crystal equivalent to
+catch" second by sole obstacle, at 111 programs (563 programs carry the reason in
+total). The class itself was the cheap half: Crystal has no StandardError and no
+NameError, and the emitter's own message says so — "the emitter builds that class
+at its own raise sites, but the exception a builtin operation raises is not
+Ruby's class at every site".
+
+**Landed: the raise-site fidelity.** The 18 sites that raise the text
+`undefined method '<m>' for …` (14 in `crystal_runtime.h` — `sp_box_get`/`sp_box_set`/
+`sp_box_arity`/`sp_box_send` and its generated arities/`sp_box_respond_to` — plus 4 in
+the emitter) now raise `NoMethodError` instead of `ArgumentError`, and the prelude
+declares `class NameError < Exception` / `class NoMethodError < NameError` once per
+program (the three sites that declared them piecemeal defer to it; a program
+class of either name wins and the declaration is suppressed). Two internal
+`sp_box_send17` arity-mismatch raises keep ArgumentError — their text is the
+emitter's own invariant, not Ruby's. The prelude is unconditional, so all 2,901
+emitted programs' text changes with **zero status change** (manifest: 2,901 rows
+rewritten, none added or removed).
+
+**Not landed: opening the rescue clause.** Dropping NoMethodError from
+`cr_exc_declared_class` makes **111** of the 563 refused programs emit, and they
+run **15 PASS / 21 DIFF / 75 BUILDFAIL**. Each DIFF is a body defect in an
+UNRELATED rung the refusal used to hide: `test_boxed_to_i_nomethod` prints
+`undefined method 'to_i' for an instance of Time` where CRuby answers `5`, because
+`sp_to_i_any` has no Time arm; the five `test_ptr_array_nil_elem_*` and the
+`test_poly_step_*`/`test_dynamic_send*` rows are the same shape. Twenty-one wrong
+answers for fifteen gains is the trade iteration 964 refused, so the clause keeps
+its named refusal, now with the measurement in the comment and in BLOCKERS.
+
+Measured with the claim closed: the 95 baselined PASS programs whose source
+rescues ArgumentError/NoMethodError/NameError/StandardError/Exception re-run
+**95 PASS**; 14 `poly_dispatch`/`dynamic_send`/`boxed_send` PASSes plus the 11
+canaries re-run **25 PASS**; the 111 all still refuse (0 emit). One stand-down is
+recorded rather than hidden: because Crystal has no StandardError, a program that
+reopens `class NoMethodError < StandardError` now attaches to the shim instead of
+failing, so such a program is out of the subset.
+
+Gate green. HEAD reads **PASS 2,732 / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 /
+REFUSED 6,258 expected** (`measured=20261207-023402` at 2,732) — the rung moves no
+verdict; the next FULL run re-measures the rewritten manifest.

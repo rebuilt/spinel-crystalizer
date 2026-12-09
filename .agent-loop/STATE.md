@@ -4,14 +4,25 @@ claim: pass=2732 diff=38 exitdiff=2 buildfail=129 refused=6258 measured=20261207
 
 ## NEXT
 
-**HEAD (iteration 31 = n315, CORPUS-NEUTRAL): 2,732 PASS / DIFF 38 /
-EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,258 — EXPECTED, not yet measured.** n315 (the
-`Array#insert` padding rung) landed as a reconciliation commit with **zero** emission
-change: `crystal_emission_manifest.sh check` is rc 0 at 2,901 emitted / 6,258 refused,
-byte-identical to HEAD's manifest, because no corpus program has the grown-array shape
-as its last blocker (the specimen `test_array_insert_pads_nil` still refuses on its
-String-element line). Probes re-run byte-identical to CRuby — see the NEXT ITEM and
-phase n315. Five PASSes
+**HEAD (iteration 32 = n317, VERDICT-NEUTRAL, WHOLE-CORPUS MANIFEST REWRITE): 2,732 PASS /
+DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,258 — EXPECTED, not yet measured.** n317
+names Ruby's error where the backend already had Ruby's text: the 18 sites that raise
+`undefined method 'x' for y` (14 in `src/crystal_runtime.h` — `sp_box_get`/`sp_box_set`/
+`sp_box_arity`/`sp_box_send` + its generated arities/`sp_box_respond_to`/the `super` and
+call-value fallbacks — plus 4 in the emitter) raise `NoMethodError` instead of
+`ArgumentError`, and the prelude declares `class NameError < Exception` +
+`class NoMethodError < NameError` once (Crystal has no `StandardError`; the three piecemeal
+declaration sites defer to it; a program class of either name wins). Because the runtime
+block is in every program, **all 2,901 emitted programs re-emit** — the manifest diff is
+2,901 rows rewritten and **none added or removed**, i.e. 0 verdicts move, so the driver's
+next run must be **FULL** (the last full one, `20261130-193614`, is also past the 168 h
+backstop: `crystal_status.sh --check` FAILs on that alone, and did so before this commit).
+Measured with a HEAD build beside it (`/tmp/opencode/n317`): the 95 baselined PASS programs
+that rescue `ArgumentError|NoMethodError|NameError|StandardError|Exception` → **95 PASS**;
+14 `poly_dispatch`/`dynamic_send`/`boxed_send` PASSes + 11 canaries → **25 PASS**; the 111
+programs that would gain from opening the rescue clause → **0 emit** (the claim is still
+refused; its measurement is the NEXT ITEM's sibling and BLOCKERS 2026-12-09). Phase n317.
+Five PASSes
 and one exposure have landed since the adopted run `20261207-023402`
 (2,727 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,263, which is still what
 `test/crystal_corpus_baseline.txt` and the `claim:` line carry): n312
@@ -63,44 +74,50 @@ manifest hash moved: `attr_op_write_method_value`, `raise_only_method_value`,
 `test/crystal_corpus_baseline.txt` are `STATUS name` — `$1` is the verdict, `$2` the key,
 so a reversed join returns NOTHING and looks like a clean run; `scripts/crystal_corpus.sh`
 wants list entries shaped `test/<name>.rb` (a bare name or a `.rb`-less path REFUSES
-everything); and inside `v = case … end` an arm's error text must not read `v`
-(`can't use variable name inside assignment to variable`).
+everything — and so does a DOUBLE prefix: `printf 'test/%s.rb' test/foo` makes
+`test/test/foo` and reports a phantom `test_test_foo REFUSED`); and inside `v = case … end`
+an arm's error text must not read `v`
+(`can't use variable name inside assignment to variable`). **A fourth, n317:** an A/B of two
+compilers' refusal output must NOT compare stderr — the `[spinel-crystal] classes=…
+unsupported=N` summary line counts the reasons, so it changes whenever a reason is dropped
+and every program looks "changed". Compare the **emitted byte count on stdout** (a refusal
+writes 0 bytes): `/tmp/opencode/n317/flips.sh` does exactly that and gave the true 111/563.
 
-**NEXT ITEM (n316): make the boxed-store `insert` arm agree with the CARRIER IT EMITS —
-an honesty fix, measure first.** Phase n315 measured a PRE-EXISTING divergence: `q =
-[:a, :b]; q.insert(4, :z)` emits `sp_store_insert_ruby(q, 4_i64, :z)`; Crystal picks the
-non-padding `forall T` overload for the concrete `Array(Symbol)` and the program dies with
-`IndexError: Index out of bounds` where Ruby answers `[:a, :b, nil, nil, :z]`. The arm
-(`src/codegen_crystal.c`, the `uses_store_insert_any` block that runs BEFORE
-`cr_insert_ruby_form`'s arm) claims on `cr_recv_pin_kind(g, recv) == 1 || it ==
-TY_POLY_ARRAY || poly_ins || cr_value_emitted_union(...)`, and `TY_POLY_ARRAY` is the
-NODE's type while the emitter spells a concrete `Array(T)`: the claim and the spelling
-disagree. Measure first — for each of the 121 programs that mention `.insert(`, print
-whether the arm fires and what `cr_emit_recv` writes for the receiver (a concrete
-`Array(T)` or the boxed `Array(SpValue)`). The honest fix is to claim the arm ONLY when the
-emitted receiver really is the boxed carrier and otherwise fall through to
-`cr_insert_ruby_form`, which answers Crystal's exact `insert` inside `[-len-1, len]` and a
-named refusal past the end. **The trap is a baselined PASS that leans on the arm for a
-concrete receiver whose index never passes the end at run time**: falling through would
-make it a REFUSAL, i.e. a PASS regression, so the census must name every program that loses
-the arm before the gate narrows, and the 121-program `.insert(` subset plus the gap canaries
-(`test_nil_narrowing_flag_window`, `test_or_default_never_nil`) must show 0 PASS
-regressions. Expect 0 PASS either way (no corpus program reaches the shape — n315's manifest
-is unchanged); the gain is a hidden divergence replaced by a named refusal.
-`sp_arr_ins_pad`'s negative branch is also wrong-if-reached (`len + i` /
-`minimum: -len` is Ruby's `[]=` rule, not `insert`'s `len + 1 + i` / `minimum: -(len+1)`);
-it is unreachable while form 2 requires `i > n`, so fix or delete it in the same commit
-that reaches it. Its bigger sibling — the String-element veto that keeps
-`test_array_insert_pads_nil` refused (`cr_scan_gap_arrays` drops a literal whose element is
-a mutable String, and in this corpus EVERY String literal is mutable) — is the shared
-mutable-String handle model and stays parked in BLOCKERS.
+**NEXT ITEM (n318): the boxed-helper ARM census — the 21 wrong answers n317's A/B named,
+starting with `sp_to_i_any`'s Time arm.** n317 landed the raise-class rename but kept
+`rescue NoMethodError` refused because opening it gives 15 PASS for **21 DIFF**, and every
+one of those 21 is a *missing arm in a boxed helper* that the refusal hides — a real, named
+work list, each item worth PASS on its own (a boxed receiver asking a builtin the helper
+does not answer raises today for ANY program, with or without a rescue). First slice:
+`sp_to_i_any` (in `src/crystal_runtime.h`) has no `Time` arm, so `x.to_i` on a boxed Time
+raises `undefined method 'to_i' for an instance of Time` where CRuby answers the epoch
+seconds; add the `Time` overload (`t.to_unix`), then re-run the 21-program list in
+`experiments/2026-12-09-nomethoderror-claim.md` §Result and count how many move.
+`test_boxed_to_i_nomethod` is the specimen (CRuby prints `5` for `Time.at(5).to_i`). The
+rest of the census, in the order the DIFF list gives it: the `ptr_array` nil-element
+READ/STORE family (5 programs — `test_ptr_array_nil_elem_read_{begin,case,elsif_ladder}`,
+`_store_{begin,case}`), boxed `step` (2), `dynamic_send` (2), and `sp_box_send`'s
+Symbol/Struct/`quantifier_pattern`/`flatten_depth`/`each_line_block` arms (5). **The trap is
+the same one that made this bucket unsafe: adding an arm changes a RAISING path into an
+ANSWER, so a program that previously crashed (and so matched CRuby's crash on stdout+exit)
+can start printing — measure each arm over the programs that mention the method, not only
+over the 21.** Re-entry test for the parked claim (BLOCKERS 2026-12-09): once **≥20 of the
+111 flip programs PASS with 0 DIFF**, drop NoMethodError from `cr_exc_declared_class`
+(`src/codegen_crystal.c`, ~19839) — the flip list is regenerable with
+`SPINEL_CRYSTAL_WHYS=1` plus the emit-byte-count A/B in `/tmp/opencode/n317/flips.sh`, and
+`bin/spinel.head` is rebuilt from `git worktree add … HEAD` + a copy of `local.mk`.
+`test/crystal_corpus_baseline.txt` and the `claim:` line stay as they are until a driver run
+lands them.
 
-**Frontier (fresh census at n313, full 9,159 — `/tmp/opencode/i28/census.sh <list>
-<outdir> [jobs]`, env `SPINEL_CRYSTAL_WHYS=1`, one row per why in `<out>/all.tsv`,
-`sole` marks a program's ONLY obstacle; 6,260 refused / 2,310 sole).** Largest
-sole buckets, all parked with a measurement except where noted: 56 `'<<'` on an
-immutable String (the mutability model), 221 exception classes with no Crystal
-equivalent to CATCH (soundness wall), 15 `frozen?` + 12 `freeze` on a poly/union or
+**Frontier (census re-run at n317, full 9,159 — `/tmp/opencode/i28/census.sh <list>
+<outdir> [jobs]`, env `SPINEL_CRYSTAL_WHYS=1`, one row per why; the n317 raw logs and the
+sole-obstacle aggregation are in `/tmp/opencode/sole/`; **6,258 refused / 2,101 sole**).**
+Largest sole buckets at n317, all parked with a measurement except where noted: 173
+instance variable with a poly/unknown type (n311), **111 `rescue NoMethodError` (the
+boxed-arm census above — 563 programs carry the reason in total)**, 83 lambda/proc literal,
+81 pattern matching, 67 integer value outside Crystal's Int64, 56 `'<<'` on an
+immutable String (the mutability model), 55 `rescue TypeError` (same wall as NoMethodError:
+the coercion seams raise Ruby's TypeError text under ArgumentError), 15 `frozen?` + 12 `freeze` on a poly/union or
 `String | SpStr` receiver (the emitted-union member list; n307's fence explains why
 the identity registry cannot answer a union String), 9 `Thread#join(timeout)`
 (Fiber), 8 `Time#localtime` (Crystal's Time is immutable), 7 `to_sym` from a
