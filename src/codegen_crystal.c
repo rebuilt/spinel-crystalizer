@@ -622,6 +622,8 @@ typedef struct {
                            through sp_to_i_any (Ruby's lenient parse). */
   int uses_to_i_time;   /* ...and a maybe-Time receiver needs the Time arm. */
   int uses_to_f_time;   /* to_f on a maybe-Time receiver needs the Time arm. */
+  int has_time;         /* -1 not yet scanned, else 1 if the program produces
+                           a TY_TIME value anywhere, 0 if it never does. */
   int uses_add_any;     /* `+` on a poly/union receiver went through
                            sp_add_any (Int/Float arithmetic, String concat,
                            TypeError otherwise). */
@@ -17450,6 +17452,25 @@ static void cr_reopen_emit_helper(CrGen *g, const char *name) {
   else
     buf_printf(&g->reopen_helpers, "def %s(x)\n  x.%s\nend\n", hn, name);
   buf_puts(&g->reopen_helpers, "\n");
+}
+
+/* Does this program produce a Time value ANYWHERE? The boxed `to_i`/`to_f`
+   dispatch answers a union receiver by OVERLOAD, so a program that builds a
+   Time needs the Time overload even when the receiver node itself is not a
+   shape `cr_expr_may_time` follows -- a block parameter over a mixed Array
+   (`[Time.at(5), 1].each { |x| x.to_i }`) is typed POLY and reaches the
+   generic arm, which names the method where Ruby answers the epoch seconds.
+   A program with no Time value gets no extra overload, so its emission is
+   unchanged. Scanned once per program; a program class named `Time` is
+   already refused (a Crystal stdlib type of the same name), so the overload
+   always means Crystal's Time. */
+static int cr_program_has_time(CrGen *g) {
+  if (g->has_time < 0) {
+    g->has_time = 0;
+    for (int i = 0; i < g->nt->count; i++)
+      if (comp_ntype(g->c, i) == TY_TIME) { g->has_time = 1; break; }
+  }
+  return g->has_time;
 }
 
 /* Does this expression evaluate to a value that MAY be a Time? A statically
@@ -48249,7 +48270,9 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
     if (argc == 0) {
       /* Ruby's String#to_i is LENIENT ("ff" -> 0); Crystal's raises. */
       g->uses_to_i_any = 1;
-      if (cr_expr_may_time(g, recv, 0)) g->uses_to_i_time = 1;
+      /* The union's members are not known, so a program that builds any Time
+         value carries the overload: it answers only a receiver that IS one. */
+      if (cr_program_has_time(g)) g->uses_to_i_time = 1;
       if (nt_safe_nav(g->nt, id)) {
         /* `x&.to_i` answers nil when x is nil: the helper must sit inside the
            `try`, as the generic safe-nav path spells it. */
@@ -48276,7 +48299,7 @@ static int cr_emit_call_special(CrGen *g, const CrCall *c, Buf *b) {  int id = c
        cr_value_may_spstr(g, recv)) &&
       !cr_user_method_ok(g, name, TY_POLY, 0)) {
     g->uses_to_f_any = 1;
-    if (cr_expr_may_time(g, recv, 0)) g->uses_to_f_time = 1;
+    if (cr_program_has_time(g)) g->uses_to_f_time = 1;
     if (nt_safe_nav(g->nt, id)) {
       /* `x&.to_f` answers nil when x is nil. */
       char tmp[48];
@@ -71229,6 +71252,7 @@ char *codegen_program_crystal(const NodeTable *nt) {
   mc_number_versions(c);
 
   CrGen g; memset(&g, 0, sizeof g);
+  g.has_time = -1;   /* cr_program_has_time scans lazily and caches */
   g.c = c; g.nt = nt;
   g.first_unsup = -1;
   g.self_ret_block = -1;

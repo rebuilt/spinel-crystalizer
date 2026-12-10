@@ -39106,3 +39106,39 @@ cache backstop is current.
 No source changed here, so the emission manifest and the DIFF inventory are untouched;
 `crystal_status.sh --check` is green with the claim line re-pointed at
 `measured=20261210-113031`. HEAD equals the adopted run.
+## Phase n318 — the boxed `to_i`/`to_f` of a Time answers Ruby's epoch value (2026-12-10)
+
+The census n317 named — the 21 wrong answers its opened-claim A/B produced — starts with
+`test_boxed_to_i_nomethod`, which prints `undefined method 'to_i' for an instance of Time`
+where CRuby answers `5`. The handoff read that as "`sp_to_i_any` has no Time arm"; that is
+wrong, and the correction is the phase. The overloads exist in the prelude
+(`src/codegen_crystal.c`, ~73771) behind `uses_to_i_time`/`uses_to_f_time`, set only at a
+call site whose receiver `cr_expr_may_time` proves is a Time — and that proof cannot follow
+a block parameter bound over a mixed array literal, so `[Time.at(1), 2].each { |v| v.to_i }`
+emits no overload at all. `SpValue::Raw` (`src/crystal_runtime.h:696`) carries no `Time`,
+so a Time reaches these helpers only as a Crystal union member: the **gate** was the bug,
+not the helper.
+
+**Landed: the gate is a program fact.** `cr_program_has_time` (cached in `CrGen.has_time`)
+scans for a `TY_TIME` node and opens both arms for any program that mentions a Time. That
+is sound because Ruby's Time always answers `to_i`/`to_f`; the one program shape that could
+disagree — a program `class Time` overriding them — is already refused by name ("a class
+named 'Time' … cannot be reopened"), verified by grep, so no guard was added. The
+overloads are two lines of a program that names a Time, and the manifest delta is
+**exactly one row** (`test_harness_batch_2453_2456`, a BUILDFAIL program that mentions a
+Time; re-run, it stays BUILDFAIL). 2,901 emitted and 6,258 refused on both sides, so no
+program enters or leaves the emitted set and no baselined PASS can move.
+
+**The gain is credited with the claim, not with this commit.** The specimen rescues
+`NoMethodError` and so is refused at HEAD; measured with a clause-open build
+(`bin/spinel.nme`, this source minus `cr_exc_declared_class`'s NoMethodError term) over
+n317's 111-program flip list: **15 PASS / 21 DIFF / 75 BUILDFAIL → 16 PASS / 20 DIFF /
+75 BUILDFAIL**, `test_boxed_to_i_nomethod` DIFF→PASS byte-identical, every other verdict
+identical (`experiments/2026-12-10-boxed-to-i-time-arm.md`). Four census rungs still stand
+between here and the claim's re-entry test (≥20 PASS with 0 DIFF): the `ptr_array`
+nil-element read/store family (5), boxed `step` (2), `dynamic_send` (2), and
+`sp_box_send`'s Symbol/Struct/flatten/each_line arms (5).
+
+Gate green (`agree=180 refuse=18 diverge=0`, inventory 38 rows, manifest 2,901 emitted /
+6,258 refused). HEAD reads **PASS 2,732 / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 /
+REFUSED 6,258** — unchanged, `measured=20261210-113031`; the rung moves no verdict at HEAD.

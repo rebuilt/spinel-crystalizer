@@ -4,7 +4,7 @@ claim: pass=2732 diff=38 exitdiff=2 buildfail=129 refused=6258 measured=20261210
 
 ## NEXT
 
-**HEAD (driver iteration 2 ADOPTION of run `20261210-113031`; HEAD is iteration 32 = n317)
+**HEAD (driver iteration 2 ADOPTION of run `20261210-113031`; HEAD is n318, verdict-neutral)
 — MEASURED AND ADOPTED: 2,732 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 /
 REFUSED 6,258.** n317 is verdict-neutral but rewrote the whole manifest: it
 names Ruby's error where the backend already had Ruby's text — the 18 sites that raise
@@ -65,30 +65,44 @@ unsupported=N` summary line counts the reasons, so it changes whenever a reason 
 and every program looks "changed". Compare the **emitted byte count on stdout** (a refusal
 writes 0 bytes): `/tmp/opencode/n317/flips.sh` does exactly that and gave the true 111/563.
 
-**NEXT ITEM (n318): the boxed-helper ARM census — the 21 wrong answers n317's A/B named,
-starting with `sp_to_i_any`'s Time arm.** n317 landed the raise-class rename but kept
-`rescue NoMethodError` refused because opening it gives 15 PASS for **21 DIFF**, and every
-one of those 21 is a *missing arm in a boxed helper* that the refusal hides — a real, named
-work list, each item worth PASS on its own (a boxed receiver asking a builtin the helper
-does not answer raises today for ANY program, with or without a rescue). First slice:
-`sp_to_i_any` (in `src/crystal_runtime.h`) has no `Time` arm, so `x.to_i` on a boxed Time
-raises `undefined method 'to_i' for an instance of Time` where CRuby answers the epoch
-seconds; add the `Time` overload (`t.to_unix`), then re-run the 21-program list in
-`experiments/2026-12-09-nomethoderror-claim.md` §Result and count how many move.
-`test_boxed_to_i_nomethod` is the specimen (CRuby prints `5` for `Time.at(5).to_i`). The
-rest of the census, in the order the DIFF list gives it: the `ptr_array` nil-element
-READ/STORE family (5 programs — `test_ptr_array_nil_elem_read_{begin,case,elsif_ladder}`,
-`_store_{begin,case}`), boxed `step` (2), `dynamic_send` (2), and `sp_box_send`'s
-Symbol/Struct/`quantifier_pattern`/`flatten_depth`/`each_line_block` arms (5). **The trap is
-the same one that made this bucket unsafe: adding an arm changes a RAISING path into an
-ANSWER, so a program that previously crashed (and so matched CRuby's crash on stdout+exit)
-can start printing — measure each arm over the programs that mention the method, not only
-over the 21.** Re-entry test for the parked claim (BLOCKERS 2026-12-09): once **≥20 of the
-111 flip programs PASS with 0 DIFF**, drop NoMethodError from `cr_exc_declared_class`
-(`src/codegen_crystal.c`, ~19839) — the flip list is regenerable with
-`SPINEL_CRYSTAL_WHYS=1` plus the emit-byte-count A/B in `/tmp/opencode/n317/flips.sh`, and
-`bin/spinel.head` is rebuilt from `git worktree add … HEAD` + a copy of `local.mk`.
-`test/crystal_corpus_baseline.txt` and the `claim:` line now CARRY the adopted run
+**LANDED (n318, 2026-12-10): the boxed `to_i`/`to_f` of a Time answers Ruby's epoch value —
+verdict-neutral at HEAD, one census arm closed.** The handoff's premise ("`sp_to_i_any` has
+no `Time` arm") was wrong: the overloads are in the emitter's prelude behind
+`uses_to_i_time`/`uses_to_f_time`, set only where `cr_expr_may_time` proves a call site's
+receiver is a Time, and that proof cannot follow a block parameter over a mixed array
+literal — `SpValue::Raw` has no `Time` member, so a Time arrives only as a Crystal union
+member. `cr_program_has_time` (a cached `TY_TIME` node scan, `CrGen.has_time`) is now the
+gate: sound because Ruby's Time always answers `to_i`/`to_f`, and a program `class Time`
+that overrides them is already refused by name. Manifest delta **exactly one row**
+(`test_harness_batch_2453_2456`, BUILDFAIL before and after), 2,901 emitted / 6,258 refused
+on both sides, so no baselined PASS can move and **HEAD stays 2,732 / DIFF 38 / EXITDIFF 2
+/ BUILDFAIL 129 / REFUSED 6,258**. The gain belongs to the parked claim: with a clause-open
+build (`bin/spinel.nme`) over the 111-flip list the census reads **16 PASS / 20 DIFF /
+75 BUILDFAIL** (was 15/21/75) — `test_boxed_to_i_nomethod` DIFF→PASS byte-identical
+(`experiments/2026-12-10-boxed-to-i-time-arm.md`).
+
+**NEXT ITEM (n319): the census's biggest remaining rung — the `ptr_array` nil-element
+READ/STORE family (5 of the 20 DIFFs).** The specimens are
+`test_ptr_array_nil_elem_read_{begin,case,elsif_ladder}` and
+`test_ptr_array_nil_elem_store_{begin,case}` (all REFUSED at HEAD, all DIFF under the open
+claim: `/tmp/opencode/n317/run111/results.txt` vs `/tmp/opencode/n318/run111/results.txt`
+is the A/B). Read one with `SPINEL_CRYSTAL_WHYS=1` and diff its `res`/`err` under the two
+binaries to see the exact Crystal error, then hand-patch the emitted `.cr` before touching
+the emitter — the family is one shape (an index read/store on an array whose element type
+cannot hold the value Ruby stores: nil in a `Pointer(...)`-backed or typed slot), so a
+single arm should close all five. **The trap n317 recorded still applies: an arm turns a
+RAISING path into an ANSWER, so measure every arm over all programs that mention the
+method, not only over the census list**, and the re-entry test for the parked claim
+(BLOCKERS 2026-12-09) is **≥20 of the 111 flip programs PASS with 0 DIFF** — 16 today, so
+the four rungs after this one (boxed `step` 2, `dynamic_send` 2, `sp_box_send`'s
+Symbol/Struct/flatten/each_line arms 5) each count only if they land without a DIFF.
+Regenerate the flip list with `SPINEL_CRYSTAL_WHYS=1` plus the emit-byte-count A/B in
+`/tmp/opencode/n317/flips.sh` (compare **stdout** bytes, never stderr: the
+`unsupported=N` summary line makes every program look changed); the clause-open build is
+`src/codegen_crystal.c`'s `cr_exc_declared_class` (~19848) with
+`!sp_streq(n, "NoMethodError") &&` dropped, built to `bin/spinel.nme` (a copy OUTSIDE bin/
+refuses every program), and restore the source from a saved copy before the gate.
+`test/crystal_corpus_baseline.txt` and the `claim:` line still CARRY the adopted run
 `20261210-113031` (2,732 PASS), so a gain measured by the next turn is credited against
 that number and stays uncredited until the driver's next run lands it.
 
