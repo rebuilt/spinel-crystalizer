@@ -1,12 +1,13 @@
 # Loop state
 
-claim: pass=2732 diff=38 exitdiff=2 buildfail=129 refused=6258 measured=20261207-023402
+claim: pass=2732 diff=38 exitdiff=2 buildfail=129 refused=6258 measured=20261210-113031
 
 ## NEXT
 
-**HEAD (iteration 32 = n317, VERDICT-NEUTRAL, WHOLE-CORPUS MANIFEST REWRITE): 2,732 PASS /
-DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,258 — EXPECTED, not yet measured.** n317
-names Ruby's error where the backend already had Ruby's text: the 18 sites that raise
+**HEAD (driver iteration 2 ADOPTION of run `20261210-113031`; HEAD is iteration 32 = n317)
+— MEASURED AND ADOPTED: 2,732 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 /
+REFUSED 6,258.** n317 is verdict-neutral but rewrote the whole manifest: it
+names Ruby's error where the backend already had Ruby's text — the 18 sites that raise
 `undefined method 'x' for y` (14 in `src/crystal_runtime.h` — `sp_box_get`/`sp_box_set`/
 `sp_box_arity`/`sp_box_send` + its generated arities/`sp_box_respond_to`/the `super` and
 call-value fallbacks — plus 4 in the emitter) raise `NoMethodError` instead of
@@ -14,55 +15,36 @@ call-value fallbacks — plus 4 in the emitter) raise `NoMethodError` instead of
 `class NoMethodError < NameError` once (Crystal has no `StandardError`; the three piecemeal
 declaration sites defer to it; a program class of either name wins). Because the runtime
 block is in every program, **all 2,901 emitted programs re-emit** — the manifest diff is
-2,901 rows rewritten and **none added or removed**, i.e. 0 verdicts move, so the driver's
-next run must be **FULL** (the last full one, `20261130-193614`, is also past the 168 h
-backstop: `crystal_status.sh --check` FAILs on that alone, and did so before this commit).
+2,901 rows rewritten and **none added or removed**, i.e. 0 verdicts move — and that is
+exactly what the driver's two runs at `05bf8b50c` report: the FULL run `20261209-035254`
+(kind=full, dirty=0) and the adopted delta `20261210-113031` agree on **all 9,159
+verdicts**, so the rewritten manifest is re-measured end to end and the weekly backstop
+is current.
 Measured with a HEAD build beside it (`/tmp/opencode/n317`): the 95 baselined PASS programs
 that rescue `ArgumentError|NoMethodError|NameError|StandardError|Exception` → **95 PASS**;
 14 `poly_dispatch`/`dynamic_send`/`boxed_send` PASSes + 11 canaries → **25 PASS**; the 111
 programs that would gain from opening the rescue clause → **0 emit** (the claim is still
 refused; its measurement is the NEXT ITEM's sibling and BLOCKERS 2026-12-09). Phase n317.
-Five PASSes
-and one exposure have landed since the adopted run `20261207-023402`
-(2,727 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,263, which is still what
-`test/crystal_corpus_baseline.txt` and the `claim:` line carry): n312
-`system_as_block_tail` + `tail_system_p_value` REFUSED→PASS and
-`system_splat_kernel_receiver` REFUSED→BUILDFAIL (`Process.wait`, measured worth 0
-PASS), n313 `raise_boxed_cause` BUILDFAIL→PASS, and n314 `test_issue_2892` +
-`test_issue_3165` REFUSED→PASS. **0 PASS regressions** over those runs' manifest deltas,
-0 new DIFF, so the inventory stays clean at 38 rows. The
-next adoption must read the numbers in this paragraph's first line.
-`test/crystal_corpus_baseline.txt` now carries that run (loop-owned delta off
-`20261206-085205`, `kind=delta`, `head=230710f3e` = HEAD, `dirty=0`, Crystal 1.19.1 /
-CRuby 4.0.9, 9,159 programs): the file was rewritten in place, same keys, same order,
-statuses from `results.txt`, and its diff against the 2,708 baseline is exactly the 30
-un-credited forward steps of n301–n310 — **19 PASS gains** (n301
-`test_index_opw_local_recv_root` BUILDFAIL→PASS; n302 `test_ivar_conditional_nil` +
-`test_yield_inline_arg_caller_context`; n303 `test_issue_3210`; n305's four
-`test_exception_freeze` / `test_exception_explicit_cause_replaces` /
-`test_frozen_exception_no_implicit_cause` / `test_modifier_rescue_keeps_cause`; n307
-`test_env_pair_frozen_reads` + `test_file_string_consts_frozen`; n308
-`test_array_bsearch_find_any` + `test_bsearch_find_any_mixed`; n310's seven
-`test_box_unbox_local_assign_cond`, `test_index_store_stmt_receiver_first_poly`,
-`test_inherited_ivar_late_widen_layout`, `test_ivar_array_foreign_push_shapes`,
-`test_ivar_array_pushed_via_singleton`, `test_send_arm_nullable_number`,
-`test_send_name_from_container`) and n310's **eleven REFUSED→BUILDFAIL exposures**
-(`test_byref_param_captured_by_lifted_block`, `test_cls_fact_merge_into_receiver`,
-`test_gc_root_ptr_array_literal`, `test_ivar_array_push_foreign_elem`,
-`test_map_bang_element_kind`, `test_members_class_method_boxed`,
-`test_obj_array_param_pushes_two_classes`, `test_object_array_iterators`,
-`test_poly_container_stores_own_element`, `test_poly_count_arg_root`,
-`test_poly_index_range_typed`). **0 regressions**; the DIFF set is unchanged at 38 and
-the inventory is clean at 38 rows (0 fixable, 31 structural, 7 environmental).
-Manifest 2,901 emitted / 6,258 refused; 2,732 + 38 + 2 + 129 = 2,901 ✓ (n312 moved three
-programs from refused to emitted; n313 moved 23 hashes inside the emitted set; n314 moved
-two refused programs in; n315 changed no hash).
-**Clock:** the newest `kind=full` run is `20261130-193614` (2026-11-30) — **158h old of
-the 168h limit**, so the weekly FULL-run backstop becomes due within about four hours and
-the driver's next measurement should be full. This adoption rests on a delta (legal: its
-cache key carries the toolchain fingerprint and `env.txt` matches HEAD's build, and
-`crystal-status --check` accepts it). `crystal_status.sh --check` is green with
-`measured=20261207-023402`; the driver measures again at 10 emitter commits or 20h.
+ADOPTED (driver iteration 2): `test/crystal_corpus_baseline.txt` now carries the loop-owned
+delta run `20261210-113031` (`kind=delta`, `head=05bf8b50c` = HEAD, `dirty=1` — the
+rewritten baseline itself, no source path — Crystal 1.19.1 / CRuby 4.0.9, 9,159 programs).
+It was rewritten in place, same keys, same order, statuses straight from `results.txt`,
+and verified BEFORE writing (both files' key columns identical at 9,159 rows;
+`git diff --numstat` exactly 6/6). Those six rows are exactly the steps that landed after
+run `20261207-023402` (2,727 PASS): **5 PASS gains** — n312 `test_system_as_block_tail` +
+`test_tail_system_p_value` and n314 `test_issue_2892` + `test_issue_3165` REFUSED→PASS,
+n313 `test_raise_boxed_cause` BUILDFAIL→PASS — and n312's one recorded REFUSED→BUILDFAIL
+exposure `test_system_splat_kernel_receiver` (`Process.wait`, measured worth 0 PASS).
+**0 PASS regressions**, 0 new DIFF, so the inventory stays clean at 38 rows (0 fixable,
+31 structural, 7 environmental). Manifest 2,901 emitted / 6,258 refused;
+2,732 + 38 + 2 + 129 = 2,901 ✓ (n312 moved three programs from refused to emitted; n313
+moved 23 hashes inside the emitted set; n314 moved two refused programs in; n315 and n317
+changed no verdict).
+**Clock:** the newest `kind=full` run is `20261209-035254` (2026-12-09, `head=05bf8b50c`
+= HEAD, dirty=0) — **31h old of the 168h limit** — and it reproduces the adopted delta's
+9,159 verdicts EXACTLY (0 differing rows), so the weekly cache backstop is current and the
+next full run is due around 2026-12-16. `crystal_status.sh --check` is green with
+`measured=20261210-113031`; the driver measures again at 10 emitter commits or 20h.
 
 **Canary set:** the dyn-send name `case` (`src/codegen_crystal.c`, `cr_emit_dyn_send`)
 changed text this phase, so ANY later edit there must re-run the twelve programs whose
@@ -106,8 +88,9 @@ over the 21.** Re-entry test for the parked claim (BLOCKERS 2026-12-09): once **
 (`src/codegen_crystal.c`, ~19839) — the flip list is regenerable with
 `SPINEL_CRYSTAL_WHYS=1` plus the emit-byte-count A/B in `/tmp/opencode/n317/flips.sh`, and
 `bin/spinel.head` is rebuilt from `git worktree add … HEAD` + a copy of `local.mk`.
-`test/crystal_corpus_baseline.txt` and the `claim:` line stay as they are until a driver run
-lands them.
+`test/crystal_corpus_baseline.txt` and the `claim:` line now CARRY the adopted run
+`20261210-113031` (2,732 PASS), so a gain measured by the next turn is credited against
+that number and stays uncredited until the driver's next run lands it.
 
 **Frontier (census re-run at n317, full 9,159 — `/tmp/opencode/i28/census.sh <list>
 <outdir> [jobs]`, env `SPINEL_CRYSTAL_WHYS=1`, one row per why; the n317 raw logs and the
@@ -550,6 +533,7 @@ those 13 poly/union `frozen?` reads are that item), the boxed-container model,
 and `detailed_message`'s class name.
 
 ## History (per-iteration log, newest first)
+Adoption turn (driver iteration 2, 2026-12-10 -- run `20261210-113031` adopted, **2,732 PASS**, no source change): what was owed was the un-committed re-baseline -- `test/crystal_corpus_baseline.txt` already carried the run's verdicts but sat dirty in the tree. Verified BEFORE committing: both files read into per-key maps over all 9,159 rows, identical key set, identical key order, 0 mismatching statuses; and independently against the previously committed baseline, which gives **5 PASS gains** (n312 `test_system_as_block_tail` + `test_tail_system_p_value` and n314 `test_issue_2892` + `test_issue_3165`, all REFUSED->PASS, plus n313 `test_raise_boxed_cause` BUILDFAIL->PASS), **0 PASS regressions** and exactly one forward non-PASS move, n312's recorded `test_system_splat_kernel_receiver` REFUSED->BUILDFAIL (`Process.wait`, measured worth 0 PASS). `crystal_corpus_gate.sh` reads "2732 PASS baselined, 0 regressions"; `crystal_diff_inventory.sh` is rc 0 at 38 classified rows (0 fixable, 31 structural, 7 environmental). The FULL gate is green over the tree (build, refusal, manifest **2,901 emitted / 6,258 refused** of 9,159, inventory, ledger **agree=180 refuse=18 diverge=0**). One correction to the handoff's clock note, found while adopting: the driver had ALSO run the weekly FULL measurement -- `20261209-035254`, kind=full, head=05bf8b50c = HEAD, dirty=0 -- and it agrees with the adopted delta on **all 9,159 verdicts**, so n317's whole-corpus manifest rewrite is re-measured end to end, the 168h cache backstop is current at 31h, and no full run is due before about 2026-12-16. The counts close from both sides: 2,732 + 38 + 2 + 129 = 2,901 = the emission manifest's emitted count, and 6,258 refused. No source changed, so the manifest and the inventory are untouched. HEAD therefore EQUALS the adopted run and the `## NEXT` item is unchanged (n318, the boxed-helper ARM census beginning with `sp_to_i_any`'s Time arm). The `claim:` line now reads `measured=20261210-113031` -- its counts were already correct -- and `.agent-loop/ADOPT` is removed.
 Adoption turn (driver iteration 25, 2026-12-07 -- run `20261207-023402` adopted, **2,727 PASS**, no source change): the loop-owned delta run off `20261206-085205` (`kind=delta`, `head=230710f3e` = HEAD, `dirty=0`, Crystal 1.19.1 / CRuby 4.0.9, 9,159 programs) reads **2,727 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,263**, its recorded corpus gate at 0 regressions and its inventory at 38 classified rows (0 fixable, 31 structural, 7 environmental). `test/crystal_corpus_baseline.txt` is re-baselined IN PLACE from its `results.txt`: the key set and key order are unchanged and the two files are byte-identical apart from the 30 moved rows -- verified BEFORE writing, by diffing both files with the transition names excluded (empty diff) -- so the copy preserves the `%-11s %s` format and `git diff --numstat` is exactly 30/30. Its 30 transitions are exactly the un-credited forward steps of n301-n310: **19 PASS gains** (18 REFUSED->PASS plus `test_index_opw_local_recv_root` BUILDFAIL->PASS) and n310's **eleven REFUSED->BUILDFAIL exposures**, every name listed in the status header above, and **0 regressions**. The arithmetic closes from both sides: 2,727+38+2+129 = 2,896 = the manifest's emitted count, and 6,263 = 6,292 - 18 - 11. No emitter commit has landed since `230710f3e`, so HEAD EQUALS the adopted run and the `## NEXT` item is unchanged (the poly/unknown instance-variable slot). The `claim:` line now reads `measured=20261207-023402` and `.agent-loop/ADOPT` is removed. **Clock for the driver:** the newest `kind=full` run is still `20261130-193614` (2026-11-30) at **151h of the 168h limit**, so the cache backstop becomes due within about a day and the next run should be full; a delta still qualifies for a re-baseline because its cache key carries the toolchain fingerprint and `env.txt` matches HEAD's build (`crystal-status --check` accepts it: "newest full run is 151h old (limit 168h) ok"), so this adoption stands.
 Iteration of the 2026-12-07 run, phase n310 (the poly-array INSTANCE-VARIABLE slot; **7 REFUSED->PASS**): the assigned item was the 122-program `TY_POLY`/`TY_POLY_ARRAY` ivar-slot bucket, classified first with a temporary `CR_DBG_IVAR` print -- 56 `TY_POLY` (the parked boxed-slot model), 22 `TY_POLY_ARRAY`, 12 `TY_POLY_ARRAY` that also report an unsafe nilable use, the rest scattered over 12 kinds (record in `experiments/2026-12-07-poly-array-ivar-carrier.md`). EXPERIMENT 1 DISPROVED the obvious rung: relaxing `cr_ivar_empty_pin`'s `cr_ivar_set_targeted` guard for a `TY_POLY_ARRAY` initial value emits 49 more programs and answers 11 PASS / **8 DIFF** / 30 BUILDFAIL -- the boxed carrier is built ELEMENT-WISE, so `@log = log` (a parameter, an attr writer, a Struct/Data ctor member) turns Ruby's one object into two and a later mutation is lost through the other name. `cr_ivar_set_targeted` therefore stays. EXPERIMENT 2 landed the safe slice: `cr_ivar_writes_all_fresh` proves EVERY `@name = value` in the program evaluates to a fresh `NK_ArrayNode` (or nil), through a parenthesised sequence -- a literal, `[String].new`, `Set#to_a`, `x.map/to_a/dup/uniq/sort/...` -- so the copy IS Ruby's object, and the pin OR-s it with the targeted-store branch. Manifest delta exactly 30 programs = 18 newly-emitted + 12 that gained the `SpValue` name arm. EXPERIMENT 3 was needed to land it: those 18 pass a boxed SYMBOL as the dyn-send name and died `:op_read is not a symbol nor a string`, so the name `case` takes a `when SpValue` arm (unwrapped through a bound temp -- Crystal rejects reading the variable inside its own assignment, so the error text cannot read `v`). All 30 re-ran through the corpus harness: 18 PASS / 12 BUILDFAIL, **0 DIFF**, and the 12 changed hold their baseline verdicts (11 PASS + `str_param_borrow`'s held BUILDFAIL). Gains: `box_unbox_local_assign_cond`, `index_store_stmt_receiver_first_poly`, `inherited_ivar_late_widen_layout`, `ivar_array_foreign_push_shapes`, `ivar_array_pushed_via_singleton`, `send_arm_nullable_number`, `send_name_from_container`. 11 REFUSED->BUILDFAIL exposures recorded in `## NEXT`; 6 arg-write PASS shapes stay refused because freshness must be asked at the CALL SITES, per instantiation. Gate green, agree=180, manifest 2,896 emitted. HEAD expects **2,727 PASS / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 / REFUSED 6,263**.
 Iteration of the 2026-12-06 run, phase n307 (`frozen?` on the receivers the emitter can PROVE frozen; **2 REFUSED->PASS**): `File::SEPARATOR`/`PATH_SEPARATOR`/`NULL` are frozen String constants (`cr_file_const_frozen_str`, guarded against a program's own or a lexical `File`); Ruby COPIES OUT of `ENV` and freezes the copy, so `ENV[k]`, `ENV.fetch(k)`, `ENV.delete(k)`, `ENV.to_h[k]` and an `ENV.to_a` pair element answer true while `ENV.assoc(k)[0]`/`ENV.rassoc(v)[0]` are the SUPPLIED object and recurse (`cr_recv_is_env_hash` + `cr_env_copy_frozen`; the analyzer lowers `ENV.to_h`/`assoc`/`rassoc` to the receiverless `__env_to_h` call, so the recognizer keys on the call NAME); and a `String | SpStr` conditional whose arms answer different `frozen?` values is a run-time KIND test `(<recv>).is_a?(String)` (`cr_frozen_kind_test`), which replaces a static branch fold that measured a ZERO-program delta. Manifest 2,874 -> 2,876 emitted with no `-` row (no already-emitted text moved); the 299-program `frozen?`/`ENV` subset moves 52/3/244 -> 55/3/241 -- the two targets plus `test_exception_freeze`, which is n305's credit and must not be counted again (HEAD is 2,718, not 2,719). Kept corpus-dead (0-line manifest delta, probe-verified): the boxed-receiver fold. Reverted: a general local hop in `cr_str_frozen_static` (it doubles as the mutability/`clone` scan's oracle; the hop flipped `test_share_strings_hash_transform_params` PASS->REFUSED) and a node-keyed `NilUseTally` (`reads=7 safe=6` -> `reads=10 safe=7` -- both sides count VISITS). Two process traps this turn cost real work, both already in STATE and both re-hit: a `git checkout src/codegen_crystal.c` issued to revert ONE probe DISCARDED the whole uncommitted rung (restored from `/tmp/opencode/cg.n21.keep` -- commit the rung BEFORE probing further), and a census run from a binary copied to `/tmp` reported 9,155 identical refusals (use `bin/spinel.head`). That census, per exact method name, is the next item's frontier map. Full gate green (`agree=178 refuse=18 diverge=0`, inventory 38 rows). `experiments/2026-12-06-frozen-static-receivers.md`.

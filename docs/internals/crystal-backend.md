@@ -39075,3 +39075,34 @@ failing, so such a program is out of the subset.
 Gate green. HEAD reads **PASS 2,732 / DIFF 38 / EXITDIFF 2 / BUILDFAIL 129 /
 REFUSED 6,258 expected** (`measured=20261207-023402` at 2,732) — the rung moves no
 verdict; the next FULL run re-measures the rewritten manifest.
+
+## Adoption: corpus run 20261210-113031 (2,732 PASS, 2026-12-10)
+
+The driver's run `20261210-113031` (kind=delta, `head=05bf8b50c` = HEAD, dirty=1 — the
+rewritten baseline itself, no source path — Crystal 1.19.1, CRuby 4.0.9, whose
+fingerprint is part of the cache key, so every reused verdict was measured by the same
+toolchain) completes green and is adopted: `test/crystal_corpus_baseline.txt` is
+re-baselined in place from its `results.txt`, keys and order unchanged, **6 status rows**
+rewritten.
+
+    PASS 2,732   DIFF 38   EXITDIFF 2   BUILDFAIL 129   REFUSED 6,258   (9,159)
+
+Against the 2,727 baseline that is **0 regressions**, and the six transitions are exactly
+the phases that landed after run `20261207-023402`: five PASS gains — n312
+`test_system_as_block_tail` and `test_tail_system_p_value`, n313
+`test_raise_boxed_cause`, n314 `test_issue_2892` and `test_issue_3165` — and phase n312's
+one recorded REFUSED→BUILDFAIL exposure, `test_system_splat_kernel_receiver`, which now
+builds far enough to fail at its own next seam (`Process.wait`, worth 0 PASS). The DIFF
+set is unchanged at 38 and the inventory accepts all of them (0 fixable, 31 structural,
+7 environmental), so nothing is owed. The counts close from both sides:
+2,732 + 38 + 2 + 129 = 2,901 = the emission manifest's emitted count, and 6,258 refused.
+
+Phase n317 — Ruby's `NoMethodError` at the boxed-dispatch seams — rewrote every emitted
+program's bytes without moving a verdict, and the driver's weekly FULL run
+`20261209-035254` (kind=full, the same HEAD, dirty=0) reproduces this run's 9,159
+verdicts exactly, so the rewritten manifest is re-measured end to end and the 168-hour
+cache backstop is current.
+
+No source changed here, so the emission manifest and the DIFF inventory are untouched;
+`crystal_status.sh --check` is green with the claim line re-pointed at
+`measured=20261210-113031`. HEAD equals the adopted run.

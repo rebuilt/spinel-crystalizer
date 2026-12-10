@@ -4084,7 +4084,7 @@ PASS        test_issue_2887
 PASS        test_issue_2888
 PASS        test_issue_2889
 PASS        test_issue_2890
-REFUSED     test_issue_2892
+PASS        test_issue_2892
 REFUSED     test_issue_2893
 PASS        test_issue_2894
 PASS        test_issue_2896
@@ -4335,7 +4335,7 @@ REFUSED     test_issue_3161
 REFUSED     test_issue_3162
 REFUSED     test_issue_3163
 PASS        test_issue_3164
-REFUSED     test_issue_3165
+PASS        test_issue_3165
 REFUSED     test_issue_3166
 REFUSED     test_issue_3167
 REFUSED     test_issue_3168
@@ -6596,7 +6596,7 @@ REFUSED     test_queue_push_old_queue_threads
 REFUSED     test_queue_timeout_negative
 REFUSED     test_queue_timeout
 REFUSED     test_raise_block_initialize
-BUILDFAIL   test_raise_boxed_cause
+PASS        test_raise_boxed_cause
 REFUSED     test_raise_branch_does_not_widen
 PASS        test_raise_cause_nil_through_ensure
 PASS        test_raise_cause_nullable_float
@@ -8528,7 +8528,7 @@ REFUSED     test_sym_var_block_arg_snapshot
 REFUSED     test_synchronize_block_argument
 REFUSED     test_syscall_errno
 REFUSED     test_system_argument_list
-REFUSED     test_system_as_block_tail
+PASS        test_system_as_block_tail
 REFUSED     test_systemcallerror_errno_namespaced_subclass
 REFUSED     test_systemcallerror_hierarchy
 REFUSED     test_systemcallerror_message_from_errno
@@ -8536,14 +8536,14 @@ REFUSED     test_system_command_cannot_run
 REFUSED     test_system_env_hash
 REFUSED     test_system_options
 REFUSED     test_system_program_argv0_pair
-REFUSED     test_system_splat_kernel_receiver
+BUILDFAIL   test_system_splat_kernel_receiver
 REFUSED     test_syswrite_poly
 REFUSED     test_table_row_copy_push
 PASS        test_tail_iter_call_receiver
 DIFF        test_tail_iter_receiver_more
 REFUSED     test_tail_iter_receiver_poly_return
 PASS        test_tail_ivar_write_nullable_number
-REFUSED     test_tail_system_p_value
+PASS        test_tail_system_p_value
 REFUSED     test_take_drop_recv_root
 REFUSED     test_take_while_boxed_predicate
 REFUSED     test_take_while_param_widened_slot
